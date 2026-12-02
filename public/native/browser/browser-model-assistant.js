@@ -137,10 +137,10 @@ export function createBrowserModelAssistant({ actions, question, selectionScope,
       const details = [address];
       if (selectionOnly) {
         details.push(t("Selected text"));
-        if (selectionTruncated) details.push(t("Selected text was shortened"));
       } else if (textTruncated) {
         details.push(t("Page content was shortened"));
       }
+      if (selectionTruncated) details.push(t("Selected text was shortened"));
       text.textContent = details.join(" · ");
       item.append(text);
       return item;
@@ -326,7 +326,9 @@ export function createBrowserModelAssistant({ actions, question, selectionScope,
       if (reviewedComparison) {
         analysis.sources = reviewedComparison.sources.map(({ title, url, capturedAt, documentRevision, selectionOnly, selectionTruncated, textTruncated }) => ({
           title, url, capturedAt, documentRevision,
-          ...(selectionOnly ? { selectionOnly, selectionTruncated } : textTruncated && { textTruncated: true }),
+          ...(selectionOnly && { selectionOnly }),
+          ...(!selectionOnly && textTruncated && { textTruncated: true }),
+          ...((selectionOnly || selectionTruncated) && { selectionTruncated }),
         }));
       }
       showComparisonSources(analysis.sources);

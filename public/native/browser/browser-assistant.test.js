@@ -880,7 +880,7 @@ it("sends only the reviewed comparison to the configured browser model and keeps
   let chosenReads = 0;
   const capturePage = source => source.tab === "chosen" ? { ...source, page: {
     ...source.page, text: ++chosenReads === 1 ? "Reviewed terms" : "Different live contents",
-    textTruncated: true,
+    textTruncated: true, selection: "Partial reviewed selection", selectionTruncated: true,
   } } : source;
   const { host, panel, readTabs } = await openControlledComparison({ handoff, target: browserComparisonSession, modelGateway, capturePage });
   const send = panel.getByRole("button", { name: "Send reviewed tabs and compare" });
@@ -916,7 +916,7 @@ it("sends only the reviewed comparison to the configured browser model and keeps
   expect(document.activeElement).toBe(toggle);
   expect(queryByRole(host, "group", { name: "Compare open tabs" })).toBeNull();
   expect(within(getByRole(host, "list", { name: "Comparison sources" })).getAllByRole("listitem").map(node => node.textContent)).toEqual([
-    "Manual · https://example.org/manual", "Chosen page · https://example.invalid/chosen · Page content was shortened",
+    "Manual · https://example.org/manual", "Chosen page · https://example.invalid/chosen · Page content was shortened · Selected text was shortened",
   ]);
 
   getByRole(host, "button", { name: "Save analysis to Artifacts" }).click();
@@ -935,10 +935,14 @@ it("sends only the reviewed comparison to the configured browser model and keeps
   const [artifact, noteWrite] = writes.map(write => write.body);
   expect(artifact.provenance.sources[0]).not.toHaveProperty("textTruncated");
   expect(artifact.provenance.sources[1]).toHaveProperty("textTruncated", true);
+  expect(artifact.provenance.sources[1]).toHaveProperty("selectionTruncated", true);
   for (const saved of [artifact, noteWrite]) {
     expect(saved.content.split("[2]")[0]).not.toContain("Page content was shortened");
     expect(saved.content.split("[2]")[1]).toContain("Page content was shortened");
+    expect(saved.content.split("[2]")[0]).not.toContain("Selected text was shortened");
+    expect(saved.content.split("[2]")[1]).toContain("Selected text was shortened");
     expect(JSON.stringify(saved)).not.toContain("Reviewed terms");
+    expect(JSON.stringify(saved)).not.toContain("Partial reviewed selection");
   }
   expect(modelRequests(modelGateway)).toHaveLength(1);
   expect(readTabs()).toEqual(["source", "chosen", "source", "chosen"]);

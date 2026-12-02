@@ -109,8 +109,8 @@ function browserAnalysisNoteContent(source, analysis, capture) {
       line("Captured at", entry.capturedAt),
       line("Document revision", entry.documentRevision),
       entry.selectionOnly && line("Source text", t("Selected text")),
-      entry.selectionOnly && entry.selectionTruncated && t("Selected text was shortened"),
       !entry.selectionOnly && entry.textTruncated && t("Page content was shortened"),
+      entry.selectionTruncated && t("Selected text was shortened"),
     ].filter(Boolean)),
   ] : [];
   return [
