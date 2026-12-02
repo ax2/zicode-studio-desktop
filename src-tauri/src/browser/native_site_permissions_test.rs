@@ -328,3 +328,79 @@ fn selection_and_reload_retire_site_settings_reviews() {
         json!([{"permission":kind,"allowed":false}])
     );
 }
+
+#[test]
+#[ignore = "Explicit Windows WebView2 acceptance; private fixture, loopback only"]
+fn site_data_cleanup_requires_new_confirmation_after_same_url_reload() {
+    let profile = tempfile::tempdir().unwrap();
+    let owner = HiddenOwner::new();
+    let origin = site();
+    let (engine, tab) = open(&owner, profile.path(), &origin, |_| {});
+    let view = engine.view(&tab).unwrap();
+    let run_page = |script: &str| -> Value {
+        let (send, receive) = mpsc::channel();
+        view.evaluate_script_with_callback(script, move |result| {
+            let _ = send.send(result);
+        })
+        .unwrap();
+        serde_json::from_str(&wait(|| receive.try_recv().ok())).unwrap()
+    };
+    let snapshot = concat!(
+        "[localStorage.getItem('studioOwnedStorage'), ",
+        "document.cookie.split('; ').includes('studioOwnedCookie=fixture')]"
+    );
+    let starting = json!(["fixture", true]);
+    assert_eq!(run_page(snapshot), json!([null, false]));
+    run_page(concat!(
+        "localStorage.setItem('studioOwnedStorage', 'fixture'); ",
+        "document.cookie = 'studioOwnedCookie=fixture; Path=/; SameSite=Lax'; true"
+    ));
+    assert_eq!(run_page(snapshot), starting);
+
+    let reviewed = engine.document_revision(&tab).unwrap();
+    view.reload().unwrap();
+    wait(|| {
+        let current = engine.document_revision(&tab).ok()?;
+        (current != reviewed && engine.export_ready(&tab)).then_some(())
+    });
+
+    for operation in [
+        SiteAction::ClearStorage { confirmed: true },
+        SiteAction::ClearHostCookies { confirmed: true },
+    ] {
+        assert_eq!(
+            scoped_action(&engine, &tab, &origin, &reviewed, operation).unwrap_err(),
+            "Site changed. Open site settings again."
+        );
+        assert_eq!(run_page(snapshot), starting);
+    }
+    for operation in [
+        SiteAction::ClearStorage { confirmed: false },
+        SiteAction::ClearHostCookies { confirmed: false },
+    ] {
+        assert_eq!(
+            action(&engine, &tab, &origin, operation).unwrap_err(),
+            "Confirmation required"
+        );
+        assert_eq!(run_page(snapshot), starting);
+    }
+
+    engine.activate(None, BOUNDS, false).unwrap();
+    action(
+        &engine,
+        &tab,
+        &origin,
+        SiteAction::ClearStorage { confirmed: true },
+    )
+    .unwrap();
+    assert_eq!(run_page(snapshot), json!([null, true]));
+    action(
+        &engine,
+        &tab,
+        &origin,
+        SiteAction::ClearHostCookies { confirmed: true },
+    )
+    .unwrap();
+    assert_eq!(run_page(snapshot), json!([null, false]));
+    close_profile(engine, &tab);
+}
