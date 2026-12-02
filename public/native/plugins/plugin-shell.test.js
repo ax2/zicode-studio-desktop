@@ -3,6 +3,7 @@ import { setLocale } from "../../i18n.js";
 import { BuiltinPluginRegistry } from "./plugin-registry.js";
 import { setupPluginShell } from "./plugin-shell.js";
 import { setupBrowserApp } from "../browser/browser-app.js";
+import { setupNotesApp } from "../../../frontend/src/features/notes/index.ts";
 
 function renderShell() {
   document.body.innerHTML = `
@@ -31,6 +32,37 @@ function registry() {
 }
 
 const originalMatchMedia = globalThis.matchMedia;
+
+it("translates a mounted Notes editor without replacing its text selection", async () => {
+  const target = { sceneId: "programming", workspaceId: "notes-locale" };
+  const note = { id: "saved-note", notebookId: "fixture-book", title: "Existing note",
+    content: "Existing note body", tags: [], version: 1 };
+  const notesApp = setupNotesApp({ getTarget: () => target, gateway: {
+    list: async () => ({ snapshot: { notebooks: [{ id: note.notebookId, title: "Fixture" }], notes: [note], tags: [] } }),
+    get: async () => ({ note }),
+    knowledge: async () => ({ snapshot: { links: [] } }),
+  } });
+  const shell = setupPluginShell({ registry: registry(), notesApp, getTarget: () => target });
+  try {
+    await shell.activate("com.zicode.notes", { focus: false });
+    await notesApp.openNote(note.notebookId, note.id);
+    await vi.waitFor(() => expect(document.querySelector(".notes-edit-tab")).toBeTruthy());
+    document.querySelector(".notes-edit-tab").click();
+    await vi.waitFor(() => expect(document.querySelector(".notes-content-input")?.value).toBe(note.content));
+    const editor = document.querySelector(".notes-content-input");
+    editor.focus();
+    editor.setSelectionRange(2, 7);
+    setLocale("zh-CN");
+    await vi.waitFor(() => expect(document.querySelector(".notes-content-input")?.getAttribute("aria-label")).toBe("笔记内容"));
+    expect(document.querySelector(".notes-content-input")).toBe(editor);
+    expect(document.activeElement).toBe(editor);
+    expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 7]);
+    expect(editor.value).toBe(note.content);
+  } finally {
+    shell.destroy();
+    notesApp.destroy();
+  }
+});
 
 it("installs an independent tool, applies explicit authorization, and opens its current directory entry without running it", async () => {
   const target = { sceneId: "programming", workspaceId: "fixture" };
