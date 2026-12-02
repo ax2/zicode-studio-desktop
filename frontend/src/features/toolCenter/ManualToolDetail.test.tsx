@@ -18,6 +18,10 @@ afterEach(async () => { for (const root of roots.splice(0)) await act(async () =
 const tool: ManualTool = { toolId: "tool", accessId: "access", pluginId: "fixture", capabilityId: "decode", title: "Decode",
   applicationName: "Fixture", publisher: "Studio", version: "0.1.0", enabled: true, runtime: "wasi" };
 const envelope = (text: string) => ({ contractVersion: "1.0.0-rc.1", ok: true, data: { text }, error: null });
+const urlEncodeTool = { ...tool, pluginId: "com.zicode.devtools.transforms",
+  capabilityId: "devtools.transforms.url.encode", version: "0.1.1" };
+const boundedTextSchema = { type: "object", required: ["text"],
+  properties: { text: { type: "string", maxLength: 8192 } }, additionalProperties: false };
 async function mount(activeTool: ManualTool = tool, resourceInputProfile?: string, inputSchema: unknown = { type: "object", properties: { text: { type: "string" } } }, onOpenApplication?: () => void) {
   setLocale("zh-CN");
   const api: ManualToolApi = {
@@ -83,6 +87,51 @@ it("downloads an empty successful URL decode only after the imported text is run
     fireEvent.click(view.getByRole("button", { name: "下载解码文本" }));
     expect(download).toHaveBeenCalledWith(expect.stringMatching(/^url-decoded-\d+\.txt$/), "", "text/plain;charset=utf-8");
   } finally { download.mockRestore(); }
+});
+
+it("encodes exact local UTF-8 bytes and offers an explicit download for the current result", async () => {
+  const download = vi.spyOn(downloads, "downloadFile").mockImplementation(() => {});
+  try {
+    const { container, api, submit } = await mount(urlEncodeTool, undefined, boundedTextSchema);
+    const view = within(container);
+    const input = view.getByLabelText("UTF-8 文本文件");
+    const button = () => view.queryByRole("button", { name: "下载编码文本" });
+    const source = Buffer.from("\uFEFF中 +%\r\n");
+    const expected = "%EF%BB%BF%E4%B8%AD%20%2B%25%0D%0A";
+    const file = new NodeFile([source], "query.txt");
+    vi.mocked(api.invoke).mockResolvedValue({ result: envelope(expected) });
+    await act(async () => fireEvent.change(input, { target: { files: [file] } }));
+    expect(api.invoke).not.toHaveBeenCalled();
+    expect(button()).toBeNull();
+    await submit();
+    expect(vi.mocked(api.invoke).mock.calls[0][4]).toEqual({ text: source.toString("utf8") });
+    expect(download).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole("button", { name: "下载编码文本" }));
+    expect(download).toHaveBeenCalledWith(expect.stringMatching(/^url-encoded-\d+\.txt$/), expected, "text/plain;charset=utf-8");
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(source);
+    await act(async () => fireEvent.change(input, { target: { files: [new NodeFile([], "empty.txt")] } }));
+    expect(button()).toBeNull();
+    vi.mocked(api.invoke).mockResolvedValue({ result: envelope("") });
+    await submit();
+    fireEvent.click(view.getByRole("button", { name: "下载编码文本" }));
+    expect(download).toHaveBeenLastCalledWith(expect.stringMatching(/^url-encoded-\d+\.txt$/), "", "text/plain;charset=utf-8");
+  } finally { download.mockRestore(); }
+});
+
+it.each([new NodeFile([new Uint8Array([0xff])], "invalid.txt"), new NodeFile(["中".repeat(2731)], "over-limit.txt")])(
+  "rejects original files with invalid UTF-8 or more than 8192 bytes: $name", async file => {
+    const { container, api } = await mount(urlEncodeTool, undefined, boundedTextSchema);
+    const view = within(container);
+    await act(async () => fireEvent.change(view.getByLabelText("UTF-8 文本文件"), { target: { files: [file] } }));
+    expect(view.getByRole("alert")).toBeTruthy();
+    expect(api.invoke).not.toHaveBeenCalled();
+    expect(view.queryByRole("button", { name: "下载编码文本" })).toBeNull();
+  },
+);
+
+it("does not expose URL encoding file controls for an unreviewed plugin version", async () => {
+  const { container } = await mount({ ...urlEncodeTool, version: "0.1.2" }, undefined, boundedTextSchema);
+  expect(within(container).queryByLabelText("UTF-8 文本文件")).toBeNull();
 });
 
 it("preserves UTF-8 file bytes and downloads only a valid SHA-256 digest", async () => {
