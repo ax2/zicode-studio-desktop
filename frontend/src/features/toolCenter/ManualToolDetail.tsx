@@ -289,6 +289,9 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
   const textOnlyContract = textPlugin && fields?.length === 1;
   const transformsTool = boundedTextTool && tool.pluginId === "com.zicode.devtools.transforms" && tool.version === "0.1.1";
   const textLines = transformsTool && /^devtools\.transforms\.lines\.(deduplicate|ascending|descending|nonempty|trim)$/.test(tool.capabilityId);
+  const caseText = transformsTool && /^devtools\.transforms\.case\.(camel|pascal|snake|kebab)$/.test(tool.capabilityId) &&
+    detail.pluginId === tool.pluginId && detail.capability.id === tool.capabilityId &&
+    fields?.length === 1 && textField.required && !textField.choices && textSchema?.additionalProperties === false;
   const textStatistics = transformsTool && tool.capabilityId === "devtools.transforms.stats.inspect";
   const urlInspect = transformsTool && tool.capabilityId === "devtools.transforms.url.inspect";
   const urlDecode = transformsTool && tool.capabilityId === "devtools.transforms.url.decode";
@@ -331,7 +334,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
       yamlToJson ? yamlToJsonFiles : yamlFromJson ? yamlFromJsonFiles :
         (base64Encode || hexEncode || textSha256 || unicodeInspect || unicodeNormalize) ? byteTextFileTargets : base64Decode ? base64DecodeFiles :
           stringUnescape ? jsonStringFiles : hexDecode ? hexFiles : urlInspect ? urlTextFileTargets : traceReport ? traceFileTargets : springConfig ? springConfigFileTargets :
-          (textLines || textStatistics || stringEscape || htmlText || urlDecode || regexMatches) ? utf8FileTargets : []);
+          (textLines || caseText || textStatistics || stringEscape || htmlText || urlDecode || regexMatches) ? utf8FileTargets : []);
   const jsonDocument = jsonPath || jsonDiff || jsonObject || jsonSchema || yamlFromJson;
   const textDownload = sqlFormat ? { label: "Download formatted SQL", stem: "formatted-sql", extension: "sql", mime: "application/sql" }
     : yamlToJson ? { label: "Download JSON", stem: "converted", extension: "json", mime: "application/json" }
@@ -339,7 +342,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
     : base64Encode ? { label: "Download Base64 file", stem: "encoded", extension: "base64", mime: "text/plain" }
     : base64Decode ? { label: "Download decoded text", stem: "decoded", extension: "txt", mime: "text/plain;charset=utf-8" }
     : textSha256 ? { label: "Download SHA-256 digest", stem: "sha256", extension: "txt", mime: "text/plain" }
-    : textLines ? { label: "Download processed text", stem: "processed", extension: "txt", mime: "text/plain;charset=utf-8" }
+    : (textLines || caseText) ? { label: "Download processed text", stem: caseText ? "case" : "processed", extension: "txt", mime: "text/plain;charset=utf-8" }
     : textStatistics ? { label: "Download text statistics", stem: "text-statistics", extension: "txt", mime: "text/plain;charset=utf-8" }
     : stringEscape ? { label: "Download JSON", stem: "escaped-string", extension: "json", mime: "application/json" }
     : stringUnescape ? { label: "Download restored text", stem: "restored-string", extension: "txt", mime: "text/plain;charset=utf-8" }
@@ -473,7 +476,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
       const declared = wire !== null && typeof wire === "object" && "contractVersion" in wire &&
         wire.contractVersion === "1.0.0-rc.1";
       const validTextOutput = textSha256 ? /^[0-9a-f]{64}$/.test(outcome.text) :
-        (base64Tool || textLines || stringUnescape || hexEncode || hexDecode || htmlText || unicodeNormalize || urlDecode || outcome.text.trim().length > 0);
+        (base64Tool || textLines || caseText || stringUnescape || hexEncode || hexDecode || htmlText || unicodeNormalize || urlDecode || outcome.text.trim().length > 0);
       if (textDownload && ownsExecution() && outcome.successful && declared && validTextOutput) {
         setDownloadExecution({ identity: transformIdentity, sequence, api, source: values, text: outcome.text });
       }
