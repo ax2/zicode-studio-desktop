@@ -1,0 +1,165 @@
+{
+  "generator": "scripts/verify_openapi_draft_plugin.py",
+  "cases": [
+    {
+      "id": "short-get-draft",
+      "inputBytes": 92,
+      "inputSha256": "8a4ebe1b2bb5d946541a02db5d91129b9f9cfb1e5289544c497fbea582784770",
+      "ok": true,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "overrides-redacts-and-local-body-reference",
+      "inputBytes": 576,
+      "inputSha256": "3466dd2b611013981d1f06882b491c59913ce2e1c2ea22f5d5b6ceee9324635b",
+      "ok": true,
+      "method": "POST",
+      "path": "/items/{id}"
+    },
+    {
+      "id": "utf8-local-parameter-and-global-security",
+      "inputBytes": 242,
+      "inputSha256": "6f671640056b9b239a7b5308e148a69285f7127b3486fc229461e8fb3903104a",
+      "ok": true,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "missing-operation",
+      "inputBytes": 93,
+      "inputSha256": "5688ba85737255f92880c6f2d0bd00d5c9bfe22f7361dc11b9e687aa409069a9",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "absolute-and-query-rejected",
+      "inputBytes": 92,
+      "inputSha256": "8a4ebe1b2bb5d946541a02db5d91129b9f9cfb1e5289544c497fbea582784770",
+      "ok": false,
+      "method": "GET",
+      "path": "/items?private=never-echo-test"
+    },
+    {
+      "id": "reject-unsupported-version",
+      "inputBytes": 92,
+      "inputSha256": "f5d6f1d67a497c876b0918175db39371963f56cbd77ce002259c96161fa94aa5",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "reject-duplicate-json",
+      "inputBytes": 46,
+      "inputSha256": "7618c26cde4350b66dbef9dc5b64a2a272ebce5e48365bd2c8b09c06e00c55ba",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "reject-invalid-utf8",
+      "inputBytes": 1,
+      "inputSha256": "a8100ae6aa1940d0b663bb31cd466142ebbdbd5187131b92d93818987832eb89",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "no-remote-or-file-reference",
+      "inputBytes": 142,
+      "inputSha256": "04117fba0c387db3be9fd484e822a8cbb87cd426fce2933b1215ae028963e30c",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "no-cyclic-reference",
+      "inputBytes": 214,
+      "inputSha256": "67d21265f0ce726f907b311470a33f2cdb6a38d5afd5269c9ffc64eda71bbc73",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "reject-malformed-pointer-escape",
+      "inputBytes": 207,
+      "inputSha256": "10322501b8ec668a23ad37273fd373631da44eb75a00cb4ab0700f81200ecae2",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "no-unresolved-path-reference",
+      "inputBytes": 117,
+      "inputSha256": "5dc8b31691dc2fa3a93b7c655f2047f73a2aabf5ef6d5f32b22168a3f0ed4ba7",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "bad-path-parameter",
+      "inputBytes": 132,
+      "inputSha256": "b007df3c9161c042686575ecbaf527a2d5a2a082888707fcca40f48aa38ea4ff",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "duplicate-header-identity",
+      "inputBytes": 166,
+      "inputSha256": "f9035fb55f9265c632dc5de2e7d22eacd5858cd4dd9c39c67a1d4b44bf175918",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "exact-byte-limit",
+      "inputBytes": 65536,
+      "inputSha256": "76f6b684dd7a0855f62b813a5b97bf285c7dbcc096a291061e31aa096a49cef1",
+      "ok": true,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "one-byte-over-limit",
+      "inputBytes": 65537,
+      "inputSha256": "75881f6c1376ea800de34a27b76d00a01231eb2a5f1f02c0ba2f390fc098df14",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "reject-dense-structure",
+      "inputBytes": 22097,
+      "inputSha256": "be4fa5cc4b8acad5504390bfc9cff26e82a86a807383d1e9323b05a8a8c1b1b7",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "dense-accepted-structure",
+      "inputBytes": 7497,
+      "inputSha256": "f2c8d93f2d77deff545d5ed76f1160ece94f2cfe73ace819e31bb9a1e83d5842",
+      "ok": true,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "max-field-count",
+      "inputBytes": 1162,
+      "inputSha256": "f65d62d2a98a05c90f2197faa15a60742484a3fd83d5efa3c5962d80f9ea37f2",
+      "ok": true,
+      "method": "GET",
+      "path": "/items"
+    },
+    {
+      "id": "one-over-field-count",
+      "inputBytes": 1191,
+      "inputSha256": "c62edd2af60d6cd12df6017dafb7e9eb027f44d4a67183fc695c4161bde74823",
+      "ok": false,
+      "method": "GET",
+      "path": "/items"
+    }
+  ]
+}

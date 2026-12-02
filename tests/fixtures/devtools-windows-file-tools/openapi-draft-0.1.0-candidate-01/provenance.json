@@ -1,0 +1,158 @@
+{
+  "sourceRevision": "6b9b534fec238e3d55a22ece111bead5022017f6",
+  "dirty": false,
+  "signature": "unsigned",
+  "builtAt": "2026-12-02T06:54:29.756412+00:00",
+  "wasmTarget": "wasm32-wasip1",
+  "wasmProfile": "plugin",
+  "moduleSha256": "d1c6b9edf096fb2acb9b574647ea4ea4c33db1880cafc79b565cfe43e9a0a427",
+  "workerVerification": {
+    "workerProfile": "resource.wasi.input.draft2",
+    "passed": 20,
+    "wasmSha256": "d1c6b9edf096fb2acb9b574647ea4ea4c33db1880cafc79b565cfe43e9a0a427",
+    "workerSha256": "9e252f20846e08558c7b8c367e25787ed77d02688b8756dc7ee0830824e52c40",
+    "cases": [
+      {
+        "case": "short-get-draft",
+        "inputBytes": 92,
+        "inputSha256": "8a4ebe1b2bb5d946541a02db5d91129b9f9cfb1e5289544c497fbea582784770",
+        "outputSha256": "b1a90aff06f7507245879fd29840c159ef2f8f43c17538832e850227a5916b20",
+        "ok": true
+      },
+      {
+        "case": "overrides-redacts-and-local-body-reference",
+        "inputBytes": 576,
+        "inputSha256": "3466dd2b611013981d1f06882b491c59913ce2e1c2ea22f5d5b6ceee9324635b",
+        "outputSha256": "e8ec91995e8ef62459380b5a8d06b5f73bb6e9108559a177e43cc364e4baa5b6",
+        "ok": true
+      },
+      {
+        "case": "utf8-local-parameter-and-global-security",
+        "inputBytes": 242,
+        "inputSha256": "6f671640056b9b239a7b5308e148a69285f7127b3486fc229461e8fb3903104a",
+        "outputSha256": "2c9b05356d5a22df3402a44e1a2138727237227740131f9d5c8de8cf9fb4e761",
+        "ok": true
+      },
+      {
+        "case": "missing-operation",
+        "inputBytes": 93,
+        "inputSha256": "5688ba85737255f92880c6f2d0bd00d5c9bfe22f7361dc11b9e687aa409069a9",
+        "outputSha256": "4d69d0e180306261d2332ccc1e8641829ccfd04fcb372dbe23fe6647f9acf9b7",
+        "ok": false
+      },
+      {
+        "case": "absolute-and-query-rejected",
+        "inputBytes": 92,
+        "inputSha256": "8a4ebe1b2bb5d946541a02db5d91129b9f9cfb1e5289544c497fbea582784770",
+        "outputSha256": "ba3d47f2845e878b759cc005c4b91516ec1f8a9897d7d9ca7e22aa37fcfa546e",
+        "ok": false
+      },
+      {
+        "case": "reject-unsupported-version",
+        "inputBytes": 92,
+        "inputSha256": "f5d6f1d67a497c876b0918175db39371963f56cbd77ce002259c96161fa94aa5",
+        "outputSha256": "cdaecd6151c3280d20fc8e89af9af6686dc153d2de429a5cb13d40695bb5143c",
+        "ok": false
+      },
+      {
+        "case": "reject-duplicate-json",
+        "inputBytes": 46,
+        "inputSha256": "7618c26cde4350b66dbef9dc5b64a2a272ebce5e48365bd2c8b09c06e00c55ba",
+        "outputSha256": "9b53b07f7d1c3a1942c78af5b9a58a02d9a9f7e532e9cea19f8b67ecf7d04c5a",
+        "ok": false
+      },
+      {
+        "case": "reject-invalid-utf8",
+        "inputBytes": 1,
+        "inputSha256": "a8100ae6aa1940d0b663bb31cd466142ebbdbd5187131b92d93818987832eb89",
+        "outputSha256": "9e2f426e6154953034885212ebf4565e537730599743f479583fed028ea6d555",
+        "ok": false
+      },
+      {
+        "case": "no-remote-or-file-reference",
+        "inputBytes": 142,
+        "inputSha256": "04117fba0c387db3be9fd484e822a8cbb87cd426fce2933b1215ae028963e30c",
+        "outputSha256": "ec1a6f2ee8ee67745994a0d9cb19ff1b3b5a6aa6677860182a5d75ecc433f928",
+        "ok": false
+      },
+      {
+        "case": "no-cyclic-reference",
+        "inputBytes": 214,
+        "inputSha256": "67d21265f0ce726f907b311470a33f2cdb6a38d5afd5269c9ffc64eda71bbc73",
+        "outputSha256": "ec1a6f2ee8ee67745994a0d9cb19ff1b3b5a6aa6677860182a5d75ecc433f928",
+        "ok": false
+      },
+      {
+        "case": "reject-malformed-pointer-escape",
+        "inputBytes": 207,
+        "inputSha256": "10322501b8ec668a23ad37273fd373631da44eb75a00cb4ab0700f81200ecae2",
+        "outputSha256": "ec1a6f2ee8ee67745994a0d9cb19ff1b3b5a6aa6677860182a5d75ecc433f928",
+        "ok": false
+      },
+      {
+        "case": "no-unresolved-path-reference",
+        "inputBytes": 117,
+        "inputSha256": "5dc8b31691dc2fa3a93b7c655f2047f73a2aabf5ef6d5f32b22168a3f0ed4ba7",
+        "outputSha256": "ec1a6f2ee8ee67745994a0d9cb19ff1b3b5a6aa6677860182a5d75ecc433f928",
+        "ok": false
+      },
+      {
+        "case": "bad-path-parameter",
+        "inputBytes": 132,
+        "inputSha256": "b007df3c9161c042686575ecbaf527a2d5a2a082888707fcca40f48aa38ea4ff",
+        "outputSha256": "531e17f6b826a0bf125acfc9600689286c69715de68a4f9e68e3d365c84dbb37",
+        "ok": false
+      },
+      {
+        "case": "duplicate-header-identity",
+        "inputBytes": 166,
+        "inputSha256": "f9035fb55f9265c632dc5de2e7d22eacd5858cd4dd9c39c67a1d4b44bf175918",
+        "outputSha256": "531e17f6b826a0bf125acfc9600689286c69715de68a4f9e68e3d365c84dbb37",
+        "ok": false
+      },
+      {
+        "case": "exact-byte-limit",
+        "inputBytes": 65536,
+        "inputSha256": "76f6b684dd7a0855f62b813a5b97bf285c7dbcc096a291061e31aa096a49cef1",
+        "outputSha256": "b1a90aff06f7507245879fd29840c159ef2f8f43c17538832e850227a5916b20",
+        "ok": true
+      },
+      {
+        "case": "one-byte-over-limit",
+        "inputBytes": 65537,
+        "inputSha256": "75881f6c1376ea800de34a27b76d00a01231eb2a5f1f02c0ba2f390fc098df14",
+        "outputSha256": "7687ad9bd195e2bb37b3cd8307eb139120890a88f23704fa518cac61800565d5",
+        "ok": false
+      },
+      {
+        "case": "reject-dense-structure",
+        "inputBytes": 22097,
+        "inputSha256": "be4fa5cc4b8acad5504390bfc9cff26e82a86a807383d1e9323b05a8a8c1b1b7",
+        "outputSha256": "42a00224689efd504037c323bfa29cacf51ca59d668a6781c1a15621d5450a96",
+        "ok": false
+      },
+      {
+        "case": "dense-accepted-structure",
+        "inputBytes": 7497,
+        "inputSha256": "f2c8d93f2d77deff545d5ed76f1160ece94f2cfe73ace819e31bb9a1e83d5842",
+        "outputSha256": "b1a90aff06f7507245879fd29840c159ef2f8f43c17538832e850227a5916b20",
+        "ok": true
+      },
+      {
+        "case": "max-field-count",
+        "inputBytes": 1162,
+        "inputSha256": "f65d62d2a98a05c90f2197faa15a60742484a3fd83d5efa3c5962d80f9ea37f2",
+        "outputSha256": "26469223f7b89f3de4e6a90420bd4e2cfb73b46638428f54f50df48db039f7c7",
+        "ok": true
+      },
+      {
+        "case": "one-over-field-count",
+        "inputBytes": 1191,
+        "inputSha256": "c62edd2af60d6cd12df6017dafb7e9eb027f44d4a67183fc695c4161bde74823",
+        "outputSha256": "42a00224689efd504037c323bfa29cacf51ca59d668a6781c1a15621d5450a96",
+        "ok": false
+      }
+    ],
+    "failures": []
+  }
+}

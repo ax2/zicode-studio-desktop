@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "com.zicode.devtools.openapi-draft",
+  "packageVersion": "0.1.0",
+  "signatureVerified": false,
+  "directoryIndexSha256": "70ee475b9c1af6bdf83489d9355d5312bd25487e765f61a9a5c1c890b2c6d073",
+  "files": [
+    {
+      "path": "catalog.json",
+      "size": 608,
+      "sha256": "ecfa955554f0d7147faa55a985d6158008e7ec6a17004b9fc58e3bd4bfad76b4"
+    },
+    {
+      "path": "fixtures.json",
+      "size": 4734,
+      "sha256": "a32aa5cb47a552ce0141e781cbca487c91f5f9a5f4c470a8a5863738479ab40c"
+    },
+    {
+      "path": "LICENSE",
+      "size": 1097,
+      "sha256": "9c2c89b705d4867136b15febaedc94a0ab4cfc32e98ad05f11abe8d837310732"
+    },
+    {
+      "path": "NOTICE",
+      "size": 62,
+      "sha256": "dbc1fb42ce709f18e8c99e213988548e7797dcfc757043865c4c911220ef47a8"
+    },
+    {
+      "path": "plugin.json",
+      "size": 5654,
+      "sha256": "243db172105a502eb88a765bedd7e0a08da72f6780d9699c979c60a486fc71e9"
+    },
+    {
+      "path": "provenance.json",
+      "size": 6428,
+      "sha256": "34f5b1f3a3bbf13b411d773b5f72fc657098d884c1b5f738980f60716be3f8b1"
+    },
+    {
+      "path": "README.md",
+      "size": 1421,
+      "sha256": "1c40045cb10fc09667e73b5f98cabad6e126aac37abb8a1edbcd9e7d075fe7db"
+    },
+    {
+      "path": "runtime/tools.wasm",
+      "size": 177447,
+      "sha256": "d1c6b9edf096fb2acb9b574647ea4ea4c33db1880cafc79b565cfe43e9a0a427"
+    }
+  ],
+  "fileCount": 8,
+  "totalBytes": 197451,
+  "directoryIndexEncoding": {
+    "hash": "SHA-256",
+    "encoding": "UTF-8",
+    "content": "files array in listed order",
+    "objectKeyOrder": [
+      "path",
+      "size",
+      "sha256"
+    ],
+    "ensureAscii": false,
+    "separators": [
+      ",",
+      ":"
+    ],
+    "trailingNewline": false
+  }
+}
