@@ -1,0 +1,192 @@
+{
+  "schemaVersion": 2,
+  "id": "com.zicode.devtools.openapi-draft",
+  "name": "ZiDevTools OpenAPI Draft Preview",
+  "displayName": "预览 OpenAPI 请求草稿",
+  "description": "确认一份 UTF-8 OpenAPI 3.0/3.1 JSON，根据方法与相对路径查看字段名、必填状态、敏感标记和正文媒体类型。",
+  "version": "0.1.0",
+  "publisher": "zicode",
+  "license": "MIT",
+  "engines": {
+    "zicode": ">=0.7.2 <1.0.0",
+    "pluginApi": "^1.0.0"
+  },
+  "requiredProfiles": {
+    "resource.input.types.v1": "=1.0.0-preview.1",
+    "output.schema.v1": "=1.0.0-rc.1",
+    "tool.directory.v1": "=1.0.0-preview.1"
+  },
+  "activationEvents": [
+    "onCapability:devtools.openapi.request.preview"
+  ],
+  "runtime": {
+    "wasi": "runtime/tools.wasm",
+    "resourceInputProfile": "resource.wasi.input.draft2"
+  },
+  "contributes": {
+    "activities": [],
+    "views": [],
+    "commands": [],
+    "piTools": [],
+    "capabilities": [
+      {
+        "id": "devtools.openapi.request.preview",
+        "title": "预览 OpenAPI 请求草稿",
+        "description": "确认一份 UTF-8 OpenAPI 3.0/3.1 JSON，根据方法与相对路径查看字段名、必填状态、敏感标记和正文媒体类型。",
+        "resourceInputMimeTypes": [
+          "application/json",
+          "text/plain",
+          "application/octet-stream"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "title": "HTTP 方法",
+              "enum": [
+                "GET",
+                "PUT",
+                "POST",
+                "DELETE",
+                "OPTIONS",
+                "HEAD",
+                "PATCH",
+                "TRACE"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1,
+              "title": "规范内的相对路径",
+              "description": "例如 /items/{id}，路径应与规范一致。"
+            }
+          },
+          "required": [
+            "method",
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "contractVersion": {
+                  "type": "string",
+                  "const": "1.0.0-rc.1"
+                },
+                "ok": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 12288
+                    },
+                    "parameterCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 32
+                    },
+                    "bodyMediaCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 32
+                    },
+                    "securityDeclared": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "parameterCount",
+                    "bodyMediaCount",
+                    "securityDeclared"
+                  ],
+                  "additionalProperties": false
+                },
+                "error": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "contractVersion",
+                "ok",
+                "data",
+                "error"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "contractVersion": {
+                  "type": "string",
+                  "const": "1.0.0-rc.1"
+                },
+                "ok": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "data": {
+                  "type": "null"
+                },
+                "error": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 256
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "contractVersion",
+                "ok",
+                "data",
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "maxResultBytes": 49152,
+        "directory": {
+          "categoryId": "files",
+          "aliases": [
+            "OpenAPI 预览",
+            "接口请求草稿",
+            "OpenAPI draft"
+          ],
+          "description": "确认一份 UTF-8 OpenAPI 3.0/3.1 JSON，根据方法与相对路径查看字段名、必填状态、敏感标记和正文媒体类型。"
+        }
+      }
+    ]
+  },
+  "permissions": {
+    "required": [
+      {
+        "name": "resource.read",
+        "reason": "读取本次明确确认的 OpenAPI JSON 快照。"
+      }
+    ],
+    "optional": []
+  }
+}

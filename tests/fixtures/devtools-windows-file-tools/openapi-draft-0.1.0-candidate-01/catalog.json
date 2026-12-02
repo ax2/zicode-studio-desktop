@@ -1,0 +1,16 @@
+{
+  "contract": "zicode.devtools-plugin/1.0.0-rc.1",
+  "packageId": "com.zicode.devtools.openapi-draft",
+  "packageVersion": "0.1.0",
+  "deliveryStatus": "unsigned_provider_candidate_not_host_accepted",
+  "tools": [
+    {
+      "sourceToolId": "openapi",
+      "capabilityId": "devtools.openapi.request.preview",
+      "title": "预览 OpenAPI 请求草稿",
+      "status": "candidate",
+      "inputProfile": "resource.wasi.input.draft2",
+      "scope": "确认一份 UTF-8 OpenAPI 3.0/3.1 JSON，根据方法与相对路径查看字段名、必填状态、敏感标记和正文媒体类型。"
+    }
+  ]
+}

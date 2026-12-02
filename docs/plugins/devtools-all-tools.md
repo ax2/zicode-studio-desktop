@@ -1,3 +1,7 @@
+## 2026-12-02 开发补充 · OpenAPI 请求草稿
+
+工具中心可从已确认的一份 OpenAPI JSON 查看指定操作的字段和媒体类型。隔离 Windows Studio 已实测授权、执行、撤权和重启。[范围与冻结包](../iterations/2026-12-02-openapi-draft.md)
+
 ## 2026-12-02 开发补充 · Obsidian 双链预览
 
 工具中心可从已确认的一份 Markdown 文件查看双链、锚点、别名和嵌入引用。隔离 Windows Studio 已实测授权、实际预览、撤权和重启。[范围与冻结包](../iterations/2026-12-02-obsidian-links.md)
