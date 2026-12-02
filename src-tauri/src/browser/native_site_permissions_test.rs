@@ -11,6 +11,7 @@ use std::{
     sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
+use webview2_com::BrowserProcessExitedEventHandler;
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
 };
@@ -84,6 +85,38 @@ fn open(
     engine.activate(Some(&id), BOUNDS, false).unwrap();
     (engine, id)
 }
+
+fn close_profile(engine: NativeBrowserEngine, tab: &str) {
+    let environment: ICoreWebView2Environment5 =
+        engine.view(tab).unwrap().environment().cast().unwrap();
+    let (send, receive) = mpsc::channel();
+    let mut token = 0;
+    unsafe {
+        environment
+            .add_BrowserProcessExited(
+                &BrowserProcessExitedEventHandler::create(Box::new(move |_, args| {
+                    let reason = args.map(|args| {
+                        let mut kind = COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND::default();
+                        args.BrowserProcessExitKind(&mut kind).map(|()| kind)
+                    });
+                    let _ = send.send(reason);
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .unwrap();
+    }
+    // Closing the last controller does not synchronously release the profile.
+    // Reopening while its browser process is still shutting down is not a restart.
+    drop(engine);
+    let reason = wait(|| receive.try_recv().ok());
+    unsafe { environment.remove_BrowserProcessExited(token).unwrap() };
+    assert_eq!(
+        reason.expect("Expected a WebView2 browser exit reason").unwrap(),
+        COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_NORMAL,
+    );
+}
+
 fn seed(view: &wry::WebView, origin: &str) {
     let (tx, rx) = mpsc::channel();
     let profile: ICoreWebView2Profile4 = unsafe {
@@ -148,6 +181,7 @@ fn remembered_autoplay_revocation_preserves_other_origin() {
         seed(view, &first);
         seed(view, &neighbor);
         assert_eq!(action(&engine, &id, &first, SiteAction::List).unwrap(), grant);
+        close_profile(engine, &id);
     }
     {
         let (engine, id) = open(&owner, &profile, &first, |_| {});
@@ -184,6 +218,7 @@ fn remembered_autoplay_revocation_preserves_other_origin() {
         )
         .unwrap();
         assert_eq!(action(&engine, &id, &first, SiteAction::List).unwrap(), deny);
+        close_profile(engine, &id);
     }
     {
         let (engine, id) = open(&owner, &profile, &neighbor, |_| {});
@@ -191,12 +226,14 @@ fn remembered_autoplay_revocation_preserves_other_origin() {
             action(&engine, &id, &neighbor, SiteAction::List).unwrap(),
             grant
         );
+        close_profile(engine, &id);
     }
     let (engine, id) = open(&owner, &profile, &first, |_| {});
     assert_eq!(
         action(&engine, &id, &first, SiteAction::List).unwrap(),
         deny
     );
+    close_profile(engine, &id);
 }
 
 #[test]
@@ -232,12 +269,14 @@ fn automatic_denial_stays_out_of_saved_site_permissions() {
             COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION.0
         );
         assert_eq!(action(&engine, &id, &origin, SiteAction::List).unwrap(), json!([]));
+        close_profile(engine, &id);
     }
     let (engine, id) = open(&owner, &profile, &origin, |_| {});
     assert_eq!(
         action(&engine, &id, &origin, SiteAction::List).unwrap(),
         json!([])
     );
+    close_profile(engine, &id);
 }
 
 #[test]
