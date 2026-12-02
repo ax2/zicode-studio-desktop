@@ -1,0 +1,16 @@
+{
+  "contract": "zicode.devtools-plugin/1.0.0-rc.1",
+  "packageId": "com.zicode.devtools.file-search",
+  "packageVersion": "0.1.0",
+  "deliveryStatus": "unsigned_provider_candidate_not_host_accepted",
+  "tools": [
+    {
+      "sourceToolId": "file-search",
+      "capabilityId": "devtools.files.text.search",
+      "title": "搜索本机文本文件",
+      "status": "candidate",
+      "inputProfile": "resource.wasi.input.draft2",
+      "scope": "在一至两份已确认的 UTF-8 文本快照里查找字面关键词，显示行号和摘录。文件累计最多 128 KiB。"
+    }
+  ]
+}
