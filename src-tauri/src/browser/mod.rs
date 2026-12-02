@@ -282,6 +282,9 @@ pub(crate) async fn browser_control(
         } else {
             None
         };
+        if let Some(profile) = profile {
+            return runtime::create(window, profile, request, local_pdf).await;
+        }
         let deadline = match &request {
             Request::SiteSettings { .. } => Some("Site settings request timed out"),
             Request::FindStart { .. } => Some("Page search timed out"),
@@ -299,7 +302,7 @@ pub(crate) async fn browser_control(
                 }
                 Request::FindStart { tab, text, case_sensitive } => runtime::start_find(&window, tab, text, case_sensitive, tx),
                 Request::Suspend { tab } => runtime::start_suspend(&window, &tab, tx),
-                request => { let _ = tx.send(runtime::execute_with_local_pdf(&window, profile, request, local_pdf)); }
+                request => { let _ = tx.send(runtime::execute(&window, None, request)); }
             }
         })
         .map_err(|e| e.to_string())?;

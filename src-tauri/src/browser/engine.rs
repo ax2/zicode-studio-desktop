@@ -12,6 +12,8 @@ mod event_lifetime;
 pub(super) mod local_pdf;
 #[path = "native_view.rs"]
 mod native_view;
+#[path = "native_profile_lifecycle.rs"]
+pub(super) mod native_profile_lifecycle;
 #[path = "native_process_failure.rs"]
 mod native_process_failure;
 #[path = "native_suspension.rs"]
@@ -250,6 +252,15 @@ impl NativeBrowserEngine {
         if uuid::Uuid::parse_str(tab).is_err() || self.views.contains_key(tab) {
             return Err("Invalid or duplicate browser tab identity".into());
         }
+        if !self.private
+            && self
+                .context
+                .data_directory()
+                .and_then(native_profile_lifecycle::pending_exit)
+                .is_some()
+        {
+            return Err(native_profile_lifecycle::CLOSING_PROFILE.into());
+        }
         let startup_error = |stage: &str, error: &dyn std::fmt::Display| {
             log::warn!("Integrated browser initialization failed at {stage}: {error}");
             error.to_string()
@@ -346,6 +357,13 @@ impl NativeBrowserEngine {
                 .map_err(|e|startup_error("verify private profile",&e))?;
             if !enabled.as_bool(){return Err("WebView2 private browsing is unavailable".into())}
         }
+        let profile = self.context.data_directory().ok_or("Missing browser profile")?;
+        let profile_lease = if self.private {
+            None
+        } else {
+            Some(native_profile_lifecycle::ViewLease::attach(profile, &view)
+                .map_err(|error| startup_error("profile lifecycle observer", &error))?)
+        };
         let view = NativeView {
             suspension: native_suspension::Suspension::new(&view, &events),
             favicon,
@@ -354,6 +372,7 @@ impl NativeBrowserEngine {
             local_pdf_bytes,
             closing: Default::default(),
             navigation: Default::default(),
+            profile_lease,
             webview: view,
             container,
         };
@@ -363,11 +382,7 @@ impl NativeBrowserEngine {
         )
         .map_err(|error| startup_error("process failure observer", &error))?;
         // Security handlers are installed before any network navigation.
-        let download_staging = self
-            .context
-            .data_directory()
-            .ok_or("Missing browser profile")?
-            .join("download-staging");
+        let download_staging = profile.join("download-staging");
         std::fs::create_dir_all(&download_staging).map_err(|error| error.to_string())?;
         native_favicon::install(&view.webview, tab.to_string(), view.favicon.clone(), tab_emit.clone());
         native_shortcuts::install(&view.webview, tab.to_string(), tab_emit.clone()).map_err(|error| startup_error("shortcuts", &error))?;

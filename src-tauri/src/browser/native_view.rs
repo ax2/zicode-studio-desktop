@@ -1,6 +1,9 @@
 //! Each untrusted page owns a child HWND. Wry 0.55.1 removes its parent
 //! subclass even for child views on drop; never give it the Studio HWND.
-use super::{event_lifetime::EventLifetime, native_suspension::Suspension, Bounds};
+use super::{
+    event_lifetime::EventLifetime, native_profile_lifecycle::ViewLease,
+    native_suspension::Suspension, Bounds,
+};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
@@ -98,6 +101,7 @@ pub(super) struct NativeView {
     pub closing: Rc<Cell<bool>>,
     pub navigation: super::super::windows_policy::NavigationState,
     pub suspension: Suspension,
+    pub profile_lease: Option<ViewLease>,
     // Rust drops fields in declaration order: Wry must detach before the HWND dies.
     pub webview: WebView,
     pub container: Container,
@@ -127,5 +131,7 @@ impl NativeView {
 impl Drop for NativeView {
     fn drop(&mut self) {
         self.events.retire();
+        // Publish closure before Wry closes the controller, which can pump COM callbacks.
+        drop(self.profile_lease.take());
     }
 }
