@@ -202,3 +202,47 @@ it("prepares Explorer selection as metadata and shares snapshots only after conf
   expect(view.gateway.revokeResource).toHaveBeenCalledTimes(2);
   view.controller.destroy();
 });
+
+it("reuses one Explorer file for a flexible tool while preserving its separate share confirmation", async () => {
+  const name = "交接 & 单文件.txt";
+  const grantId = "11111111-1111-4111-8111-111111111111";
+  const resourceId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const contentVersion = "c".repeat(64);
+  const projectFiles = {
+    entries: vi.fn(async () => [name]),
+    prepare: vi.fn(async (owner, relativePath) => ({ profile: "resource.local-file.draft1", grantId,
+      relativePath, byteLength: 3, contentRead: false, confirmed: false, owner })),
+    commit: vi.fn(async owner => ({ profile: "resource.local-file.draft1", confirmed: true, byteLength: 3,
+      resourceId, contentVersion, access: { owner, resourceId, contentVersion } })),
+    cancel: vi.fn(async () => ({})),
+  };
+  const view = setup({ projectFiles, maxResources: 2 });
+  const opened = await vi.waitFor(() => {
+    const button = view.button(`Use opened file: ${name}`);
+    expect(button?.hidden).toBe(false);
+    return button;
+  });
+  expect(projectFiles.prepare).not.toHaveBeenCalled();
+  opened.click();
+  await vi.waitFor(() => expect(view.button("Confirm file sharing").disabled).toBe(false));
+  expect(projectFiles.prepare).toHaveBeenCalledWith(expect.anything(), name);
+  expect(projectFiles.commit).not.toHaveBeenCalled();
+  expect(view.onResource).not.toHaveBeenCalled();
+  view.button("Confirm file sharing").click();
+  await vi.waitFor(() => expect(view.onResource).toHaveBeenCalledWith({ capabilityId: "archive.create", resourceId, contentVersion }));
+  expect(projectFiles.commit).toHaveBeenCalledTimes(1);
+  view.button("Cancel file sharing").click();
+  expect(view.gateway.revokeResource).toHaveBeenCalledTimes(1);
+  view.controller.destroy();
+});
+
+it("does not offer an opened single file to a tool that requires a pair", async () => {
+  const projectFiles = { entries: vi.fn(async () => ["first.txt"]), prepare: vi.fn(), commit: vi.fn() };
+  const view = setup({ projectFiles, minResources: 2, maxResources: 2 });
+  await projectFiles.entries.mock.results[0].value;
+  expect(view.button("Use opened file: first.txt")).toBeUndefined();
+  expect(view.button("Confirm file sharing").disabled).toBe(true);
+  expect(projectFiles.prepare).not.toHaveBeenCalled();
+  expect(projectFiles.commit).not.toHaveBeenCalled();
+  view.controller.destroy();
+});

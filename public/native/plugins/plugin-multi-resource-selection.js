@@ -122,8 +122,7 @@ export function createMultiResourceSelection({ container, plugin, target, gatewa
     opened.hidden = true;
     void gateway.projectFiles.entries(target.workspaceId).then(paths => {
       if (!active || !isCurrent() || request !== entryRequest) return;
-      const minOpenedEntries = allowOriginalFile ? minResources : Math.max(2, minResources);
-      entryPaths = Array.isArray(paths) && paths.length >= minOpenedEntries && paths.length <= maxResources &&
+      entryPaths = Array.isArray(paths) && paths.length >= minResources && paths.length <= maxResources &&
         paths.every(validEntryName) &&
         new Set(paths).size === paths.length ? paths : [];
       opened.hidden = entryPaths.length === 0;
