@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "com.zicode.devtools.file-search",
+  "packageVersion": "0.1.0",
+  "signatureVerified": false,
+  "directoryIndexSha256": "0d78a014baca3673d6281d922ed3db3b8f9f539d549108be067cf81834ea2d2a",
+  "files": [
+    {
+      "path": "catalog.json",
+      "size": 589,
+      "sha256": "96f29766aa3bf36e8ad351b40094006bd69f472782df2db76a1a4349f1e0b249"
+    },
+    {
+      "path": "fixtures.json",
+      "size": 5535,
+      "sha256": "490805482b8eea8a4bef4a83dce88257f9bb2f42f43a17b5bc7dde5eb2c489e3"
+    },
+    {
+      "path": "LICENSE",
+      "size": 1097,
+      "sha256": "9c2c89b705d4867136b15febaedc94a0ab4cfc32e98ad05f11abe8d837310732"
+    },
+    {
+      "path": "NOTICE",
+      "size": 62,
+      "sha256": "dbc1fb42ce709f18e8c99e213988548e7797dcfc757043865c4c911220ef47a8"
+    },
+    {
+      "path": "plugin.json",
+      "size": 5248,
+      "sha256": "065a59d1209ea518ba95ccdddfc74bb35a3a75117df0ce145686e668cf647a7c"
+    },
+    {
+      "path": "provenance.json",
+      "size": 7604,
+      "sha256": "f7a0a23bcdcb95e188d333abb95200a03fd203c3c47b8c9a1cdb623a0ccdac17"
+    },
+    {
+      "path": "README.md",
+      "size": 1269,
+      "sha256": "399e4bf0403759ba0a48c3ec2198bd0cb300a83061d42d606d3415e3c7245e0f"
+    },
+    {
+      "path": "runtime/tools.wasm",
+      "size": 145468,
+      "sha256": "7966e1f592b912a278039f77aaf3e91591cc204094031e29cad076b96eea3748"
+    }
+  ],
+  "fileCount": 8,
+  "totalBytes": 166872,
+  "directoryIndexEncoding": {
+    "hash": "SHA-256",
+    "encoding": "UTF-8",
+    "content": "files array in listed order",
+    "objectKeyOrder": [
+      "path",
+      "size",
+      "sha256"
+    ],
+    "ensureAscii": false,
+    "separators": [
+      ",",
+      ":"
+    ],
+    "trailingNewline": false
+  }
+}
