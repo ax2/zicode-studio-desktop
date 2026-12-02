@@ -289,11 +289,13 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
   const textOnlyContract = textPlugin && fields?.length === 1;
   const transformsTool = boundedTextTool && tool.pluginId === "com.zicode.devtools.transforms" && tool.version === "0.1.1";
   const textLines = transformsTool && /^devtools\.transforms\.lines\.(deduplicate|ascending|descending|nonempty|trim)$/.test(tool.capabilityId);
-  const caseText = transformsTool && /^devtools\.transforms\.case\.(camel|pascal|snake|kebab)$/.test(tool.capabilityId) &&
+  const singleTransformsText = transformsTool &&
     detail.pluginId === tool.pluginId && detail.capability.id === tool.capabilityId &&
     fields?.length === 1 && textField.required && !textField.choices && textSchema?.additionalProperties === false;
+  const caseText = singleTransformsText && /^devtools\.transforms\.case\.(camel|pascal|snake|kebab)$/.test(tool.capabilityId);
   const textStatistics = transformsTool && tool.capabilityId === "devtools.transforms.stats.inspect";
   const urlInspect = transformsTool && tool.capabilityId === "devtools.transforms.url.inspect";
+  const urlEncode = singleTransformsText && tool.capabilityId === "devtools.transforms.url.encode";
   const urlDecode = transformsTool && tool.capabilityId === "devtools.transforms.url.decode";
   const htmlEscape = transformsTool && tool.capabilityId === "devtools.transforms.html.escape";
   const htmlUnescape = transformsTool && tool.capabilityId === "devtools.transforms.html.unescape";
@@ -332,7 +334,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
   const documentFileTargets = diffFileTargets ?? (jsonObject ? jsonObjectFileTargets :
     jsonSchema ? jsonSchemaFileTargets : qrFileTool ? qrFileTargets : sqlFormat ? sqlFileTargets :
       yamlToJson ? yamlToJsonFiles : yamlFromJson ? yamlFromJsonFiles :
-        (base64Encode || hexEncode || textSha256 || unicodeInspect || unicodeNormalize) ? byteTextFileTargets : base64Decode ? base64DecodeFiles :
+        (base64Encode || hexEncode || textSha256 || unicodeInspect || unicodeNormalize || urlEncode) ? byteTextFileTargets : base64Decode ? base64DecodeFiles :
           stringUnescape ? jsonStringFiles : hexDecode ? hexFiles : urlInspect ? urlTextFileTargets : traceReport ? traceFileTargets : springConfig ? springConfigFileTargets :
           (textLines || caseText || textStatistics || stringEscape || htmlText || urlDecode || regexMatches) ? utf8FileTargets : []);
   const jsonDocument = jsonPath || jsonDiff || jsonObject || jsonSchema || yamlFromJson;
@@ -349,6 +351,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
     : hexEncode ? { label: "Download Hex text", stem: "hex-bytes", extension: "txt", mime: "text/plain" }
     : hexDecode ? { label: "Download decoded text", stem: "hex-decoded", extension: "txt", mime: "text/plain;charset=utf-8" }
     : urlInspect ? { label: "Download JSON", stem: "url-details", extension: "json", mime: "application/json" }
+    : urlEncode ? { label: "Download encoded text", stem: "url-encoded", extension: "txt", mime: "text/plain;charset=utf-8" }
     : urlDecode ? { label: "Download decoded text", stem: "url-decoded", extension: "txt", mime: "text/plain;charset=utf-8" }
     : htmlEscape ? { label: "Download escaped text", stem: "html-escaped", extension: "txt", mime: "text/plain;charset=utf-8" }
     : htmlUnescape ? { label: "Download restored text", stem: "html-restored", extension: "txt", mime: "text/plain;charset=utf-8" }
@@ -476,7 +479,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
       const declared = wire !== null && typeof wire === "object" && "contractVersion" in wire &&
         wire.contractVersion === "1.0.0-rc.1";
       const validTextOutput = textSha256 ? /^[0-9a-f]{64}$/.test(outcome.text) :
-        (base64Tool || textLines || caseText || stringUnescape || hexEncode || hexDecode || htmlText || unicodeNormalize || urlDecode || outcome.text.trim().length > 0);
+        (base64Tool || textLines || caseText || stringUnescape || hexEncode || hexDecode || htmlText || unicodeNormalize || urlEncode || urlDecode || outcome.text.trim().length > 0);
       if (textDownload && ownsExecution() && outcome.successful && declared && validTextOutput) {
         setDownloadExecution({ identity: transformIdentity, sequence, api, source: values, text: outcome.text });
       }
