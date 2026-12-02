@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
+const v0710InstallerSha256 =
+  "81b6a923556d1542d92de2ca02e41a12245c3b3cde2e43a751a2ec18fc63773b";
+
 it.skipIf(process.platform !== "win32")(
   "chooses a strictly older public installer and fails closed for official upgrades",
   () => {
@@ -46,6 +49,8 @@ $candidatePath = Join-Path $PSScriptRoot 'candidate.txt'
 $receipt = Join-Path $PSScriptRoot 'receipt.json'
 [IO.File]::WriteAllText($candidatePath, 'synthetic; never executed')
 $matrix = @(
+  (Select-Baseline v0.8.0 'true' 0 '0.7.10' '${v0710InstallerSha256}')
+  (Select-Baseline v0.8.0 'true' 22 '0.7.10' '${v0710InstallerSha256}')
   (Select-Baseline v0.7.8 'true' 0 '0.7.7' ('a'*64))
   (Select-Baseline v0.7.8 'true' 22 '0.7.7' ('a'*64))
   (Select-Baseline v0.7.7 'true' 0)
@@ -73,10 +78,11 @@ $diagnostic = Get-Content $receipt -Raw | ConvertFrom-Json
 $badDigest = $false
 try { & $validate -Installer $candidatePath -Version '0.6.8' -Receipt $receipt -PreviousInstaller $candidatePath -PreviousSha256 ('0'*64) -RequireUpgrade }
 catch { $badDigest = $_.Exception.Message -eq 'Unverified or identical upgrade baseline' }
-$missingPin = $false
-try { $null = Select-Baseline v0.7.8 'true' 0 }
-catch { $missingPin = $_.Exception.Message -eq 'Tagged Windows upgrade baseline is unavailable' }
-@{matrix=$matrix; missingPin=$missingPin; failed=$failed; strict=$strict.cases.baselineInstall.status; diagnostic=$diagnostic.cases.upgradeAndData.status; badDigest=$badDigest} | ConvertTo-Json -Depth 5 -Compress
+$missingPin = foreach ($tag in @('v0.7.8', 'v0.8.0')) {
+  try { $null = Select-Baseline $tag 'true' 0; $false }
+  catch { $_.Exception.Message -eq 'Tagged Windows upgrade baseline is unavailable' }
+}
+@{matrix=$matrix; missingPin=@($missingPin); failed=$failed; strict=$strict.cases.baselineInstall.status; diagnostic=$diagnostic.cases.upgradeAndData.status; badDigest=$badDigest} | ConvertTo-Json -Depth 5 -Compress
 `,
       );
       const output = execFileSync("pwsh", ["-NoProfile", "-File", check], {
@@ -89,6 +95,12 @@ catch { $missingPin = $_.Exception.Message -eq 'Tagged Windows upgrade baseline 
       const historical = current.replaceAll("0.6.7", "0.6.2");
       const latest = current.replaceAll("0.6.7", "0.6.8");
       expect(result.matrix).toEqual([
+        {
+          url: current.replaceAll("0.6.7", "0.7.10"),
+          required: true,
+          digest: v0710InstallerSha256,
+        },
+        { url: current.replaceAll("0.6.7", "0.7.10"), required: true, digest: null },
         {
           url: current.replaceAll("0.6.7", "0.7.7"),
           required: true,
@@ -152,7 +164,7 @@ catch { $missingPin = $_.Exception.Message -eq 'Tagged Windows upgrade baseline 
         { url: "", required: false, digest: null },
       ]);
       expect(result).toMatchObject({
-        missingPin: true,
+        missingPin: [true, true],
         failed: true,
         strict: "failed",
         diagnostic: "skipped",
