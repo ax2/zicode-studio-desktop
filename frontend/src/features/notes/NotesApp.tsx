@@ -15,7 +15,7 @@ import { TrashView } from "./TrashView";
 
 export { markUnresolvedWikilinks, wikilinkMarkdown } from "./note-links";
 
-import { cloneElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { cloneElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 // @ts-expect-error plain JS module without type declarations (public/ui/attachment-viewer.js)
 import { attachmentIconFor, initAttachmentViewer } from "../../../../public/ui/attachment-viewer.js";
 // @ts-expect-error plain JS module without type declarations (public/ui/image-lightbox.js)
@@ -23,7 +23,7 @@ import { initImageLightbox } from "../../../../public/ui/image-lightbox.js";
 // @ts-expect-error plain JS module without type declarations (public/ui/markdown.js)
 import { initCodeCopyDelegation, renderMarkdown } from "../../../../public/ui/markdown.js";
 import { FirstRunGuide } from "../../shared/FirstRunGuide";
-import { t } from "../../shared/i18n";
+import { getLocale, t } from "../../shared/i18n";
 import { isImeComposing } from "../../shared/ime";
 import {
   csvToMarkdownTable,
@@ -873,7 +873,13 @@ function NavAction({ label, onClick }: { label: string; onClick(): void }) {
   );
 }
 
+function subscribeNotesLocale(onChange: () => void) {
+  window.addEventListener("zicode:locale-changed", onChange);
+  return () => window.removeEventListener("zicode:locale-changed", onChange);
+}
+
 export function NotesContent({ store }: { store: NotesStore }) {
+  useSyncExternalStore(subscribeNotesLocale, getLocale, getLocale);
   return <><NotesContentBody store={store} /><NoteDraftRecovery store={store} /></>;
 }
 

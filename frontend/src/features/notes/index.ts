@@ -10,6 +10,7 @@ import {
 } from "./notesStore";
 
 export interface NotesAppHandle {
+  readonly handlesLocaleChange: true;
   renderNavigation(container: HTMLElement): void;
   renderContent(container: HTMLElement): void;
   setTarget(): Promise<void>;
@@ -133,6 +134,7 @@ export function setupNotesApp(options: NotesStoreOptions): NotesAppHandle | null
   document.addEventListener("keydown", handleKeydown);
 
   return {
+    handlesLocaleChange: true,
     renderNavigation(container) {
       mountNavRoot(container, createElement(NotesNav, { store }));
       if (!store.getState().loading && store.getState().snapshot.notebooks.length === 0 && !store.getState().error) {
