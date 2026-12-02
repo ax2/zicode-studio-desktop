@@ -1,0 +1,16 @@
+{
+  "contract": "zicode.devtools-plugin/1.0.0-rc.1",
+  "packageId": "com.zicode.devtools.obsidian-links",
+  "packageVersion": "0.1.1",
+  "deliveryStatus": "unsigned_provider_candidate_not_host_accepted",
+  "tools": [
+    {
+      "sourceToolId": "obsidian-vault",
+      "capabilityId": "devtools.obsidian.links.preview",
+      "title": "预览 Obsidian 文件双链",
+      "status": "candidate",
+      "inputProfile": "resource.wasi.input.draft2",
+      "scope": "确认一份最多 32 KiB 的本机 Markdown，查看双链、锚点、别名和嵌入引用的文本清单。"
+    }
+  ]
+}

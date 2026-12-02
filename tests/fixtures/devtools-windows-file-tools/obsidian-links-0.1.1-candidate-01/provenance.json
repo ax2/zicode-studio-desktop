@@ -1,0 +1,172 @@
+{
+  "sourceRevision": "808d0d973b58c15ff58d2f9fc4bf3a6941f9f8a2",
+  "dirty": false,
+  "signature": "unsigned",
+  "builtAt": "2026-12-02T07:20:08.316669+00:00",
+  "wasmTarget": "wasm32-wasip1",
+  "wasmProfile": "plugin",
+  "moduleSha256": "d9441bdeb86b53ecaf31a5889a79e7c658cbb12d28b41ece755cbe6a1eef76cd",
+  "workerVerification": {
+    "workerProfile": "resource.wasi.input.draft2",
+    "passed": 22,
+    "wasmSha256": "d9441bdeb86b53ecaf31a5889a79e7c658cbb12d28b41ece755cbe6a1eef76cd",
+    "workerSha256": "9e252f20846e08558c7b8c367e25787ed77d02688b8756dc7ee0830824e52c40",
+    "cases": [
+      {
+        "case": "cjk-bom-crlf-anchors-aliases",
+        "inputBytes": 65,
+        "inputSha256": "33ee16b0a63b61933a4ea4030b346c0a8c18004e5e24d8f5c433aa55d282b1d7",
+        "outputSha256": "3beb65eb5e8207daf82357de26835398e9e70d4978e2f372ce670a28478fdcbe",
+        "ok": true
+      },
+      {
+        "case": "skip-markdown-code-metadata-and-comments",
+        "inputBytes": 120,
+        "inputSha256": "c81331720c436f4ee4a7219db807bbeaf6925ea29b5724839f47bac27ccbd5a9",
+        "outputSha256": "6337eff97556bf19a87e234b24b47b8ebb9fd87252379aeefe6c66f6da96f6ec",
+        "ok": true
+      },
+      {
+        "case": "leave-targets-inert",
+        "inputBytes": 84,
+        "inputSha256": "126a8af4fefcd51ade6847ac16993e5bd74d9121d7975d0c8952c0bef1a84c98",
+        "outputSha256": "95ea45b9854069c334dfbb5c8247936024b4faa0ca048d851be59136cae5cf59",
+        "ok": true
+      },
+      {
+        "case": "table-alias",
+        "inputBytes": 24,
+        "inputSha256": "5a6dd1b4a29f0c9046a78e7856a756587e6bb149cc19921e601f874a5e89ba74",
+        "outputSha256": "1dd3e365f7efac24225b725f0055fd9f945d2a8f11d73c008142180f22737ddf",
+        "ok": true
+      },
+      {
+        "case": "ignore-normal-link-destination-and-title",
+        "inputBytes": 71,
+        "inputSha256": "6b4ab5fd3e3b4b2d00f05259f0b6dfacb481e63f881891b66b8828fd37b5990e",
+        "outputSha256": "9a45599d34b66c313afcd1f1786ae41b168a7b0aaa45c35cc3709c5510843aac",
+        "ok": true
+      },
+      {
+        "case": "ignore-reference-definition-and-retain-wiki-label",
+        "inputBytes": 134,
+        "inputSha256": "09fe2ca534260fe1299591b5af5b475d1e19ff9ef234d0c52da425c8b74c5c07",
+        "outputSha256": "f344c843695507d76a8cb79b28b19ca3c47451b3590d1d75523ba3749924d175",
+        "ok": true
+      },
+      {
+        "case": "ignore-standard-image-and-retain-wiki-embed",
+        "inputBytes": 65,
+        "inputSha256": "c3ef87fc29346dbbc6bd9df53ce257ac1436db81e1d86925e8c53cf0c0388692",
+        "outputSha256": "f0c2e2b61b3648072727a2cf1ab08d8686cf1de76f02326ea12427727142f688",
+        "ok": true
+      },
+      {
+        "case": "retain-closing-brackets-in-ordinary-link-label",
+        "inputBytes": 66,
+        "inputSha256": "a3f1a15b31780081cb2e047a822c8c9d0b1a6650d027d11bf2ad4bf34a6ba22f",
+        "outputSha256": "9a45599d34b66c313afcd1f1786ae41b168a7b0aaa45c35cc3709c5510843aac",
+        "ok": true
+      },
+      {
+        "case": "ignore-standard-autolink",
+        "inputBytes": 53,
+        "inputSha256": "39843a58f5c0349fd024e4987a7068d9fa15eb22c09113f7f41a22221cd836e3",
+        "outputSha256": "9a45599d34b66c313afcd1f1786ae41b168a7b0aaa45c35cc3709c5510843aac",
+        "ok": true
+      },
+      {
+        "case": "empty-file",
+        "inputBytes": 0,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "outputSha256": "b11c1cb41852b77262757cddb98e12d69d1da9324b4cb9d037a42259d6776861",
+        "ok": true
+      },
+      {
+        "case": "ignore-malformed-empty-blocks",
+        "inputBytes": 35,
+        "inputSha256": "ead39c4d70cdb00c541ac56fd4159ddc212b529ec1824563787ddb2e884bf3a8",
+        "outputSha256": "b11c1cb41852b77262757cddb98e12d69d1da9324b4cb9d037a42259d6776861",
+        "ok": true
+      },
+      {
+        "case": "reject-late-invalid-utf8",
+        "inputBytes": 151,
+        "inputSha256": "6a1343dd979cac650a42ce07c05337de3a22c4a8c79347c0d3c244503a4bf6a1",
+        "outputSha256": "4696527fd2aa455f4ddc3538464b095bef2c22961f6745869351e86cde51e295",
+        "ok": false
+      },
+      {
+        "case": "reject-binary-nul",
+        "inputBytes": 6,
+        "inputSha256": "a81cffcef179236dbfde54c9d8d57cc0bf546a4a97595b4647f811e391f1f223",
+        "outputSha256": "a6fa637d56c443183685351434c8783fb0cfa998ca4d90fc9cb7ebbd33f70093",
+        "ok": false
+      },
+      {
+        "case": "exact-input-and-sparse-links",
+        "inputBytes": 32768,
+        "inputSha256": "d3ca45f626b675643de1cfff00c3541255355f4e85265e5633947519e543af7a",
+        "outputSha256": "11afeddd4e8e8309e55f68409a73f71d4a70236edaac64a8f9f6dbf10069cce4",
+        "ok": true
+      },
+      {
+        "case": "size-over-limit",
+        "inputBytes": 32769,
+        "inputSha256": "4f2c39c4d7daeb3bfb99ba2c7eef0c88ab9e9216e5f3d43ea68c6bac82b63b15",
+        "outputSha256": "29fe6aca0a76497a640215101562edc3178f8f76a89ce20ef15ded46530761bc",
+        "ok": false
+      },
+      {
+        "case": "truncated-dense-results",
+        "inputBytes": 32766,
+        "inputSha256": "bbd7cee27ef406c3ba8cb3bbfc5ca7e36e91c588ecdc54318ae55221d8db25ba",
+        "outputSha256": "2b3011807f8a6ef04c9740eff14e57dbd48c3c0708e9ad837b7086284da0d081",
+        "ok": true
+      },
+      {
+        "case": "truncated-dense-results-with-code",
+        "inputBytes": 32767,
+        "inputSha256": "a53995d3a57f12aa10dbcb59522244f6a3728fd0350d0dd6a2e64e7263d67e13",
+        "outputSha256": "99ed18576bfdfa83a6e4aa9846307c89f2baf5bfc35d20c55a42901b7f841b33",
+        "ok": true
+      },
+      {
+        "case": "dense-plain-markdown-no-target",
+        "inputBytes": 32768,
+        "inputSha256": "6809b32b5a8bc991c19c1018d458841821a7c5dda345fb7be72bcfe32349fabc",
+        "outputSha256": "b11c1cb41852b77262757cddb98e12d69d1da9324b4cb9d037a42259d6776861",
+        "ok": true
+      },
+      {
+        "case": "exact-structure-budget",
+        "inputBytes": 8197,
+        "inputSha256": "93691015ce1657324b6fdf486f3e1115da867f8d28a223061d8f2504d62512ec",
+        "outputSha256": "da55ca3a54ff49f48a14f96360f99126dccae3dd860fda8718da9c56d02ac446",
+        "ok": true
+      },
+      {
+        "case": "one-over-structure-budget",
+        "inputBytes": 8198,
+        "inputSha256": "4488af2b110149bf4546046d40ea372a9b31ade7bf0da398c649e6efc4d953be",
+        "outputSha256": "28f247298e9d1f42419daf4a49af8e432c92ea8a14958c031b1428df96d0f7fd",
+        "ok": false
+      },
+      {
+        "case": "dense-formatting-rejected-with-readable-error",
+        "inputBytes": 32767,
+        "inputSha256": "663959283b34bd4d8f342dee95ad77e52c4fa889c67def530aedb30dce6630bc",
+        "outputSha256": "28f247298e9d1f42419daf4a49af8e432c92ea8a14958c031b1428df96d0f7fd",
+        "ok": false
+      },
+      {
+        "case": "ignore-long-link",
+        "inputBytes": 261,
+        "inputSha256": "531256c78419db7048f5c680311f78641eeeecc8f1ec7f82a66a7f04c86fc455",
+        "outputSha256": "b11c1cb41852b77262757cddb98e12d69d1da9324b4cb9d037a42259d6776861",
+        "ok": true
+      }
+    ],
+    "failures": []
+  }
+}

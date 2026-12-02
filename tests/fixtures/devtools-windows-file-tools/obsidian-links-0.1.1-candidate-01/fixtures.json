@@ -1,0 +1,137 @@
+{
+  "generator": "scripts/verify_obsidian_links_plugin.py",
+  "cases": [
+    {
+      "id": "cjk-bom-crlf-anchors-aliases",
+      "inputBytes": 65,
+      "inputSha256": "33ee16b0a63b61933a4ea4030b346c0a8c18004e5e24d8f5c433aa55d282b1d7",
+      "ok": true
+    },
+    {
+      "id": "skip-markdown-code-metadata-and-comments",
+      "inputBytes": 120,
+      "inputSha256": "c81331720c436f4ee4a7219db807bbeaf6925ea29b5724839f47bac27ccbd5a9",
+      "ok": true
+    },
+    {
+      "id": "leave-targets-inert",
+      "inputBytes": 84,
+      "inputSha256": "126a8af4fefcd51ade6847ac16993e5bd74d9121d7975d0c8952c0bef1a84c98",
+      "ok": true
+    },
+    {
+      "id": "table-alias",
+      "inputBytes": 24,
+      "inputSha256": "5a6dd1b4a29f0c9046a78e7856a756587e6bb149cc19921e601f874a5e89ba74",
+      "ok": true
+    },
+    {
+      "id": "ignore-normal-link-destination-and-title",
+      "inputBytes": 71,
+      "inputSha256": "6b4ab5fd3e3b4b2d00f05259f0b6dfacb481e63f881891b66b8828fd37b5990e",
+      "ok": true
+    },
+    {
+      "id": "ignore-reference-definition-and-retain-wiki-label",
+      "inputBytes": 134,
+      "inputSha256": "09fe2ca534260fe1299591b5af5b475d1e19ff9ef234d0c52da425c8b74c5c07",
+      "ok": true
+    },
+    {
+      "id": "ignore-standard-image-and-retain-wiki-embed",
+      "inputBytes": 65,
+      "inputSha256": "c3ef87fc29346dbbc6bd9df53ce257ac1436db81e1d86925e8c53cf0c0388692",
+      "ok": true
+    },
+    {
+      "id": "retain-closing-brackets-in-ordinary-link-label",
+      "inputBytes": 66,
+      "inputSha256": "a3f1a15b31780081cb2e047a822c8c9d0b1a6650d027d11bf2ad4bf34a6ba22f",
+      "ok": true
+    },
+    {
+      "id": "ignore-standard-autolink",
+      "inputBytes": 53,
+      "inputSha256": "39843a58f5c0349fd024e4987a7068d9fa15eb22c09113f7f41a22221cd836e3",
+      "ok": true
+    },
+    {
+      "id": "empty-file",
+      "inputBytes": 0,
+      "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "ok": true
+    },
+    {
+      "id": "ignore-malformed-empty-blocks",
+      "inputBytes": 35,
+      "inputSha256": "ead39c4d70cdb00c541ac56fd4159ddc212b529ec1824563787ddb2e884bf3a8",
+      "ok": true
+    },
+    {
+      "id": "reject-late-invalid-utf8",
+      "inputBytes": 151,
+      "inputSha256": "6a1343dd979cac650a42ce07c05337de3a22c4a8c79347c0d3c244503a4bf6a1",
+      "ok": false
+    },
+    {
+      "id": "reject-binary-nul",
+      "inputBytes": 6,
+      "inputSha256": "a81cffcef179236dbfde54c9d8d57cc0bf546a4a97595b4647f811e391f1f223",
+      "ok": false
+    },
+    {
+      "id": "exact-input-and-sparse-links",
+      "inputBytes": 32768,
+      "inputSha256": "d3ca45f626b675643de1cfff00c3541255355f4e85265e5633947519e543af7a",
+      "ok": true
+    },
+    {
+      "id": "size-over-limit",
+      "inputBytes": 32769,
+      "inputSha256": "4f2c39c4d7daeb3bfb99ba2c7eef0c88ab9e9216e5f3d43ea68c6bac82b63b15",
+      "ok": false
+    },
+    {
+      "id": "truncated-dense-results",
+      "inputBytes": 32766,
+      "inputSha256": "bbd7cee27ef406c3ba8cb3bbfc5ca7e36e91c588ecdc54318ae55221d8db25ba",
+      "ok": true
+    },
+    {
+      "id": "truncated-dense-results-with-code",
+      "inputBytes": 32767,
+      "inputSha256": "a53995d3a57f12aa10dbcb59522244f6a3728fd0350d0dd6a2e64e7263d67e13",
+      "ok": true
+    },
+    {
+      "id": "dense-plain-markdown-no-target",
+      "inputBytes": 32768,
+      "inputSha256": "6809b32b5a8bc991c19c1018d458841821a7c5dda345fb7be72bcfe32349fabc",
+      "ok": true
+    },
+    {
+      "id": "exact-structure-budget",
+      "inputBytes": 8197,
+      "inputSha256": "93691015ce1657324b6fdf486f3e1115da867f8d28a223061d8f2504d62512ec",
+      "ok": true
+    },
+    {
+      "id": "one-over-structure-budget",
+      "inputBytes": 8198,
+      "inputSha256": "4488af2b110149bf4546046d40ea372a9b31ade7bf0da398c649e6efc4d953be",
+      "ok": false
+    },
+    {
+      "id": "dense-formatting-rejected-with-readable-error",
+      "inputBytes": 32767,
+      "inputSha256": "663959283b34bd4d8f342dee95ad77e52c4fa889c67def530aedb30dce6630bc",
+      "ok": false
+    },
+    {
+      "id": "ignore-long-link",
+      "inputBytes": 261,
+      "inputSha256": "531256c78419db7048f5c680311f78641eeeecc8f1ec7f82a66a7f04c86fc455",
+      "ok": true
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "com.zicode.devtools.obsidian-links",
+  "packageVersion": "0.1.1",
+  "signatureVerified": false,
+  "directoryIndexSha256": "78596deaa52eec76b0aefc51ac35a4ccc38776ae6c6d8097ada08a12c2fffce8",
+  "files": [
+    {
+      "path": "catalog.json",
+      "size": 588,
+      "sha256": "411a5c198cf4b9662f7bd2887a2a4772979a4d95536e4724ab794563eafbd877"
+    },
+    {
+      "path": "fixtures.json",
+      "size": 4222,
+      "sha256": "b4ad25621263af96a18b861f33d6003313dda22e4ef7167541802628d0be8e10"
+    },
+    {
+      "path": "LICENSE",
+      "size": 1097,
+      "sha256": "9c2c89b705d4867136b15febaedc94a0ab4cfc32e98ad05f11abe8d837310732"
+    },
+    {
+      "path": "NOTICE",
+      "size": 62,
+      "sha256": "dbc1fb42ce709f18e8c99e213988548e7797dcfc757043865c4c911220ef47a8"
+    },
+    {
+      "path": "plugin.json",
+      "size": 4669,
+      "sha256": "205698e0546367933c2d6f23c8a4d2c2d4606d142c991cfcad3e13396486aa29"
+    },
+    {
+      "path": "provenance.json",
+      "size": 7097,
+      "sha256": "4371475a97e9da3201eed444aea80d7b0845268042e41376eec99f3868026248"
+    },
+    {
+      "path": "README.md",
+      "size": 1463,
+      "sha256": "af5a3412546d2c5ee01ee797dd4c9e4eeaa46e4e0fee9f61f5d50fda746e6451"
+    },
+    {
+      "path": "runtime/tools.wasm",
+      "size": 367642,
+      "sha256": "d9441bdeb86b53ecaf31a5889a79e7c658cbb12d28b41ece755cbe6a1eef76cd"
+    }
+  ],
+  "fileCount": 8,
+  "totalBytes": 386840,
+  "directoryIndexEncoding": {
+    "hash": "SHA-256",
+    "encoding": "UTF-8",
+    "content": "files array in listed order",
+    "objectKeyOrder": [
+      "path",
+      "size",
+      "sha256"
+    ],
+    "ensureAscii": false,
+    "separators": [
+      ",",
+      ":"
+    ],
+    "trailingNewline": false
+  }
+}
