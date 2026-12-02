@@ -3,20 +3,22 @@
 #[path = "image_host_tests.rs"]
 mod image_host_tests;
 use super::{
-    engine::{Bounds, NativeBrowserEngine},
+    engine::{native_profile_lifecycle, Bounds, NativeBrowserEngine},
     policy::BrowserPolicy,
     proxy_endpoint::HttpProxy,
     Request, Viewport,
 };
 use serde_json::{json, Value};
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tauri::{Emitter, Manager, WebviewWindow};
+use tokio::sync::{oneshot, watch};
 struct WindowBrowser {
     engine: NativeBrowserEngine,
     tabs: Vec<String>,
 }
 thread_local! { static WINDOWS: super::lifecycle::WindowRegistry<WindowBrowser> = super::lifecycle::WindowRegistry::default(); }
 thread_local! { static REVISIONS: RefCell<HashMap<String,u64>> = RefCell::new(HashMap::new()); }
+thread_local! { static CREATE_OWNERS: RefCell<HashMap<String, watch::Sender<()>>> = RefCell::default(); }
 fn accept_revision(owner: &str, next: u64) -> Result<(), String> {
     REVISIONS.with(|slot| {
         let mut revisions = slot.borrow_mut();
@@ -86,6 +88,90 @@ pub(super) struct EngineProfile {
     pub(super) directory: PathBuf,
     pub(super) user_agent: Option<String>,
     pub(super) proxy: Option<HttpProxy>,
+}
+
+const PROFILE_EXIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct CreateRequest {
+    profile: EngineProfile,
+    request: Request,
+    local_pdf: Option<super::engine::local_pdf::Document>,
+    owner: Option<watch::Receiver<()>>,
+}
+
+enum CreateStep {
+    Complete(Result<Value, String>),
+    Wait(CreateRequest, watch::Receiver<bool>),
+}
+
+impl CreateRequest {
+    fn dispatch(mut self, window: &WebviewWindow) -> CreateStep {
+        let owner = self.owner.get_or_insert_with(|| create_owner(window.label()));
+        if let Err(error) = crate::require_workspace_window(window) {
+            return CreateStep::Complete(Err(error));
+        }
+        let exit = if crate::browser_windows::private(window.label()) {
+            None
+        } else {
+            native_profile_lifecycle::pending_exit(&self.profile.directory)
+        };
+        if owner.has_changed().is_err() {
+            return CreateStep::Complete(Err("Browser window closed".into()));
+        }
+        if let Some(exit) = exit {
+            return CreateStep::Wait(self, exit);
+        }
+        CreateStep::Complete(execute_with_local_pdf(window, Some(self.profile), self.request, self.local_pdf))
+    }
+}
+
+fn create_owner(label: &str) -> watch::Receiver<()> {
+    CREATE_OWNERS.with(|owners| {
+        owners.borrow_mut().entry(label.to_owned())
+            .or_insert_with(|| watch::channel(()).0).subscribe()
+    })
+}
+
+pub(super) async fn create(
+    window: WebviewWindow,
+    profile: EngineProfile,
+    request: Request,
+    local_pdf: Option<super::engine::local_pdf::Document>,
+) -> Result<Value, String> {
+    let mut create = CreateRequest { profile, request, local_pdf, owner: None };
+    let mut deadline = None;
+    loop {
+        let (send, receive) = oneshot::channel();
+        let queued_window = window.clone();
+        window.run_on_main_thread(move || {
+            if !send.is_closed() { let _ = send.send(create.dispatch(&queued_window)); }
+        }).map_err(|error| error.to_string())?;
+        match receive.await.map_err(|_| "Browser UI thread stopped")? {
+            CreateStep::Complete(result) => return result,
+            CreateStep::Wait(mut waiting, mut exit) => {
+                let owner = waiting.owner.as_mut().ok_or("Browser window closed")?;
+                let deadline = *deadline.get_or_insert_with(|| tokio::time::Instant::now() + PROFILE_EXIT_TIMEOUT);
+                wait_for_profile_exit(owner, &mut exit, deadline).await?;
+                create = waiting;
+            }
+        }
+    }
+}
+
+async fn wait_for_profile_exit(
+    owner: &mut watch::Receiver<()>,
+    exit: &mut watch::Receiver<bool>,
+    deadline: tokio::time::Instant,
+) -> Result<(), String> {
+    tokio::select! {
+        biased;
+        _ = owner.changed() => Err("Browser window closed".into()),
+        result = tokio::time::timeout_at(deadline, exit.wait_for(|exited| *exited)) => {
+            result.map_err(|_| native_profile_lifecycle::CLOSING_PROFILE)?
+                .map_err(|_| "Browser profile shutdown could not be confirmed")?;
+            Ok(())
+        }
+    }
 }
 
 pub(super) fn execute(
@@ -389,10 +475,44 @@ pub(super) fn start_find(window: &WebviewWindow, tab: String, text: String, case
     if let Err(error) = result { if let Some(sender) = sender.borrow_mut().take() { let _ = sender.send(Err(error)); } }
 }
 pub(super) fn forget(label: &str) {
+    CREATE_OWNERS.with(|owners| { owners.borrow_mut().remove(label); });
     REVISIONS.with(|slot| {
         slot.borrow_mut().remove(label);
     });
     WINDOWS.with(|slot| slot.retire(label));
+}
+
+#[cfg(test)]
+mod profile_wait_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn closing_and_reopening_a_label_cancels_the_old_request() {
+        let label = "retired-browser-owner";
+        let mut old_owner = create_owner(label);
+        forget(label);
+        let mut new_owner = create_owner(label);
+        let (_completed, exit) = watch::channel(true);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+
+        assert_eq!(
+            wait_for_profile_exit(&mut old_owner, &mut exit.clone(), deadline).await,
+            Err("Browser window closed".into())
+        );
+        wait_for_profile_exit(&mut new_owner, &mut exit.clone(), deadline).await.unwrap();
+        forget(label);
+    }
+
+    #[tokio::test]
+    async fn unconfirmed_profile_exit_never_releases_its_waiter() {
+        let (_owner, mut owner) = watch::channel(());
+        let (_sender, mut exit) = watch::channel(false);
+        assert_eq!(
+            wait_for_profile_exit(&mut owner, &mut exit, tokio::time::Instant::now()).await,
+            Err(native_profile_lifecycle::CLOSING_PROFILE.into())
+        );
+        assert!(!*exit.borrow());
+    }
 }
 
 pub(super) fn capture<T: Send + 'static>(
