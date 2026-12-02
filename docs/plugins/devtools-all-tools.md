@@ -4,7 +4,7 @@
 
 ## 2026-12-02 开发补充 · Obsidian 双链预览
 
-工具中心可从已确认的一份 Markdown 文件查看双链、锚点、别名和嵌入引用。隔离 Windows Studio 已实测授权、实际预览、撤权和重启。[范围与冻结包](../iterations/2026-12-02-obsidian-links.md)
+工具中心可从已确认的一份 Markdown 文件查看双链、锚点、别名和嵌入引用。0.1.1 排除普通 Markdown 链接、图片和引用定义里的误报，已在 Windows Studio 验证换包、重新授权、准确预览以及重启。 [范围与冻结包](../iterations/2026-12-02-obsidian-links.md)
 
 ## 2026-12-02 开发补充：本机文本文件检索
 
