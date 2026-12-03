@@ -18,15 +18,15 @@ export function createEditorNavigation({
   notify(message: string): void;
   localize(error: unknown): Error;
 }) {
-  async function create(duplicate: boolean) {
+  async function create(duplicate: boolean, destinationNotebookId?: string) {
     const ticket = await guard.prepare();
-    if (!ticket) return;
+    if (!ticket?.unchanged()) return;
     const state = ticket.state;
     const note = state.selectedNote;
     if (duplicate && !note) return;
     const notebookId = duplicate
       ? note?.notebookId
-      : (state.selectedNotebookId ?? state.snapshot.notebooks[0]?.id);
+      : (destinationNotebookId ?? state.selectedNotebookId ?? state.snapshot.notebooks[0]?.id);
     if (!notebookId) {
       set({ mode: "new-notebook" });
       return;
@@ -112,7 +112,7 @@ export function createEditorNavigation({
         if (ticket.isCurrent()) set({ loading: false });
       }
     },
-    newNote: () => create(false),
+    newNote: (notebookId?: string) => create(false, notebookId),
     duplicateNote: () => create(true),
     async applyFilter({
       tag = null,
@@ -139,9 +139,11 @@ export function createEditorNavigation({
       if (!(await guard.prepare())) return;
       set({ selectedNotebookId: id, selectedTag: null, sourceOnly: false, mode: "library" });
     },
-    async startCapture() {
-      if (!(await guard.prepare())) return;
-      const notebookId = get().selectedNotebookId ?? get().snapshot.notebooks[0]?.id;
+    async startCapture(destinationNotebookId?: string) {
+      const ticket = await guard.prepare();
+      if (!ticket?.unchanged()) return;
+      const { selectedNotebookId, snapshot } = ticket.state;
+      const notebookId = destinationNotebookId ?? selectedNotebookId ?? snapshot.notebooks[0]?.id;
       set({
         mode: notebookId ? "capture" : "new-notebook",
         selectedNotebookId: notebookId ?? null,

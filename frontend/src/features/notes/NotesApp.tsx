@@ -421,10 +421,7 @@ function NotebookActions({ store, notebook }: { store: NotesStore; notebook: Not
         label={t("New note in this notebook")}
         icon={ICONS.plus}
         className="notes-notebook-new-note"
-        onClick={() => {
-          store.setState({ selectedNotebookId: notebook.id });
-          void store.getState().newNote();
-        }}
+        onClick={() => void store.getState().newNote(notebook.id)}
       />
       <IconAction
         label={t("New sub-notebook")}
@@ -436,10 +433,7 @@ function NotebookActions({ store, notebook }: { store: NotesStore; notebook: Not
         label={t("Capture URL into this notebook")}
         icon={ICONS.globe}
         className="notes-notebook-capture"
-        onClick={() => {
-          store.setState({ selectedNotebookId: notebook.id });
-          void store.getState().startCapture();
-        }}
+        onClick={() => void store.getState().startCapture(notebook.id)}
       />
       <IconAction
         label={t("Edit notebook")}
@@ -1428,6 +1422,7 @@ function NoteEditor({ store }: { store: NotesStore }) {
   const dirty = store((state) => state.dirty);
   const saveDisabled = store((state) => state.saveDisabled);
   const saveState = store((state) => state.saveState);
+  const focusTitleOnNextRender = store((state) => state.focusTitleOnNextRender);
   const editorConflict = store((state) => state.editorConflict);
   const error = store((state) => state.error);
   const setDraft = store((state) => state.setDraft);
@@ -1550,16 +1545,13 @@ function NoteEditor({ store }: { store: NotesStore }) {
     };
   }, [store]);
 
-  useEffect(() => {
-    if (store.getState().focusTitleOnNextRender) {
-      store.setState({ focusTitleOnNextRender: false });
-      const title = titleRef.current;
-      if (title) {
-        title.focus();
-        title.select();
-      }
-    }
-  }, [store]);
+  useLayoutEffect(() => {
+    const title = titleRef.current;
+    if (!focusTitleOnNextRender || !title) return;
+    title.focus();
+    title.select();
+    store.setState({ focusTitleOnNextRender: false });
+  }, [focusTitleOnNextRender, store]);
 
   const selection = () => {
     if (preview && previewRef.current) {
