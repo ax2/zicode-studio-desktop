@@ -331,12 +331,14 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
   const base64Decode = textOnlyContract && tool.capabilityId === "devtools.text.base64.decode";
   const base64Tool = base64Encode || base64Decode;
   const textSha256 = textOnlyContract && tool.capabilityId === "devtools.text.sha256";
+  const jwtInspect = inspectTool && tool.version === "0.1.5" && tool.capabilityId === "devtools.inspect.jwt.inspect" &&
+    fields?.length === 1 && textField?.required && !textField.choices && textSchema?.additionalProperties === false;
   const documentFileTargets = diffFileTargets ?? (jsonObject ? jsonObjectFileTargets :
     jsonSchema ? jsonSchemaFileTargets : qrFileTool ? qrFileTargets : sqlFormat ? sqlFileTargets :
       yamlToJson ? yamlToJsonFiles : yamlFromJson ? yamlFromJsonFiles :
         (base64Encode || hexEncode || textSha256 || unicodeInspect || unicodeNormalize || urlEncode) ? byteTextFileTargets : base64Decode ? base64DecodeFiles :
           stringUnescape ? jsonStringFiles : hexDecode ? hexFiles : urlInspect ? urlTextFileTargets : traceReport ? traceFileTargets : springConfig ? springConfigFileTargets :
-          (textLines || caseText || textStatistics || stringEscape || htmlText || urlDecode || regexMatches) ? utf8FileTargets : []);
+          (textLines || caseText || textStatistics || stringEscape || htmlText || urlDecode || regexMatches || jwtInspect) ? utf8FileTargets : []);
   const jsonDocument = jsonPath || jsonDiff || jsonObject || jsonSchema || yamlFromJson;
   const textDownload = sqlFormat ? { label: "Download formatted SQL", stem: "formatted-sql", extension: "sql", mime: "application/sql" }
     : yamlToJson ? { label: "Download JSON", stem: "converted", extension: "json", mime: "application/json" }
@@ -353,6 +355,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
     : urlInspect ? { label: "Download JSON", stem: "url-details", extension: "json", mime: "application/json" }
     : urlEncode ? { label: "Download encoded text", stem: "url-encoded", extension: "txt", mime: "text/plain;charset=utf-8" }
     : urlDecode ? { label: "Download decoded text", stem: "url-decoded", extension: "txt", mime: "text/plain;charset=utf-8" }
+    : jwtInspect ? { label: "Download JWT report", stem: "jwt-report", extension: "txt", mime: "text/plain;charset=utf-8" }
     : htmlEscape ? { label: "Download escaped text", stem: "html-escaped", extension: "txt", mime: "text/plain;charset=utf-8" }
     : htmlUnescape ? { label: "Download restored text", stem: "html-restored", extension: "txt", mime: "text/plain;charset=utf-8" }
     : springConfig ? { label: "Download JSON", stem: "spring-config-comparison", extension: "json", mime: "application/json" }
@@ -522,7 +525,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
   const documentFileButtons = documentFileTargets.map(side => <FileImportButton key={side.target + ":" + transformIdentity}
     label={t(side.label)} inputLabel={t(side.inputLabel)}
     accept={jsonDocument ? ".json" : sqlFormat ? ".sql" : yamlToJson ? ".yaml,.yml" :
-      base64Decode ? ".base64,.b64,.txt" : stringUnescape ? ".json,.txt" : hexDecode ? ".txt,.hex" : urlInspect || qrFileTool ? ".txt" :
+      base64Decode ? ".base64,.b64,.txt" : stringUnescape ? ".json,.txt" : hexDecode ? ".txt,.hex" : jwtInspect ? ".jwt,.txt" : urlInspect || qrFileTool ? ".txt" :
         htmlText ? ".html,.htm,.txt" : traceReport ? ".log,.txt,.traceback" : springConfig ? ".json,.yaml,.yml" : ""}
     loadingLabel={jsonDocument ? "Reading JSON file…" : sqlFormat ? "Reading SQL file…" :
       yamlToJson ? "Reading YAML file…" : springConfig ? "Reading configuration file…" : "Reading text file…"}

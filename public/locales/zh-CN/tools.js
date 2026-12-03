@@ -220,6 +220,7 @@ export default {
   "The digest uses the current text. Import preserves the UTF-8 BOM, line endings, and trailing spaces.": "摘要按当前文本计算。导入会保留 UTF-8 BOM、换行符和行尾空格。",
   "Download decoded text": "下载解码文本",
   "Download encoded text": "下载编码文本",
+  "Download JWT report": "下载 JWT 报告",
   "Download processed text": "下载整理后的文本",
   "Download text statistics": "下载文本统计报告",
   "Import JSON string file…": "导入 JSON 字符串文件…",
