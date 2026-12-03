@@ -14,16 +14,17 @@ type Reading = { hit: Hit; refreshing?: boolean } & (
   { status: "loading" } | { status: "missing"; error?: string } |
   { status: "failed"; error: string } | { status: "ready"; body: SearchMailBody }
 );
+type ReadingRequest = { hit: Hit; pending: boolean; canDownload: boolean };
 
 function isSameMessage(left: Hit, right: Hit): boolean {
   return left.account === right.account && left.provider === right.provider && left.folder === right.folder &&
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, accountsWithoutReadAccess, onReply, replyBlocked = false}: {
+export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReply, replyBlocked = false}: {
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
-  accountsWithoutReadAccess?: ReadonlySet<string>;
+  observedReadAccess: ReadonlyMap<string, boolean>;
   onReply?: CreateMailReply;
   replyBlocked?: boolean;
 }) {
@@ -48,11 +49,25 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const [error, setError] = useState(false);
   const [failedRefresh, setFailedRefresh] = useState<number | null>(null);
   const searchGeneration = useRef(0);
-  const readingRequest = useRef<{ hit: Hit; pending: boolean; canDownload: boolean } | null>(null);
+  const readingRequest = useRef<ReadingRequest | null>(null);
   const readingOwner = readingRequest.current;
   const readingAccess = reading && searchBodyAccess(reading.hit, gmail, alibaba);
+  const [verifiedReadAccess, setVerifiedReadAccess] = useState<ReadingRequest | null>(null);
+  const needsRemoteAccess = reading?.status === "missing" || Boolean(reading?.status === "ready" && reading.body.attachments?.length) || Boolean(replyError?.refresh);
+  const unknownSource = Boolean(readingOwner && readingOwner.hit.account !== current &&
+    !observedReadAccess.has(readingOwner.hit.account));
+  useEffect(() => {
+    if (!unknownSource || !needsRemoteAccess || !readingOwner) return;
+    let active = true;
+    const access = searchBodyAccess(readingOwner.hit, gmail, alibaba);
+    void access?.canReadRemotely().then(allowed => {
+      if (allowed && active && readingRequest.current === readingOwner) setVerifiedReadAccess(readingOwner);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [unknownSource, needsRemoteAccess, readingOwner, gmail, alibaba]);
   function canDownloadFrom(account: string): boolean {
-    return account === current ? canDownloadFromCurrent !== false : !accountsWithoutReadAccess?.has(account);
+    if (account === current) return canDownloadFromCurrent !== false;
+    return observedReadAccess.get(account) ?? (verifiedReadAccess?.hit.account === account && verifiedReadAccess === readingOwner);
   }
   const canDownloadReading = reading ? canDownloadFrom(reading.hit.account) : false;
   const needsConnection = readingAccess && !canDownloadReading && (reading?.status === "missing" || replyError?.refresh || attachmentRefresh);

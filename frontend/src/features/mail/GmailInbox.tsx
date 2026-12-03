@@ -130,14 +130,20 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
       return true;
     } catch (error) {
       if (epoch.current === gen && kind !== "cachedLabels") {
+        const code = gmailErrorCode(error);
         if (kind === "status") {
-          const unavailable = gmailErrorCode(error) === "gmail_credentials_unavailable";
+          const unavailable = code === "gmail_credentials_unavailable";
           setSavedGrantUnavailable(unavailable);
           if (unavailable) return false;
         }
         setNotice(gmailError(error));
         if (kind === "reply") setReplyRefresh(gmailReplyNeedsRefresh(error));
-        if (String(error).includes("gmail_reauthorize")) saveGrant(none);
+        if (code.includes("gmail_reauthorize")) saveGrant(none);
+        if (code === "gmail_permission_denied" && (kind === "refresh" || kind === "labels" || kind === "read")) {
+          // A refresh may have saved reduced scopes, while a server policy can deny an otherwise valid grant.
+          const status = await invoke<Grant>({ kind: "status", accountId: id }).catch(() => null);
+          if (status && epoch.current === gen) saveGrant(status);
+        }
       }
       return false;
     }
@@ -278,6 +284,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
   const connectionStatus = savedGrantUnavailable ? "Could not read the saved Gmail connection."
     : grant.needsReconnect ? "Reconnect Gmail with the permission needed for this action."
     : disconnected ? "Gmail is not connected. Local drafts are still available."
+    : grant.read === false ? (grant.send ? "Gmail is connected for sending only." : "Reconnect Gmail with the permission needed for this action.")
     : grant.send ? "Gmail is connected for reading and sending." : "Gmail is connected for reading.";
   const readFromServer = serverPage && !disconnected && grant.read === true;
   const recoverPage = readFromServer && pageRecovery?.cursor === page?.nextCursor ? pageRecovery?.next : undefined;

@@ -594,6 +594,7 @@ it.each(["inbox", "search"] as const)("refreshes a legacy Gmail message from the
   fireEvent.click(create);
   const refresh = await reading.findByRole("button", { name: "Refresh message to reply" });
   expect(gmail.mock.calls.some(([request]) => request.kind === "read")).toBe(false);
+  await waitFor(() => expect(refresh.getAttribute("aria-disabled")).toBeNull());
   fireEvent.click(refresh);
   await waitFor(() => expect(gmail.mock.calls.filter(([request]) => request.kind === "read").map(([request]) => request))
     .toEqual([{ kind: "read", accountId: "peer", id: "same" }]));
@@ -673,7 +674,7 @@ it("drops a pending reply refresh when the Gmail search scope changes", async ()
 });
 
 it.each(["gmail", "alibaba"] as const)(
-  "keeps observed %s read access for cached attachments when changing accounts",
+  "checks %s read access for a previously unobserved cached result and preserves known grants",
   async provider => {
     setLocale("en");
     vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -691,8 +692,10 @@ it.each(["gmail", "alibaba"] as const)(
     }));
     const attachment = { id: 0, name: "receipt.txt", size: 8 };
     let connected = true;
+    let unknownStatusAvailable = false;
     const invoke = vi.fn(async (request: Parameters<Invoke>[0]) => {
-      if (request.accountId === "unknown" && (request.kind === "status" || request.kind === "credentialStatus")) {
+      if (request.accountId === "unknown" && !unknownStatusAvailable &&
+          (request.kind === "status" || request.kind === "credentialStatus")) {
         throw Error("fixture_status_unavailable");
       }
       const readable = request.accountId !== "local" || connected;
@@ -766,12 +769,11 @@ it.each(["gmail", "alibaba"] as const)(
 
     fireEvent.click(screen.getByRole("button", { name: /Unobserved search hit/ }));
     const unobserved = await stillDisconnected.findByRole("button", { name: "Download attachment receipt.txt" });
-    expect(unobserved.getAttribute("aria-disabled")).toBeNull();
-    expect(invoke.mock.calls.some(([request]) => request.accountId === "unknown" &&
-      (request.kind === "status" || request.kind === "credentialStatus"))).toBe(false);
+    expect(unobserved.getAttribute("aria-disabled")).toBe("true");
+    expect(invoke).toHaveBeenCalledWith({ kind: isGmail ? "status" : "credentialStatus", accountId: "unknown" });
     await act(async () => fireEvent.click(unobserved));
     const original = isGmail ? { id: "42" } : { folder: "INBOX", uid: 42, uidValidity: 7 };
-    expect(invoke).toHaveBeenCalledWith({ kind: "downloadAttachment", accountId: "unknown", part: 0, ...original });
+    expect(invoke).not.toHaveBeenCalledWith({ kind: "downloadAttachment", accountId: "unknown", part: 0, ...original });
 
     await act(async () => fireEvent.change(selectedAccount, { target: { value: "unknown" } }));
     expect(selectedAccount.value).toBe("unknown");
@@ -789,7 +791,18 @@ it.each(["gmail", "alibaba"] as const)(
     fireEvent.click(await screen.findByRole("button", { name: /Unobserved search hit/ }));
     const unknownAfterFailedStatus = await within(screen.getByRole("article", { name: "Cached message" }))
       .findByRole("button", { name: "Download attachment receipt.txt" });
-    expect(unknownAfterFailedStatus.getAttribute("aria-disabled")).toBeNull();
+    expect(unknownAfterFailedStatus.getAttribute("aria-disabled")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: /Peer search hit/ }));
+    await screen.findByRole("heading", { name: "Peer search hit" });
+    unknownStatusAvailable = true;
+    fireEvent.click(screen.getByRole("button", { name: /Unobserved search hit/ }));
+    await screen.findByRole("heading", { name: "Unobserved search hit" });
+    const verifiedDownload = await within(screen.getByRole("article", { name: "Cached message" }))
+      .findByRole("button", { name: "Download attachment receipt.txt" });
+    await waitFor(() => expect(verifiedDownload.getAttribute("aria-disabled")).toBeNull());
+    await act(async () => fireEvent.click(verifiedDownload));
+    expect(invoke).toHaveBeenCalledWith({ kind: "downloadAttachment", accountId: "unknown", part: 0, ...original });
 
     fireEvent.click(screen.getByRole("button", { name: /Owned search hit/ }));
     const reconnected = await within(screen.getByRole("article", { name: "Cached message" })).findByRole("button", { name: "Download attachment receipt.txt" });

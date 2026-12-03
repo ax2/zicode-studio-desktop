@@ -4,6 +4,8 @@ import { CachedMailSearch } from "./CachedMailSearch";
 import { setLocale } from "../../shared/i18n";
 import type { Invoke } from "./index";
 
+const observedReadAccess = new Map<string, boolean>();
+
 afterEach(cleanup);
 it("filters the cached Gmail labels of another account without changing the active mailbox", async () => {
   setLocale("en");
@@ -13,7 +15,7 @@ it("filters the cached Gmail labels of another account without changing the acti
   ];
   const local = vi.fn(async (_request: Record<string, unknown>) => ({ items: [], more: false }));
   const gmail = vi.fn(async (_request: Record<string, unknown>) => [{ id: "Label_42", name: "Invoices" }]);
-  render(<CachedMailSearch accounts={accounts} current="a" invoke={local as Invoke} gmail={gmail as Invoke} />);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a" invoke={local as Invoke} gmail={gmail as Invoke} />);
   fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "invoice" } });
   fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "b" } });
   await screen.findByRole("option", { name: "Invoices" });
@@ -41,7 +43,7 @@ it("shows which IMAP folder each match belongs to and searches only the chosen f
   }));
   const alibaba = vi.fn(async (request: Record<string, unknown>) => request.kind === "cachedFolders"
     ? [{ id: "Archive", name: "Archive" }, { id: "INBOX", name: "INBOX" }] : { text: "Archived invoice" });
-  render(<CachedMailSearch accounts={[account]} current="a" invoke={local as Invoke} alibaba={alibaba as Invoke} />);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={[account]} current="a" invoke={local as Invoke} alibaba={alibaba as Invoke} />);
   await screen.findByRole("option", { name: "Archive" });
   expect(alibaba).toHaveBeenLastCalledWith({ kind: "cachedFolders", accountId: "a" });
   fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "invoice" } });
@@ -70,7 +72,7 @@ it("discards stale label lists and resets a removed folder without replaying a w
   let resolveLabels!: (labels: Array<{ id: string; name: string }>) => void;
   const gmail = vi.fn(() => new Promise(resolve => { resolveLabels = resolve; }));
   const alibaba = vi.fn().mockResolvedValueOnce([{ id: "Archive", name: "Archive" }]).mockResolvedValueOnce([]);
-  render(<CachedMailSearch accounts={accounts} current="a" invoke={local as Invoke} gmail={gmail as Invoke} alibaba={alibaba as Invoke} />);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a" invoke={local as Invoke} gmail={gmail as Invoke} alibaba={alibaba as Invoke} />);
   fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "b" } });
   await screen.findByRole("option", { name: "Archive" });
   await act(async () => resolveLabels([{ id: "Late_Gmail", name: "Late Gmail label" }]));
@@ -101,7 +103,7 @@ it.each([
     return [{ id: "Archive", name: "Recovered archive" }];
   });
   const local = vi.fn(async () => ({ items: [], more: false }));
-  render(<CachedMailSearch accounts={[account]} current="one" invoke={local as Invoke}
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={[account]} current="one" invoke={local as Invoke}
     gmail={provider === "gmail" ? directory as Invoke : undefined} alibaba={provider === "alibaba" ? directory as Invoke : undefined} />);
   await screen.findByText(directoryFailure);
   fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "saved invoice" } });
@@ -137,7 +139,7 @@ it("keeps the selected search folder and open body until a successful directory 
     return rows;
   });
   const local = vi.fn(async () => ({ items: [hit], more: false }));
-  render(<CachedMailSearch accounts={[account]} current="one" invoke={local as Invoke} gmail={gmail as Invoke} />);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={[account]} current="one" invoke={local as Invoke} gmail={gmail as Invoke} />);
   await screen.findByRole("option", { name: archive.name });
   const filter = screen.getByLabelText<HTMLSelectElement>("Search Gmail label");
   fireEvent.change(filter, { target: { value: archive.id } });
@@ -183,7 +185,7 @@ it.each(["changing account", "reading a newer directory"])("ignores a late searc
     if (status === "held") return new Promise(resolve => { resolveOld = resolve; });
     throw Error("local directory unavailable");
   });
-  render(<CachedMailSearch accounts={accounts} current="one" invoke={vi.fn() as Invoke} gmail={gmail as Invoke} />);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="one" invoke={vi.fn() as Invoke} gmail={gmail as Invoke} />);
   const retry = await screen.findByRole("button", { name: directoryRetry });
   status = "held";
   fireEvent.click(retry);
@@ -217,7 +219,7 @@ it("opens an identically numbered result through its owning account without requ
   const local = vi.fn(async () => ({items:accounts.map(a=>({account:a.id,address:a.address,provider:a.provider,id:"42",epoch:a.id==="a"?7:null,subject:"Shared subject",sender:a.address})),more:false}));
   const gmail = vi.fn(async()=>({plainText:"Gmail offline fixture"}));
   const ali = vi.fn(async()=>({text:"Alibaba offline fixture"}));
-  render(<CachedMailSearch accounts={accounts} current="a" invoke={local as Invoke} gmail={emptyDirectory(gmail as Invoke)} alibaba={emptyDirectory(ali as Invoke)}/>);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a" invoke={local as Invoke} gmail={emptyDirectory(gmail as Invoke)} alibaba={emptyDirectory(ali as Invoke)}/>);
   expect((screen.getByLabelText("Search scope") as HTMLSelectElement).value).toBe("a");
   fireEvent.change(screen.getByLabelText("Search scope"),{target:{value:""}});
   fireEvent.change(screen.getByLabelText("Search cached mail"),{target:{value:"fixture"}});
@@ -242,7 +244,7 @@ it.each(["studio-mail-cache-cleared","studio-mail-cache-updated"])("refreshes ch
   const invoke=vi.fn().mockResolvedValueOnce({items,more:true}).mockResolvedValueOnce({items:items.slice(1),more:false});
   let finish:(value:unknown)=>void=()=>{};
   const gmail=vi.fn(()=>new Promise(resolve=>{finish=resolve}));
-  render(<CachedMailSearch accounts={accounts} current="a" invoke={invoke as Invoke} gmail={emptyDirectory(gmail as Invoke)}/>);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a" invoke={invoke as Invoke} gmail={emptyDirectory(gmail as Invoke)}/>);
   fireEvent.change(screen.getByLabelText("Search scope"),{target:{value:""}});
   fireEvent.change(screen.getByLabelText("Search cached mail"),{target:{value:"fixture"}});
   fireEvent.click(screen.getByRole("button",{name:"Search"}));
@@ -262,7 +264,7 @@ function beginAllAccountSearch(invoke: Invoke, gmail: Invoke) {
     { id: "a", address: "first@example.test", provider: "gmail" },
     { id: "b", address: "second@example.test", provider: "gmail" },
   ];
-  render(<CachedMailSearch accounts={accounts} current="a" invoke={invoke} gmail={emptyDirectory(gmail)} />);
+  render(<CachedMailSearch observedReadAccess={new Map([["b", true]])} accounts={accounts} current="a" invoke={invoke} gmail={emptyDirectory(gmail)} />);
   fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
   fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "fixture" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
@@ -270,6 +272,36 @@ function beginAllAccountSearch(invoke: Invoke, gmail: Invoke) {
 
 const firstHit = { account: "a", address: "first@example.test", provider: "gmail", id: "42", epoch: null, subject: "First fixture", sender: "Example" };
 const secondHit = { ...firstHit, account: "b", address: "second@example.test", subject: "Second fixture" };
+
+it("keeps a late read confirmation from enabling downloads in another cached message", async () => {
+  setLocale("en");
+  let confirmRead!: (grant: { connected: boolean; read: boolean }) => void;
+  const checking = new Promise(resolve => { confirmRead = resolve; });
+  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "status" && request.accountId === "b") return checking;
+    if (request.kind === "cachedBody") return {
+      plainText: `Cached ${request.accountId}`, attachments: [{ id: 0, name: `${request.accountId}.pdf`, size: 10 }],
+    };
+    throw Error("Unexpected mail operation");
+  });
+  const accounts = [firstHit, secondHit].map(hit => ({ id: hit.account, address: hit.address, provider: hit.provider }));
+  const local = vi.fn(async () => ({ items: [firstHit, secondHit], more: false }));
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a"
+    canDownloadFromCurrent={false} invoke={local as Invoke} gmail={emptyDirectory(gmail as Invoke)} />);
+  fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "fixture" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Second fixture/ }));
+  const pendingDownload = await screen.findByRole("button", { name: "Download attachment b.pdf" });
+  expect(pendingDownload.getAttribute("aria-disabled")).toBe("true");
+  expect(gmail).toHaveBeenCalledWith({ kind: "status", accountId: "b" });
+  fireEvent.click(screen.getByRole("button", { name: /First fixture/ }));
+  const otherDownload = await screen.findByRole("button", { name: "Download attachment a.pdf" });
+  await act(async () => confirmRead({ connected: true, read: true }));
+  expect(otherDownload.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(otherDownload);
+  expect(gmail.mock.calls.some(([request]) => request.kind === "downloadAttachment")).toBe(false);
+});
 
 it.each([
   ["studio-mail-cache-updated", "a", [firstHit, secondHit]],
@@ -315,7 +347,7 @@ it("closes an old IMAP body when a refresh replaces the same message number with
   const invoke = vi.fn().mockResolvedValueOnce({ items: [oldHit], more: false }).mockResolvedValueOnce({ items: [newHit], more: false });
   let finish!: (body: { text: string }) => void;
   const alibaba = vi.fn(() => new Promise(resolve => { finish = resolve; }));
-  render(<CachedMailSearch accounts={[account]} current="a" invoke={invoke as Invoke} alibaba={emptyDirectory(alibaba as Invoke)} />);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={[account]} current="a" invoke={invoke as Invoke} alibaba={emptyDirectory(alibaba as Invoke)} />);
   fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "fixture" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   fireEvent.click(await screen.findByRole("button", { name: /First fixture/ }));
@@ -472,7 +504,7 @@ it("uses the Alibaba search hit's folder and UID validity and allows retry after
   const alibaba = vi.fn().mockRejectedValueOnce(Error("mail_cache_empty"))
     .mockRejectedValueOnce(Error("mail_connect"))
     .mockResolvedValueOnce({ text: "Downloaded from the matching IMAP folder", bodyLimited: true });
-  render(<CachedMailSearch accounts={[account]} current="a" invoke={local as Invoke} alibaba={emptyDirectory(alibaba as Invoke)} />);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={[account]} current="a" invoke={local as Invoke} alibaba={emptyDirectory(alibaba as Invoke)} />);
   fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "fixture" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   fireEvent.click(await screen.findByRole("button", { name: /First fixture/ }));
@@ -520,7 +552,7 @@ it.each(["gmail", "alibaba"])("retries a failed offline read through its origina
     { id: "b", address: hit.address, provider },
   ];
   const other = vi.fn();
-  render(<CachedMailSearch accounts={accounts} current="a" invoke={local as Invoke}
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a" invoke={local as Invoke}
     gmail={emptyDirectory((isGmail ? read : other) as Invoke)}
     alibaba={emptyDirectory((isGmail ? other : read) as Invoke)} />);
   fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
@@ -594,7 +626,7 @@ it.each(["gmail", "alibaba"] as const)("updates a stale %s attachment only after
     if (request.kind === "downloadAttachment" && request.part === 2) return { saved: true };
     throw Error("Unexpected request");
   });
-  render(<CachedMailSearch accounts={[account]} current="a" invoke={local as Invoke}
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={[account]} current="a" invoke={local as Invoke}
     gmail={gmail ? transport as Invoke : undefined} alibaba={gmail ? undefined : transport as Invoke} />);
   fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "fixture" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
@@ -782,7 +814,7 @@ it.each(["query", "account", "label"])("ignores a pending search page after chan
   const oldPage = new Promise(resolve => { finish = resolve; });
   const invoke = vi.fn().mockResolvedValueOnce(firstPage).mockReturnValueOnce(oldPage);
   const gmail = vi.fn(async () => [{ id: "Archive", name: "Archive" }]);
-  render(<CachedMailSearch accounts={accounts} current="a" invoke={invoke as Invoke} gmail={gmail as Invoke}/>);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a" invoke={invoke as Invoke} gmail={gmail as Invoke}/>);
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "fixture" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const next = await screen.findByRole("button", { name: "Next" });
@@ -827,7 +859,7 @@ it("keeps the cached search submit action focusable and blocks resubmission whil
     .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRead = reject; }))
     .mockResolvedValueOnce({ items: [], more: false });
   const account = { id: "one", address: "first@example.test", provider: "alibaba" };
-  render(<CachedMailSearch accounts={[account]} current="one" invoke={local as Invoke} />);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={[account]} current="one" invoke={local as Invoke} />);
   const input = screen.getByRole("searchbox", { name: "Search cached mail" });
   const submit = screen.getByRole("button", { name: "Search" });
   if (!(submit instanceof HTMLButtonElement) || !submit.form) throw new Error("Cached search form missing");
