@@ -164,6 +164,10 @@ const sidebarCss = readFileSync(join(process.cwd(), "public/native/sidebar.css")
 const themeCss = readFileSync(join(process.cwd(), "public/style-theme.css"), "utf8");
 
 describe("desktop three-region layout contract", () => {
+  it("hides the collapsed Notes outline list despite its grid layout", () => {
+    expect(notesCss).toMatch(/\.notes-outline ol\[hidden\]\s*\{[^}]*display:\s*none;/);
+  });
+
   it("clips off-canvas side panels so they never widen the document", () => {
     expect(headerCss).toMatch(/\.main\s*\{[^}]*overflow:\s*hidden/s);
     expect(headerCss).toMatch(/\.main\s*\{[^}]*min-width:\s*0/s);
