@@ -2,7 +2,7 @@ import { PageHeaderActions } from "../../shared/PageHeaderActions";
 import { isTreeItemVisible } from "./tree-navigation";
 import { CaptureForm } from "./CaptureForm";
 import { NoteDraftRecovery } from "./NoteDraftRecovery";
-import { NotePreviewOutline } from "./NotePreviewOutline";
+import { NotePreview } from "./NotePreview";
 import { NoteReferenceButton } from "./NoteReferenceButton";
 import { NoteRelationshipStatus } from "./NoteRelationshipStatus";
 import { NoteShortcutStatus } from "./NoteShortcutStatus";
@@ -10,19 +10,12 @@ import { NoteSourceDetails } from "./NoteSourceDetails";
 import { NoteTreeItem } from "./NoteTreeItem";
 import { HighlightedText, Icon, PinButton } from "./NotesControls";
 import { NoteWorkflowActions } from "./NoteWorkflowActions";
-import { markUnresolvedWikilinks, openNoteLink, wikilinkMarkdown } from "./note-links";
 import { referenceKey } from "./shortcut-repository";
 import { TrashView } from "./TrashView";
 
 export { markUnresolvedWikilinks, wikilinkMarkdown } from "./note-links";
 
 import { cloneElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-// @ts-expect-error plain JS module without type declarations (public/ui/attachment-viewer.js)
-import { attachmentIconFor, initAttachmentViewer } from "../../../../public/ui/attachment-viewer.js";
-// @ts-expect-error plain JS module without type declarations (public/ui/image-lightbox.js)
-import { initImageLightbox } from "../../../../public/ui/image-lightbox.js";
-// @ts-expect-error plain JS module without type declarations (public/ui/markdown.js)
-import { initCodeCopyDelegation, renderMarkdown } from "../../../../public/ui/markdown.js";
 import { FirstRunGuide } from "../../shared/FirstRunGuide";
 import { getLocale, t } from "../../shared/i18n";
 import { isImeComposing } from "../../shared/ime";
@@ -41,7 +34,6 @@ import { NoteTransferActions } from "./NoteTransferActions";
 import {
   allTagSuggestions,
   buildChildrenByParent,
-  buildHeadingOutline,
   DEFAULT_NOTE_ICON,
   DEFAULT_NOTEBOOK_ICON,
   EMOJI_GROUPS,
@@ -51,7 +43,6 @@ import {
   ICONS,
   type Note,
   type Notebook,
-  type OutlineEntry,
   stripMarkdown,
   TAG_ICON_FALLBACK,
   tagIcon,
@@ -1475,7 +1466,6 @@ function NoteEditor({ store }: { store: NotesStore }) {
   const titleRef = useRef<HTMLInputElement | null>(null);
   const previewRef = useRef<HTMLElement | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [outline, setOutline] = useState<OutlineEntry[]>([]);
   const [outlineCollapsed, setOutlineCollapsed] = useState(false);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -1559,18 +1549,6 @@ function NoteEditor({ store }: { store: NotesStore }) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [store]);
-
-  useEffect(() => {
-    if (preview && previewRef.current) {
-      previewRef.current.innerHTML = renderMarkdown(wikilinkMarkdown(draftContent));
-      rewriteAttachmentUrls(previewRef.current, store);
-      initImageLightbox(previewRef.current);
-      initAttachmentViewer(previewRef.current);
-      initCodeCopyDelegation(previewRef.current);
-      markUnresolvedWikilinks(previewRef.current, snapshotNotes, note.notebookId);
-      setOutline(buildHeadingOutline(previewRef.current));
-    }
-  }, [preview, draftContent, store, snapshotNotes, note.notebookId]);
 
   useEffect(() => {
     if (store.getState().focusTitleOnNextRender) {
@@ -2047,42 +2025,18 @@ function NoteEditor({ store }: { store: NotesStore }) {
       />
       <NoteSourceDetails source={note.source} openSource={openSource} />
       {preview ? (
-        <div className="notes-preview-wrap">
-          {!draftContent.trim() ? (
-            <p className="notes-preview-empty">{t("Nothing to preview yet")}</p>
-          ) : null}
-          <article
-            ref={previewRef}
-            className="notes-preview markdown-body"
-            translate="no"
-            onClick={(event) => {
-              const target = event.target as Element;
-              const anchor = target.closest<HTMLAnchorElement>(
-                'a[href^="zicode-note://"]',
-              );
-              if (!anchor) return;
-              event.preventDefault();
-              openNoteLink(anchor.getAttribute("href") ?? "", snapshotNotes, note.notebookId, openNote,
-                (message) => store.setState({ error: new Error(message) }));
-            }}
-            onMouseUp={() => {
-              currentSelectionRef.current = selection();
-            }}
-            onKeyUp={() => {
-              currentSelectionRef.current = selection();
-            }}
-            onTouchEnd={() => {
-              currentSelectionRef.current = selection();
-            }}
-          />
-          {outline.length > 0 ? (
-            <NotePreviewOutline
-              entries={outline}
-              collapsed={outlineCollapsed}
-              onToggle={() => setOutlineCollapsed((value) => !value)}
-            />
-          ) : null}
-        </div>
+        <NotePreview
+          key={noteKey}
+          articleRef={previewRef}
+          content={draftContent}
+          notebookId={note.notebookId}
+          outlineCollapsed={outlineCollapsed}
+          store={store}
+          onSelection={() => {
+            currentSelectionRef.current = selection();
+          }}
+          onToggleOutline={() => setOutlineCollapsed((value) => !value)}
+        />
       ) : (
         <>
         <div className="notes-format-bar" role="toolbar" aria-label={t("Markdown formatting")}>
@@ -2483,49 +2437,4 @@ function ToolbarButton({
       <span className="notes-btn-label">{label}</span>
     </button>
   );
-}
-
-function rewriteAttachmentUrls(container: HTMLElement, store: NotesStore) {
-  const note = store.getState().selectedNote;
-  if (!note) return;
-  const prefix = `/attachments/${note.id}/`;
-  for (const target of Array.from(container.querySelectorAll("[src], [href]"))) {
-    const attribute = target.hasAttribute("src") ? "src" : "href";
-    const value = target.getAttribute(attribute);
-    if (!value?.startsWith(prefix)) continue;
-    const attachmentId = value.slice(prefix.length);
-    if (!/^[0-9a-f-]{36}\.(png|jpg|gif|webp|pdf|txt|md|csv|json)$/i.test(attachmentId)) continue;
-    const url = store.getState().attachmentUrl(note, attachmentId);
-    if (attribute === "href") {
-      const kind = (attachmentId.split(".").pop() || "").toLowerCase();
-      const name = (target.textContent || "").trim() || `attachment.${kind}`;
-      target.setAttribute("href", url);
-      target.setAttribute("data-attachment-view", "1");
-      target.setAttribute("data-attachment-name", name);
-      target.setAttribute("data-attachment-kind", kind);
-      target.removeAttribute("target");
-      target.removeAttribute("rel");
-      target.classList.add("notes-attachment-link");
-      target.textContent = "";
-      const icon = document.createElement("span");
-      icon.className = "notes-attachment-icon";
-      icon.setAttribute("aria-hidden", "true");
-      icon.textContent = attachmentIconFor(kind);
-      const label = document.createElement("span");
-      label.className = "notes-attachment-label";
-      label.textContent = name;
-      target.append(icon, label);
-    } else {
-      target.setAttribute("src", url);
-      target.addEventListener("error", () => {
-        const link = document.createElement("a");
-        link.href = url;
-        link.target = "_blank";
-        link.rel = "noreferrer";
-        link.className = "notes-attachment-fallback";
-        link.textContent = target.getAttribute("alt") || t("Open attachment");
-        target.replaceWith(link);
-      });
-    }
-  }
 }
