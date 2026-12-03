@@ -1,8 +1,9 @@
-import { t } from "../../shared/i18n";
+import { getLocale, t } from "../../shared/i18n";
 import type { NoteSummary } from "./notesLogic";
 
 const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const REFERENCE = new RegExp(`^(${ID})/(${ID})$`, "i");
+const originalLinkTitles = new WeakMap<HTMLAnchorElement, string | null>();
 
 export function resolveNoteLink(
   href: string,
@@ -74,14 +75,24 @@ export function markUnresolvedWikilinks(
   root: HTMLElement,
   notes: NoteSummary[],
   notebookId?: string,
+  locale = getLocale(),
 ): void {
   for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a[href^="zicode-note://"]')) {
     const result = resolveNoteLink(anchor.getAttribute("href") ?? "", notes, notebookId);
     anchor.classList.toggle("notes-wikilink-unresolved", !result.target);
-    if (!result.target)
-      anchor.title = result.ambiguous
-        ? t("Several notes have this title. Use a note ID link to choose the target.")
-        : t("This note does not exist yet");
+    if (result.target) {
+      if (!originalLinkTitles.has(anchor)) continue;
+      const title = originalLinkTitles.get(anchor);
+      if (title == null) anchor.removeAttribute("title");
+      else anchor.title = title;
+      originalLinkTitles.delete(anchor);
+      continue;
+    }
+    if (!originalLinkTitles.has(anchor))
+      originalLinkTitles.set(anchor, anchor.getAttribute("title"));
+    anchor.title = result.ambiguous
+      ? t("Several notes have this title. Use a note ID link to choose the target.", locale)
+      : t("This note does not exist yet", locale);
   }
 }
 

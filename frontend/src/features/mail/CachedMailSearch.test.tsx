@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CachedMailSearch } from "./CachedMailSearch";
 import { setLocale } from "../../shared/i18n";
@@ -656,6 +656,71 @@ it.each(["gmail", "alibaba"] as const)("updates a stale %s attachment only after
   fireEvent.click(updated);
   await screen.findByText("Attachment saved.");
   expect(ops().at(-1)).toEqual({ kind: "downloadAttachment", ...ref, part: 2 });
+});
+
+it.each(["gmail", "alibaba"] as const)("keeps the verified %s read grant during a same-message attachment refresh", async provider => {
+  setLocale("en");
+  const gmail = provider === "gmail";
+  const hit = { ...secondHit, provider, epoch: gmail ? null : 7, folder: gmail ? null : "Archive" };
+  const accounts = [firstHit, hit].map(item => ({ id: item.account, address: item.address, provider: item.provider }));
+  const local = vi.fn(async () => ({ items: [hit], more: false }));
+  const statusKind = gmail ? "status" : "credentialStatus";
+  let statusChecks = 0;
+  let refreshes = 0;
+  const transport = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === statusKind) {
+      if (++statusChecks !== 1) throw Error(gmail ? "gmail_credentials_unavailable" : "mail_vault_unavailable");
+      return gmail ? { connected: true, read: true } : { enabled: true, configured: true };
+    }
+    if (request.kind === "cachedBody") {
+      return { text: "Previously opened body", plainText: "Previously opened body", attachments: [{ id: 0, name: "old.pdf", size: 18 }] };
+    }
+    if (request.kind === "read") {
+      if (++refreshes === 1) throw Error(gmail ? "gmail_network" : "mail_connect");
+      return { text: "Freshly read body", plainText: "Freshly read body", attachments: [{ id: 2, name: "updated.pdf", size: 29 }] };
+    }
+    if (request.kind === "downloadAttachment" && request.part === 0) throw Error("mail_attachment_changed");
+    if (request.kind === "downloadAttachment" && request.part === 2) return { saved: true };
+    throw Error("Unexpected mail request");
+  });
+  const props = {
+    accounts, current: "a", invoke: local as Invoke,
+    gmail: gmail ? transport as Invoke : undefined, alibaba: gmail ? undefined : transport as Invoke,
+  };
+  const { rerender } = render(<CachedMailSearch {...props} observedReadAccess={observedReadAccess} />);
+  fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "fixture" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Second fixture/ }));
+  const old = await screen.findByRole("button", { name: "Download attachment old.pdf" });
+  await waitFor(() => expect(old.getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(old);
+  const refresh = await screen.findByRole("button", { name: "Refresh message for attachments" });
+  fireEvent.click(refresh);
+  await screen.findByText("Could not connect to the mail server. Your local data is unchanged.");
+  expect(screen.getByText("Previously opened body")).toBeTruthy();
+  expect(refresh.getAttribute("aria-disabled")).toBeNull();
+  expect(statusChecks).toBe(1);
+
+  fireEvent.click(refresh);
+  const replacement = await screen.findByRole("button", { name: "Download attachment updated.pdf" });
+  expect(screen.getByText("Freshly read body")).toBeTruthy();
+  expect(replacement.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(replacement);
+  await screen.findByText("Attachment saved.");
+  rerender(<CachedMailSearch {...props} observedReadAccess={new Map([["b", false]])} />);
+  expect(replacement.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(replacement);
+  const ref = gmail ? { accountId: "b", id: "42" } : { accountId: "b", folder: "Archive", uid: 42, uidValidity: 7 };
+  expect(transport.mock.calls.map(([request]) => request).filter(request => request.kind !== "cachedLabels")).toEqual([
+    { kind: "cachedBody", ...ref },
+    { kind: statusKind, accountId: "b" },
+    { kind: "downloadAttachment", ...ref, part: 0 },
+    { kind: "read", ...ref },
+    { kind: "read", ...ref },
+    { kind: "downloadAttachment", ...ref, part: 2 },
+  ]);
 });
 
 it("keeps a late stale attachment response out of the new search reader", async () => {

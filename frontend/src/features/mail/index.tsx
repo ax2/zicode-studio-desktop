@@ -234,7 +234,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     });
   }
   function gmailGrantLost(loss: GmailGrantLoss) {
-    // A prior send can finish after the user has already reauthorized this account.
+    // A request using an old grant can finish after the account has been reauthorized.
     setGmailAuthorizations(current => {
       const grant = current.get(account);
       if (!grant || grant.revision !== gmailAuthorization?.revision) return current;
@@ -264,7 +264,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
       observedReadAccess={observedReadAccess}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy}/>}
     {gmail&&owner&&<GmailInbox key={account} id={account} address={owner.address} label={label} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
-      grantLoss={gmailAuthorization?.loss} onReply={replyFromCache} draftBusy={draftBlocked}/>}
+      grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked}/>}
     {alibaba&&<AlibabaInbox key={account} id={account} folder={label} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
       onConfigured={value => {
         setPasswordOwner(value ? account : "");

@@ -3028,6 +3028,53 @@ describe("notes React components", () => {
     expect(document.querySelector(".notes-preview")).toBeTruthy();
   });
 
+  it("keeps preview selection and attachment focus when the notebook list refreshes", async () => {
+    const store = storeWithGateway({
+      get: vi.fn(async () => ({
+        note: {
+          ...NOTE,
+          content:
+            "# Plan\n\nReading selection\n\n[[Later]]\n\n[report](/attachments/note-1/00000000-0000-0000-0000-000000000000.pdf)",
+        },
+      })),
+    });
+    await store.getState().load();
+    await store.getState().selectNote(SNAPSHOT.notes[0]);
+    const { container, getByRole } = render(<NotesContent store={store} />);
+    const preview = container.querySelector(".notes-preview")!;
+    const attachment = getByRole("link", { name: "report" });
+    const reference = getByRole("link", { name: "Later" });
+    expect(reference.classList.contains("notes-wikilink-unresolved")).toBe(true);
+
+    attachment.focus();
+    const text = preview.querySelector("p")!.firstChild!;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, "Reading".length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    act(() => {
+      store.setState({
+        snapshot: {
+          ...SNAPSHOT,
+          notes: [
+            ...SNAPSHOT.notes,
+            { id: "note-2", notebookId: NOTE.notebookId, title: "Later", updatedAt: "" },
+          ],
+        },
+      });
+    });
+
+    expect(getByRole("link", { name: "report" })).toBe(attachment);
+    expect(document.activeElement).toBe(attachment);
+    expect(selection.toString()).toBe("Reading");
+    expect(getByRole("link", { name: "Later" })).toBe(reference);
+    expect(reference.classList.contains("notes-wikilink-unresolved")).toBe(false);
+    expect(reference.hasAttribute("title")).toBe(false);
+  });
+
   it("shows an empty-state hint when previewing a blank note", async () => {
     const store = storeWithGateway();
     await store.getState().load();

@@ -310,6 +310,90 @@ it("keeps reading the same Gmail message when its label refresh succeeds", async
   expect(inbox.queryByRole("article", { name: "Selected message" })).toBeNull();
 });
 
+it.each(["list", "labels", "read"])("retains confirmed Gmail connection loss from %s when returning to the account", async operation => {
+  const remoteOnly = { ...entry, id: "remote", subject: "Uncached mail fixture" };
+  const { calls } = fixture(async request => {
+    switch (request.kind) {
+      // A rejected access token can leave the locally saved grant and client identity intact.
+      case "status": return { connected: true, read: true, send: true };
+      case "cachedLabels": return [];
+      case "cachedPage": return { items: [entry, remoteOnly], nextCursor: null };
+      case "cachedBody": return request.id === remoteOnly.id ? null : { ...entry, plainText: `Offline body for ${request.accountId}` };
+      case "delivery": return null;
+      case "connect": return { connected: true, read: true, send: false };
+      default:
+        if (request.kind === operation && request.accountId === "one") throw Error("gmail_reauthorize");
+        throw Error("Unexpected Gmail request");
+    }
+  }, [account("one"), account("two")]);
+
+  const inbox = () => within(screen.getByRole("region", { name: "Gmail inbox" }));
+  const read = () => inbox().getByRole("button", { name: "Refresh from server" });
+  const reconnect = () => inbox().getByRole("button", { name: "Sign in to read Gmail" });
+  const openInbox = async (id: string) => {
+    await screen.findByText(`${id}@example.test`);
+    const cached = await inbox().findByRole("button", { name: /Inbox fixture/ });
+    await waitFor(() => expect(cached.matches(":disabled")).toBe(false));
+    fireEvent.click(cached);
+    await inbox().findByText(`Offline body for ${id}`);
+  };
+
+  await screen.findByRole("region", { name: "Gmail inbox" });
+  await openInbox("one");
+  if (operation === "read") {
+    fireEvent.click(inbox().getByRole("button", { name: /Uncached mail fixture/ }));
+    await inbox().findByText("This message is not available offline. Download it explicitly to read it.");
+    fireEvent.click(inbox().getByRole("button", { name: "Download message body" }));
+  } else {
+    fireEvent.click(operation === "list" ? read() : inbox().getByRole("button", { name: "Refresh Gmail labels" }));
+  }
+  await inbox().findByText("Reconnect Gmail with the permission needed for this action.");
+  expect(read().matches(":disabled")).toBe(true);
+  await openInbox("one");
+
+  const selector = screen.getByRole("combobox", { name: "Mail account" });
+  fireEvent.change(selector, { target: { value: "two" } });
+  await openInbox("two");
+  expect(read().matches(":disabled")).toBe(false);
+  fireEvent.change(selector, { target: { value: "one" } });
+  await openInbox("one");
+  expect(calls.mock.calls.filter(([r]) => r.kind === "status" && r.accountId === "one")).toHaveLength(2);
+  expect(read().matches(":disabled")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Saved subject" }));
+  const send = await screen.findByRole("button", { name: "Review before sending" });
+  expect(send.matches(":disabled")).toBe(true);
+  expect(screen.getByLabelText("Mail subject")).toHaveProperty("value", draft.subject);
+  expect(inbox().getByText("Offline body for one")).toBeTruthy();
+
+  fireEvent.click(reconnect());
+  await inbox().findByText("Gmail is connected for reading.");
+  expect(calls).toHaveBeenCalledWith({ kind: "connect", accountId: "one", send: false });
+  expect(read().matches(":disabled")).toBe(false);
+  expect(send.matches(":disabled")).toBe(true);
+  expect(calls.mock.calls.some(([r]) => r.kind === "send")).toBe(false);
+});
+
+it("keeps another Gmail account connected when an old refresh is refused", async () => {
+  let rejectOld!: (error: Error) => void;
+  const pending = new Promise<never>((_resolve, reject) => { rejectOld = reject; });
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: true, read: true, send: true };
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedPage") return { items: [entry], nextCursor: null };
+    if (request.kind === "list" && request.accountId === "one") return pending;
+    throw Error("Unexpected Gmail request");
+  }, [account("one"), account("two")]);
+  await screen.findByText("Gmail is connected for reading and sending.");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh from server" }));
+  expect(calls).toHaveBeenCalledWith({ kind: "list", accountId: "one", label: "INBOX", cursor: null, limit: 20 });
+  fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: "two" } });
+  await screen.findByText("two@example.test");
+  await screen.findByText("Gmail is connected for reading and sending.");
+  await act(async () => rejectOld(Error("gmail_reauthorize")));
+  expect(screen.queryByText("Reconnect Gmail with the permission needed for this action.")).toBeNull();
+  expect(screen.getByRole("button", { name: "Refresh from server" }).matches(":disabled")).toBe(false);
+});
+
 it("clears Gmail reading when switching labels even when the message ID is shared", async () => {
   fixture(async request => {
     if (request.kind === "status") return { connected: false };
