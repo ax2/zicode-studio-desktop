@@ -169,11 +169,16 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
     setBusy("cancel");
     try {
       await invoke({ kind: "cancel", accountId: id });
-      const fresh = kind === "connect" ? await invoke<Grant>({ kind: "status", accountId: id }) : null;
-      if (epoch.current === gen) {
-        if (fresh) saveGrant(fresh);
-        setNotice(t(kind === "connect" ? "Sign-in canceled." : "Gmail refresh canceled."));
-      }
+      if (epoch.current !== gen) return;
+      setNotice(t(kind === "connect" ? "Sign-in canceled." : "Gmail refresh canceled."));
+      if (kind !== "connect") return;
+      const fresh = await invoke<Grant>({ kind: "status", accountId: id }).catch(error => {
+        if (gmailErrorCode(error) === "gmail_credentials_unavailable") return null;
+        throw error;
+      });
+      if (epoch.current !== gen) return;
+      setSavedGrantUnavailable(fresh === null);
+      saveGrant(fresh ?? none);
     } catch (error) {
       if (epoch.current === gen) setNotice(gmailError(error));
     } finally {
@@ -293,7 +298,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
       <p translate="no">{address}</p>
       <p>{t(connectionStatus)}</p>
       {savedGrantUnavailable
-        ? <button className="ui-button" type="button" onClick={event => retrySavedConnection(event.currentTarget)}>{t("Retry saved Gmail connection")}</button>
+        ? <button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => retrySavedConnection(event.currentTarget)}>{t("Retry saved Gmail connection")}</button>
         : disconnected && <button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(false, event.currentTarget)}>{t("Sign in to read Gmail")}</button>}
       {!disconnected&&<button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(grant.send === true, event.currentTarget)}>{t("Reconnect Gmail")}</button>}
       {!disconnected&&!grant.send&&<button className="ui-button" type="button" onClick={event => connect(true, event.currentTarget)}>{t("Authorize sending with Gmail")}</button>}
