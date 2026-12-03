@@ -51,8 +51,12 @@ export function AssetLibrary({
   atlasSource?: SavedAtlasSource;
 }) {
   const [listing, setListing] = useState<Listing | null>(null);
-  const [animationLibraryId, setAnimationLibraryId] = useState("");
-  const [characterLibraryId, setCharacterLibraryId] = useState("");
+  const [loadedLibrary, setLoadedLibrary] = useState<{
+    workspaceId: string;
+    id: string;
+    charactersAvailable: boolean;
+  } | null>(null);
+  const library = loadedLibrary?.workspaceId === workspaceId ? loadedLibrary : null;
   const [cursors, setCursors] = useState([0]);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -99,8 +103,11 @@ export function AssetLibrary({
           return;
         }
         setListing(result);
-        setAnimationLibraryId(result.libraryId);
-        setCharacterLibraryId(result.charactersAvailable ? result.libraryId : "");
+        setLoadedLibrary({
+          workspaceId,
+          id: result.libraryId,
+          charactersAvailable: Boolean(result.charactersAvailable),
+        });
         setBusy(false);
         // One preview at a time keeps browser interaction ahead of prefetching.
         for (const asset of result.page.assets) {
@@ -313,8 +320,15 @@ export function AssetLibrary({
         </button>
       </form>
       <div className="visual-assets-toolstrip">
-      {sceneId && listing && <SemanticSearch key={sceneId+listing.libraryId}
-        invoke={invoke} sceneId={sceneId} workspaceId={workspaceId} libraryId={listing.libraryId} />}
+      {sceneId && library && (
+        <SemanticSearch
+          key={JSON.stringify([workspaceId, sceneId, library.id])}
+          invoke={invoke}
+          sceneId={sceneId}
+          workspaceId={workspaceId}
+          libraryId={library.id}
+        />
+      )}
       <details className="visual-assets-tool"><summary>{t("Collections")}{collectionId && " · "+(listing?.collections?.find(c=>c.id===collectionId)?.name??"")}</summary>
       <CollectionToolbar
         collections={listing?.collections ?? []}
@@ -344,24 +358,24 @@ export function AssetLibrary({
         }
         onRestored={reloadLibrary}
         animation={
-          animationLibraryId
+          library?.id
             ? {
-                libraryId: animationLibraryId,
+                libraryId: library.id,
                 assets: listing?.page.assets ?? [],
-                initialAtlas: atlasSource?.libraryId === animationLibraryId
+                initialAtlas: atlasSource?.libraryId === library.id
                   ? { id: atlasSource.assetId, name: t("Generated image") }
                   : undefined,
               }
             : undefined
         }
       />
-      {characterLibraryId && (
+      {library?.charactersAvailable && (
         <CharacterPanel
-          key={JSON.stringify([workspaceId, characterLibraryId])}
+          key={JSON.stringify([workspaceId, library.id])}
           invoke={invoke}
           workspaceId={workspaceId}
           sceneId={sceneId}
-          libraryId={characterLibraryId}
+          libraryId={library.id}
           assets={listing?.page.assets ?? []}
           disabled={busy || backupBusy || !listing}
           onChanged={refreshLibrary}
