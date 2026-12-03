@@ -131,3 +131,68 @@ it("saves independent character revisions and approves the reviewed asset revisi
     ],
   });
 });
+
+it("offers a newly approved reference to an open recipe without changing its draft", async () => {
+  const references = [{
+    id: 9,
+    name: "Existing set",
+    references: [{ assetId: 1, revision: 1, name: "Old.png", sha256: "a".repeat(64) }],
+  }];
+  const invoke = vi.fn<Invoke>(async (_command, { request: input }) => {
+    const request = input as { kind: string; action?: Record<string, unknown> };
+    if (request.kind === "list") {
+      return {
+        libraryId: "library",
+        charactersAvailable: true,
+        hasCharacters: true,
+        page: { assets: [{ id: 2, name: "New.png" }], next: null },
+      };
+    }
+    if (request.kind !== "characters" || !request.action) return {};
+    const action = request.action;
+    switch (action.kind) {
+      case "list":
+        return { entries: [{ id: "character", name: "Traveler" }], next: null };
+      case "revisions":
+        return { entries: action.facet === "identity" ? [{ version: 3, text: "Traveler" }] : [], next: null };
+      case "referenceSets":
+        return { entries: [...references], next: null };
+      case "approveReferences":
+        references.unshift({
+          id: 10,
+          name: String(action.name),
+          references: [{ assetId: 2, revision: 1, name: "New.png", sha256: "b".repeat(64) }],
+        });
+        return { id: 10 };
+      case "recipes":
+        return { entries: [], next: null };
+      default:
+        throw new Error("Unexpected character request");
+    }
+  });
+  render(<VisualAssetsApp invoke={invoke} workspaceId="workspace" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Characters" }));
+  await screen.findByRole("option", { name: "Traveler" });
+  fireEvent.change(screen.getByRole("combobox", { name: "Choose character" }), { target: { value: "character" } });
+  fireEvent.click(screen.getByRole("button", { name: "Generation recipes" }));
+  const approved = screen.getByRole<HTMLSelectElement>("combobox", { name: "Approved reference set" });
+  await screen.findByRole("option", { name: "Existing set · 9" });
+  fireEvent.change(approved, { target: { value: "9" } });
+  const prompt = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Generation prompt" });
+  const name = screen.getByRole<HTMLInputElement>("textbox", { name: "Recipe name" });
+  fireEvent.change(prompt, { target: { value: "Keep this draft" } });
+  fireEvent.change(name, { target: { value: "Draft recipe" } });
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Reference set name" }), { target: { value: "New set" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Reference image" }), { target: { value: "2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add reference image" }));
+  fireEvent.click(screen.getByRole("button", { name: "Approve reference set" }));
+  await screen.findByText("New set (1)");
+  await screen.findByRole("option", { name: "New set · 10" });
+  expect(screen.getByRole("combobox", { name: "Approved reference set" })).toBe(approved);
+  expect(approved.value).toBe("9");
+  expect(prompt.value).toBe("Keep this draft");
+  expect(name.value).toBe("Draft recipe");
+  fireEvent.change(approved, { target: { value: "10" } });
+  expect(approved.value).toBe("10");
+});
