@@ -37,11 +37,13 @@ export function GenerationRecipeForm({
   disabled,
   request,
   save,
+  referenceSetsRevision,
 }: {
   id: string;
   initial?: RecipeVersion;
   disabled: boolean;
   request: CharacterRequest;
+  referenceSetsRevision?: number;
   save: (name: string, draft: RecipeDraft, previous: number | null) => Promise<number | undefined>;
 }) {
   const [edit, setEdit] = useState<{ draft: RecipeDraft; baseVersion: number | null } | null>(null);
@@ -119,6 +121,7 @@ export function GenerationRecipeForm({
           value={draft[binding]}
           request={request}
           disabled={blocked}
+          revision={binding === "referenceSetId" ? referenceSetsRevision : undefined}
           onChange={(value) => change({ [binding]: value })}
         />
       ))}

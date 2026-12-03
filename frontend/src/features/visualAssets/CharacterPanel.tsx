@@ -144,6 +144,7 @@ function CharacterLibrary({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
   const [revisionChanged, setRevisionChanged] = useState(0);
+  const [referenceSetsRevision, setReferenceSetsRevision] = useState(0);
   const entries = records.page?.entries ?? [];
   const options =
     selected && !entries.some((entry) => entry.id === selected.id)
@@ -266,11 +267,15 @@ function CharacterLibrary({
             assets={assets}
             disabled={disabled}
             request={request}
-            onChanged={onChanged}
+            onChanged={() => {
+              setReferenceSetsRevision((revision) => revision + 1);
+              onChanged();
+            }}
           />
           <GenerationRecipes
             id={selected.id}
             disabled={disabled}
+            referenceSetsRevision={referenceSetsRevision}
             request={request}
             generation={generation}
           />

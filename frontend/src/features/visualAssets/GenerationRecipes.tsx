@@ -9,6 +9,7 @@ type Props = {
   disabled: boolean;
   request: CharacterRequest;
   generation?: CharacterRequest;
+  referenceSetsRevision?: number;
 };
 type Summary = { id: string; name: string };
 type Review = {
@@ -39,7 +40,7 @@ export function GenerationRecipes(props: Props) {
   );
 }
 
-function RecipeLibrary({ id, disabled, request, generation }: Props) {
+function RecipeLibrary({ id, disabled, request, generation, referenceSetsRevision }: Props) {
   const read = useCallback(
     async (after?: string) =>
       (await request({ kind: "recipes", id, after })) as RecordPage<Summary, string>,
@@ -101,9 +102,16 @@ function RecipeLibrary({ id, disabled, request, generation }: Props) {
           disabled={disabled}
           request={request}
           generation={generation}
+          referenceSetsRevision={referenceSetsRevision}
         />
       ) : (
-        <GenerationRecipeForm id={id} disabled={disabled} request={request} save={create} />
+        <GenerationRecipeForm
+          id={id}
+          disabled={disabled}
+          request={request}
+          save={create}
+          referenceSetsRevision={referenceSetsRevision}
+        />
       )}
     </>
   );
@@ -115,6 +123,7 @@ function RecipeVersions({
   disabled,
   request,
   generation,
+  referenceSetsRevision,
 }: Props & { recipeId: string }) {
   const read = useCallback(
     async (before?: number) =>
@@ -165,6 +174,7 @@ function RecipeVersions({
           disabled={disabled || records.loading || records.error}
           request={request}
           save={append}
+          referenceSetsRevision={referenceSetsRevision}
         />
       )}
       {records.page?.entries.length ? (

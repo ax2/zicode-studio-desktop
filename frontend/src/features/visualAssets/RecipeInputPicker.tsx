@@ -26,12 +26,14 @@ export function RecipeInputPicker({
   disabled,
   request,
   onChange,
+  revision,
 }: {
   id: string;
   binding: Binding;
   value: number | null;
   disabled: boolean;
   request: CharacterRequest;
+  revision?: number;
   onChange: (value: number | null) => void;
 }) {
   const read = useCallback(
@@ -63,7 +65,7 @@ export function RecipeInputPicker({
     },
     [binding, id, request],
   );
-  const records = useCharacterRecords(read);
+  const records = useCharacterRecords(read, revision);
   const entries = records.page?.entries ?? [];
   const first = entries[0]?.id;
   const selected = entries.find((entry) => entry.id === value);
