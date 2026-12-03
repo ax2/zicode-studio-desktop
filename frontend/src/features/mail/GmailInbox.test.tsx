@@ -14,6 +14,51 @@ function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")]){
   const view=render(<Mail invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
+it.each([false, true])("rechecks the saved Gmail grant after a read permission error (reading still allowed: %s)", async readAllowed => {
+  let denied = false;
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: true, read: !denied || readAllowed, send: true };
+    if (request.kind === "cachedLabels") return [{ id: "Archive", name: "Archive" }];
+    if (request.kind === "cachedPage") return { items: [entry], nextCursor: null };
+    if (request.kind === "cachedBody") {
+      return { ...entry, plainText: "Cached body after rejection", attachments: [{ id: "part", name: "saved.txt", size: 10 }] };
+    }
+    if (request.kind === "delivery") return null;
+    if (request.kind === "list") {
+      denied = true;
+      throw Error("gmail_permission_denied");
+    }
+    throw Error("Unexpected Gmail request");
+  });
+  const inbox = within(await screen.findByRole("region", { name: "Gmail inbox" }));
+  await inbox.findByText("Gmail is connected for reading and sending.");
+  fireEvent.change(inbox.getByLabelText("Gmail label"), { target: { value: "Archive" } });
+  const message = inbox.getByRole("button", { name: /Inbox fixture/ });
+  await waitFor(() => expect(message.matches(":disabled")).toBe(false));
+  fireEvent.click(message);
+  await inbox.findByText("Cached body after rejection");
+  fireEvent.click(screen.getByRole("button", { name: "Saved subject" }));
+  const send = await screen.findByRole("button", { name: "Review before sending" });
+  await waitFor(() => expect(send.matches(":disabled")).toBe(false));
+  calls.mockClear();
+
+  const refresh = inbox.getByRole("button", { name: "Refresh from server" });
+  fireEvent.click(refresh);
+  await inbox.findByText("Reconnect Gmail with the permission needed for this action.");
+  await waitFor(() => expect(calls.mock.calls.map(([request]) => request)).toEqual([
+    { kind: "list", accountId: "one", label: "Archive", cursor: null, limit: 20 },
+    { kind: "status", accountId: "one" },
+  ]));
+  await waitFor(() => expect(refresh.matches(":disabled")).toBe(!readAllowed));
+  expect(inbox.getByRole("button", { name: "Download attachment saved.txt" }).getAttribute("aria-disabled")).toBe(readAllowed ? null : "true");
+  expect(inbox.getByRole("button", { name: "Refresh Gmail labels" }).matches(":disabled")).toBe(!readAllowed);
+  expect(inbox.getByLabelText("Gmail label")).toHaveProperty("value", "Archive");
+  expect(inbox.getByText("Cached body after rejection")).toBeTruthy();
+  expect(inbox.getByText(readAllowed ? "Gmail is connected for reading and sending." : "Gmail is connected for sending only.")).toBeTruthy();
+  expect(send.matches(":disabled")).toBe(false);
+  expect(screen.getByLabelText("Mail subject")).toHaveProperty("value", draft.subject);
+});
+
 it("retries a temporarily unavailable saved Gmail connection while retaining the cached reading and draft", async () => {
   let checks = 0;
   const { calls } = fixture(async request => {

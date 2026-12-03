@@ -96,6 +96,7 @@ export default {
   "Google authorization was declined. Your drafts are unchanged.": "已拒绝 Google 授权，本地草稿未更改。",
   "Sign-in expired or was canceled. You can start again.": "登录已超时或取消，可以重新开始。",
   "Reconnect Gmail with the permission needed for this action.": "请重新连接 Gmail，并授予此操作所需权限。",
+  "Gmail is connected for sending only.": "Gmail 仅已获得发送权限。",
   "Choose the same Google account as this local mail address.": "请选择与本地邮箱地址一致的 Google 账号。",
   "Could not open Google sign-in.": "无法打开 Google 登录页。",
   "Check the recipient address and saved draft before sending.": "请检查收件地址和已保存的草稿后再发送。",
