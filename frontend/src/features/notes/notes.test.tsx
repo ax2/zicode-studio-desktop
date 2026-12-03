@@ -3086,111 +3086,28 @@ describe("notes React components", () => {
     expect(store.getState().dirty).toBe(true);
   });
 
-  it("renders a clickable heading outline in preview mode", async () => {
-    const scrollIntoView = vi.fn();
-    const original = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = scrollIntoView;
-    try {
-      const store = storeWithGateway();
-      await store.getState().load();
-      await store.getState().selectNote(SNAPSHOT.notes[0]);
-      const { container } = render(<NotesContent store={store} />);
-      await waitFor(() =>
-        expect(container.querySelector(".notes-outline")).toBeTruthy(),
-      );
-      expect(container.querySelector(".notes-outline li.active")).toBeTruthy();
-      const headingButton = container.querySelector(
-        ".notes-outline ol button",
-      ) as HTMLButtonElement;
-      expect(headingButton?.textContent).toBe("Plan");
-      headingButton.click();
-      expect(scrollIntoView).toHaveBeenCalled();
-    } finally {
-      Element.prototype.scrollIntoView = original;
-    }
-  });
-
-  it("collapses and expands the heading outline", async () => {
+  it("updates the preview outline from the editor and keeps its collapse state", async () => {
     const store = storeWithGateway();
     await store.getState().load();
     await store.getState().selectNote(SNAPSHOT.notes[0]);
-    const { container } = render(<NotesContent store={store} />);
-    await waitFor(() =>
-      expect(container.querySelector(".notes-outline")).toBeTruthy(),
-    );
-    const toggle = container.querySelector(
-      ".notes-outline-toggle",
-    ) as HTMLButtonElement;
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
-    expect(toggle?.getAttribute("title")).toBe(t("Collapse outline"));
-    expect(toggle?.getAttribute("aria-controls")).toBe("notes-outline-list");
-    expect(
-      (container.querySelector(".notes-outline ol") as HTMLElement).hidden,
-    ).toBe(false);
+    const view = render(<NotesContent store={store} />);
+    expect(await view.findByRole("button", { name: "Plan" })).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: `${t("Collapse outline")} (1)` }));
+    fireEvent.click(view.getByRole("button", { name: `${t("Edit")} (Ctrl+E)` }));
+    expect(view.queryByRole("navigation", { name: t("Outline") })).toBeNull();
 
-    toggle.click();
-    await waitFor(() =>
-      expect(toggle.getAttribute("aria-expanded")).toBe("false"),
-    );
-    expect(
-      (container.querySelector(".notes-outline ol") as HTMLElement).hidden,
-    ).toBe(true);
+    const editor = view.getByRole("textbox", { name: t("Note content") });
+    const draft = "# Revised plan\n\nNew local text.\n\n## Approval";
+    fireEvent.change(editor, { target: { value: draft } });
+    fireEvent.click(view.getByRole("button", { name: `${t("Preview")} (Ctrl+E)` }));
 
-    toggle.click();
-    await waitFor(() =>
-      expect(toggle.getAttribute("aria-expanded")).toBe("true"),
-    );
-    expect(
-      (container.querySelector(".notes-outline ol") as HTMLElement).hidden,
-    ).toBe(false);
-  });
-
-  it("navigates the heading outline with arrow keys", async () => {
-    const store = storeWithGateway({
-      get: vi.fn(async () => ({
-        note: {
-          ...NOTE,
-          content: "# Plan\n\nbody\n\n# Second heading\n\nmore",
-        },
-      })),
-    });
-    await store.getState().load();
-    await store.getState().selectNote(SNAPSHOT.notes[0]);
-    const { container } = render(<NotesContent store={store} />);
-    await waitFor(() =>
-      expect(container.querySelector(".notes-outline")).toBeTruthy(),
-    );
-    const buttons = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".notes-outline ol button"),
-    );
-    expect(buttons.length).toBe(2);
-    buttons[0].focus();
-    container.querySelector(".notes-outline ol")?.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "ArrowDown",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    await waitFor(() => expect(document.activeElement).toBe(buttons[1]));
-
-    container.querySelector(".notes-outline ol")?.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Home",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    await waitFor(() => expect(document.activeElement).toBe(buttons[0]));
-
-    container.querySelector(".notes-outline ol")?.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "End",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    await waitFor(() => expect(document.activeElement).toBe(buttons[1]));
+    const toggle = await view.findByRole("button", { name: `${t("Expand outline")} (2)` });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(view.queryByRole("button", { name: "Revised plan" })).toBeNull();
+    fireEvent.click(toggle);
+    expect(view.getByRole("button", { name: "Revised plan" })).toBeTruthy();
+    expect(view.getByRole("button", { name: "Approval" })).toBeTruthy();
+    expect(store.getState().draftContent).toBe(draft);
   });
 
   it("opens the image lightbox from an inline note image in preview", async () => {
