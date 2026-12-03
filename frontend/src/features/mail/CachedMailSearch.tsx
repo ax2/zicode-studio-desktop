@@ -40,6 +40,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const [page, setPage] = useState<Page | null>(null);
   const [offset, setOffset] = useState(0);
   const [reading, setReading] = useState<Reading | null>(null);
+  const [attachmentRefresh, setAttachmentRefresh] = useState<{ error?: string } | null>(null);
   const [replying, setReplying] = useState(false);
   const [replyError, setReplyError] = useState<{message:string; refresh?:boolean} | null>(null);
   const replyPending = useRef(false);
@@ -48,12 +49,13 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const [failedRefresh, setFailedRefresh] = useState<number | null>(null);
   const searchGeneration = useRef(0);
   const readingRequest = useRef<{ hit: Hit; pending: boolean; canDownload: boolean } | null>(null);
+  const readingOwner = readingRequest.current;
   const readingAccess = reading && searchBodyAccess(reading.hit, gmail, alibaba);
   function canDownloadFrom(account: string): boolean {
     return account === current ? canDownloadFromCurrent !== false : !accountsWithoutReadAccess?.has(account);
   }
   const canDownloadReading = reading ? canDownloadFrom(reading.hit.account) : false;
-  const needsConnection = readingAccess && !canDownloadReading && (reading?.status === "missing" || replyError?.refresh);
+  const needsConnection = readingAccess && !canDownloadReading && (reading?.status === "missing" || replyError?.refresh || attachmentRefresh);
   const connectionHint = useId();
   const loadingBody = reading?.status === "loading" || reading?.refreshing === true;
   const searchBlocked = busy || loadingBody;
@@ -106,6 +108,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     readingRequest.current = null;
     openedResult.current = null;
     setReading(null);
+    setAttachmentRefresh(null);
     setReplyError(null);
   }, []);
   const clear=useCallback(()=>{
@@ -243,20 +246,27 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   },[scope,search,closeReading]);
   async function open(
     hit: Hit,
-    action: "cache" | "download" | "reply-refresh" = "cache",
+    action: "cache" | "download" | "reply-refresh" | "attachment-refresh" = "cache",
     resultButton?: HTMLButtonElement,
   ) {
     const previous = readingRequest.current;
     const download = action !== "cache";
     const replyRefresh = action === "reply-refresh";
-    const original = replyRefresh && reading?.hit === hit ? reading : null;
-    if (download && (!canDownloadFrom(hit.account) || previous?.hit !== hit ||
-        (replyRefresh ? !original || !replyError?.refresh : !previous.canDownload))) return;
+    const refreshingAttachments = action === "attachment-refresh";
+    const original = (replyRefresh || refreshingAttachments) && reading?.hit === hit ? reading : null;
+    const mayDownload = replyRefresh ? original && replyError?.refresh
+      : refreshingAttachments ? original?.status === "ready" && attachmentRefresh
+      : previous?.canDownload;
+    if (download && (!canDownloadFrom(hit.account) || previous?.hit !== hit || !mayDownload)) return;
     if (previous?.pending && isSameMessage(previous.hit, hit)) return;
+    if (action === "cache" && attachmentRefresh && previous && isSameMessage(previous.hit, hit)) return;
     const request = { hit, pending: true, canDownload: false };
     if (resultButton) openedResult.current = { button: resultButton, focusPending: true };
     readingRequest.current = request;
-    if (!original) setReplyError(null);
+    if (!original) {
+      setAttachmentRefresh(null);
+      setReplyError(null);
+    }
     const access = searchBodyAccess(hit, gmail, alibaba);
     if (!access) {
       request.pending = false;
@@ -267,9 +277,12 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     try {
       const body = await access.read(download);
       if (readingRequest.current !== request) return;
-      if (original && !body) throw Error("gmail_reply_metadata_missing");
+      if (original && !body) throw Error(replyRefresh ? "gmail_reply_metadata_missing" : "mail_cache_empty");
       request.canDownload = !body;
-      if (original) setReplyError(null);
+      if (original) {
+        setAttachmentRefresh(null);
+        setReplyError(null);
+      }
       setReading(body ? { hit, status: "ready", body } : { hit, status: "missing" });
     } catch (reason) {
       if (readingRequest.current !== request) return;
@@ -277,7 +290,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       if (original) {
         request.canDownload = previous?.canDownload ?? false;
         setReading(original);
-        setReplyError({ message, refresh: true });
+        if (refreshingAttachments) setAttachmentRefresh({ error: message });
+        else setReplyError({ message, refresh: true });
       } else {
         request.canDownload = download;
         setReading({ hit, status: download ? "missing" : "failed", error: message });
@@ -380,7 +394,17 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
         <MailBody text={reading.body.text} html={reading.body.html}/>
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
           invoke={readingAccess.invoke} message={readingAccess.message}
-          canDownload={canDownloadReading}/>}
+          canDownload={canDownloadReading} stale={attachmentRefresh !== null}
+          onStale={() => {
+            if (readingOwner && readingRequest.current === readingOwner) setAttachmentRefresh({});
+          }}/>}
+      </>}
+      {attachmentRefresh && <>
+        <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
+        {attachmentRefresh.error && <p role="alert">{attachmentRefresh.error}</p>}
+        <button className="ui-button" type="button" aria-disabled={loadingBody || !canDownloadReading || undefined}
+          aria-describedby={needsConnection ? connectionHint : undefined}
+          onClick={() => void open(reading.hit, "attachment-refresh")}>{t("Refresh message for attachments")}</button>
       </>}
       {onReply && readingAccess?.replyDraft && (reading.status === "ready" || reading.status === "missing") &&
         <button className="ui-button" type="button" disabled={loadingBody || replying || replyBlocked} onClick={() => void replyToReading()}>

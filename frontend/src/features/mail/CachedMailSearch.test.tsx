@@ -574,6 +574,83 @@ it("shows cached attachments without offering to download an already cached body
   expect(gmail).toHaveBeenCalledExactlyOnceWith({ kind: "cachedBody", accountId: "a", id: "42" });
 });
 
+it.each(["gmail", "alibaba"] as const)("updates a stale %s attachment only after an explicit message refresh", async provider => {
+  setLocale("en");
+  const account = { id: "a", address: "first@example.test", provider };
+  const gmail = provider === "gmail";
+  const hit = { ...firstHit, provider, epoch: gmail ? null : 7, folder: gmail ? null : "Archive" };
+  const local = vi.fn(async () => ({ items: [hit], more: false }));
+  let refreshes = 0;
+  const transport = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedLabels" || request.kind === "cachedFolders") return [];
+    if (request.kind === "cachedBody") {
+      return { text: "Cached invoice body", plainText: "Cached invoice body", attachments: [{ id: 0, name: "old.pdf", size: 18 }] };
+    }
+    if (request.kind === "read") {
+      if (++refreshes === 1) throw Error(gmail ? "gmail_network" : "mail_connect");
+      return { text: "Updated invoice body", plainText: "Updated invoice body", attachments: [{ id: 2, name: "updated.pdf", size: 29 }] };
+    }
+    if (request.kind === "downloadAttachment" && request.part === 0) throw Error("mail_attachment_changed");
+    if (request.kind === "downloadAttachment" && request.part === 2) return { saved: true };
+    throw Error("Unexpected request");
+  });
+  render(<CachedMailSearch accounts={[account]} current="a" invoke={local as Invoke}
+    gmail={gmail ? transport as Invoke : undefined} alibaba={gmail ? undefined : transport as Invoke} />);
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "fixture" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.click(await screen.findByRole("button", { name: /First fixture/ }));
+  const old = await screen.findByRole("button", { name: "Download attachment old.pdf" });
+  const ops = () => transport.mock.calls.map(([request]) => request).filter(request => request.kind !== "cachedLabels" && request.kind !== "cachedFolders");
+  const ref = gmail ? { accountId: "a", id: "42" } : { accountId: "a", folder: "Archive", uid: 42, uidValidity: 7 };
+  await act(async () => fireEvent.click(old));
+  await act(async () => fireEvent.click(old));
+  expect(ops()).toEqual([{ kind: "cachedBody", ...ref }, { kind: "downloadAttachment", ...ref, part: 0 }]);
+  expect(old.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByText("Cached invoice body")).toBeTruthy();
+
+  const refresh = screen.getByRole("button", { name: "Refresh message for attachments" });
+  fireEvent.click(refresh);
+  await screen.findByText("Could not connect to the mail server. Your local data is unchanged.");
+  expect(screen.getByText("Cached invoice body")).toBeTruthy();
+  expect(old.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(refresh);
+  const updated = await screen.findByRole("button", { name: "Download attachment updated.pdf" });
+  expect(screen.getByText("Updated invoice body")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Download attachment old.pdf" })).toBeNull();
+  expect(ops().filter(request => request.kind === "downloadAttachment")).toHaveLength(1);
+  expect(ops().filter(request => request.kind === "read")).toEqual([
+    { kind: "read", ...ref }, { kind: "read", ...ref },
+  ]);
+  fireEvent.click(updated);
+  await screen.findByText("Attachment saved.");
+  expect(ops().at(-1)).toEqual({ kind: "downloadAttachment", ...ref, part: 2 });
+});
+
+it("keeps a late stale attachment response out of the new search reader", async () => {
+  let finishDownload!: (error: Error) => void;
+  const pending = new Promise<never>((_resolve, reject) => { finishDownload = reject; });
+  const local = vi.fn(async () => ({ items: [firstHit, secondHit], more: false }));
+  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedBody") {
+      const name = request.accountId === "a" ? "first.pdf" : "second.pdf";
+      return { plainText: "Body " + request.accountId, attachments: [{ id: 0, name, size: 10 }] };
+    }
+    if (request.kind === "downloadAttachment" && request.accountId === "a") return pending;
+    if (request.kind === "downloadAttachment" && request.accountId === "b") return { saved: true };
+    throw Error("Unexpected request");
+  });
+  beginAllAccountSearch(local as Invoke, gmail as Invoke);
+  fireEvent.click(await screen.findByRole("button", { name: /First fixture/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Download attachment first.pdf" }));
+  fireEvent.click(screen.getByRole("button", { name: /Second fixture/ }));
+  await screen.findByText("Body b");
+  await act(async () => finishDownload(Error("mail_attachment_changed")));
+  expect(screen.queryByRole("button", { name: "Refresh message for attachments" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Download attachment second.pdf" }));
+  await screen.findByText("Attachment saved.");
+  expect(gmail).toHaveBeenLastCalledWith({ kind: "downloadAttachment", accountId: "b", id: "42", part: 0 });
+});
+
 it("keeps the last valid search page and its opened mail when navigation fails", async () => {
   let rejectNext!: (error: Error) => void;
   const nextPage = new Promise<never>((_resolve, reject) => { rejectNext = reject; });

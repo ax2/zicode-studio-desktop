@@ -5,11 +5,13 @@ import type { Invoke } from "./index";
 export type Attachment = { id: number; name: string; size: number };
 export type MessageRef = {accountId: string; id: string} | {accountId: string; folder?:string; uidValidity: number; uid: number};
 
-export function MailAttachments({ items, invoke, message, canDownload = true }: {
+export function MailAttachments({ items, invoke, message, canDownload = true, stale = false, onStale }: {
   items?: Attachment[];
   invoke?: Invoke;
   message: MessageRef;
   canDownload?: boolean;
+  stale?: boolean;
+  onStale?: () => void;
 }) {
   const connectionHint = useId();
   const lock = useRef(false);
@@ -17,7 +19,7 @@ export function MailAttachments({ items, invoke, message, canDownload = true }: 
   const [status, setStatus] = useState("");
   if (!invoke || !items?.length) return null;
   async function save(part: number) {
-    if (!canDownload || lock.current || !invoke) return;
+    if (!canDownload || stale || lock.current || !invoke) return;
     lock.current = true;
     setBusy(true);
     setStatus(t("Saving attachment…"));
@@ -26,8 +28,13 @@ export function MailAttachments({ items, invoke, message, canDownload = true }: 
       setStatus(t(result.saved ? "Attachment saved." : "Download canceled."));
     } catch (error) {
       const reason = String(error);
-      setStatus(t(reason.includes("mail_attachment_exists") ? "A file with that name already exists. Choose another name." :
-        /credentials_disabled|password_missing|reauthorize/.test(reason) ? "Connect this mail account to download attachments." : "Could not download the attachment."));
+      if (/^(?:Error:\s*)?mail_attachment_changed$/.test(reason)) {
+        onStale?.();
+        setStatus(onStale ? "" : t("The inbox changed. Refresh it before continuing."));
+      } else {
+        setStatus(t(reason.includes("mail_attachment_exists") ? "A file with that name already exists. Choose another name." :
+          /credentials_disabled|password_missing|reauthorize/.test(reason) ? "Connect this mail account to download attachments." : "Could not download the attachment."));
+      }
     } finally {
       lock.current = false;
       setBusy(false);
@@ -37,6 +44,6 @@ export function MailAttachments({ items, invoke, message, canDownload = true }: 
     {!canDownload && <p id={connectionHint}>{t("Connect this mail account to download attachments.")}</p>}
     <ul>
     {items.map(item=><li key={item.id}><span translate="no">{item.name} · {item.size.toLocaleString()} B</span>{"uid" in message && <> ({t("transfer size")})</>}{" "}
-      <button className="ui-button" type="button" aria-disabled={busy || !canDownload || undefined} aria-describedby={canDownload ? undefined : connectionHint} aria-label={t("Download attachment")+" "+item.name} onClick={()=>void save(item.id)}>{t("Download attachment")}</button></li>)}
+      <button className="ui-button" type="button" aria-disabled={busy || stale || !canDownload || undefined} aria-describedby={canDownload ? undefined : connectionHint} aria-label={t("Download attachment")+" "+item.name} onClick={()=>void save(item.id)}>{t("Download attachment")}</button></li>)}
   </ul>{status && <p role="status">{status}</p>}</section>;
 }

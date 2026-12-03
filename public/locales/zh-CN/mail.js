@@ -126,6 +126,8 @@ export default {
   "A file with that name already exists. Choose another name.": "已存在同名文件，请选择其他名称。",
   "Connect this mail account to download attachments.": "请连接此邮箱账号以下载附件。",
   "Could not download the attachment.": "无法下载此附件。",
+  "The message changed. Refresh it before downloading attachments.": "邮件已变更。请刷新邮件后再下载附件。",
+  "Refresh message for attachments": "刷新邮件以下载附件",
   "Image blocked": "图片已屏蔽",
   "This email has no plain-text body. Remote content is not loaded.": "这封邮件没有纯文本正文。未加载远程内容。",
   "Delivery is unknown. Check Gmail Sent before composing another copy. Studio will not resend this revision.": "投递结果未知。请先检查 Gmail 的“已发送”再决定是否另写一封；Studio 不会重投此版本。",
