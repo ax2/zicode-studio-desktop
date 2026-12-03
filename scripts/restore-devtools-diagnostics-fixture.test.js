@@ -1,8 +1,7 @@
 // @vitest-environment node
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
-  copyFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,16 +13,16 @@ import {
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
+import {
+  resolveDiagnosticsFixture,
+  restoreVerifiedFixture,
+} from "./restore-devtools-diagnostics-fixture.mjs";
 
 const command = fileURLToPath(
   new URL("./restore-devtools-diagnostics-fixture.mjs", import.meta.url),
 );
-const index = "3c596ae4ef0fd0a6b1b01f1b7a36978faa2f7579872ff1eb73f80f3f195615a7";
-const packageSource =
-  "tests/fixtures/devtools-9c17-bundle/release/plugin-candidates/diagnostics-0.1.4-candidate-02";
-const receipt =
-  "tests/fixtures/devtools-catalog-2026-10-18-9c17b7b91e84f1c7/package-receipts/com.zicode.devtools.diagnostics-0.1.4-verification.json";
 const owned = [];
+const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function fixture() {
   const scratch = resolve(".cache/task-scratch");
@@ -31,64 +30,97 @@ function fixture() {
   const root = mkdtempSync(join(scratch, "frozen-diagnostics-test-"));
   owned.push(root);
   const cache = join(root, "cache");
+  const wasmBytes = Buffer.from("synthetic diagnosis");
+  const files = [{ path: "tools.wasm", size: wasmBytes.length, sha256: hash(wasmBytes) }];
+  const index = hash(JSON.stringify(files));
+  const receipt = Buffer.from(
+    JSON.stringify({
+      directoryIndexSha256: index,
+      directoryIndexEncoding: {
+        hash: "SHA-256",
+        encoding: "UTF-8",
+        content: "files array in listed order",
+        objectKeyOrder: ["path", "size", "sha256"],
+        ensureAscii: false,
+        separators: [",", ":"],
+        trailingNewline: false,
+      },
+      files,
+    }),
+  );
+  const definition = {
+    commit: "synthetic",
+    indexSha256: index,
+    receiptSha256: hash(receipt),
+    receiptBytes: receipt.length,
+    fileCount: files.length,
+    logicalBytes: wasmBytes.length,
+    acquire: () => {
+      throw Error("fixture_fetch_unexpected");
+    },
+  };
   const entry = join(cache, index);
   const output = join(root, "restore");
-  const run = (target = output) => {
-    const result = spawnSync(process.execPath, [command, cache, target, "--offline"], {
-      encoding: "utf8",
-      env: { ...process.env, PATH: "" },
-      windowsHide: true,
-    });
-    if (result.error) throw result.error;
-    return { status: result.status, result: JSON.parse(result.stdout || result.stderr) };
+  const seed = () => {
+    mkdirSync(join(entry, "package"), { recursive: true });
+    writeFileSync(join(entry, "package", "tools.wasm"), wasmBytes);
+    writeFileSync(join(entry, "verification.json"), receipt);
   };
-  return { root, cache, entry, output, run };
+  const run = (target = output) => restoreVerifiedFixture(cache, target, true, definition);
+  return { root, cache, entry, index, output, receipt, seed, run };
 }
 
 afterEach(() => {
   for (const root of owned.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-it("restores the pinned verified package twice with no Git executable and preserves an existing output", () => {
+it("restores a verified package twice without fetching and preserves an existing output", async () => {
   const f = fixture();
-  mkdirSync(f.entry, { recursive: true });
-  cpSync(packageSource, join(f.entry, "package"), { recursive: true });
-  copyFileSync(receipt, join(f.entry, "verification.json"));
-  expect(f.run()).toMatchObject({
-    status: 0,
-    result: { fileCount: 653, logicalBytes: 5_565_367, indexSha256: index },
-  });
-  expect(f.run(join(f.root, "second"))).toMatchObject({
-    status: 0,
-    result: { indexSha256: index },
-  });
-  expect(f.run()).toMatchObject({ status: 1, result: { code: "fixture_output_exists" } });
-  expect(readFileSync(join(f.output, "verification.json"))).toEqual(readFileSync(receipt));
-  expect(readdirSync(f.cache)).toEqual([index]);
-}, 30_000);
+  f.seed();
+  await expect(f.run()).resolves.toMatchObject({ fileCount: 1, indexSha256: f.index });
+  await expect(f.run(join(f.root, "second"))).resolves.toMatchObject({ indexSha256: f.index });
+  await expect(f.run()).rejects.toThrow("fixture_output_exists");
+  expect(readFileSync(join(f.output, "verification.json"))).toEqual(f.receipt);
+  expect(readdirSync(f.cache)).toEqual([f.index]);
+});
 
-it("refuses missing, incomplete, forged, and modified caches without publishing output", () => {
+it("refuses missing, incomplete, forged, and modified caches without publishing output", async () => {
   const f = fixture();
-  expect(f.run()).toMatchObject({ status: 1, result: { code: "fixture_cache_missing" } });
-  expect(f.run(join(f.cache, "inside"))).toMatchObject({
-    status: 1,
-    result: { code: "fixture_paths_overlap" },
-  });
+  await expect(f.run()).rejects.toThrow("fixture_cache_missing");
+  await expect(f.run(join(f.cache, "inside"))).rejects.toThrow("fixture_paths_overlap");
   expect(existsSync(f.cache)).toBe(false);
   mkdirSync(f.entry, { recursive: true });
-  expect(f.run()).toMatchObject({ status: 1, result: { code: "fixture_cache_incomplete" } });
-  cpSync(packageSource, join(f.entry, "package"), { recursive: true });
-  const forged = readFileSync(receipt);
+  await expect(f.run()).rejects.toThrow("fixture_cache_incomplete");
+  f.seed();
+  const forged = Buffer.from(f.receipt);
   forged[forged.length - 1] ^= 1;
   writeFileSync(join(f.entry, "verification.json"), forged);
-  expect(f.run()).toMatchObject({ status: 1, result: { code: "fixture_receipt_digest_mismatch" } });
-  copyFileSync(receipt, join(f.entry, "verification.json"));
-  const wasm = join(f.entry, "package", "runtime", "tools.wasm");
+  await expect(f.run()).rejects.toThrow("fixture_receipt_digest_mismatch");
+  writeFileSync(join(f.entry, "verification.json"), f.receipt);
+  const wasm = join(f.entry, "package", "tools.wasm");
   const changed = readFileSync(wasm);
   changed[changed.length - 1] ^= 1;
   writeFileSync(wasm, changed);
-  expect(f.run()).toMatchObject({ status: 1, result: { code: "package_digest_mismatch" } });
+  await expect(f.run()).rejects.toThrow("package_digest_mismatch");
   expect(existsSync(f.output)).toBe(false);
   expect(readdirSync(f.root)).toEqual(["cache"]);
   expect(readFileSync(wasm)).toEqual(changed);
-}, 30_000);
+});
+
+it("keeps the normal CLI offline and tells an offline verifier how to prepare the missing package", async () => {
+  const f = fixture();
+  const result = spawnSync(process.execPath, [command, f.cache, f.output, "--offline"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: "" },
+    windowsHide: true,
+  });
+  expect(result.status).toBe(1);
+  expect(JSON.parse(result.stderr)).toEqual({ restored: false, code: "fixture_cache_missing" });
+  await expect(
+    resolveDiagnosticsFixture(f.root, {
+      fetchMissing: true,
+      env: { ZICODE_DEVTOOLS_FIXTURES_OFFLINE: "1" },
+    }),
+  ).rejects.toThrow("scripts/restore-devtools-diagnostics-fixture.mjs");
+  expect(readdirSync(f.root)).toEqual([]);
+});

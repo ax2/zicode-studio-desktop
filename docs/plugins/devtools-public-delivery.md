@@ -2,7 +2,7 @@
 
 Studio 的工具中心可以安装独立的开发插件。v0.7.1 的公开源码保存了下表九个提供方候选目录和对应的外部收据。可只取需要的包，在安装前逐文件核验。具备完整 Studio 源码的机器可直接使用现有目录，无需再下载。
 
-当前源码将这批冻结包保存在 `tests/fixtures/devtools-9c17-bundle/release/`，表中位置和包收据继续适用。已有的旧版检出也可以离线使用。下文按[固定历史提交](https://github.com/ax2/zicode-studio-desktop/tree/01b44da4fd8432a43d78f73cf5c022f3c7c56b60/tests/fixtures/devtools-catalog-2026-10-18-9c17b7b91e84f1c7-package-bundle)取包，因此仍使用该提交中的原目录。
+当前源码在 `tests/fixtures/devtools-9c17-bundle/release/` 保留其中八个冻结包。Diagnostics 0.1.4 使用下面的离线缓存入口。九个包及其原始路径仍可从[固定历史提交](https://github.com/ax2/zicode-studio-desktop/tree/01b44da4fd8432a43d78f73cf5c022f3c7c56b60/tests/fixtures/devtools-catalog-2026-10-18-9c17b7b91e84f1c7-package-bundle)取得，已有旧版检出也可以离线使用。
 
 | 插件 ID 后缀 | 版本 | 包目录（相对 release） | 核对文件数 |
 | --- | --- | --- | ---: |
@@ -26,6 +26,8 @@ node scripts/restore-devtools-diagnostics-fixture.mjs .cache/diagnostics-fixture
 ```
 
 首次获取使用上文固定的公开历史提交。脚本固定原始收据的 SHA-256 和目录索引，对 653 个文件逐一校验。离线模式直接读取同一缓存，不启动 Git。每个输出目录必须是新目录；命令返回其中可供安装的 `package` 路径和旁置的 `verification.json`。如果缓存缺文件或摘要不符，命令返回失败并保留原缓存；可以指定一个新的缓存目录重新获取。
+
+本地 9c17 审计和 BA45 核验会读取 `.cache/diagnostics-run` 或同一版本的缓存。若使用其他恢复目录，将 `ZICODE_DEVTOOLS_DIAGNOSTICS_FIXTURE` 指向包含 `package` 和 `verification.json` 的目录。单独运行核验时默认使用本机文件，`verify-devtools-ba45-bundle.mjs --fetch-diagnostics` 可按需冷取。平台门禁使用该选项，设置 `ZICODE_DEVTOOLS_FIXTURES_OFFLINE=1` 即可限制为本机文件。缺少缓存时，核验会给出恢复命令。
 
 ## 只取一个包
 

@@ -1,5 +1,6 @@
 // Read-only Studio intake audit. Provider root is an explicit input, never a runtime dependency.
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,9 +9,13 @@ import {
   missingPluginProfiles,
   unusedPluginProfiles,
 } from "./check-plugin-manifest-profiles.mjs";
+import { devtools9c17BundleRoot, resolveDevtoolsProviderRoot } from "./devtools-fixture-paths.mjs";
+import {
+  isDetachedDiagnosticsFixture,
+  resolveDiagnosticsFixture,
+} from "./restore-devtools-diagnostics-fixture.mjs";
 import { verifyCatalogRevision } from "./verify-devtools-catalog-revision.mjs";
 import { verifyDevtoolsPackage } from "./verify-devtools-package.mjs";
-import { resolveDevtoolsProviderRoot } from "./devtools-fixture-paths.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const revisionId = "devtools-catalog-2026-10-18-3c7c5aa8ad679a14";
@@ -53,9 +58,19 @@ export async function auditCandidates(
     ) {
       throw new Error("provider_package_identity_invalid");
     }
-    const directory = providerPath(provider, entry.path);
+    let directory = providerPath(provider, entry.path);
+    let providerReceipt = providerPath(provider, entry.receiptPath);
+    if (
+      provider === devtools9c17BundleRoot(root) &&
+      isDetachedDiagnosticsFixture(entry) &&
+      !existsSync(directory)
+    ) {
+      const restored = await resolveDiagnosticsFixture(root);
+      directory = restored.packageDirectory;
+      providerReceipt = restored.verificationFile;
+    }
     const providerReceiptSha256 = createHash("sha256")
-      .update(await readFile(providerPath(provider, entry.receiptPath)))
+      .update(await readFile(providerReceipt))
       .digest("hex");
     if (providerReceiptSha256 !== entry.receiptSha256) {
       throw new Error(`provider_candidate_receipt_mismatch:${entry.packageId}`);

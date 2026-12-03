@@ -90,7 +90,7 @@ describe("developer platform evidence", () => {
     const localBundle = CHECKS.find((step) => step.id === "devtools-ba45-local-bundle");
     expect(localBundle).toMatchObject({
       command: "bun",
-      args: ["run", "scripts/verify-devtools-ba45-bundle.mjs"],
+      args: ["run", "scripts/verify-devtools-ba45-bundle.mjs", "--fetch-diagnostics"],
     });
     expect(localBundle.advisory).not.toBe(true);
     expect(CHECKS.indexOf(localBundle)).toBeLessThan(CHECKS.findIndex((step) => step.id === "rust-tests"));

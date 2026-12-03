@@ -53,7 +53,7 @@ export const CHECKS = [
   {
     id: "devtools-ba45-local-bundle",
     command: "bun",
-    args: ["run", "scripts/verify-devtools-ba45-bundle.mjs"],
+    args: ["run", "scripts/verify-devtools-ba45-bundle.mjs", "--fetch-diagnostics"],
   },
   {
     id: "devtools-view-navigation-candidates",
