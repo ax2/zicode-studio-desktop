@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
 import { NotesNav } from "./NotesApp";
@@ -21,8 +21,13 @@ async function fixture() {
     if (!note) throw Error("missing note"); note.notebookId = request.targetNotebookId; return {};
   });
   const save = vi.fn();
+  const read = vi.fn<NotesGatewayLike["get"]>(async (_scene, _workspace, book, id) => {
+    const note = notes.find(row => row.notebookId === book && row.id === id);
+    if (!note) throw Error("missing note");
+    return { note: structuredClone(note) };
+  });
   const gateway = { list: async () => ({ snapshot: { notebooks: ["a", "b", "c"].map(id => ({ id, title: id })), notes: structuredClone(notes), tags: [] } }),
-    get: async (_scene: string, _workspace: string, book: string, id: string) => ({ note: structuredClone(notes.find(note => note.notebookId === book && note.id === id)) }),
+    get: read,
     knowledge: async () => ({ snapshot: { links: [] } }), listTrash: async () => ({ trash: [] }), delete: remove, moveNote: move, save } as unknown as NotesGatewayLike;
   const store = createNotesStore({ gateway, getTarget: () => ({ sceneId: "programming", workspaceId: "synthetic-selection" }),
     shortcutRepository: { read: async () => emptyShortcuts(), change: async (_scope, action) => applyShortcutChange(emptyShortcuts(), action) },
@@ -31,7 +36,7 @@ async function fixture() {
   store.setState({ selectMode: true, expandedNotebookIds: new Set(["a", "c"]) });
   const view = render(<NotesNav store={store} />);
   function row(title: string) { return view.getByText(title).closest(".notes-tree-note") as HTMLElement; }
-  return { store, notes, remove, move, save, view, row };
+  return { store, notes, read, remove, move, save, view, row };
 }
 
 it("selects and deletes only the original when its conflict copy has the same note ID", async () => {
@@ -65,3 +70,32 @@ it("keyboard selection identifies the notebook as well as the note", async () =>
   expect(f.store.getState().selectedNoteIds).toEqual([referenceKey({ notebookId: "c", id: "same-note" })]);
   expect(f.row("Original").getAttribute("aria-pressed")).toBe("false");
 });
+
+it.each(["success", "failure after returning"] as const)(
+  "ignores a stale note read after opening the trash (%s)",
+  async (result) => {
+    const { store, notes, read } = await fixture();
+    await act(async () => { await store.getState().selectNote(notes[0]); });
+    let settle!: () => void;
+    read.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      settle = result === "success"
+        ? () => resolve({ note: notes[1] })
+        : () => reject(Error("Stale note read failed"));
+    }));
+    const opening = store.getState().selectNote(notes[1]);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await store.getState().openTrash();
+      if (result === "failure after returning") store.getState().setMode("library");
+      settle();
+      await opening;
+    });
+    expect(store.getState()).toMatchObject({
+      mode: result === "success" ? "trash" : "library",
+      selectedNote: { notebookId: notes[0].notebookId, id: notes[0].id },
+      draftContent: notes[0].content,
+      loading: false,
+      error: null,
+    });
+  },
+);
