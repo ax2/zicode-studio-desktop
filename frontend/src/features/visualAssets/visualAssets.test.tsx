@@ -93,6 +93,54 @@ it("resets the cursor for a filename search and keeps restore disabled on an emp
   await screen.findByText("first.png");
 });
 
+it("keeps the pending semantic search through a filename refresh and resets it for a new workspace", async () => {
+  let finishSearch!: (response: { concepts: string[] }) => void;
+  const expansion = new Promise<{ concepts: string[] }>((resolve) => { finishSearch = resolve; });
+  const invoke = vi.fn<Invoke>(async (_command, args) => {
+    const request = args.request as { kind: string; action?: { kind: string } };
+    if (request.kind === "backupStatus") return { job: null };
+    if (request.kind === "list") return { libraryId: "library", page: { assets: [], next: null } };
+    if (request.kind === "searchConcepts") {
+      return { matches: [{ id: 4, name: "cost.png", matched: ["费用"] }] };
+    }
+    if (request.kind === "queryModel" && request.action?.kind === "catalog") {
+      return {
+        models: [{ provider: "local", model: "m", name: "Model", endpoint: "http://localhost" }],
+      };
+    }
+    if (request.kind === "queryModel" && request.action?.kind === "expand") return expansion;
+    throw new Error("Unexpected visual library request");
+  });
+  const { rerender } = render(<VisualAssetsApp invoke={invoke} workspaceId="first" sceneId="scene" />);
+  const semantic = await screen.findByText("Semantic search");
+  fireEvent.click(semantic);
+  fireEvent.click(screen.getByRole("button", { name: "Load search models" }));
+  fireEvent.change(await screen.findByLabelText("Search model"), { target: { value: "0" } });
+  fireEvent.change(screen.getByLabelText("Search phrase"), { target: { value: "开销" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review model search" }));
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search image filenames" }), {
+    target: { value: "另一张" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await screen.findByText("No filenames match this search.");
+  finishSearch({ concepts: ["费用"] });
+  await screen.findByRole("button", { name: "cost.png" });
+  expect(screen.getByLabelText<HTMLInputElement>("Search phrase").value).toBe("开销");
+  expect(invoke).toHaveBeenCalledWith("visual_assets_control", {
+    workspaceId: "first",
+    request: { kind: "searchConcepts", libraryId: "library", query: "开销", concepts: ["费用"] },
+  });
+  expect(invoke.mock.calls.filter(([, { request }]) => (request as { kind: string }).kind === "queryModel")).toHaveLength(2);
+
+  rerender(<VisualAssetsApp invoke={invoke} workspaceId="second" sceneId="scene" />);
+  const nextSemantic = await screen.findByText("Semantic search");
+  expect(nextSemantic.closest("details")?.open).toBe(false);
+  fireEvent.click(nextSemantic);
+  expect(screen.getByLabelText<HTMLInputElement>("Search phrase").value).toBe("");
+  expect(screen.queryByRole("button", { name: "cost.png" })).toBeNull();
+});
+
 it("reloads committed assets after a partial import and shows failures and exact matches", async () => {
   let imported = false;
   const invoke = vi.fn<Invoke>(async (_command, args) => {
