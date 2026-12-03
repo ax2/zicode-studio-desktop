@@ -25,6 +25,8 @@ export default {
   "Refresh Gmail labels": "刷新 Gmail 标签",
   "Could not read saved Gmail labels.": "无法读取本机保存的 Gmail 标签。",
   "Retry saved Gmail labels": "重试读取本机 Gmail 标签",
+  "Could not read the saved Gmail connection.": "无法读取本机保存的 Gmail 连接状态。",
+  "Retry saved Gmail connection": "重试读取本机 Gmail 连接",
   "Show saved messages": "查看已缓存的邮件",
   "Refresh from server": "从服务器刷新",
   "Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.": "最新邮件已刷新，部分较早的邮件未能同步。请从服务器刷新以重试。",

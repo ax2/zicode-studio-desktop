@@ -79,6 +79,41 @@ it.each([
   expect(a.kinds().some(kind => kind === "sync" || kind === "read")).toBe(false);
 });
 
+it.each([
+  { cacheError: "mail_cache_empty", action: "Download message body", requestKind: "read" },
+  { cacheError: "mail_storage", action: "Try again", requestKind: "cachedBody" },
+])("keeps $action available after refreshing the same offline message", async ({ cacheError, action, requestKind }) => {
+  const a = setup("alibaba", true);
+  const initial = a.remote.getMockImplementation();
+  if (!initial) throw Error("Missing transport fixture");
+  const cachedHeader = { ...summary, subject: "Refreshed cached header" };
+  let refreshed = false;
+  let cachedReads = 0;
+  a.remote.mockImplementation(async request => {
+    if (request.kind === "cachedPage" && refreshed) return { uidValidity: 7, messages: [cachedHeader], next: null };
+    if (request.kind === "cachedBody") {
+      if (cachedReads++ === 0) throw Error(cacheError);
+      return { summary: cachedHeader, text: "Body after explicit recovery" };
+    }
+    if (request.kind === "read") return { summary: cachedHeader, text: "Body after explicit recovery" };
+    return initial(request);
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: /Inbox fixture/ }));
+  const reading = () => within(screen.getByRole("article", { name: "Selected message" }));
+  await waitFor(() => expect(reading().getByRole("button", { name: action }).matches(":disabled")).toBe(false));
+  const beforeRefresh = a.remote.mock.calls.length;
+  refreshed = true;
+  fireEvent.click(button("Show offline inbox"));
+  const updated = await screen.findByRole("button", { name: /Refreshed cached header/ });
+  expect(updated.getAttribute("aria-pressed")).toBe("true");
+  expect(a.kinds().slice(beforeRefresh)).toEqual(["cachedPage"]);
+
+  fireEvent.click(reading().getByRole("button", { name: action }));
+  await reading().findByText("Body after explicit recovery");
+  expect(a.remote).toHaveBeenLastCalledWith({ kind: requestKind, accountId: "a", uidValidity: 7, uid: summary.uid });
+});
+
 it("explains why a clipped header cannot be used to create a reply", async () => {
   setLocale("en");
   const clipped = { ...summary, headerLimited: true };
