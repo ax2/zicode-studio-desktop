@@ -35,7 +35,7 @@ mod desktop_window_controls;
 mod desktop_workspace_trash;
 use desktop_workspace_trash::{
     delete_workspace, delete_workspace_trash_entry, empty_workspace_trash, list_workspace_trash,
-    restore_workspace,
+    purge_expired_workspace_trash, restore_workspace,
 };
 mod desktop_window_state;
 use desktop_window_state::{

@@ -73,7 +73,10 @@ fn is_workspace_trash_entry(dir: &Path, trash_root: &Path) -> bool {
 /// Remove workspace trash entries older than the 30-day retention window.
 /// Only directories carrying a manifest are considered, so arbitrary folders
 /// under the trash root are never touched. Returns the number purged.
-fn purge_expired_workspace_trash(trash_root: &Path, now_secs: i64) -> Result<usize, String> {
+pub(super) fn purge_expired_workspace_trash(
+    trash_root: &Path,
+    now_secs: i64,
+) -> Result<usize, String> {
     if !trash_root.is_dir() {
         return Ok(0);
     }
