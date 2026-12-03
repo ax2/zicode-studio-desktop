@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { MailAttachments } from "./MailAttachments";
 import { type CreateMailReply, gmailReplyNeedsRefresh } from "./GmailInbox";
@@ -20,10 +20,10 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadCurrentAttachments, accountsWithoutAttachmentAccess, onReply, replyBlocked = false}: {
+export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, accountsWithoutReadAccess, onReply, replyBlocked = false}: {
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
-  canDownloadCurrentAttachments?: boolean;
-  accountsWithoutAttachmentAccess?: ReadonlySet<string>;
+  canDownloadFromCurrent?: boolean;
+  accountsWithoutReadAccess?: ReadonlySet<string>;
   onReply?: CreateMailReply;
   replyBlocked?: boolean;
 }) {
@@ -49,6 +49,12 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const searchGeneration = useRef(0);
   const readingRequest = useRef<{ hit: Hit; pending: boolean; canDownload: boolean } | null>(null);
   const readingAccess = reading && searchBodyAccess(reading.hit, gmail, alibaba);
+  function canDownloadFrom(account: string): boolean {
+    return account === current ? canDownloadFromCurrent !== false : !accountsWithoutReadAccess?.has(account);
+  }
+  const canDownloadReading = reading ? canDownloadFrom(reading.hit.account) : false;
+  const needsConnection = readingAccess && !canDownloadReading && (reading?.status === "missing" || replyError?.refresh);
+  const connectionHint = useId();
   const loadingBody = reading?.status === "loading" || reading?.refreshing === true;
   const searchBlocked = busy || loadingBody;
   const updatedAccounts = useRef(new Set<string>());
@@ -244,7 +250,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     const download = action !== "cache";
     const replyRefresh = action === "reply-refresh";
     const original = replyRefresh && reading?.hit === hit ? reading : null;
-    if (download && (previous?.hit !== hit || (replyRefresh ? !original || !replyError?.refresh : !previous.canDownload))) return;
+    if (download && (!canDownloadFrom(hit.account) || previous?.hit !== hit ||
+        (replyRefresh ? !original || !replyError?.refresh : !previous.canDownload))) return;
     if (previous?.pending && isSameMessage(previous.hit, hit)) return;
     const request = { hit, pending: true, canDownload: false };
     if (resultButton) openedResult.current = { button: resultButton, focusPending: true };
@@ -359,9 +366,12 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       {reading.status === "failed" && readingAccess && <button className="ui-button" type="button" onClick={() => {
         if (readingRequest.current?.hit === reading.hit) void open(reading.hit);
       }}>{t("Try again")}</button>}
+      {needsConnection && <p id={connectionHint}>{t("Connect this mail account to download the message body.")}</p>}
       {reading.status === "missing" && <>
-        <p>{t(readingAccess ? "This message is not available offline. Download it explicitly to read it." : "No message body is saved on this device.")}</p>
-        {readingAccess && !replyError?.refresh && <button className="ui-button" type="button" onClick={() => void open(reading.hit, "download")}>
+        {!needsConnection && <p>{t(readingAccess ? "This message is not available offline. Download it explicitly to read it." : "No message body is saved on this device.")}</p>}
+        {readingAccess && !replyError?.refresh && <button className="ui-button" type="button"
+          aria-disabled={!canDownloadReading || undefined} aria-describedby={needsConnection ? connectionHint : undefined}
+          onClick={() => void open(reading.hit, "download")}>
           {t("Download message body")}
         </button>}
       </>}
@@ -370,9 +380,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
         <MailBody text={reading.body.text} html={reading.body.html}/>
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
           invoke={readingAccess.invoke} message={readingAccess.message}
-          canDownload={reading.hit.account === current
-            ? canDownloadCurrentAttachments !== false
-            : !accountsWithoutAttachmentAccess?.has(reading.hit.account)}/>}
+          canDownload={canDownloadReading}/>}
       </>}
       {onReply && readingAccess?.replyDraft && (reading.status === "ready" || reading.status === "missing") &&
         <button className="ui-button" type="button" disabled={loadingBody || replying || replyBlocked} onClick={() => void replyToReading()}>
@@ -380,7 +388,10 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
         </button>}
       {replying && <p role="status">{t("Saving…")}</p>}
       {replyError && <p role="alert">{replyError.message}</p>}
-      {replyError?.refresh && readingAccess && <button className="ui-button" type="button" disabled={loadingBody || replying || replyBlocked} onClick={() => void open(reading.hit, "reply-refresh")}>
+      {replyError?.refresh && readingAccess && <button className="ui-button" type="button"
+        disabled={loadingBody || replying || replyBlocked}
+        aria-disabled={!canDownloadReading || undefined} aria-describedby={needsConnection ? connectionHint : undefined}
+        onClick={() => void open(reading.hit, "reply-refresh")}>
         {t("Refresh message to reply")}
       </button>}
     </article>}
