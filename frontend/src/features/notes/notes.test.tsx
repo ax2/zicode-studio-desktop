@@ -3008,6 +3008,74 @@ describe("notes React components", () => {
     await waitFor(() => expect(document.activeElement).toBe(titleInput));
   });
 
+  it("focuses the new title without replacing the open editor", async () => {
+    const store = storeWithGateway({
+      create: async (_scene, _workspace, notebookId, fields) => ({
+        note: { ...NOTE, ...fields, id: "new-note", notebookId },
+      }),
+    });
+    await store.getState().load();
+    await store.getState().selectNote(SNAPSHOT.notes[0]);
+    store.getState().setPreview(false);
+    const { container } = render(<><NotesNav store={store} /><NotesContent store={store} /></>);
+    const title = container.querySelector<HTMLInputElement>(".notes-title-input")!;
+    container.querySelector("textarea")?.focus();
+
+    const create = container.querySelector<HTMLButtonElement>(
+      '[data-notebook-id="book-1"] > summary .notes-notebook-new-note',
+    )!;
+    fireEvent.click(create);
+
+    await waitFor(() => expect(title.value).toBe(t("Untitled note")));
+    expect(container.querySelector(".notes-title-input")).toBe(title);
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    expect(title.selectionStart).toBe(0);
+    expect(title.selectionEnd).toBe(title.value.length);
+  });
+
+  it.each([".notes-notebook-new-note", ".notes-notebook-capture"])(
+    "keeps the active notebook when saving before %s fails",
+    async (action) => {
+      const save = vi.fn<NotesGatewayLike["save"]>().mockRejectedValueOnce(Error("Local notes unavailable"));
+      const create = vi.fn<NotesGatewayLike["create"]>(async (_scene, _workspace, notebookId, fields) => ({
+        note: { ...NOTE, ...fields, id: "new-note", notebookId },
+      }));
+      const store = storeWithGateway({ save, create });
+      await store.getState().load();
+      await store.getState().selectNote(SNAPSHOT.notes[0]);
+      store.getState().setPreview(false);
+      store.getState().setDraft({ content: "Unsaved edits stay here" });
+      store.getState().cancelAutosave();
+      const { container } = render(<><NotesNav store={store} /><NotesContent store={store} /></>);
+      const button = container.querySelector<HTMLButtonElement>(`[data-notebook-id="book-2"] ${action}`)!;
+      fireEvent.click(button);
+
+      await waitFor(() => expect(save).toHaveBeenCalledOnce());
+      await waitFor(() => expect(store.getState().error?.message).toContain("Local notes unavailable"));
+      expect(store.getState()).toMatchObject({
+        dirty: true,
+        mode: "library",
+        selectedNotebookId: "book-1",
+        selectedNote: { id: "note-1", notebookId: "book-1" },
+        draftContent: "Unsaved edits stay here",
+      });
+      expect(create).not.toHaveBeenCalled();
+
+      save.mockImplementationOnce(async (_scene, _workspace, note) => ({ note }));
+      fireEvent.click(button);
+      await waitFor(() => expect(store.getState().selectedNotebookId).toBe("book-2"));
+      if (action === ".notes-notebook-capture") {
+        expect(store.getState().mode).toBe("capture");
+        expect(create).not.toHaveBeenCalled();
+      } else {
+        expect(store.getState().selectedNote).toMatchObject({ id: "new-note", notebookId: "book-2" });
+        expect(create).toHaveBeenCalledWith(
+          "programming", "ws-1", "book-2", expect.objectContaining({ content: "" }),
+        );
+      }
+    },
+  );
+
   it("caps the note title length to the backend limit", async () => {
     const store = storeWithGateway();
     await store.getState().load();

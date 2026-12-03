@@ -234,9 +234,9 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   togglePinned(noteId: string, notebookId?: string): void;
   discussInChat(note: Note, selection: string): Promise<void>;
   attachmentUrl(note: Note, attachmentId: string): string;
-  newNote(): Promise<void>;
+  newNote(notebookId?: string): Promise<void>;
   duplicateNote(): Promise<void>;
-  startCapture(): Promise<void>;
+  startCapture(notebookId?: string): Promise<void>;
   summarizeText(text: string, title?: string): Promise<string | null>;
   clearSummary(): void;
   captureChatExchange(input: { question?: string; answer?: string; sessionId?: string }): Promise<Note>;
