@@ -7,7 +7,7 @@
 //   2. each migrated feature (frontend/src/features/<name>/index.ts) bundles to
 //      public/native/react/<name>.js with React externalized to the vendor copy.
 const { build } = require("esbuild");
-const { mkdirSync } = require("node:fs");
+const { mkdirSync, rmSync } = require("node:fs");
 const path = require("node:path");
 const { writeBuildOutput } = require("./write-build-output.cjs");
 
@@ -75,6 +75,7 @@ async function run() {
     minify: true,
     logLevel: "info",
   });
+  rmSync(path.join(outdir, "startup-failure.js"), { force: true });
 }
 
 run().catch((error) => {

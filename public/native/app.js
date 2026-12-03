@@ -109,7 +109,7 @@ import { setupSceneIndicator } from "./react/scene-indicator.js";
 import { setupSessionSearchDialog } from "./react/session-search-dialog.js";
 import { SessionSidebar } from "./react/session-sidebar.js";
 import { getSelectedSceneId, setupAppUpdater, setupSettingsPanel } from "./react/settings.js";
-import { renderStartupFailure } from "./react/startup-failure.js";
+import { renderStartupFailure } from "./features/startup-failure.js";
 import { setupTaskCenterApp } from "./react/tasks.js";
 import { setupTranslationApp } from "./react/translate.js";
 import { setupWatchApp, WatchHttpGateway } from "./react/watch.js";

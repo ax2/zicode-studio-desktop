@@ -36,7 +36,6 @@ module.exports = {
   dialog: "dialog/index.ts",
   "inline-extension-prompt": "inlineExtensionPrompt/index.ts",
   "plugin-manager-view": "pluginManagerView/index.ts",
-  "startup-failure": "startupFailure/index.ts",
   "notification-center": "notificationCenter/index.ts",
   "command-palette": "commandPalette/index.ts",
   "scene-indicator": "sceneIndicator/index.ts",

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { setLocale } from "../../i18n.js";
-import { renderStartupFailure } from "../react/startup-failure.js";
+import { renderStartupFailure } from "./startup-failure.js";
 
 describe("startup failure", () => {
   it("renders a localized pairing block and retries explicitly", () => {
@@ -13,6 +13,7 @@ describe("startup failure", () => {
     );
 
     const surface = document.querySelector("[data-startup-failure]");
+    expect(surface.parentElement).toBe(document.body);
     expect(document.body.classList.contains("startup-failed")).toBe(true);
     expect(document.querySelector(".app-layout").hasAttribute("inert")).toBe(true);
     expect(document.querySelector(".app-layout").getAttribute("aria-hidden")).toBe("true");

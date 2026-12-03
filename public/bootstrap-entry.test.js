@@ -14,7 +14,7 @@ describe("bootstrap entry", () => {
     vi.doMock("./native/features/mobile-start-route.js", () => ({
       restoreMobileStartRoute: () => false,
     }));
-    vi.doMock("./native/react/startup-failure.js", () => ({
+    vi.doMock("./native/features/startup-failure.js", () => ({
       renderStartupFailure: vi.fn(),
     }));
     vi.doMock("./i18n.js", () => ({ initializeI18n }));
@@ -40,7 +40,7 @@ describe("bootstrap entry", () => {
     vi.doMock("./native/features/mobile-start-route.js", () => ({
       restoreMobileStartRoute: () => false,
     }));
-  vi.doMock("./native/react/startup-failure.js", () => ({
+    vi.doMock("./native/features/startup-failure.js", () => ({
       renderStartupFailure: renderFailure,
     }));
     vi.doMock("./i18n.js", () => ({ initializeI18n }));
@@ -62,7 +62,7 @@ describe("bootstrap entry", () => {
     vi.doMock("./native/features/mobile-start-route.js", () => ({
       restoreMobileStartRoute: () => true,
     }));
-  vi.doMock("./native/react/startup-failure.js", () => ({
+    vi.doMock("./native/features/startup-failure.js", () => ({
       renderStartupFailure: renderFailure,
     }));
     vi.doMock("./i18n.js", () => ({ initializeI18n }));
@@ -89,7 +89,7 @@ describe("bootstrap entry", () => {
     vi.doMock("./native/features/mobile-start-route.js", () => ({
       restoreMobileStartRoute: () => false,
     }));
-  vi.doMock("./native/react/startup-failure.js", () => ({
+    vi.doMock("./native/features/startup-failure.js", () => ({
       renderStartupFailure: renderFailure,
     }));
     vi.doMock("./i18n.js", () => ({ initializeI18n: vi.fn() }));
@@ -104,6 +104,40 @@ describe("bootstrap entry", () => {
       expect(replace).toHaveBeenCalledWith("/app/workspaces/ws-1/sessions/s-1?pairingToken=x"),
     );
     expect(renderFailure).not.toHaveBeenCalled();
+  });
+
+  it("renders a readable bootstrap failure without the React vendor module", async () => {
+    document.body.innerHTML = '<div class="app-layout">Loading Studio</div>';
+    vi.doUnmock("./native/features/startup-failure.js");
+    vi.doMock("react", () => {
+      throw new Error("React vendor module unavailable");
+    });
+    vi.doMock("./native/features/mobile-start-route.js", () => ({
+      restoreMobileStartRoute: () => false,
+    }));
+    vi.doMock("./i18n.js", async (importOriginal) => ({
+      ...(await importOriginal()),
+      initializeI18n: vi.fn(),
+      t: (key) => key,
+    }));
+    vi.doMock("./native/app.js", () => {
+      throw new TypeError("Failed to fetch dynamically imported module");
+    });
+
+    try {
+      await import("./bootstrap-entry.js");
+      await vi.waitFor(() => {
+        const panel = document.querySelector("body > [data-startup-failure]");
+        expect(panel?.textContent).toContain("ZiCode could not load the interface");
+        expect(panel?.textContent).toContain("build:frontend");
+        expect(document.querySelector(".app-layout").hidden).toBe(true);
+        expect(document.activeElement.textContent).toBe("Retry");
+      });
+    } finally {
+      vi.doUnmock("react");
+      document.body.classList.remove("startup-failed");
+      document.body.innerHTML = "";
+    }
   });
 
   it("renders an offline screen when the desktop is unreachable from a bare URL", async () => {
@@ -121,7 +155,7 @@ describe("bootstrap entry", () => {
     vi.doMock("./native/features/mobile-start-route.js", () => ({
       restoreMobileStartRoute: () => false,
     }));
-  vi.doMock("./native/react/startup-failure.js", () => ({
+    vi.doMock("./native/features/startup-failure.js", () => ({
       renderStartupFailure: renderFailure,
     }));
     vi.doMock("./i18n.js", () => ({ initializeI18n: vi.fn() }));
