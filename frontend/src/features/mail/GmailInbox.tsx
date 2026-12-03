@@ -53,6 +53,9 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const [labels,setLabels]=useState<Label[]>([]);
   const [cachedLabelsFailed, setCachedLabelsFailed] = useState(false);
   const [message,setMessage]=useState<Message|null>(null),[body,setBody]=useState<Body|null>(null);
+  const [staleAttachments, setStaleAttachments] = useState(() => new Set<string>());
+  const activeBody = useRef(body);
+  activeBody.current = body;
   const [localBodyFailed, setLocalBodyFailed] = useState(false);
   const [replyRefresh,setReplyRefresh]=useState(false);
   const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[notice,setNotice]=useState("");
@@ -91,6 +94,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     operation.current="init"; setBusy("init");setGrant(none);setSavedGrantUnavailable(false);
     grantCallback.current({ send: false });
     setPage(null);setMessage(null);setBody(null);setServerPage(false);setNotice("");
+    setStaleAttachments(new Set());
     setPageRecovery(null);
     setLabels([]);setCachedLabelsFailed(false);setLabel("INBOX");
     void Promise.allSettled([
@@ -272,22 +276,41 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       if (isCurrent()) setPage(inbox);
     }, () => {});
   }
+  function acceptFreshBody(messageId: string, fresh: Body) {
+    setBody(fresh);
+    setLocalBodyFailed(false);
+    setReplyRefresh(false);
+    setStaleAttachments(previous => {
+      if (!previous.has(messageId)) return previous;
+      const next = new Set(previous);
+      next.delete(messageId);
+      return next;
+    });
+  }
+  function refreshMessage(m: Message) {
+    if (!grant.read) return;
+    void run("read", () => invoke<Body>({ kind: "read", accountId: id, id: m.id }),
+      fresh => acceptFreshBody(m.id, fresh));
+  }
   function select(m: Message, mode: "open" | "cache" | "download" = "open") {
-    if (operation.current) return;
+    if (operation.current || (mode === "open" && body && message?.id === m.id && staleAttachments.has(m.id))) return;
     setMessage(m);setBody(null);setReplyRefresh(false);setLocalBodyFailed(false);
-    const message = { accountId: id, id: m.id };
+    const target = { accountId: id, id: m.id };
     void run("read", async isCurrent => {
       if (mode !== "download") {
         let cached: Body | null;
-        try { cached = await invoke<Body | null>({ kind: "cachedBody", ...message }); }
+        try { cached = await invoke<Body | null>({ kind: "cachedBody", ...target }); }
         catch {
           if (isCurrent()) setLocalBodyFailed(true);
-          return null;
+          return { body: null, fresh: false };
         }
-        if (cached || mode === "cache" || !readFromServer || !isCurrent()) return cached;
+        if (cached || mode === "cache" || !readFromServer || !isCurrent()) return { body: cached, fresh: false };
       }
-      return invoke<Body>({ kind: "read", ...message });
-    }, setBody);
+      return { body: await invoke<Body>({ kind: "read", ...target }), fresh: true };
+    }, result => {
+      if (result.fresh && result.body) acceptFreshBody(m.id, result.body);
+      else setBody(result.body);
+    });
   }
   const disconnected=!grant.connected;
   const connectionStatus = savedGrantUnavailable ? "Could not read the saved Gmail connection."
@@ -296,6 +319,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     : grant.read === false ? (grant.send ? "Gmail is connected for sending only." : "Reconnect Gmail with the permission needed for this action.")
     : grant.send ? "Gmail is connected for reading and sending." : "Gmail is connected for reading.";
   const readFromServer = serverPage && !disconnected && grant.read === true;
+  const attachmentsNeedRefresh = message !== null && staleAttachments.has(message.id);
   const recoverPage = readFromServer && pageRecovery?.cursor === page?.nextCursor ? pageRecovery?.next : undefined;
   return <section aria-label={t("Gmail inbox")}>
     <fieldset disabled={Boolean(busy)}><legend>{t("Mail connection")}</legend>
@@ -309,7 +333,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       <MailDisconnect connected={!disconnected} label={t("Disconnect Gmail")} prompt={t("Disconnect Gmail on this device? Saved drafts will remain.")}
         disconnect={clear=>run("disconnect",()=>invoke<{revoked:boolean}>({kind:"disconnect",accountId:id,clearCache:clear}),r=>{
           saveGrant(none);
-          if(clear){setServerPage(false);setLabel("INBOX");setLabels([]);setCachedLabelsFailed(false);setPage(null);setMessage(null);setBody(null);window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
+          if(clear){setServerPage(false);setLabel("INBOX");setLabels([]);setCachedLabelsFailed(false);setPage(null);setMessage(null);setBody(null);setStaleAttachments(new Set());window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
           setNotice(t(r.revoked?"Gmail disconnected.":"Disconnected on this device. Review Google account permissions to confirm revocation."))
         })}/>
     </fieldset>
@@ -339,7 +363,16 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           recoverPage === "cache" ? "Load older saved messages" : "Load older messages")}</button>}
       </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
       {message&&<article aria-label={t("Selected message")}><h3 translate="no">{message.subject||t("No subject")}</h3><p translate="no">{message.from}</p>
-        {body?<><MailBody text={body.plainText} html={body.html}/><MailAttachments key={message.id} items={body.attachments} invoke={invoke} message={{accountId:id,id:message.id}} canDownload={!disconnected && grant.read === true}/></>:localBodyFailed ? <>
+        {body?<><MailBody text={body.plainText} html={body.html}/>
+          <MailAttachments key={message.id} items={body.attachments} invoke={invoke} message={{accountId:id,id:message.id}}
+            canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh} onStale={() => {
+              if (activeBody.current === body) setStaleAttachments(previous => new Set(previous).add(message.id));
+            }}/>
+          {attachmentsNeedRefresh && <>
+            <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
+            <button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message for attachments")}</button>
+          </>}
+        </>:localBodyFailed ? <>
           <p role="alert">{t("Could not access local mail data.")}</p>
           <button className="ui-button" type="button" onClick={()=>select(message,"cache")}>{t("Try again")}</button>
         </>:!busy&&<p>{t("This message is not available offline. Download it explicitly to read it.")}</p>}
@@ -348,13 +381,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           setReplyRefresh(false);
           void run("reply",active=>onReply(id,()=>invoke<Draft>({kind:"replyDraft",accountId:id,id:message.id}),active),()=>{});
         }}>{t("Create reply draft")}</button>}
-        {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => {
-          void run("read", () => invoke<Body>({kind:"read",accountId:id,id:message.id}), refreshed => {
-            setBody(refreshed);
-            setLocalBodyFailed(false);
-            setReplyRefresh(false);
-          });
-        }}>{t("Refresh message to reply")}</button>}
+        {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message to reply")}</button>}
       </article>}
     </fieldset>
     {notice&&<p role="status">{notice}</p>}
