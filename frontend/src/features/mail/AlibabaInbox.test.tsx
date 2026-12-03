@@ -36,6 +36,49 @@ function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody
   return {remote,local,view,kinds:()=>remote.mock.calls.map(c=>c[0].kind)};
 }
 const button=(name:string)=>screen.getByRole("button",{name});
+it.each([
+  { folder: "INBOX", subject: "Inbox fixture", refresh: "Show offline inbox" },
+  { folder: "Archive", subject: "Archive fixture", refresh: "Show saved messages" },
+])("keeps reading the same message when refreshing the offline $folder", async ({ folder, subject, refresh }) => {
+  const a = setup("alibaba", false);
+  const initial = a.remote.getMockImplementation();
+  if (!initial) throw Error("Missing transport fixture");
+  const folderArg = folder === "INBOX" ? {} : { folder };
+  const open = { ...summary, subject };
+  let snapshot: { title: string; uidValidity: number } | undefined;
+  a.remote.mockImplementation(request => {
+    if (request.kind === "cachedPage" && snapshot) {
+      expect(request).toEqual({ kind: "cachedPage", accountId: "a", cursor: null, limit: 20, ...folderArg });
+      return Promise.resolve({ ...snapshot, messages: [{ ...open, subject: snapshot.title }], next: null });
+    }
+    if (request.kind === "cachedBody") {
+      expect(request).toEqual({ kind: "cachedBody", accountId: "a", uidValidity: 7, uid: open.uid, ...folderArg });
+      return Promise.resolve({ summary: open, text: "Body already saved", attachments: [{ id: 0, name: "fixture.txt", size: 8 }] });
+    }
+    return initial(request);
+  });
+
+  await screen.findByText("Inbox fixture");
+  if (folder !== "INBOX") fireEvent.change(screen.getByLabelText("IMAP folder"), { target: { value: folder } });
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(subject) }));
+  await screen.findByText("Body already saved");
+
+  snapshot = { title: "Fresh cached subject", uidValidity: 7 };
+  fireEvent.click(button(refresh));
+  const updated = await screen.findByRole("button", { name: /Fresh cached subject/ });
+  expect(updated.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("Body already saved")).toBeTruthy();
+  expect(button("Download attachment fixture.txt")).toBeTruthy();
+
+  snapshot = { title: "Same UID in a newer cache", uidValidity: 8 };
+  fireEvent.click(button(refresh));
+  const newer = await screen.findByRole("button", { name: /Same UID in a newer cache/ });
+  expect(newer.getAttribute("aria-pressed")).toBe("false");
+  expect(screen.queryByText("Body already saved")).toBeNull();
+  expect(a.kinds().filter(kind => kind === "cachedBody")).toHaveLength(1);
+  expect(a.kinds().some(kind => kind === "sync" || kind === "read")).toBe(false);
+});
+
 it("explains why a clipped header cannot be used to create a reply", async () => {
   setLocale("en");
   const clipped = { ...summary, headerLimited: true };
