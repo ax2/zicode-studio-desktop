@@ -315,12 +315,14 @@ export function createNotesStore(options: NotesStoreOptions) {
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
   let loadSequence = 0;
   let noteSelectionSequence = 0;
+  let editorViewRevision = 0;
   let widgetShortcutSequence = 0;
   let stopRelationshipWatch = () => {};
   let stopDraftWatch = () => {};
   let stopDraftLifecycle = () => {};
   let stopShortcutWatch = () => {};
   let stopLayoutWatch = () => {};
+  let stopEditorViewWatch = () => {};
   const layoutScope = () => JSON.stringify([sceneId(), workspaceId()]);
   let shortcuts!: ReturnType<typeof createNoteShortcuts>;
   let recovery!: ReturnType<typeof createNoteDraftRecovery>;
@@ -479,9 +481,11 @@ export function createNotesStore(options: NotesStoreOptions) {
       if (get().editorLocked) return;
       const scope = operationScope.capture();
       const request = ++noteSelectionSequence;
+      const view = editorViewRevision;
       const current = () => scope.isCurrent() && request === noteSelectionSequence;
+      const sameView = () => current() && view === editorViewRevision;
       await get().saveEditor(true);
-      if (!current()) return;
+      if (!sameView()) return;
       if (get().dirty || get().editorLocked) { set({ loading: false }); return; }
       const editor = editorFingerprint(get());
       set({ loading: true, error: null });
@@ -492,8 +496,7 @@ export function createNotesStore(options: NotesStoreOptions) {
           summary.notebookId,
           summary.id,
         );
-        if (!current()) return;
-        if (get().editorLocked) return;
+        if (!sameView() || get().editorLocked) return;
         if (get().dirty || editorFingerprint(get()) !== editor) {
           set({ error: new Error(t("The editor changed while opening a note. Save your edits and open the link again.")) });
           return;
@@ -521,7 +524,7 @@ export function createNotesStore(options: NotesStoreOptions) {
         set({ expandedNotebookIds: expanded });
         get().syncDraftFromNote();
       } catch (error) {
-        if (current()) set({ error: localizeNotesHostError(error) });
+        if (sameView()) set({ error: localizeNotesHostError(error) });
       } finally {
         if (current()) set({ loading: false });
       }
@@ -778,6 +781,7 @@ export function createNotesStore(options: NotesStoreOptions) {
       stopRelationshipWatch();
       stopShortcutWatch();
       stopLayoutWatch();
+      stopEditorViewWatch();
       operationScope.destroy();
       loadSequence += 1;
       if (searchTimer) clearTimeout(searchTimer);
@@ -788,6 +792,10 @@ export function createNotesStore(options: NotesStoreOptions) {
   stopLayoutWatch = store.subscribe((state, previous) => {
     if (state.expandedNotebookIds !== previous.expandedNotebookIds || state.notebookOrder !== previous.notebookOrder)
       writeNotebookLayout(layoutScope(), Array.isArray(ordering.saved) ? [] : state.notebookOrder, state.expandedNotebookIds);
+  });
+  stopEditorViewWatch = store.subscribe((state, previous) => {
+    // Returning to the same panel cannot revive a read started before leaving it.
+    if (state.mode !== previous.mode) editorViewRevision += 1;
   });
   stopDraftWatch = store.subscribe((state, previous) => recovery.observe(state, previous));
   stopDraftLifecycle = recovery.listen();

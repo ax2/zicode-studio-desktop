@@ -14,6 +14,99 @@ function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")]){
   const view=render(<Mail invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
+it("recovers stale Gmail inbox attachments without discarding the saved body", async () => {
+  const archived = { ...entry, subject: "Archived fixture" };
+  let refreshes = 0;
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: true, read: true };
+    if (request.kind === "cachedLabels") return [{ id: "Archive", name: "Archive" }];
+    if (request.kind === "cachedPage") return { items: [archived], nextCursor: null };
+    if (request.kind === "cachedBody") return {
+      ...archived,
+      plainText: "Saved Gmail message",
+      attachments: [{ id: 0, name: "stale.txt", size: 10 }],
+    };
+    if (request.kind === "read") {
+      if (++refreshes === 1) throw Error("gmail_network");
+      return { ...archived, plainText: "Updated Gmail message", attachments: [{ id: 2, name: "current.txt", size: 12 }] };
+    }
+    if (request.kind === "downloadAttachment") {
+      if (request.part === 0) throw Error("mail_attachment_changed");
+      return { saved: true };
+    }
+    throw Error("Unexpected Gmail request");
+  });
+  const inbox = within(await screen.findByRole("region", { name: "Gmail inbox" }));
+  await inbox.findByText("Gmail is connected for reading.");
+  const label = inbox.getByLabelText("Gmail label");
+  fireEvent.change(label, { target: { value: "Archive" } });
+  await waitFor(() => expect(label).toHaveProperty("value", "Archive"));
+  const row = inbox.getByRole("button", { name: /Archived fixture/ });
+  fireEvent.click(row);
+  const old = await inbox.findByRole("button", { name: "Download attachment stale.txt" });
+  calls.mockClear();
+  fireEvent.click(old);
+  const refresh = await inbox.findByRole("button", { name: "Refresh message for attachments" });
+  expect(old.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(row);
+  fireEvent.click(old);
+  expect(calls.mock.calls.map(([request]) => request)).toEqual([
+    { kind: "downloadAttachment", accountId: "one", id: entry.id, part: 0 },
+  ]);
+
+  fireEvent.click(refresh);
+  await inbox.findByText("Could not connect to the mail server. Your local data is unchanged.");
+  expect(inbox.getByText("Saved Gmail message")).toBeTruthy();
+  expect(old.getAttribute("aria-disabled")).toBe("true");
+  expect(refresh.matches(":disabled")).toBe(false);
+  fireEvent.click(refresh);
+  const current = await inbox.findByRole("button", { name: "Download attachment current.txt" });
+  expect(inbox.getByText("Updated Gmail message")).toBeTruthy();
+  expect(inbox.queryByRole("button", { name: "Refresh message for attachments" })).toBeNull();
+  expect(label).toHaveProperty("value", "Archive");
+  expect(calls.mock.calls.map(([request]) => request)).toEqual([
+    { kind: "downloadAttachment", accountId: "one", id: entry.id, part: 0 },
+    { kind: "read", accountId: "one", id: entry.id },
+    { kind: "read", accountId: "one", id: entry.id },
+  ]);
+  fireEvent.click(current);
+  await inbox.findByText("Attachment saved.");
+  expect(calls).toHaveBeenLastCalledWith({ kind: "downloadAttachment", accountId: "one", id: entry.id, part: 2 });
+});
+
+it("keeps a late stale-attachment response out of another Gmail inbox message", async () => {
+  const neighbor = { ...entry, id: "def", subject: "Neighbor fixture" };
+  let rejectDownload!: (reason: Error) => void;
+  const pending = new Promise<never>((_resolve, reject) => { rejectDownload = reject; });
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: true, read: true };
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedPage") return { items: [entry, neighbor], nextCursor: null };
+    if (request.kind === "cachedBody") {
+      const selected = request.id === entry.id ? entry : neighbor;
+      return { ...selected, plainText: `${selected.subject} body`, attachments: [{ id: 0, name: "report.txt", size: 10 }] };
+    }
+    if (request.kind === "downloadAttachment") return request.id === entry.id ? pending : { saved: true };
+    throw Error("Unexpected Gmail request");
+  });
+  const inbox = within(await screen.findByRole("region", { name: "Gmail inbox" }));
+  await inbox.findByText("Gmail is connected for reading.");
+  fireEvent.click(inbox.getByRole("button", { name: /Inbox fixture/ }));
+  fireEvent.click(await inbox.findByRole("button", { name: "Download attachment report.txt" }));
+  fireEvent.click(inbox.getByRole("button", { name: /Neighbor fixture/ }));
+  await inbox.findByText("Neighbor fixture body");
+  await act(async () => rejectDownload(Error("mail_attachment_changed")));
+  expect(inbox.queryByRole("button", { name: "Refresh message for attachments" })).toBeNull();
+  const attachment = inbox.getByRole("button", { name: "Download attachment report.txt" });
+  expect(attachment.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(attachment);
+  await inbox.findByText("Attachment saved.");
+  expect(calls.mock.calls.filter(([request]) => request.kind === "downloadAttachment")).toEqual([
+    [{ kind: "downloadAttachment", accountId: "one", id: entry.id, part: 0 }],
+    [{ kind: "downloadAttachment", accountId: "one", id: neighbor.id, part: 0 }],
+  ]);
+});
+
 it.each([false, true])("rechecks the saved Gmail grant after a read permission error (reading still allowed: %s)", async readAllowed => {
   let denied = false;
   const { calls } = fixture(async request => {
