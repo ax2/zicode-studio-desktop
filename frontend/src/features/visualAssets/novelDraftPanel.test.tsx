@@ -229,3 +229,86 @@ it("reviews loaded chapters and prepares a separate draft pinned to the latest r
   );
   expect(approved).not.toHaveBeenCalled();
 });
+
+it.each([
+  {
+    reason: "chapter_changed",
+    latest: { id: "chapter", title: "Revised chapter", revision: "sha256:new" },
+    chapterChanged: true,
+    baseChanged: false,
+    message: "The chapter changed. Prepare a draft from the new revision.",
+  },
+  {
+    reason: "character_revision_changed",
+    latest: { id: "chapter", title: "Original chapter", revision: "sha256:old" },
+    chapterChanged: false,
+    baseChanged: true,
+    message: "The character version changed. Review it before preparing a new draft.",
+  },
+  {
+    reason: "chapter_unavailable",
+    latest: null,
+    chapterChanged: false,
+    baseChanged: false,
+    message: "The cited chapter is unavailable.",
+  },
+])("opens the affected local draft for review after $reason rejects approval", async ({
+  reason, latest, chapterChanged, baseChanged, message,
+}) => {
+  const draft = {
+    id: "affected",
+    facet: "identity",
+    baseVersion: 1,
+    approvedVersion: null,
+    text: "Original reviewed character draft",
+    evidence: {
+      workspaceId: "workspace", notebookId: "book", chapterId: "chapter",
+      chapterTitle: "Original chapter", revision: "sha256:old",
+      line: 2, quote: "The traveler guarded the bridge.",
+    },
+  };
+  const other = {
+    ...draft,
+    id: "unrelated",
+    evidence: { ...draft.evidence, chapterId: "other", chapterTitle: "Unrelated chapter" },
+  };
+  const request = vi.fn<CharacterRequest>(async (action) => {
+    if (action.kind === "list") return { entries: [draft, other], next: null };
+    if (action.kind === "approve") throw new Error(`visual_assets_${reason}`);
+    if (action.kind === "review") return {
+      entries: [{ id: draft.id, latest, chapterChanged, baseChanged }],
+    };
+    throw new Error("Unexpected action");
+  });
+  const approved = vi.fn();
+  render(<NovelDraftPanel characterId="role" characterName="Traveler" request={request} disabled={false} onApproved={approved} />);
+  fireEvent.click(screen.getByRole("button", { name: "Manuscript character drafts" }));
+  const summary = await screen.findByText(/Original chapter.*Pending approval/);
+  const draftCard = summary.closest("details");
+  if (!draftCard) throw new Error("Missing draft details");
+  fireEvent.click(summary);
+  const card = within(draftCard);
+  const approve = card.getByRole<HTMLButtonElement>("button", { name: "Approve as character version" });
+  fireEvent.click(approve);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(message);
+  await screen.findByText(/Original chapter.*Review needed/);
+  expect(approve.disabled).toBe(true);
+  expect(card.getByText(draft.text)).toBeTruthy();
+  expect(card.getByText(draft.evidence.quote, { exact: false })).toBeTruthy();
+  expect(screen.getByText(/Unrelated chapter.*Pending approval/).textContent).not.toContain("Review needed");
+  expect(request.mock.calls.map(([action]) => action)).toEqual([
+    { kind: "list", characterId: "role", before: undefined },
+    { kind: "approve", id: draft.id },
+    { kind: "review", characterId: "role", draftIds: [draft.id] },
+  ]);
+  expect(approved).not.toHaveBeenCalled();
+
+  if (latest) {
+    fireEvent.click(card.getByRole("button", { name: "Prepare draft from current chapter" }));
+    expect(card.getByText(latest.title, { selector: "div.ui-card > p" })).toBeTruthy();
+  } else {
+    expect(card.queryByRole("button", { name: "Prepare draft from current chapter" })).toBeNull();
+  }
+});

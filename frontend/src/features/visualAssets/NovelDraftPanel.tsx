@@ -62,6 +62,13 @@ function DraftHistory({ characterId, characterName, request, disabled, onApprove
   const [reviews, setReviews] = useState(new Map<string, ReviewCheck>());
   const blocked = disabled || busy || records.loading;
 
+  async function readDraftReviews(draftIds: string[]) {
+    const { entries } = (await request({ kind: "review", characterId, draftIds })) as {
+      entries: ReviewCheck[];
+    };
+    return entries;
+  }
+
   async function checkDrafts() {
     const drafts = records.page?.entries ?? [];
     setBusy(true);
@@ -70,10 +77,7 @@ function DraftHistory({ characterId, characterName, request, disabled, onApprove
       const checked = new Map<string, ReviewCheck>();
       for (let index = 0; index < drafts.length; index += 10) {
         const draftIds = drafts.slice(index, index + 10).map(({ id }) => id);
-        const result = (await request({ kind: "review", characterId, draftIds })) as {
-          entries: ReviewCheck[];
-        };
-        for (const entry of result.entries) checked.set(entry.id, entry);
+        for (const entry of await readDraftReviews(draftIds)) checked.set(entry.id, entry);
       }
       setReviews(checked);
     } catch {
@@ -93,15 +97,25 @@ function DraftHistory({ characterId, characterName, request, disabled, onApprove
       onApproved();
     } catch (reason) {
       const code = String(reason);
+      const chapterChanged = code.includes("visual_assets_chapter_changed");
+      const baseChanged = code.includes("visual_assets_character_revision_changed");
+      const chapterUnavailable = code.includes("visual_assets_chapter_unavailable");
       setError(
         t(
-          code.includes("visual_assets_chapter_changed")
+          chapterChanged
             ? "The chapter changed. Prepare a draft from the new revision."
-            : code.includes("visual_assets_character_revision_changed")
+            : baseChanged
               ? "The character version changed. Review it before preparing a new draft."
-              : "Could not approve this draft.",
+              : chapterUnavailable
+                ? "The cited chapter is unavailable."
+                : "Could not approve this draft.",
         ),
       );
+      if (chapterChanged || baseChanged || chapterUnavailable) {
+        const checked = await readDraftReviews([id]).catch(() => []);
+        const review = checked.find((entry) => entry.id === id);
+        if (review) setReviews((previous) => new Map(previous).set(id, review));
+      }
     } finally {
       setBusy(false);
     }
