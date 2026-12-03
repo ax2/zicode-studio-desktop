@@ -1,7 +1,7 @@
 import { initializeI18n } from "./i18n.js";
 import { restoreMobileStartRoute } from "./native/features/mobile-start-route.js";
 import { resolveRemoteAuth } from "./native/features/remote-auth.js";
-import { renderStartupFailure } from "./native/react/startup-failure.js";
+import { renderStartupFailure } from "./native/features/startup-failure.js";
 import { parseAppRoute } from "./native/utils/router.js";
 
 // Tauri's dialog plugin v2 replaces `window.confirm` with a shim that invokes
@@ -79,5 +79,9 @@ initializeI18n();
     renderStartupFailure(error);
     return;
   }
-  import("./native/app.js").catch((error) => renderStartupFailure(error));
+  import("./native/app.js").catch((cause) => {
+    const error = new Error("Failed to load the Studio interface.", { cause });
+    error.code = "interface_load_failed";
+    renderStartupFailure(error);
+  });
 })();

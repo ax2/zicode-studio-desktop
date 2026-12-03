@@ -1942,6 +1942,10 @@ export default {
   "ZiCode Studio Desktop is offline. Open it on your computer and retry.":
     "ZiCode Studio Desktop 当前离线。请在电脑上打开它，然后重试。",
   "ZiCode could not start": "ZiCode 无法启动",
+  "ZiCode could not load the interface": "ZiCode 无法加载界面",
+  "Part of the Studio interface failed to load.": "部分 Studio 界面资源加载失败。",
+  "Retry first. To repair a development checkout, run bun run build:frontend. To repair an installed copy, reinstall Studio.":
+    "请先重试。源码开发时可运行 bun run build:frontend 重新生成界面资源。安装版可重新安装 Studio。",
   "The local Host is unavailable or the session route could not be opened.":
     "本地 Host 不可用，或无法打开会话路径。",
   "Check that ZiCode Studio Desktop is running, then try again.":
