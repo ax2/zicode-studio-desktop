@@ -391,6 +391,59 @@ it("cancels browser authorization; a late successful result cannot grant sending
   expect(screen.getByText("Gmail is not connected. Local drafts are still available.")).toBeTruthy();
   expect(v.calls.mock.calls.map(([r])=>r.kind)).not.toContain("send");
 });
+
+it.each([false, true])("retries a saved Gmail grant when credentials fail after canceling sign-in (existing connection: %s)", async connected => {
+  let checks = 0;
+  let finishConnect!: (value: unknown) => void;
+  const { calls } = fixture(async request => {
+    switch (request.kind) {
+      case "status":
+        if (++checks === 1) return { connected, read: connected, send: connected };
+        if (checks === 2) throw Error("gmail_credentials_unavailable");
+        return { connected: true, read: true, send: false };
+      case "cachedLabels": return [];
+      case "cachedPage": return { items: [entry], nextCursor: null };
+      case "cachedBody": return { ...entry, plainText: "Keep reading after Gmail cancellation" };
+      case "delivery": return null;
+      case "connect": return new Promise(resolve => { finishConnect = resolve; });
+      case "cancel": return null;
+      default: throw Error("Unexpected Gmail request");
+    }
+  });
+  const inbox = within(await screen.findByRole("region", { name: "Gmail inbox" }));
+  fireEvent.click(await inbox.findByRole("button", { name: /Inbox fixture/ }));
+  await inbox.findByText("Keep reading after Gmail cancellation");
+  fireEvent.click(screen.getByRole("button", { name: "Saved subject" }));
+  const send = await screen.findByRole("button", { name: "Review before sending" });
+  await waitFor(() => expect(send.matches(":disabled")).toBe(!connected));
+  calls.mockClear();
+
+  const start = inbox.getByRole("button", { name: connected ? "Reconnect Gmail" : "Sign in to read Gmail" });
+  start.focus();
+  fireEvent.click(start);
+  fireEvent.click(await inbox.findByRole("button", { name: "Cancel sign-in" }));
+  const retry = await inbox.findByRole("button", { name: "Retry saved Gmail connection" });
+  expect(inbox.getByText("Sign-in canceled.")).toBeTruthy();
+  expect(inbox.getByText("Could not read the saved Gmail connection.")).toBeTruthy();
+  expect(retry.ownerDocument.activeElement).toBe(retry);
+  expect(inbox.getByRole("button", { name: "Refresh from server" }).matches(":disabled")).toBe(true);
+  expect(send.matches(":disabled")).toBe(true);
+
+  await act(async () => finishConnect({ connected: true, read: true, send: true }));
+  fireEvent.click(retry);
+  await inbox.findByText("Gmail is connected for reading.");
+  expect(inbox.getByText("Keep reading after Gmail cancellation")).toBeTruthy();
+  expect(screen.getByLabelText("Mail subject")).toHaveProperty("value", draft.subject);
+  expect(inbox.getByRole("button", { name: "Refresh from server" }).matches(":disabled")).toBe(false);
+  expect(send.matches(":disabled")).toBe(true);
+  expect(calls.mock.calls.map(([request]) => request)).toEqual([
+    { kind: "connect", accountId: "one", send: connected },
+    { kind: "cancel", accountId: "one" },
+    { kind: "status", accountId: "one" },
+    { kind: "status", accountId: "one" },
+  ]);
+});
+
 it("drops late message bodies from the previously selected account",async()=>{
   let finish:((v:unknown)=>void)|undefined;
   const v=fixture(async r=>{
