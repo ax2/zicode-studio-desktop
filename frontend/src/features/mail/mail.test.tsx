@@ -862,8 +862,10 @@ it.each(["gmail", "alibaba"] as const)(
 
     fireEvent.click(screen.getByRole("button", { name: /Unobserved search hit/ }));
     const unobserved = await stillDisconnected.findByRole("button", { name: "Download attachment receipt.txt" });
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith({ kind: isGmail ? "status" : "credentialStatus", accountId: "unknown" }),
+    );
     expect(unobserved.getAttribute("aria-disabled")).toBe("true");
-    expect(invoke).toHaveBeenCalledWith({ kind: isGmail ? "status" : "credentialStatus", accountId: "unknown" });
     await act(async () => fireEvent.click(unobserved));
     const original = isGmail ? { id: "42" } : { folder: "INBOX", uid: 42, uidValidity: 7 };
     expect(invoke).not.toHaveBeenCalledWith({ kind: "downloadAttachment", accountId: "unknown", part: 0, ...original });
