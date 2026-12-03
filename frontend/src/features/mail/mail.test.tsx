@@ -511,7 +511,7 @@ it("reports a stale cached source next to the reply action and permits retry", a
   expect(transport.mock.calls.filter(([r]) => r.kind === "replyDraft")).toHaveLength(2);
 });
 
-function setupSavedGmailReply(legacy = false, beforeRefresh?: (attempt: number) => Promise<void>) {
+function setupSavedGmailReply(legacy = false, beforeRefresh?: (attempt: number) => Promise<void>, peerCanRead = true) {
   setLocale("en");
   const accounts = [
     { id: "primary", address: "primary@example.test", provider: "gmail" },
@@ -532,7 +532,7 @@ function setupSavedGmailReply(legacy = false, beforeRefresh?: (attempt: number) 
   let refreshAttempt = 0;
   const gmail = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.kind) {
-      case "status": return { connected: true, read: true, send: false };
+      case "status": return { connected: true, read: request.accountId !== "peer" || peerCanRead, send: false };
       case "cachedLabels": return [];
       case "cachedPage": return request.accountId === "peer" ? { items: [body], nextCursor: null } : null;
       case "cachedBody": return body;
@@ -560,7 +560,8 @@ async function showGmailMail(source: "inbox" | "search") {
     fireEvent.change(await screen.findByLabelText("Search scope"), { target: { value: "" } });
     fireEvent.change(screen.getByRole("searchbox", { name: "Search cached mail" }), { target: { value: "customer" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Peer customer mail/ }));
+    const search = within(screen.getByRole("group", { name: "Search cached inboxes" }));
+    fireEvent.click(await search.findByRole("button", { name: /Peer customer mail/ }));
   }
   return within(screen.getByRole("article", { name: source === "inbox" ? "Selected message" : "Cached message" }));
 }
@@ -600,6 +601,22 @@ it.each(["inbox", "search"] as const)("refreshes a legacy Gmail message from the
   fireEvent.click(reading.getByRole("button", { name: "Create reply draft" }));
   await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Recipient").value).toBe(reply.recipient));
   expect(gmail.mock.calls.some(([request]) => request.kind === "send")).toBe(false);
+});
+
+it("keeps the cached Gmail search body when a legacy reply refresh needs read access", async () => {
+  const { gmail } = setupSavedGmailReply(true, undefined, false);
+  const account = await screen.findByLabelText<HTMLSelectElement>("Mail account");
+  await act(async () => fireEvent.change(account, { target: { value: "peer" } }));
+  expect(account.value).toBe("peer");
+  const reading = await showGmailMail("search");
+  await reading.findByText("Cached body");
+  fireEvent.click(reading.getByRole("button", { name: "Create reply draft" }));
+  const refresh = await reading.findByRole("button", { name: "Refresh message to reply" });
+  expect(refresh.getAttribute("aria-disabled")).toBe("true");
+  expect(reading.getByText("Connect this mail account to download the message body.")).toBeTruthy();
+  await act(async () => fireEvent.click(refresh));
+  expect(reading.getByText("Cached body")).toBeTruthy();
+  expect(gmail.mock.calls.some(([request]) => request.kind === "read" || request.kind === "send")).toBe(false);
 });
 
 it.each(["inbox", "search"] as const)("keeps the cached Gmail %s body and reply refresh after a failed explicit refresh", async source => {
@@ -779,5 +796,105 @@ it.each(["gmail", "alibaba"] as const)(
     expect(reconnected.getAttribute("aria-disabled")).toBeNull();
     await act(async () => fireEvent.click(reconnected));
     expect(invoke).toHaveBeenCalledWith({ kind: "downloadAttachment", accountId: "local", part: 0, ...original });
+  },
+);
+
+it.each(["gmail", "alibaba"] as const)(
+  "blocks downloading an uncached %s search result for a disconnected account",
+  async provider => {
+    setLocale("en");
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const isGmail = provider === "gmail";
+    const accounts = [
+      { id: "owner", address: "owner@example.test", provider },
+      { id: "peer", address: "peer@example.test", provider: isGmail ? "alibaba" : "gmail" },
+    ];
+    const items = accounts.map(account => ({
+      account: account.id, address: account.address, provider: account.provider,
+      id: "42", epoch: account.provider === "alibaba" ? 7 : null,
+      folder: account.provider === "alibaba" ? "Archive" : null,
+      subject: account.id + " fixture", sender: "sender@example.test",
+    }));
+    let connected = true;
+    const invoke = vi.fn(async (request: Parameters<Invoke>[0]) => {
+      const readable = request.accountId !== "owner" || connected;
+      const gmail = accounts.find(account => account.id === request.accountId)?.provider === "gmail";
+      switch (request.kind) {
+        case "accounts": return accounts;
+        case "drafts": case "cachedLabels": case "cachedFolders": return [];
+        case "search": return { items, more: false };
+        case "status": return { connected: readable, read: readable, send: false };
+        case "credentialStatus": return { enabled: true, configured: readable };
+        case "cachedPage": return gmail ? { items: [], nextCursor: null } : { uidValidity: 7, messages: [], next: null };
+        case "disconnect": connected = false; return { connected: false, revoked: true };
+        case "forgetPassword": connected = false; return { configured: false };
+        case "connect": connected = true; return { connected: true, read: true, send: false };
+        case "setPassword": connected = true; return { configured: true };
+        case "cachedBody":
+          if (!gmail) throw Error("mail_cache_empty");
+          return null;
+        case "read":
+          if (!readable) throw Error(gmail ? "gmail_reauthorize" : "mail_password_missing");
+          if (gmail) return { plainText: "Downloaded " + request.accountId };
+          return { text: "Downloaded " + request.accountId };
+        default: throw Error("Unexpected invocation");
+      }
+    });
+    const gateway = invoke as Invoke;
+    render(<Mail invoke={gateway} gmailTransport={gateway} transport={gateway} />);
+    const disconnect = await screen.findByRole("button", { name: isGmail ? "Disconnect Gmail" : "Remove client password" });
+    await act(async () => fireEvent.click(disconnect));
+    expect(invoke).toHaveBeenCalledWith({
+      kind: isGmail ? "disconnect" : "forgetPassword", accountId: "owner", clearCache: false,
+    });
+
+    const networkReads = () => invoke.mock.calls.map(([request]) => request).filter(request => request.kind === "read");
+    function search() {
+      fireEvent.change(screen.getByRole("combobox", { name: "Search scope" }), { target: { value: "" } });
+      fireEvent.change(screen.getByRole("searchbox", { name: "Search cached mail" }), { target: { value: "fixture" } });
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    }
+    async function openBody(account: string) {
+      fireEvent.click(await screen.findByRole("button", { name: new RegExp(account + " fixture") }));
+      return within(screen.getByRole("article", { name: "Cached message" })).findByRole("button", { name: "Download message body" });
+    }
+    async function checkBlocked() {
+      const download = await openBody("owner");
+      await act(async () => fireEvent.click(download));
+      expect(networkReads()).toEqual([]);
+      expect(download.getAttribute("aria-disabled")).toBe("true");
+      expect(screen.getByText("Connect this mail account to download the message body.")).toBeTruthy();
+    }
+
+    search();
+    await checkBlocked();
+    const account = screen.getByRole<HTMLSelectElement>("combobox", { name: "Mail account" });
+    await act(async () => fireEvent.change(account, { target: { value: "peer" } }));
+    expect(account.value).toBe("peer");
+    search();
+    await checkBlocked();
+    const peerDownload = await openBody("peer");
+    await act(async () => fireEvent.click(peerDownload));
+    await screen.findByText("Downloaded peer");
+    expect(networkReads()).toEqual([{
+      kind: "read", accountId: "peer", ...(isGmail ? { folder: "Archive", uid: 42, uidValidity: 7 } : { id: "42" }),
+    }]);
+
+    await act(async () => fireEvent.change(account, { target: { value: "owner" } }));
+    if (isGmail) {
+      await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Sign in to read Gmail" })));
+    } else {
+      fireEvent.change(screen.getByLabelText("Client password"), { target: { value: "fixture-only" } });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save client password" })));
+    }
+    search();
+    const reconnected = await openBody("owner");
+    expect(reconnected.getAttribute("aria-disabled")).toBeNull();
+    expect(networkReads()).toHaveLength(1);
+    await act(async () => fireEvent.click(reconnected));
+    await screen.findByText("Downloaded owner");
+    expect(networkReads()[1]).toEqual({
+      kind: "read", accountId: "owner", ...(isGmail ? { id: "42" } : { folder: "Archive", uid: 42, uidValidity: 7 }),
+    });
   },
 );

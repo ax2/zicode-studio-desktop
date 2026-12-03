@@ -42,7 +42,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
   } | null>(null);
   const focusReply=useRef<string | undefined>(undefined);
   const [passwordOwner,setPasswordOwner]=useState("");
-  const [accountsWithoutAttachmentAccess, setAccountsWithoutAttachmentAccess] = useState(() => new Set<string>());
+  const [accountsWithoutReadAccess, setAccountsWithoutReadAccess] = useState(() => new Set<string>());
   const [mailActivity,setMailActivity]=useState<{account:string;activity:AlibabaActivity}|null>(null);
   const owner=accounts.find(a=>a.id===account);
   const [label,setLabel]=useState("INBOX");
@@ -116,7 +116,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     setLabel("INBOX");
     setDraftsUnavailable(false);
     setPasswordOwner("");
-    setAccountsWithoutAttachmentAccess(new Set());
+    setAccountsWithoutReadAccess(new Set());
     setGmailAuthorization(null);
     setMailActivity(null);
     focusReply.current = undefined;
@@ -214,9 +214,9 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
       return changeAttachment(isCurrent, attachment);
     });
   }
-  function rememberAttachmentAccess(readable?: boolean) {
+  function rememberReadAccess(readable?: boolean) {
     if (readable === undefined) return;
-    setAccountsWithoutAttachmentAccess(previous => {
+    setAccountsWithoutReadAccess(previous => {
       if (previous.has(account) === !readable) return previous;
       const next = new Set(previous);
       if (readable) next.delete(account);
@@ -225,7 +225,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     });
   }
   function reportGmailGrant(access: GmailAccess, authorized = false) {
-    rememberAttachmentAccess(access.read);
+    rememberReadAccess(access.read);
     setGmailAuthorization(current => {
       const previous = current?.account === account ? current : null;
       // A local status response after a canceled sign-in can still contain the old scope.
@@ -244,7 +244,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
   const recoveringAttachments = attachmentRefresh !== null;
   const draftBlocked = busy || recoveringAttachments || draftsUnavailable;
   const savedDraftReady = Boolean(edit.id) && !recoveringAttachments;
-  const canDownloadCurrentAttachments = gmail
+  const canDownloadFromCurrent = gmail
     ? Boolean(gmailAuthorization?.account === account && gmailAuthorization.read && gmailAuthorization.loss !== "connection")
     : alibaba ? passwordOwner === account : undefined;
   return <section className="mail-local"><h2>{t("Mail")}</h2>
@@ -260,15 +260,15 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     })}}><label>{t("Mail provider")}<select className="ui-select" value={provider} disabled={mailBusy} onChange={e=>setProvider(e.target.value)}><option value="gmail">{t("Gmail")}</option><option value="alibaba">{t("Alibaba Mail")}</option></select></label>
     <label>{t("Email address")}<input className="ui-input" disabled={mailBusy} required type="email" value={address} onChange={e=>setAddress(e.target.value)} /></label>
     <button className="ui-button ui-button--primary" type="submit" disabled={mailBusy}>{t("Add local account")}</button></form></fieldset>
-    {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadCurrentAttachments={canDownloadCurrentAttachments}
-      accountsWithoutAttachmentAccess={accountsWithoutAttachmentAccess}
+    {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
+      accountsWithoutReadAccess={accountsWithoutReadAccess}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy}/>}
     {gmail&&owner&&<GmailInbox key={account} id={account} address={owner.address} label={label} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
       grantLoss={gmailAuthorization?.account===account ? gmailAuthorization.loss : undefined} onReply={replyFromCache} draftBusy={draftBlocked}/>}
     {alibaba&&<AlibabaInbox key={account} id={account} folder={label} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
       onConfigured={value => {
         setPasswordOwner(value ? account : "");
-        rememberAttachmentAccess(value);
+        rememberReadAccess(value);
       }} onReply={openReply} draftBusy={draftBlocked}/>}
     {account&&draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
       <p role="alert">{t("Could not load this account’s saved drafts.")}</p>
