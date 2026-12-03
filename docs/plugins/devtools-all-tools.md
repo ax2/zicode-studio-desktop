@@ -1,3 +1,11 @@
+## 2026-12-03 开发补充 · JWT 内容文件与报告
+
+工具中心「JWT 内容」可从一份不超过 8 KiB 的 UTF-8 `.jwt` 或 `.txt` 填入草稿。点击执行后，可单独下载本次的 TXT 解码报告。报告展示 Header 和 Payload，并提示签名、有效期和可信度未经验证。
+
+Windows 隔离 Studio 使用同一份冻结的 Inspect 0.1.5 包回放前后版本。插件在审核启用前停用，补丁沿用原权限。旧界面仅能粘贴，更新后的界面可选择带 BOM 和 CRLF 的合成文件，手动执行后下载真实 Worker 的完整报告。磁盘报告逐字节匹配，原件保持。验证还覆盖 8192 字节文件成功执行、8193 字节及无效 UTF-8 拒绝、拒绝后保留草稿。下载只在点击后生成，重载并打开工具时草稿和结果为空。
+
+冻结包索引 SHA-256 为 `4c8519836eb542c94aa9dd55870066d2959b10abbee1a4095d14355f71023245`，报告为 `6f34358cf91b33374d6150ef1a44cb367c7a48ca8581a80d026e6303c61c1b4c`，Windows 边界回放收据为 `b932dbefc286eaf3dbae7d17687f95cbe06ead8eaa18ef9446b75dd6659f9b23`。验证通过 WebView 文件输入完成，Windows 系统对话框留待集中验收。 [冻结包](../../tests/fixtures/devtools-inspect-strict-yaml/inspect-0.1.5-candidate-01)
+
 ## 2026-12-02 开发补充 · OpenAPI 请求草稿
 
 工具中心可从已确认的一份 OpenAPI JSON 查看指定操作的字段和媒体类型。隔离 Windows Studio 已实测授权、执行、撤权和重启。[范围与冻结包](../iterations/2026-12-02-openapi-draft.md)

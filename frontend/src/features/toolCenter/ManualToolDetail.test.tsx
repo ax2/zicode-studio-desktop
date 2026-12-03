@@ -134,6 +134,50 @@ it("does not expose URL encoding file controls for an unreviewed plugin version"
   expect(within(container).queryByLabelText("UTF-8 文本文件")).toBeNull();
 });
 
+it("imports JWT text and downloads only this successful decoded report on request", async () => {
+  const download = vi.spyOn(downloads, "downloadFile").mockImplementation(() => {});
+  try {
+    const { container, api, store, submit } = await mount({ ...tool, pluginId: "com.zicode.devtools.inspect",
+      capabilityId: "devtools.inspect.jwt.inspect", version: "0.1.5" }, undefined, boundedTextSchema);
+    const view = within(container);
+    const token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ6aSIsImlhdCI6MH0.";
+    const source = Buffer.from(`\uFEFF${token}\r\n`);
+    const file = new NodeFile([source], "synthetic.jwt");
+    const report = "仅解码内容；未验证签名、有效期或可信度。\n\nHeader:\n{}\n\nPayload:\n{}";
+    const input = view.getByLabelText("UTF-8 文本文件");
+    const downloadButton = () => view.queryByRole("button", { name: "下载 JWT 报告" });
+    vi.mocked(api.invoke).mockResolvedValue({ result: envelope(report) });
+    await act(async () => fireEvent.change(input, { target: { files: [file] } }));
+    expect(api.invoke).not.toHaveBeenCalled();
+    expect(store.mutate).not.toHaveBeenCalled();
+    expect(downloadButton()).toBeNull();
+    await submit();
+    expect(vi.mocked(api.invoke).mock.calls[0][4]).toEqual({ text: `${token}\r\n` });
+    expect(store.mutate).toHaveBeenCalledExactlyOnceWith({ sceneId: "programming", workspaceId: "workspace" },
+      { kind: "recentRecord", id: tool.accessId });
+    expect(download).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole("button", { name: "下载 JWT 报告" }));
+    expect(download).toHaveBeenCalledWith(expect.stringMatching(/^jwt-report-\d+\.txt$/), report, "text/plain;charset=utf-8");
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(source);
+
+    await act(async () => fireEvent.change(input, { target: { files: [new NodeFile(["invalid-token"], "invalid.jwt")] } }));
+    expect(downloadButton()).toBeNull();
+    vi.mocked(api.invoke).mockResolvedValue({ result: { contractVersion: "1.0.0-rc.1", ok: false, data: null,
+      error: { code: "INVALID_INPUT", message: "Invalid JWT" } } });
+    await submit();
+    expect(downloadButton()).toBeNull();
+    expect(download).toHaveBeenCalledTimes(1);
+  } finally { download.mockRestore(); }
+});
+
+it("keeps JWT file controls within the reviewed decoder version and input schema", async () => {
+  const jwt = { ...tool, pluginId: "com.zicode.devtools.inspect", capabilityId: "devtools.inspect.jwt.inspect", version: "0.1.5" };
+  const old = await mount({ ...jwt, version: "0.1.4" }, undefined, boundedTextSchema);
+  const optional = await mount(jwt, undefined, { ...boundedTextSchema, required: [] });
+  expect(within(old.container).queryByLabelText("UTF-8 文本文件")).toBeNull();
+  expect(within(optional.container).queryByLabelText("UTF-8 文本文件")).toBeNull();
+});
+
 it("preserves UTF-8 file bytes and downloads only a valid SHA-256 digest", async () => {
   const download = vi.spyOn(downloads, "downloadFile").mockImplementation(() => {});
   try {
