@@ -42,7 +42,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
   } | null>(null);
   const focusReply=useRef<string | undefined>(undefined);
   const [passwordOwner,setPasswordOwner]=useState("");
-  const [accountsWithoutReadAccess, setAccountsWithoutReadAccess] = useState(() => new Set<string>());
+  const [observedReadAccess, setObservedReadAccess] = useState(() => new Map<string, boolean>());
   const [mailActivity,setMailActivity]=useState<{account:string;activity:AlibabaActivity}|null>(null);
   const owner=accounts.find(a=>a.id===account);
   const [label,setLabel]=useState("INBOX");
@@ -116,7 +116,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     setLabel("INBOX");
     setDraftsUnavailable(false);
     setPasswordOwner("");
-    setAccountsWithoutReadAccess(new Set());
+    setObservedReadAccess(new Map());
     setGmailAuthorization(null);
     setMailActivity(null);
     focusReply.current = undefined;
@@ -216,13 +216,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
   }
   function rememberReadAccess(readable?: boolean) {
     if (readable === undefined) return;
-    setAccountsWithoutReadAccess(previous => {
-      if (previous.has(account) === !readable) return previous;
-      const next = new Set(previous);
-      if (readable) next.delete(account);
-      else next.add(account);
-      return next;
-    });
+    setObservedReadAccess(previous => previous.get(account) === readable ? previous : new Map(previous).set(account, readable));
   }
   function reportGmailGrant(access: GmailAccess, authorized = false) {
     rememberReadAccess(access.read);
@@ -261,7 +255,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     <label>{t("Email address")}<input className="ui-input" disabled={mailBusy} required type="email" value={address} onChange={e=>setAddress(e.target.value)} /></label>
     <button className="ui-button ui-button--primary" type="submit" disabled={mailBusy}>{t("Add local account")}</button></form></fieldset>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
-      accountsWithoutReadAccess={accountsWithoutReadAccess}
+      observedReadAccess={observedReadAccess}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy}/>}
     {gmail&&owner&&<GmailInbox key={account} id={account} address={owner.address} label={label} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
       grantLoss={gmailAuthorization?.account===account ? gmailAuthorization.loss : undefined} onReply={replyFromCache} draftBusy={draftBlocked}/>}

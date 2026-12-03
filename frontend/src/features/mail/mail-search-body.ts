@@ -14,6 +14,7 @@ type SearchMessage = { account: string; provider: string; id: string; epoch: num
 type SearchBodyAccess = {
   invoke: Invoke;
   message: MessageRef;
+  canReadRemotely(): Promise<boolean>;
   read(download: boolean): Promise<SearchMailBody | null>;
   replyDraft?(): Promise<Draft>;
   error(reason: unknown): string;
@@ -24,6 +25,10 @@ export function searchBodyAccess(hit: SearchMessage, gmail?: Invoke, alibaba?: I
     const message = { accountId: hit.account, id: hit.id };
     return {
       invoke: gmail, message, error: gmailError,
+      async canReadRemotely() {
+        const grant = await gmail<{ connected: boolean; read?: boolean }>({ kind: "status", accountId: hit.account });
+        return Boolean(grant?.connected && grant.read);
+      },
       replyDraft: () => gmail<Draft>({ kind: "replyDraft", ...message }),
       async read(download) {
         const body = await gmail<(Omit<SearchMailBody, "text"> & { plainText: string | null }) | null>({
@@ -39,6 +44,10 @@ export function searchBodyAccess(hit: SearchMessage, gmail?: Invoke, alibaba?: I
   const message = { accountId: hit.account, ...(hit.folder && { folder: hit.folder }), uidValidity: hit.epoch, uid };
   return {
     invoke: alibaba, message, error: mailError,
+    async canReadRemotely() {
+      const status = await alibaba<{ enabled: boolean; configured: boolean }>({ kind: "credentialStatus", accountId: hit.account });
+      return Boolean(status?.enabled && status.configured);
+    },
     replyDraft: () => alibaba<Draft>({ kind: "replyDraft", ...message }),
     async read(download) {
       try {
