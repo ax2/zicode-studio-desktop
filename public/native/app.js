@@ -116,7 +116,11 @@ import { setupWatchApp, WatchHttpGateway } from "./react/watch.js";
 import { createSessionSelectionHandler } from "./session/session-navigation.js";
 import { createSessionStore, reduceSessionState } from "./session/session-store.js";
 import { isFileWritingTool, toolChangeInfo, toolFilePath } from "./tool-guard.js";
-import { resolveBootstrapTarget } from "./transport/bootstrap-target.js";
+import {
+  createRuntimeInstanceRefresh,
+  requestBootstrapTarget,
+  resolveBootstrapTarget,
+} from "./transport/bootstrap-target.js";
 import { ConfigGateway } from "./transport/config-gateway.js";
 import {
   setupConfigGatewayConnectionListener,
@@ -415,23 +419,16 @@ const adapter = new HostRuntimeAdapter({
 });
 const mobileExperience = setupMobileExperience({ adapter, clientType: remoteAuth.clientType });
 adapter.setFatalErrorListener((error) => renderStartupFailure(error));
-adapter.setConnectionListener((connected) => {
-  // After the host restarts, the bound runtime instance is gone. Re-resolve
-  // the session's live instance as soon as the connection comes back so the
-  // client never sends into a dead runtime — no manual refresh needed.
-  if (!connected || !target?.sessionId || target.sessionId.startsWith("temporary-")) return;
-  void loadBootstrapTarget({
-    name: "session",
-    workspaceId: target.workspaceId,
-    sessionId: target.sessionId,
-  })
-    .then((nextTarget) => {
-      if (nextTarget.instanceId !== target.instanceId) {
-        target = { ...target, instanceId: nextTarget.instanceId };
-      }
-    })
-    .catch(() => {});
-});
+adapter.setConnectionListener(
+  createRuntimeInstanceRefresh({
+    getTarget: () => target,
+    requestTarget: (current) => requestBootstrapTarget(current, hostFetch, { recoverMissing: false }),
+    applyTarget: (next) => {
+      target = next;
+      adapter.subscribeTarget(next);
+    },
+  }),
+);
 const runtime = new RuntimeGateway(adapter);
 const data = new HostDataGateway(adapter, { fetchImpl: hostFetch });
 const control = new HostControlGateway(adapter);
@@ -1568,7 +1565,7 @@ convNav.mount();
 try {
   const bootstrappedTarget = await withTransientRetry(() => loadBootstrapTarget(route));
   await adoptTarget(bootstrappedTarget, { updateRoute: false });
-  if (route.sessionId.startsWith("temporary-") && target.sessionId !== route.sessionId) {
+  if (target.workspaceId === route.workspaceId && target.sessionId !== route.sessionId) {
     replaceTemporarySessionRoute(history, route.workspaceId, route.sessionId, target.sessionId);
   }
   await adapter.ready();
@@ -1646,8 +1643,9 @@ function provisionalTargetFromRoute(currentRoute) {
 async function loadBootstrapTarget(currentRoute) {
   return resolveBootstrapTarget({
     route: currentRoute,
-    requestTarget: requestBootstrapTarget,
-    spawnTemporarySession: spawnSessionViaHost,
+    requestTarget: (sessionRoute) => requestBootstrapTarget(sessionRoute, hostFetch),
+    spawnTemporarySession: (workspaceId) =>
+      spawnSessionViaHost(workspaceId, getSelectedSceneId(), hostFetch),
   });
 }
 
@@ -1671,46 +1669,6 @@ async function withTransientRetry(resolve, { attempts = 3, baseDelayMs = 800 } =
     }
   }
   throw lastError;
-}
-
-async function requestBootstrapTarget(currentRoute) {
-  const query = new URLSearchParams({
-    workspaceId: currentRoute.workspaceId,
-    sessionId: currentRoute.sessionId,
-  });
-  const response = await hostFetch(`/v2/bootstrap?${query}`);
-  if (!response.ok) {
-    // A stale route (e.g. a session created by a previous runtime that no
-    // longer exists) makes every operation fail. Self-heal by falling back to
-    // the most recent session in the workspace instead of leaving the client
-    // stuck on a "runtime stopped or unavailable" error.
-    if (response.status === 404 && !currentRoute.sessionId?.startsWith("tools-")) {
-      try {
-        const list = await hostFetch(`/v2/sessions?workspaceId=${currentRoute.workspaceId}`)
-          .then((sessionsResponse) => (sessionsResponse.ok ? sessionsResponse.json() : null))
-          .catch(() => null);
-        const latest = list?.sessions?.[0];
-        if (latest?.id && latest.id !== currentRoute.sessionId) {
-          return requestBootstrapTarget({
-            name: "session",
-            workspaceId: currentRoute.workspaceId,
-            sessionId: latest.id,
-          });
-        }
-      } catch {
-        // Fall through to the generic error below.
-      }
-    }
-    const error = new Error(
-      response.status === 503
-        ? "ZiCode Studio Desktop is offline. Open it on your computer and retry."
-        : "This ZiCode Studio Desktop runtime is stopped or unavailable",
-    );
-    error.status = response.status;
-    if (response.status === 503) error.code = "desktop_offline";
-    throw error;
-  }
-  return response.json();
 }
 
 async function hydrateSnapshot() {
