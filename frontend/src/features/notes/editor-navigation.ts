@@ -78,7 +78,13 @@ export function createEditorNavigation({
       if (ticket.isCurrent()) set({ loading: false });
     }
   }
+  async function openPanel(mode: "new-notebook" | "trash", parentId: string | null = null) {
+    const ticket = await guard.prepare();
+    if (ticket?.unchanged()) set({ mode, newNotebookParentId: parentId });
+  }
   return {
+    openTrash: () => openPanel("trash"),
+    startNewNotebook: (parentId?: string) => openPanel("new-notebook", parentId),
     async createNotebook(title: string, icon?: string, parentId: string | null = null) {
       const normalized = title.trim();
       if (!normalized) return;
