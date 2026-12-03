@@ -66,7 +66,7 @@ export function NotesNav({ store }: { store: NotesStore }) {
   const query = store((state) => state.query);
   const sortMode = store((state) => state.sortMode);
   const setQuery = store((state) => state.setQuery);
-  const setMode = store((state) => state.setMode);
+  const startNewNotebook = store((state) => state.startNewNotebook);
   const selectMode = store((state) => state.selectMode);
   const selectedNoteIds = store((state) => state.selectedNoteIds);
   const snapshot = store((state) => state.snapshot);
@@ -150,7 +150,7 @@ export function NotesNav({ store }: { store: NotesStore }) {
         <button
           type="button"
           className="ui-button ui-button--secondary notes-new-notebook"
-          onClick={() => setMode("new-notebook")}
+          onClick={() => void startNewNotebook()}
         >
           {t("New notebook")}
         </button>
@@ -841,10 +841,7 @@ function DataManagementSection({ store }: { store: NotesStore }) {
       <NoteWorkflowActions store={store} />
       <NavAction
         label={trashCount > 0 ? `${t("Trash")} (${trashCount})` : t("Trash")}
-        onClick={() => {
-          void store.getState().loadTrash();
-          store.getState().setMode("trash");
-        }}
+        onClick={() => void store.getState().openTrash()}
       />
     </NavSection>
   );
@@ -1288,7 +1285,7 @@ function EmptyLibrary({ store }: { store: NotesStore }) {
   const selectedTag = store((state) => state.selectedTag);
   const newNote = store((state) => state.newNote);
   const startCapture = store((state) => state.startCapture);
-  const setMode = store((state) => state.setMode);
+  const startNewNotebook = store((state) => state.startNewNotebook);
   const applyFilter = store((state) => state.applyFilter);
   if (sourceOnly) {
     return (
@@ -1331,7 +1328,7 @@ function EmptyLibrary({ store }: { store: NotesStore }) {
         ctaLabel={t("Start writing")}
         onCta={() => {
           if (snapshot.notebooks.length) void newNote();
-          else setMode("new-notebook");
+          else void startNewNotebook();
         }}
       />
     <section className="notes-state-panel notes-empty-library ui-card">
@@ -1363,7 +1360,7 @@ function EmptyLibrary({ store }: { store: NotesStore }) {
               </button>
             </>
           ) : (
-            <button type="button" className="ui-button ui-button--primary" onClick={() => setMode("new-notebook")}>
+            <button type="button" className="ui-button ui-button--primary" onClick={() => void startNewNotebook()}>
               {t("Create notebook")}
             </button>
           )}

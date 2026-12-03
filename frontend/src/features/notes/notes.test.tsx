@@ -3008,6 +3008,43 @@ describe("notes React components", () => {
     await waitFor(() => expect(document.activeElement).toBe(titleInput));
   });
 
+  it.each([
+    ["trash", ".notes-nav-button", "Trash", "trash", null],
+    ["new notebook", ".notes-new-notebook", "New notebook", "new-notebook", null],
+    ["new sub-notebook", '[data-notebook-id="book-2"] > summary .notes-notebook-new-sub', null, "new-notebook", "book-2"],
+  ] as const)("keeps the editor visible while saving before opening %s", async (_entry, selector, label, mode, parentId) => {
+    let failSave!: (error: Error) => void;
+    const pending = new Promise<{ note: Note }>((_resolve, reject) => {
+      failSave = reject;
+    });
+    const save = vi.fn<NotesGatewayLike["save"]>()
+      .mockReturnValueOnce(pending)
+      .mockImplementation(async (_scene, _workspace, note) => ({ note }));
+    const store = storeWithGateway({ save });
+    await store.getState().load();
+    await store.getState().selectNote(SNAPSHOT.notes[0]);
+    store.getState().setPreview(false);
+    store.getState().setDraft({ content: "Do not hide this local draft" });
+    store.getState().cancelAutosave();
+    const { container } = render(<><NotesNav store={store} /><NotesContent store={store} /></>);
+    const input = container.querySelector<HTMLTextAreaElement>(".notes-content-input")!;
+    const button = Array.from(container.querySelectorAll<HTMLButtonElement>(selector))
+      .find(candidate => !label || candidate.textContent?.trim() === t(label))!;
+
+    fireEvent.click(button);
+    expect(container.querySelector(".notes-content-input")).toBe(input);
+    expect(store.getState().mode).toBe("library");
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    await act(async () => failSave(Error("Local storage unavailable")));
+    await waitFor(() => expect(store.getState().error?.message).toBe("Local storage unavailable"));
+    expect(container.querySelector(".notes-content-input")).toBe(input);
+    expect(input.value).toBe("Do not hide this local draft");
+
+    fireEvent.click(button);
+    await waitFor(() => expect(store.getState()).toMatchObject({ mode, newNotebookParentId: parentId, dirty: false }));
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
   it("focuses the new title without replacing the open editor", async () => {
     const store = storeWithGateway({
       create: async (_scene, _workspace, notebookId, fields) => ({

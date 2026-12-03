@@ -257,7 +257,8 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   setQuery(query: string): void;
   setSortMode(mode: "updated" | "title"): void;
   setMode(mode: NotesMode): void;
-  startNewNotebook(parentId: string): void;
+  openTrash(): Promise<void>;
+  startNewNotebook(parentId?: string): Promise<void>;
   setEditingNotebook(id: string | null): void;
   setDraft(patch: { title?: string; icon?: string; content?: string; tags?: string[] }): void;
   setPreview(preview: boolean): void;
@@ -643,10 +644,6 @@ export function createNotesStore(options: NotesStoreOptions) {
 
     setMode(mode) {
       set({ mode, newNotebookParentId: null });
-    },
-
-    startNewNotebook(parentId) {
-      set({ newNotebookParentId: parentId, mode: "new-notebook" });
     },
 
     setEditingNotebook(editingNotebookId) {

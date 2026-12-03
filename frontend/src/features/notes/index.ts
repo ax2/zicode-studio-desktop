@@ -97,8 +97,7 @@ export function setupNotesApp(options: NotesStoreOptions): NotesAppHandle | null
     }
     if (event.shiftKey && key === "t") {
       event.preventDefault();
-      void store.getState().loadTrash();
-      store.getState().setMode("trash");
+      void store.getState().openTrash();
       return;
     }
     if (key === "enter" && !event.shiftKey) {
