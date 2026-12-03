@@ -42,9 +42,9 @@ export function gmailError(e: unknown): string {
     default:return t("Mail operation failed. Check the account and try again.");
   }
 }
-export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,draftBusy=false,grantLoss}:{
+export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss}:{
   id:string;address:string;label:string;setLabel:(label:string)=>void;invoke:Invoke;onGrant:(access: GmailAccess, authorized?: boolean) => void;
-  onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;
+  onGrantLost:(loss:GmailGrantLoss)=>void;onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;
 }) {
   const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
   const [savedGrantUnavailable, setSavedGrantUnavailable] = useState(false);
@@ -138,8 +138,12 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
         }
         setNotice(gmailError(error));
         if (kind === "reply") setReplyRefresh(gmailReplyNeedsRefresh(error));
-        if (code.includes("gmail_reauthorize")) saveGrant(none);
-        if (code === "gmail_permission_denied" && (kind === "refresh" || kind === "labels" || kind === "read")) {
+        const remoteRead = kind === "refresh" || kind === "labels" || kind === "read";
+        if (code.includes("gmail_reauthorize")) {
+          saveGrant(none);
+          if (remoteRead) onGrantLost("connection");
+        }
+        if (code === "gmail_permission_denied" && remoteRead) {
           // A refresh may have saved reduced scopes, while a server policy can deny an otherwise valid grant.
           const status = await invoke<Grant>({ kind: "status", accountId: id }).catch(() => null);
           if (status && epoch.current === gen) saveGrant(status);
