@@ -18,3 +18,62 @@ export async function resolveBootstrapTarget({ route, requestTarget, spawnTempor
 function isMissingTemporarySession(route, error) {
   return route?.sessionId?.startsWith("temporary-") && error?.status === 404;
 }
+
+export async function requestBootstrapTarget(route, fetchHost, { recoverMissing = true } = {}) {
+  const query = new URLSearchParams({
+    workspaceId: route.workspaceId,
+    sessionId: route.sessionId,
+  });
+  const response = await fetchHost(`/v2/bootstrap?${query}`);
+  if (response.ok) return response.json();
+
+  if (
+    recoverMissing &&
+    response.status === 404 &&
+    !isMissingTemporarySession(route, response) &&
+    !route.sessionId.startsWith("tools-")
+  ) {
+    // A concurrently removed saved session can disappear between listing and bootstrap.
+    const listQuery = new URLSearchParams({ workspaceId: route.workspaceId });
+    const list = await fetchHost(`/v2/sessions?${listQuery}`)
+      .then((result) => (result.ok ? result.json() : null))
+      .catch(() => null);
+    const id = list?.sessions?.[0]?.id;
+    if (id && id !== route.sessionId) {
+      return requestBootstrapTarget({ ...route, sessionId: id }, fetchHost, {
+        recoverMissing: false,
+      });
+    }
+  }
+
+  const error = new Error(
+    response.status === 503
+      ? "ZiCode Studio Desktop is offline. Open it on your computer and retry."
+      : "This ZiCode Studio Desktop runtime is stopped or unavailable",
+  );
+  error.status = response.status;
+  if (response.status === 503) error.code = "desktop_offline";
+  throw error;
+}
+
+export function createRuntimeInstanceRefresh({ getTarget, requestTarget, applyTarget }) {
+  let generation = 0;
+  return async (connected) => {
+    const currentGeneration = ++generation;
+    const current = getTarget();
+    if (!connected || !current?.sessionId || current.sessionId.startsWith("temporary-")) return;
+
+    const next = await requestTarget(current).catch(() => null);
+    if (
+      !next?.instanceId ||
+      currentGeneration !== generation ||
+      getTarget() !== current ||
+      next.workspaceId !== current.workspaceId ||
+      next.sessionId !== current.sessionId ||
+      next.instanceId === current.instanceId
+    ) {
+      return;
+    }
+    applyTarget({ ...current, instanceId: next.instanceId });
+  };
+}

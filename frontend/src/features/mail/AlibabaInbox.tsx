@@ -52,6 +52,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const [configured,setConfigured]=useState(false),[enabled,setEnabled]=useState(false),[secret,setSecret]=useState("");
   const [credentialError, setCredentialError] = useState("");
   const [page,setPage]=useState<Page|null>(null),[body,setBody]=useState<Body|null>(null),[selected,setSelected]=useState<MessageRef|null>(null);
+  const [attachmentRefresh, setAttachmentRefresh] = useState<MessageRef | null>(null);
   const [localBodyFailed, setLocalBodyFailed] = useState(false);
   const [online,setOnline]=useState(false),[error,setError]=useState("");
   const [catchUpInterrupted, setCatchUpInterrupted] = useState(false);
@@ -59,7 +60,9 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const busy = activity !== null;
   const live=useRef(false),lock=useRef(false),generation=useRef(0),onConfig=useRef(onConfigured);
   const activeFolder = useRef(folder);
+  const activeMessage = useRef(selected);
   activeFolder.current = folder;
+  activeMessage.current = selected;
   onConfig.current=onConfigured;
   const applyCredentialStatus = useCallback((status: CredentialStatus | null, error = "") => {
     const configured = status?.configured ?? false;
@@ -148,6 +151,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       if ((!append || !p) && !keepReading) {
         setSelected(null);
         setBody(null);
+        setAttachmentRefresh(null);
         setLocalBodyFailed(false);
       }
       if (!p) {
@@ -174,6 +178,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       setPage(null);
       setSelected(null);
       setBody(null);
+      setAttachmentRefresh(null);
       setCatchUpInterrupted(false);
       setOnline(false);
       try {
@@ -185,7 +190,8 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     }, () => {});
   }
   function pick(m: Summary) {
-    if (!page) return;
+    // Opening the same cached body would bring back the rejected attachment metadata.
+    if (!page || (attachmentRefresh === selected && selected?.uid === m.uid && selected.uidValidity === page.uidValidity)) return;
     readCached({ ...(folder === "INBOX" ? {} : { folder }), uidValidity: page.uidValidity, uid: m.uid }, online && configured);
   }
   function readCached(ref: MessageRef, allowServer: boolean) {
@@ -193,6 +199,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         !page.messages.some(item => item.uid === ref.uid)) return;
     setSelected(ref);
     setBody(null);
+    setAttachmentRefresh(null);
     setLocalBodyFailed(false);
     void run(async isCurrent => {
       try {
@@ -205,6 +212,13 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         return null;
       }
     }, setBody, { activity: allowServer ? "blocking" : "offline-body" });
+  }
+  function refreshMessageAttachments(ref: MessageRef) {
+    if (!configured || attachmentRefresh !== ref) return;
+    void run(() => req<Body>("read", ref), fresh => {
+      setBody(fresh);
+      setAttachmentRefresh(null);
+    }, { scopeCurrent: () => activeMessage.current === ref });
   }
   const chosen=selected && (selected.folder ?? "INBOX") === folder && selected.uidValidity === page?.uidValidity
     ? page.messages.find(m=>m.uid===selected.uid) : undefined;
@@ -221,7 +235,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         <MailDisconnect connected={configured} label={t("Remove client password")} prompt={t("Remove this account’s saved client password?")}
           disconnect={clear=>run(()=>req("forgetPassword",{clearCache:clear}),()=>{
             setSecret("");setConfigured(false);setOnline(false);setCatchUpInterrupted(false);onConfig.current(false);
-            if(clear){applySavedFolders([]);setFolder("INBOX");setPage(null);setSelected(null);setBody(null);window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
+            if(clear){applySavedFolders([]);setFolder("INBOX");setPage(null);setSelected(null);setBody(null);setAttachmentRefresh(null);window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
           })}/>
       </form>
     </fieldset>
@@ -245,7 +259,16 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       {selected&&chosen&&<article aria-label={t("Selected message")}><h3 translate="no">{chosen.subject||t("No subject")}</h3><p translate="no">{chosen.sender}</p>
         {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
         {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}
-        {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody text={body.text} html={body.html}/><MailAttachments key={selected.uidValidity+"-"+selected.uid} items={body.attachments} invoke={invoke} message={{accountId:id,...selected}} canDownload={configured}/></>:localBodyFailed ? <>
+        {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody text={body.text} html={body.html}/>
+          <MailAttachments key={JSON.stringify(selected)} items={body.attachments} invoke={invoke} message={{accountId:id,...selected}}
+            canDownload={configured} stale={attachmentRefresh === selected} onStale={() => {
+              if (live.current && activeMessage.current === selected) setAttachmentRefresh(selected);
+            }}/>
+          {attachmentRefresh === selected && <>
+            <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
+            <button className="ui-button" type="button" disabled={!configured} onClick={() => refreshMessageAttachments(selected)}>{t("Refresh message for attachments")}</button>
+          </>}
+        </>:localBodyFailed ? <>
           <p role="alert">{t("Could not access local mail data.")}</p>
           <button className="ui-button" type="button" onClick={()=>readCached(selected,false)}>{t("Try again")}</button>
         </>:!busy&&<p role="status">{t("This message is not available offline. Download it explicitly to read it.")}</p>}

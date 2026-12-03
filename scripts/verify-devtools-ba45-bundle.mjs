@@ -1,10 +1,15 @@
 // Read-only, repository-local intake of the 154-source-tool DevTools catalog.
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyCatalogRevision } from "./verify-devtools-catalog-revision.mjs";
 import { verifyDevtoolsPackage } from "./verify-devtools-package.mjs";
 import { devtools9c17BundleRoot } from "./devtools-fixture-paths.mjs";
+import {
+  isDetachedDiagnosticsFixture,
+  resolveDiagnosticsFixture,
+} from "./restore-devtools-diagnostics-fixture.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const fixtures = join(root, "tests/fixtures");
@@ -22,7 +27,7 @@ function sameIds(actual, expected) {
   return JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort());
 }
 
-export async function verifyLocalBa45Bundle() {
+export async function verifyLocalBa45Bundle({ fetchMissing = false } = {}) {
   const directory = join(fixtures, revisionId);
   const catalog = await verifyCatalogRevision(directory,
     join(fixtures, `${revisionId}-verification.json`));
@@ -35,8 +40,11 @@ export async function verifyLocalBa45Bundle() {
   let capabilities = 0;
   let viewOperations = 0;
   for (const entry of map.packages) {
-    const packageDirectory = localNew.get(entry.packageId) ??
+    let packageDirectory = localNew.get(entry.packageId) ??
       resolve(previousBundle, ...entry.path.split("/"));
+    if (isDetachedDiagnosticsFixture(entry) && !existsSync(packageDirectory)) {
+      packageDirectory = (await resolveDiagnosticsFixture(root, { fetchMissing })).packageDirectory;
+    }
     const packageReceipt = join(directory, "package-receipts",
       `${entry.packageId}-${entry.packageVersion}-verification.json`);
     const inventory = await verifyDevtoolsPackage(packageDirectory, packageReceipt);
@@ -73,7 +81,10 @@ export async function verifyLocalBa45Bundle() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    console.log(JSON.stringify(await verifyLocalBa45Bundle()));
+    const args = process.argv.slice(2);
+    if (args.length > 1 || (args[0] && args[0] !== "--fetch-diagnostics"))
+      throw Error("usage: verify-devtools-ba45-bundle [--fetch-diagnostics]");
+    console.log(JSON.stringify(await verifyLocalBa45Bundle({ fetchMissing: args[0] === "--fetch-diagnostics" })));
   } catch (error) {
     console.error(JSON.stringify({ verified: false, code: error.message }));
     process.exitCode = 1;
