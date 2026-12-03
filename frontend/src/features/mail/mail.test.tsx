@@ -654,6 +654,99 @@ it.each(["inbox", "search"] as const)("keeps the cached Gmail %s body and reply 
 });
 
 
+it.each(["gmail_reauthorize", "gmail_permission_denied"])(
+  "applies %s to the affected Gmail attachments after switching accounts",
+  async error => {
+    setLocale("en");
+    const losesReading = error === "gmail_reauthorize";
+    const accounts = ["owner", "peer"].map(id => ({ id, provider: "gmail", address: `${id}@example.test` }));
+    const items = accounts.map(account => ({
+      account: account.id, address: account.address, provider: "gmail", id: "42",
+      subject: `${account.id} cached hit`, sender: "sender@example.test",
+    }));
+    const draft = { id: "saved", revision: 1, recipient: "recipient@example.test", subject: "Owner draft", body: "Unsent synthetic content" };
+    const alibaba = vi.fn(async () => { throw Error("Unexpected Alibaba request"); });
+    const local = vi.fn(async (request: Parameters<Invoke>[0]) => {
+      if (request.kind === "accounts") return accounts;
+      if (request.kind === "drafts") return request.account === "owner" ? [draft] : [];
+      if (request.kind === "search") return { items, more: false };
+      throw Error("Unexpected local request");
+    });
+    const gmail = vi.fn(async (request: Parameters<Invoke>[0]) => {
+      switch (request.kind) {
+        case "status": return { connected: true, read: true, send: true };
+        case "cachedLabels": return [];
+        case "cachedPage": return { items: [], nextCursor: null };
+        case "cachedBody": return {
+          plainText: `Cached ${request.accountId} body`, attachments: [{ id: 0, name: "receipt.txt", size: 8 }],
+        };
+        case "delivery": return { status: null };
+        case "send": throw Error(error);
+        case "connect": return { connected: true, read: true, send: false };
+        case "downloadAttachment": return { saved: true };
+        default: throw Error("Unexpected Gmail request");
+      }
+    });
+    render(<Mail invoke={local as Invoke} gmailTransport={gmail as Invoke} transport={alibaba as Invoke}/>);
+
+    async function searchAllAccounts() {
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
+        fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "hit" } });
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    }
+
+    async function openResult(id: string) {
+      fireEvent.click(await screen.findByRole("button", { name: new RegExp(`${id} cached hit`) }));
+      const reading = within(await screen.findByRole("article", { name: "Cached message" }));
+      await reading.findByText(`Cached ${id} body`);
+      return reading.getByRole("button", { name: "Download attachment receipt.txt" });
+    }
+
+    fireEvent.click(await screen.findByRole("button", { name: draft.subject }));
+    const review = await screen.findByRole("button", { name: "Review before sending" });
+    await waitFor(() => expect(review.matches(":disabled")).toBe(false));
+    await searchAllAccounts();
+    const ownedDownload = await openResult("owner");
+    expect(ownedDownload.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(review);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and send email" }));
+    await screen.findByRole("button", { name: losesReading ? "Sign in to read Gmail" : "Authorize sending with Gmail" });
+    expect(ownedDownload.getAttribute("aria-disabled")).toBe(losesReading ? "true" : null);
+    expect(screen.getByLabelText("Mail subject")).toHaveProperty("value", draft.subject);
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: "peer" } });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Mail account" })).toHaveProperty("value", "peer"));
+    await searchAllAccounts();
+    const inactiveDownload = await openResult("owner");
+    expect(inactiveDownload.getAttribute("aria-disabled")).toBe(losesReading ? "true" : null);
+    await act(async () => fireEvent.click(inactiveDownload));
+    const downloads = () => gmail.mock.calls.map(([request]) => request).filter(request => request.kind === "downloadAttachment");
+    const attachmentRequest = (id: string) => ({ kind: "downloadAttachment", accountId: id, id: "42", part: 0 });
+    expect(downloads()).toEqual(losesReading ? [] : [attachmentRequest("owner")]);
+    const peerDownload = await openResult("peer");
+    expect(peerDownload.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => fireEvent.click(peerDownload));
+    expect(downloads()).toContainEqual(attachmentRequest("peer"));
+
+    if (losesReading) {
+      fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: "owner" } });
+      const reconnect = await screen.findByRole("button", { name: "Sign in to read Gmail" });
+      await waitFor(() => expect(reconnect.matches(":disabled")).toBe(false));
+      await searchAllAccounts();
+      const disconnected = await openResult("owner");
+      expect(disconnected.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(reconnect);
+      await waitFor(() => expect(disconnected.getAttribute("aria-disabled")).toBeNull());
+      await act(async () => fireEvent.click(disconnected));
+      expect(downloads()).toEqual([attachmentRequest("peer"), attachmentRequest("owner")]);
+    }
+    expect(gmail.mock.calls.filter(([request]) => request.kind === "send")).toHaveLength(1);
+    expect(alibaba).not.toHaveBeenCalled();
+  },
+);
+
 it("drops a pending reply refresh when the Gmail search scope changes", async () => {
   let finish!: () => void;
   const deferred = new Promise<void>(resolve => { finish = resolve; });

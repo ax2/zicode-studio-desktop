@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 import { t } from "../../shared/i18n";
@@ -13,6 +13,7 @@ type Account={id:string,address:string,provider:string};
 export type Draft={id?:string,revision:number,recipient:string,subject:string,body:string,gmailReply?:boolean,attachments?:{id:string,name:string,size:number}[]};
 export type Invoke=<T>(request:Record<string,unknown>)=>Promise<T>;
 type AttachmentRefresh = { account: string; id: string; revision: number };
+type GmailAuthorization = GmailAccess & { revision: number; loss?: GmailGrantLoss };
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
   mail_attachment_read: "Could not read the selected file. Check its location and permissions.",
@@ -42,11 +43,20 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
   } | null>(null);
   const focusReply=useRef<string | undefined>(undefined);
   const [passwordOwner,setPasswordOwner]=useState("");
-  const [observedReadAccess, setObservedReadAccess] = useState(() => new Map<string, boolean>());
+  const [alibabaReadAccess, setAlibabaReadAccess] = useState(() => new Map<string, boolean>());
   const [mailActivity,setMailActivity]=useState<{account:string;activity:AlibabaActivity}|null>(null);
   const owner=accounts.find(a=>a.id===account);
   const [label,setLabel]=useState("INBOX");
-  const [gmailAuthorization,setGmailAuthorization]=useState<(GmailAccess & {account:string;revision:number;loss?:GmailGrantLoss})|null>(null);
+  const [gmailAuthorizations, setGmailAuthorizations] = useState(() => new Map<string, GmailAuthorization>());
+  const gmailAuthorization = gmailAuthorizations.get(account);
+  const observedReadAccess = useMemo(() => {
+    const access = new Map(alibabaReadAccess);
+    for (const [id, grant] of gmailAuthorizations) {
+      if (grant.loss === "connection") access.set(id, false);
+      else if (grant.read !== undefined) access.set(id, grant.read);
+    }
+    return access;
+  }, [alibabaReadAccess, gmailAuthorizations]);
   const gmail=owner?.provider==="gmail"&&gmailTransport;
   const alibaba=owner?.provider==="alibaba"&&transport;
   const activity=alibaba ? mailActivity?.account===account ? mailActivity.activity : "blocking" : null;
@@ -67,7 +77,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     }finally{if(isCurrent()){lock.current=false;setBusy(false)}}
   }
   function applyAccount(id:string, rows:Draft[] | null, draftId?: string){
-    if(id!==account){setLabel("INBOX");setPasswordOwner("");setGmailAuthorization(null);setMailActivity(null)}
+    if(id!==account){setLabel("INBOX");setPasswordOwner("");setMailActivity(null)}
     const refreshedDraft = draftId ? rows?.find(draft => draft.id === draftId) : undefined;
     setAccount(id);setDrafts(rows ?? []);setDraftsUnavailable(rows === null);setEdit(refreshedDraft ?? blank());
     setDirty(false);setAttachmentRefresh(null);
@@ -116,8 +126,8 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     setLabel("INBOX");
     setDraftsUnavailable(false);
     setPasswordOwner("");
-    setObservedReadAccess(new Map());
-    setGmailAuthorization(null);
+    setAlibabaReadAccess(new Map());
+    setGmailAuthorizations(new Map());
     setMailActivity(null);
     focusReply.current = undefined;
     attachmentFocus.current = null;
@@ -214,32 +224,28 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
       return changeAttachment(isCurrent, attachment);
     });
   }
-  function rememberReadAccess(readable?: boolean) {
-    if (readable === undefined) return;
-    setObservedReadAccess(previous => previous.get(account) === readable ? previous : new Map(previous).set(account, readable));
-  }
   function reportGmailGrant(access: GmailAccess, authorized = false) {
-    rememberReadAccess(access.read);
-    setGmailAuthorization(current => {
-      const previous = current?.account === account ? current : null;
-      // A local status response after a canceled sign-in can still contain the old scope.
-      if (previous?.loss && !authorized) return { ...previous, read: access.read };
+    setGmailAuthorizations(current => {
+      const previous = current.get(account);
+      // Local status may return the stale scope after cancellation or switching accounts.
+      if (previous?.loss && !authorized) return new Map(current).set(account, { ...previous, read: access.read });
       const revision = previous?.revision ?? 0;
-      return { account, ...access, revision: authorized ? revision + 1 : revision };
+      return new Map(current).set(account, { ...access, revision: authorized ? revision + 1 : revision });
     });
   }
   function gmailGrantLost(loss: GmailGrantLoss) {
     // A prior send can finish after the user has already reauthorized this account.
-    setGmailAuthorization(current =>
-      current && current.account === account && current.revision === gmailAuthorization?.revision
-        ? { ...current, send: false, loss: current.loss === "connection" ? "connection" : loss }
-        : current);
+    setGmailAuthorizations(current => {
+      const grant = current.get(account);
+      if (!grant || grant.revision !== gmailAuthorization?.revision) return current;
+      return new Map(current).set(account, { ...grant, send: false, loss: grant.loss === "connection" ? "connection" : loss });
+    });
   }
   const recoveringAttachments = attachmentRefresh !== null;
   const draftBlocked = busy || recoveringAttachments || draftsUnavailable;
   const savedDraftReady = Boolean(edit.id) && !recoveringAttachments;
   const canDownloadFromCurrent = gmail
-    ? Boolean(gmailAuthorization?.account === account && gmailAuthorization.read && gmailAuthorization.loss !== "connection")
+    ? observedReadAccess.get(account) === true
     : alibaba ? passwordOwner === account : undefined;
   return <section className="mail-local"><h2>{t("Mail")}</h2>
     {!alibaba&&!gmail&&<p>{t("Local drafts only. No mailbox is connected.")}</p>}
@@ -258,11 +264,13 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
       observedReadAccess={observedReadAccess}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy}/>}
     {gmail&&owner&&<GmailInbox key={account} id={account} address={owner.address} label={label} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
-      grantLoss={gmailAuthorization?.account===account ? gmailAuthorization.loss : undefined} onReply={replyFromCache} draftBusy={draftBlocked}/>}
+      grantLoss={gmailAuthorization?.loss} onReply={replyFromCache} draftBusy={draftBlocked}/>}
     {alibaba&&<AlibabaInbox key={account} id={account} folder={label} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
       onConfigured={value => {
         setPasswordOwner(value ? account : "");
-        rememberReadAccess(value);
+        if (value !== undefined) {
+          setAlibabaReadAccess(previous => previous.get(account) === value ? previous : new Map(previous).set(account, value));
+        }
       }} onReply={openReply} draftBusy={draftBlocked}/>}
     {account&&draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
       <p role="alert">{t("Could not load this account’s saved drafts.")}</p>
@@ -288,7 +296,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
       {edit.attachments?.map(file=><div key={file.id}>{file.name} ({file.size} B) <button className="ui-button" type="button" disabled={dirty} onClick={event=>startAttachment(event.currentTarget,file.id)}>{t("Remove attachment")}</button></div>)}
     </div>}
     {gmail&&owner&&savedDraftReady&&!dirty&&<MailDelivery key={JSON.stringify([account,edit.id,edit.revision])} provider="gmail" invoke={gmail} id={account} address={owner.address} draft={edit}
-      configured={gmailAuthorization?.account===account && gmailAuthorization.send} onGmailGrantLost={gmailGrantLost}/>}
+      configured={gmailAuthorization?.send === true} onGmailGrantLost={gmailGrantLost}/>}
     {alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account}/>}
     {savedDraftReady&&<button className="ui-button" type="button" onClick={()=>{void run(async()=>{if(!await window.confirm(t("Delete this local draft?")))return;
       await invoke({kind:"delete",account,id:edit.id,revision:edit.revision});setDrafts(old=>old.filter(item=>item.id!==edit.id));setEdit(blank());setDirty(false);
