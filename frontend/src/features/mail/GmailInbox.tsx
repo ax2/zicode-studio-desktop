@@ -9,8 +9,10 @@ export type CreateMailReply = (account: string, create: () => Promise<Draft>, is
 export type GmailGrantLoss = "connection" | "sending";
 export type GmailAccess = { read?: boolean; send: boolean };
 
+const gmailErrorCode = (error: unknown) => String(error).replace(/^Error:\s*/, "");
+
 export function gmailReplyNeedsRefresh(reason: unknown): boolean {
-  return String(reason).replace(/^Error:\s*/, "") === "gmail_reply_metadata_missing";
+  return gmailErrorCode(reason) === "gmail_reply_metadata_missing";
 }
 
 type Grant = { connected: boolean; read?: boolean; send?: boolean; needsReconnect?: boolean };
@@ -21,7 +23,7 @@ type Body = Message & { plainText: string | null; html?: string | null; attachme
 const none: Grant = { connected: false };
 
 export function gmailError(e: unknown): string {
-  switch(String(e).replace(/^Error:\s*/,"")){
+  switch(gmailErrorCode(e)){
     case "gmail_client_not_configured":return t("Gmail sign-in is not configured in this Studio installation.");
     case "gmail_authorization_denied":return t("Google authorization was declined. Your drafts are unchanged.");
     case "gmail_authorization_timeout":case "gmail_cancelled":return t("Sign-in expired or was canceled. You can start again.");
@@ -45,6 +47,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
   onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;
 }) {
   const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
+  const [savedGrantUnavailable, setSavedGrantUnavailable] = useState(false);
   const grant = grantLoss === "connection" ? none :
     grantLoss === "sending" ? { ...savedGrant, send: false } : savedGrant;
   const [labels,setLabels]=useState<Label[]>([]);
@@ -85,7 +88,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
   useEffect(()=>{
     const gen=++epoch.current;
     operationFocus.current = undefined;
-    operation.current="init"; setBusy("init");setGrant(none);
+    operation.current="init"; setBusy("init");setGrant(none);setSavedGrantUnavailable(false);
     grantCallback.current({ send: false });
     setPage(null);setMessage(null);setBody(null);setServerPage(false);setNotice("");
     setPageRecovery(null);
@@ -98,7 +101,9 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
       if(epoch.current!==gen)return;
       if(l.status==="fulfilled"&&Array.isArray(l.value))setLabels(l.value);
       setCachedLabelsFailed(l.status === "rejected");
-      if(s.status==="fulfilled")saveGrant(s.value);else setNotice(gmailError(s.reason));
+      if (s.status === "fulfilled") saveGrant(s.value);
+      else if (gmailErrorCode(s.reason) === "gmail_credentials_unavailable") setSavedGrantUnavailable(true);
+      else setNotice(gmailError(s.reason));
       if(p.status==="fulfilled")setPage(p.value);else if(s.status==="fulfilled")setNotice(gmailError(p.reason));
       operation.current="";setBusy("");
     });
@@ -125,6 +130,11 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
       return true;
     } catch (error) {
       if (epoch.current === gen && kind !== "cachedLabels") {
+        if (kind === "status") {
+          const unavailable = gmailErrorCode(error) === "gmail_credentials_unavailable";
+          setSavedGrantUnavailable(unavailable);
+          if (unavailable) return false;
+        }
         setNotice(gmailError(error));
         if (kind === "reply") setReplyRefresh(gmailReplyNeedsRefresh(error));
         if (String(error).includes("gmail_reauthorize")) saveGrant(none);
@@ -132,6 +142,12 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
       return false;
     }
     finally {if(epoch.current===gen){operation.current="";setBusy("")}}
+  }
+  function retrySavedConnection(origin: HTMLButtonElement) {
+    void run("status", () => invoke<Grant>({ kind: "status", accountId: id }), status => {
+      setSavedGrantUnavailable(false);
+      saveGrant(status);
+    }, origin);
   }
   function connect(send: boolean, origin: HTMLButtonElement) {
     void run("connect", () => invoke<Grant>({ kind: "connect", send, accountId: id }), g => {
@@ -259,7 +275,8 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
     }, setBody);
   }
   const disconnected=!grant.connected;
-  const connectionStatus = grant.needsReconnect ? "Reconnect Gmail with the permission needed for this action."
+  const connectionStatus = savedGrantUnavailable ? "Could not read the saved Gmail connection."
+    : grant.needsReconnect ? "Reconnect Gmail with the permission needed for this action."
     : disconnected ? "Gmail is not connected. Local drafts are still available."
     : grant.send ? "Gmail is connected for reading and sending." : "Gmail is connected for reading.";
   const readFromServer = serverPage && !disconnected && grant.read === true;
@@ -268,7 +285,9 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onReply,dra
     <fieldset disabled={Boolean(busy)}><legend>{t("Mail connection")}</legend>
       <p translate="no">{address}</p>
       <p>{t(connectionStatus)}</p>
-      {disconnected&&<button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(false, event.currentTarget)}>{t("Sign in to read Gmail")}</button>}
+      {savedGrantUnavailable
+        ? <button className="ui-button" type="button" onClick={event => retrySavedConnection(event.currentTarget)}>{t("Retry saved Gmail connection")}</button>
+        : disconnected && <button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(false, event.currentTarget)}>{t("Sign in to read Gmail")}</button>}
       {!disconnected&&<button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(grant.send === true, event.currentTarget)}>{t("Reconnect Gmail")}</button>}
       {!disconnected&&!grant.send&&<button className="ui-button" type="button" onClick={event => connect(true, event.currentTarget)}>{t("Authorize sending with Gmail")}</button>}
       <MailDisconnect connected={!disconnected} label={t("Disconnect Gmail")} prompt={t("Disconnect Gmail on this device? Saved drafts will remain.")}

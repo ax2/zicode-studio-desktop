@@ -14,6 +14,56 @@ function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")]){
   const view=render(<Mail invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
+it("retries a temporarily unavailable saved Gmail connection while retaining the cached reading and draft", async () => {
+  let checks = 0;
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") {
+      if (++checks <= 2) throw Error("gmail_credentials_unavailable");
+      return { connected: true, read: true, send: false };
+    }
+    if (request.kind === "cachedLabels") return [{ id: "Archive", name: "Archive" }];
+    if (request.kind === "cachedPage") return { items: [entry], nextCursor: null };
+    if (request.kind === "cachedBody") return { ...entry, plainText: "Saved Gmail body" };
+    if (request.kind === "delivery") return null;
+    throw Error("Unexpected Gmail request");
+  });
+  const inbox = within(await screen.findByRole("region", { name: "Gmail inbox" }));
+  await inbox.findByText(entry.subject);
+  fireEvent.change(inbox.getByLabelText("Gmail label"), { target: { value: "Archive" } });
+  const messageButton = inbox.getByRole("button", { name: /Inbox fixture/ });
+  await waitFor(() => expect(messageButton.matches(":disabled")).toBe(false));
+  fireEvent.click(messageButton);
+  await inbox.findByText("Saved Gmail body");
+  fireEvent.click(screen.getByRole("button", { name: "Saved subject" }));
+  const send = await screen.findByRole("button", { name: "Review before sending" });
+
+  const retry = inbox.getByRole("button", { name: "Retry saved Gmail connection" });
+  expect(inbox.queryByRole("button", { name: "Sign in to read Gmail" })).toBeNull();
+  expect(inbox.getByRole("button", { name: "Refresh from server" }).matches(":disabled")).toBe(true);
+  expect(send.matches(":disabled")).toBe(true);
+  calls.mockClear();
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry.matches(":disabled")).toBe(false));
+  expect(inbox.getByText("Could not read the saved Gmail connection.")).toBeTruthy();
+  expect(inbox.getByText("Saved Gmail body")).toBeTruthy();
+  expect(send.matches(":disabled")).toBe(true);
+  fireEvent.click(retry);
+
+  const reconnect = await inbox.findByRole("button", { name: "Reconnect Gmail" });
+  expect(document.activeElement).toBe(reconnect);
+  expect(inbox.queryByRole("button", { name: "Retry saved Gmail connection" })).toBeNull();
+  expect(inbox.getByRole("button", { name: "Refresh from server" }).matches(":disabled")).toBe(false);
+  expect(send.matches(":disabled")).toBe(true);
+  expect(inbox.getByLabelText("Gmail label")).toHaveProperty("value", "Archive");
+  expect(inbox.getByText("Saved Gmail body")).toBeTruthy();
+  expect(screen.getByLabelText("Mail subject")).toHaveProperty("value", draft.subject);
+  expect(calls.mock.calls.map(([request]) => request)).toEqual([
+    { kind: "status", accountId: "one" },
+    { kind: "status", accountId: "one" },
+  ]);
+});
+
 it("starts from cache, requests separate read and send grants, and never sends without review",async()=>{
   let grant={connected:false,read:false,send:false},delivery:string|null=null;
   const view=fixture(async r=>{
