@@ -15,7 +15,7 @@ const out = path.join(publicDir, "style.bundle.css");
 const IMPORT_RE = /@import\s+url\(\s*"([^"]+)"\s*\)\s*;/g;
 
 function inlineImports(absolutePath, stack) {
-  const source = readFileSync(absolutePath, "utf8");
+  const source = readFileSync(absolutePath, "utf8").replace(/\r\n/g, "\n");
   return source.replace(IMPORT_RE, (_, spec) => {
     const target = path.resolve(path.dirname(absolutePath), spec);
     if (stack.includes(target)) {

@@ -24,9 +24,10 @@ if (process.platform === "win32") {
   }
 }
 
-const command = ["run", "tauri", "dev", ...tauriArgs];
+// Run the locked Tauri CLI directly so its Windows hooks can read the workspace.
+const command = [require.resolve("@tauri-apps/cli/tauri.js"), "dev", ...tauriArgs];
 if (appArgs.length) command.push("--", "--", ...appArgs);
-const result = spawnSync(process.execPath, command, {
+const result = spawnSync("node", command, {
   cwd: root,
   env,
   stdio: "inherit",

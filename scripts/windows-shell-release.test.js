@@ -74,8 +74,9 @@ it("bundles local Windows release builds with the shared target tool cache", asy
   expect(JSON.parse(args.at(-1))).toEqual({ bundle: { useLocalToolsDir: true } });
 });
 
-it("prepares the same frontend before Tauri development and release packaging", () => {
-  for (const command of [tauri.build.beforeDevCommand, tauri.build.beforeBuildCommand]) {
+it("waits for the same frontend preparation used by release packaging", () => {
+  expect(tauri.build.beforeDevCommand.wait).toBe(true);
+  for (const command of [tauri.build.beforeDevCommand.script, tauri.build.beforeBuildCommand]) {
     const steps = command.split(" && ");
     expect(steps.filter(step => step === "bun run build:frontend")).toHaveLength(1);
     expect(steps).not.toContain("bun run build:react");
@@ -84,6 +85,30 @@ it("prepares the same frontend before Tauri development and release packaging", 
   }
   expect(tauri.build.frontendDist).toBe("../public");
   expect(tauri.bundle.resources[tauri.build.frontendDist]).toBe("public");
+});
+
+it("generates identical CSS from LF and CRLF source files", () => {
+  const files = {
+    "style.css": '@import url("feature.css");\n:root { color: black; }\n',
+    "feature.css": "main {\n  display: grid;\n}\n",
+  };
+  function bundle(newline) {
+    const writeBuildOutput = vi.fn();
+    runInNewContext(read("./bundle-css.js"), {
+      __dirname: path.join(root, "scripts"), Buffer, console: { log: vi.fn() },
+      require(name) {
+        if (name === "node:path") return path;
+        if (name === "node:fs") {
+          return { readFileSync: file => files[path.basename(file)].replace(/\n/g, newline) };
+        }
+        if (name === "./write-build-output.cjs") return { writeBuildOutput };
+        throw new Error("Unexpected module: " + name);
+      },
+    });
+    expect(writeBuildOutput).toHaveBeenCalledOnce();
+    return writeBuildOutput.mock.calls[0][1];
+  }
+  expect(bundle("\r\n")).toEqual(bundle("\n"));
 });
 
 it("keeps the tool cache override specific to Windows bundles", async () => {

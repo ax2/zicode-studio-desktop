@@ -61,7 +61,7 @@ Rust Host 管理窗口、资料、权限、插件能力与 Pi 生命周期。网
 
 默认开发分支为 `main`，包含已发布 v0.7.0 的产品代码。要复现正式发行，请检出对应 Release 的标签。[开发分支与版本回并](docs/agents/project-management.md#开发分支与版本回并)
 
-使用 Bun 和 Rust stable，并安装对应平台的 [Tauri 构建依赖](https://v2.tauri.app/start/prerequisites/)。Windows 需要 Visual Studio Build Tools 的「使用 C++ 的桌面开发」组件，详见 [Windows 构建与打包](docs/windows-packaging.md)。
+使用 Bun、Node.js 22 和 Rust stable，并安装对应平台的 [Tauri 构建依赖](https://v2.tauri.app/start/prerequisites/)。Windows 需要 Visual Studio Build Tools 的「使用 C++ 的桌面开发」组件，详见 [Windows 构建与打包](docs/windows-packaging.md)。
 
 在 Windows 上使用 Git for Windows 从较短的位置（例如 `D:\work`）首次克隆。下面的选项在检出前写入新仓库的本地配置。
 
@@ -82,7 +82,7 @@ bun scripts/check-windows-checkout-paths.mjs 'D:\work\zicode-studio-desktop' HEA
 
 `bun run dev` 准备当前平台的运行时和前端资源。按改动运行本地定向检查。同批改动需要桌面验证时，统一使用 `bun run build:local`，产物位于 `target/debug`。正式 Windows 安装包使用 `bun run build`，NSIS 产物位于 `target/release/bundle/nsis/`。
 
-开发、Vitest 测试和 Windows 打包使用 `bun run build:frontend` 统一生成 React、CSS 和 Chart.js，写入 `public/`。Windows 发行工作流使用 Bun `1.3.14`，依赖版本由 `bun.lock` 锁定。只需生成界面资源时可单独运行此命令，无需下载桌面运行时。如提示缺少依赖，先执行 `bun install --frozen-lockfile`。直接运行依赖界面文件的 Rust 集成测试前，也需要生成这些资源。安装版从自身的 `public/` 读取资源。
+开发启动会先等待资源生成完成。开发、Vitest 测试和 Windows 打包使用 `bun run build:frontend` 统一生成 React、CSS 和 Chart.js，写入 `public/`。Windows 发行工作流使用 Bun `1.3.14`，依赖版本由 `bun.lock` 锁定。只需生成界面资源时可单独运行此命令，无需下载桌面运行时。如提示缺少依赖，先执行 `bun install --frozen-lockfile`。直接运行依赖界面文件的 Rust 集成测试前，也需要生成这些资源。安装版从自身的 `public/` 读取资源。
 
 中文界面词条维护在 `public/locales/zh-CN/`。模块专用词条放在对应文件，多个模块使用的标签放在 `shared.js`。日常修改后执行 `node scripts/check-i18n-coverage.mjs`，检查缺失翻译、模块间重名和占位符。Studio 随安装包从本地加载同一份词典。
 

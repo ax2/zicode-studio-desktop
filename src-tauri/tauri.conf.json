@@ -5,7 +5,10 @@
   "version": "0.7.7",
   "build": {
     "frontendDist": "../public",
-    "beforeDevCommand": "bun run build:frontend && bun run fetch:pi && bun run fetch:portable-git && bun run build:extensions",
+    "beforeDevCommand": {
+      "script": "bun run build:frontend && bun run fetch:pi && bun run fetch:portable-git && bun run build:extensions",
+      "wait": true
+    },
     "beforeBuildCommand": "bun run build:frontend && bun run fetch:pi && bun run fetch:portable-git && bun run fetch:webview2 && bun run fetch:bun-runtime && bun run build:extensions"
   },
   "app": {
