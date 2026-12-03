@@ -17,6 +17,11 @@ docs/screenshots/
 .qa-shots/
 src-tauri/gen/
 
+# Generated frontend assets (bun run build:frontend)
+/public/native/react/
+/public/style.bundle.css
+/public/vendor/chart.umd.js
+
 # Pi extension bundles (produced by scripts/build-extensions.js)
 extensions/dist/
 
