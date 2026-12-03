@@ -57,14 +57,14 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const unknownSource = Boolean(readingOwner && readingOwner.hit.account !== current &&
     !observedReadAccess.has(readingOwner.hit.account));
   useEffect(() => {
-    if (!unknownSource || !needsRemoteAccess || !readingOwner) return;
+    if (!unknownSource || !needsRemoteAccess || !readingOwner || verifiedReadAccess === readingOwner) return;
     let active = true;
     const access = searchBodyAccess(readingOwner.hit, gmail, alibaba);
     void access?.canReadRemotely().then(allowed => {
       if (allowed && active && readingRequest.current === readingOwner) setVerifiedReadAccess(readingOwner);
     }).catch(() => {});
     return () => { active = false; };
-  }, [unknownSource, needsRemoteAccess, readingOwner, gmail, alibaba]);
+  }, [unknownSource, needsRemoteAccess, readingOwner, verifiedReadAccess, gmail, alibaba]);
   function canDownloadFrom(account: string): boolean {
     if (account === current) return canDownloadFromCurrent !== false;
     return observedReadAccess.get(account) ?? (verifiedReadAccess?.hit.account === account && verifiedReadAccess === readingOwner);
@@ -278,6 +278,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     const request = { hit, pending: true, canDownload: false };
     if (resultButton) openedResult.current = { button: resultButton, focusPending: true };
     readingRequest.current = request;
+    // An explicit online action keeps the selected message but replaces the pending read request.
+    if (download && previous && verifiedReadAccess === previous) setVerifiedReadAccess(request);
     if (!original) {
       setAttachmentRefresh(null);
       setReplyError(null);
