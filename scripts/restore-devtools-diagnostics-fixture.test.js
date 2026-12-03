@@ -14,6 +14,12 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import {
+  detachedFixtureFor,
+  diagnosticsFixture,
+  resolveDetachedFixture,
+  transformsFixture,
+} from "./devtools-detached-fixtures.mjs";
+import {
   resolveDiagnosticsFixture,
   restoreVerifiedFixture,
 } from "./restore-devtools-diagnostics-fixture.mjs";
@@ -122,5 +128,36 @@ it("keeps the normal CLI offline and tells an offline verifier how to prepare th
       env: { ZICODE_DEVTOOLS_FIXTURES_OFFLINE: "1" },
     }),
   ).rejects.toThrow("scripts/restore-devtools-diagnostics-fixture.mjs");
+  expect(readdirSync(f.root)).toEqual([]);
+});
+
+it("keeps Transforms separate from the Diagnostics lock and provides its own offline recovery command", async () => {
+  const f = fixture();
+  const entry = {
+    packageId: transformsFixture.packageId,
+    packageVersion: transformsFixture.version,
+    directoryIndexSha256: transformsFixture.indexSha256,
+  };
+  expect(detachedFixtureFor(entry)).toBe(transformsFixture);
+  expect(
+    detachedFixtureFor({ ...entry, directoryIndexSha256: diagnosticsFixture.indexSha256 }),
+  ).toBeUndefined();
+  expect(detachedFixtureFor({ ...entry, packageVersion: "0.1.0" })).toBeUndefined();
+  const transformsCommand = fileURLToPath(
+    new URL("./restore-devtools-transforms-fixture.mjs", import.meta.url),
+  );
+  const result = spawnSync(process.execPath, [transformsCommand, f.cache, f.output, "--offline"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: "" },
+    windowsHide: true,
+  });
+  expect(result.status).toBe(1);
+  expect(JSON.parse(result.stderr)).toEqual({ restored: false, code: "fixture_cache_missing" });
+  await expect(
+    resolveDetachedFixture(f.root, transformsFixture, {
+      fetchMissing: true,
+      env: { ZICODE_DEVTOOLS_FIXTURES_OFFLINE: "1" },
+    }),
+  ).rejects.toThrow("scripts/restore-devtools-transforms-fixture.mjs");
   expect(readdirSync(f.root)).toEqual([]);
 });

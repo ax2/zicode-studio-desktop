@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devtools9c17BundleRoot } from "./devtools-fixture-paths.mjs";
+import { fixtureRecoveryHint, selectedFixtureRoot, transformsFixture } from "./devtools-detached-fixtures.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "src-tauri/Cargo.toml";
@@ -53,7 +54,7 @@ export const CHECKS = [
   {
     id: "devtools-ba45-local-bundle",
     command: "bun",
-    args: ["run", "scripts/verify-devtools-ba45-bundle.mjs", "--fetch-diagnostics"],
+    args: ["run", "scripts/verify-devtools-ba45-bundle.mjs", "--fetch-fixtures"],
   },
   {
     id: "devtools-view-navigation-candidates",
@@ -292,14 +293,20 @@ export const CHECKS = [
     args: ["test", "--manifest-path", MANIFEST, "--locked", "--bin", "zicode-studio-desktop",
       "host_server::transforms_pi_tests::embedded_pi_transforms_011_all_operations_and_permission_lifecycle",
       "--", "--ignored", "--exact", "--nocapture"],
-    environment: ({ cwd, directory, env }) => ({
-      ZICODE_TEST_WORKER_EXE: workerBinaryPath(cwd, process.platform, env.CARGO_BUILD_TARGET, env.CARGO_TARGET_DIR),
-      ZICODE_TEST_TRANSFORMS_011_DIR: join(devtools9c17BundleRoot(cwd), "release/plugin-candidates/transforms-0.1.1-candidate-01"),
-      ZICODE_TEST_TRANSFORMS_011_RECEIPT: join(cwd, "tests/fixtures/devtools-catalog-2026-10-18-ba45d264d48bf094/package-receipts/com.zicode.devtools.transforms-0.1.1-verification.json"),
-      ZICODE_TEST_TRANSFORMS_011_PI_EVIDENCE_DIR: join(directory, "devtools-transforms-011"),
-      ZICODE_TEST_CANDIDATE_PI_RECEIPT: join(directory, "devtools-transforms-011-pi-receipt.json"),
-      ZICODE_TEST_PREPARED_RESOURCES: "1",
-    }),
+    environment: ({ cwd, directory, env }) => {
+      const local = join(devtools9c17BundleRoot(cwd), transformsFixture.packagePath);
+      const candidate = existsSync(local) ? local : join(selectedFixtureRoot(cwd, transformsFixture, env), "package");
+      if (!existsSync(join(candidate, "plugin.json")))
+        throw Object.assign(Error(fixtureRecoveryHint(transformsFixture)), { code: "fixture_cache_missing" });
+      return {
+        ZICODE_TEST_WORKER_EXE: workerBinaryPath(cwd, process.platform, env.CARGO_BUILD_TARGET, env.CARGO_TARGET_DIR),
+        ZICODE_TEST_TRANSFORMS_011_DIR: candidate,
+        ZICODE_TEST_TRANSFORMS_011_RECEIPT: join(cwd, "tests/fixtures/devtools-catalog-2026-10-18-ba45d264d48bf094/package-receipts/com.zicode.devtools.transforms-0.1.1-verification.json"),
+        ZICODE_TEST_TRANSFORMS_011_PI_EVIDENCE_DIR: join(directory, "devtools-transforms-011"),
+        ZICODE_TEST_CANDIDATE_PI_RECEIPT: join(directory, "devtools-transforms-011-pi-receipt.json"),
+        ZICODE_TEST_PREPARED_RESOURCES: "1",
+      };
+    },
   },
   {
     id: "devtools-json-host-worker",
@@ -425,6 +432,7 @@ export function runStep(step, { cwd, directory, env, spawn = spawnSync }) {
     });
   } catch (error) {
     result = { error, status: null };
+    writeSync(fd, `${error.message}\n`);
   } finally {
     closeSync(fd);
   }

@@ -6,10 +6,7 @@ import { fileURLToPath } from "node:url";
 import { verifyCatalogRevision } from "./verify-devtools-catalog-revision.mjs";
 import { verifyDevtoolsPackage } from "./verify-devtools-package.mjs";
 import { devtools9c17BundleRoot } from "./devtools-fixture-paths.mjs";
-import {
-  isDetachedDiagnosticsFixture,
-  resolveDiagnosticsFixture,
-} from "./restore-devtools-diagnostics-fixture.mjs";
+import { detachedFixtureFor, resolveDetachedFixture } from "./devtools-detached-fixtures.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const fixtures = join(root, "tests/fixtures");
@@ -42,8 +39,9 @@ export async function verifyLocalBa45Bundle({ fetchMissing = false } = {}) {
   for (const entry of map.packages) {
     let packageDirectory = localNew.get(entry.packageId) ??
       resolve(previousBundle, ...entry.path.split("/"));
-    if (isDetachedDiagnosticsFixture(entry) && !existsSync(packageDirectory)) {
-      packageDirectory = (await resolveDiagnosticsFixture(root, { fetchMissing })).packageDirectory;
+    const detached = detachedFixtureFor(entry);
+    if (detached && !existsSync(packageDirectory)) {
+      packageDirectory = (await resolveDetachedFixture(root, detached, { fetchMissing })).packageDirectory;
     }
     const packageReceipt = join(directory, "package-receipts",
       `${entry.packageId}-${entry.packageVersion}-verification.json`);
@@ -82,9 +80,9 @@ export async function verifyLocalBa45Bundle({ fetchMissing = false } = {}) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
-    if (args.length > 1 || (args[0] && args[0] !== "--fetch-diagnostics"))
-      throw Error("usage: verify-devtools-ba45-bundle [--fetch-diagnostics]");
-    console.log(JSON.stringify(await verifyLocalBa45Bundle({ fetchMissing: args[0] === "--fetch-diagnostics" })));
+    if (args.length > 1 || (args[0] && !["--fetch-fixtures", "--fetch-diagnostics"].includes(args[0])))
+      throw Error("usage: verify-devtools-ba45-bundle [--fetch-fixtures]");
+    console.log(JSON.stringify(await verifyLocalBa45Bundle({ fetchMissing: Boolean(args[0]) })));
   } catch (error) {
     console.error(JSON.stringify({ verified: false, code: error.message }));
     process.exitCode = 1;

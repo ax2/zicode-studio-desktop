@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -90,7 +90,7 @@ describe("developer platform evidence", () => {
     const localBundle = CHECKS.find((step) => step.id === "devtools-ba45-local-bundle");
     expect(localBundle).toMatchObject({
       command: "bun",
-      args: ["run", "scripts/verify-devtools-ba45-bundle.mjs", "--fetch-diagnostics"],
+      args: ["run", "scripts/verify-devtools-ba45-bundle.mjs", "--fetch-fixtures"],
     });
     expect(localBundle.advisory).not.toBe(true);
     expect(CHECKS.indexOf(localBundle)).toBeLessThan(CHECKS.findIndex((step) => step.id === "rust-tests"));
@@ -202,10 +202,25 @@ describe("developer platform evidence", () => {
     expect(transforms011Pi.args).toContain("host_server::transforms_pi_tests::embedded_pi_transforms_011_all_operations_and_permission_lifecycle");
     expect(transforms011Pi.receipt).toBe("devtools-transforms-011-pi-receipt.json");
     expect(transforms011Pi.advisory).not.toBe(true);
-    const transforms011Environment = transforms011Pi.environment({ cwd: "/checkout", directory: "/evidence", env: {} });
-    expect(transforms011Environment.ZICODE_TEST_TRANSFORMS_011_DIR).toContain("transforms-0.1.1-candidate-01");
-    expect(transforms011Environment.ZICODE_TEST_TRANSFORMS_011_RECEIPT).toContain("com.zicode.devtools.transforms-0.1.1-verification.json");
-    expect(transforms011Environment.ZICODE_TEST_CANDIDATE_PI_RECEIPT).toBe(join("/evidence", "devtools-transforms-011-pi-receipt.json"));
+    const checkout = mkdtempSync(join(tmpdir(), "studio-transforms-path-"));
+    try {
+      const options = { cwd: checkout, directory: "/evidence", env: {} };
+      expect(() => transforms011Pi.environment(options)).toThrow("restore-devtools-transforms-fixture.mjs");
+      const spawn = vi.fn();
+      const missing = runStep(transforms011Pi, { ...options, directory: checkout, spawn });
+      expect(missing.errorCode).toBe("fixture_cache_missing");
+      expect(readFileSync(join(checkout, missing.log), "utf8")).toContain("restore-devtools-transforms-fixture.mjs");
+      expect(spawn).not.toHaveBeenCalled();
+      const restored = join(checkout, "restored");
+      mkdirSync(join(restored, "package"), { recursive: true });
+      writeFileSync(join(restored, "package", "plugin.json"), "{}");
+      const environment = transforms011Pi.environment({
+        ...options, env: { ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
+      });
+      expect(environment.ZICODE_TEST_TRANSFORMS_011_DIR).toBe(join(restored, "package"));
+      expect(environment.ZICODE_TEST_TRANSFORMS_011_RECEIPT).toContain("com.zicode.devtools.transforms-0.1.1-verification.json");
+      expect(environment.ZICODE_TEST_CANDIDATE_PI_RECEIPT).toBe(join("/evidence", "devtools-transforms-011-pi-receipt.json"));
+    } finally { rmSync(checkout, { recursive: true, force: true }); }
     const jsonHost = CHECKS.find((step) => step.id === "devtools-json-host-worker");
     const jsonPi = CHECKS.find((step) => step.id === "devtools-json-pi-worker");
     expect(jsonHost.args).toContain("host_server::plugin_results::json_http_tests::delivered_json_candidate_runs_confirmed_object_transfer_and_save");
@@ -255,14 +270,20 @@ describe("developer platform evidence", () => {
     const absoluteTarget = resolve("/outside", "shared-target");
     expect(workerBinaryPath("/checkout", "linux", "x86_64-unknown-linux-gnu", absoluteTarget))
       .toBe(join(absoluteTarget, "x86_64-unknown-linux-gnu", "debug", "zicode-studio-desktop"));
-    for (const id of ["resource-worker-http", "devtools-inspect-pi-worker", "devtools-inspect-012-host-worker", "devtools-inspect-012-pi-worker", "devtools-text-041-pi-worker", "devtools-trace-011-pi-worker", "devtools-transforms-011-pi-worker", "devtools-json-host-worker", "devtools-json-pi-worker"]) {
-      const step = CHECKS.find((item) => item.id === id);
-      const environment = step.environment({ cwd: "/checkout", directory: "/evidence", env: { CARGO_TARGET_DIR: absoluteTarget } });
-      expect(environment.ZICODE_TEST_RESOURCE_WORKER_EXE ?? environment.ZICODE_TEST_WORKER_EXE)
-        .toBe(workerBinaryPath("/checkout", process.platform, null, absoluteTarget));
-    }
     const directory = mkdtempSync(join(tmpdir(), "zicode-worker-check-"));
     try {
+      const restored = join(directory, "restored");
+      mkdirSync(join(restored, "package"), { recursive: true });
+      writeFileSync(join(restored, "package", "plugin.json"), "{}");
+      for (const id of ["resource-worker-http", "devtools-inspect-pi-worker", "devtools-inspect-012-host-worker", "devtools-inspect-012-pi-worker", "devtools-text-041-pi-worker", "devtools-trace-011-pi-worker", "devtools-transforms-011-pi-worker", "devtools-json-host-worker", "devtools-json-pi-worker"]) {
+        const step = CHECKS.find((item) => item.id === id);
+        const environment = step.environment({
+          cwd: "/checkout", directory: "/evidence",
+          env: { CARGO_TARGET_DIR: absoluteTarget, ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
+        });
+        expect(environment.ZICODE_TEST_RESOURCE_WORKER_EXE ?? environment.ZICODE_TEST_WORKER_EXE)
+          .toBe(workerBinaryPath("/checkout", process.platform, null, absoluteTarget));
+      }
       const spawn = vi.fn((_command, _args, options) => {
         writeFileSync(options.env.ZICODE_TEST_HOST_RESOURCE_EVIDENCE, '{"passed":true}');
         return { status: 0 };

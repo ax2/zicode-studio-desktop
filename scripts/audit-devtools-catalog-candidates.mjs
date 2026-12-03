@@ -9,11 +9,8 @@ import {
   missingPluginProfiles,
   unusedPluginProfiles,
 } from "./check-plugin-manifest-profiles.mjs";
+import { detachedFixtureFor, resolveDetachedFixture } from "./devtools-detached-fixtures.mjs";
 import { devtools9c17BundleRoot, resolveDevtoolsProviderRoot } from "./devtools-fixture-paths.mjs";
-import {
-  isDetachedDiagnosticsFixture,
-  resolveDiagnosticsFixture,
-} from "./restore-devtools-diagnostics-fixture.mjs";
 import { verifyCatalogRevision } from "./verify-devtools-catalog-revision.mjs";
 import { verifyDevtoolsPackage } from "./verify-devtools-package.mjs";
 
@@ -60,12 +57,9 @@ export async function auditCandidates(
     }
     let directory = providerPath(provider, entry.path);
     let providerReceipt = providerPath(provider, entry.receiptPath);
-    if (
-      provider === devtools9c17BundleRoot(root) &&
-      isDetachedDiagnosticsFixture(entry) &&
-      !existsSync(directory)
-    ) {
-      const restored = await resolveDiagnosticsFixture(root);
+    const detached = detachedFixtureFor(entry);
+    if (provider === devtools9c17BundleRoot(root) && detached && !existsSync(directory)) {
+      const restored = await resolveDetachedFixture(root, detached);
       directory = restored.packageDirectory;
       providerReceipt = restored.verificationFile;
     }
