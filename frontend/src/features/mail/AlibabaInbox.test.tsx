@@ -36,6 +36,98 @@ function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody
   return {remote,local,view,kinds:()=>remote.mock.calls.map(c=>c[0].kind)};
 }
 const button=(name:string)=>screen.getByRole("button",{name});
+
+it("recovers stale Alibaba inbox attachments without losing the open message", async () => {
+  const a = setup();
+  const initial = a.remote.getMockImplementation();
+  if (!initial) throw Error("Missing transport fixture");
+  const original = { ...summary, subject: "Archive fixture" };
+  const ref = { accountId: "a", folder: "Archive", uidValidity: 7, uid: summary.uid };
+  let reads = 0;
+  a.remote.mockImplementation(async request => {
+    if (request.kind === "cachedBody") {
+      expect(request).toEqual({ kind: "cachedBody", ...ref });
+      return { summary: original, text: "Existing archived body", attachments: [{ id: 0, name: "old.txt", size: 8 }] };
+    }
+    if (request.kind === "sync") return { uidValidity: 7, messages: [original], next: null };
+    if (request.kind === "read") {
+      expect(request).toEqual({ kind: "read", ...ref });
+      if (++reads === 1) throw Error("mail_connect");
+      return { summary: original, text: "Refreshed archived body", attachments: [{ id: 2, name: "new.txt", size: 12 }] };
+    }
+    if (request.kind === "downloadAttachment") {
+      if (request.part === 0) throw Error("mail_attachment_changed");
+      return { saved: true };
+    }
+    return initial(request);
+  });
+
+  await screen.findByText("Inbox fixture");
+  fireEvent.change(screen.getByLabelText("IMAP folder"), { target: { value: "Archive" } });
+  const message = await screen.findByRole("button", { name: /Archive fixture/ });
+  fireEvent.click(message);
+  const reading = within(await screen.findByRole("article", { name: "Selected message" }));
+  const old = await reading.findByRole("button", { name: "Download attachment old.txt" });
+  fireEvent.click(old);
+  const refresh = await reading.findByRole("button", { name: "Refresh message for attachments" });
+  expect(reading.getByText("The message changed. Refresh it before downloading attachments.")).toBeTruthy();
+  expect(old.getAttribute("aria-disabled")).toBe("true");
+
+  fireEvent.click(button("Refresh from server"));
+  await screen.findByText("Showing messages retrieved from the server.");
+  expect(reads).toBe(0);
+  fireEvent.click(message);
+  fireEvent.click(old);
+  expect(a.kinds().filter(kind => kind === "cachedBody")).toHaveLength(1);
+  expect(a.kinds().filter(kind => kind === "downloadAttachment")).toHaveLength(1);
+  expect(reading.getByText("Existing archived body")).toBeTruthy();
+
+  fireEvent.click(refresh);
+  await screen.findByText("Could not connect to the mail server. Your local data is unchanged.");
+  expect(reading.getByText("Existing archived body")).toBeTruthy();
+  expect(old.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(refresh);
+  const replacement = await reading.findByRole("button", { name: "Download attachment new.txt" });
+  expect(reading.getByText("Refreshed archived body")).toBeTruthy();
+  expect(reading.queryByRole("button", { name: "Download attachment old.txt" })).toBeNull();
+  expect(a.kinds().filter(kind => kind === "downloadAttachment")).toHaveLength(1);
+  fireEvent.click(replacement);
+  await reading.findByText("Attachment saved.");
+  expect(a.remote.mock.calls.map(([request]) => request).filter(request => request.kind === "downloadAttachment")).toEqual([
+    { kind: "downloadAttachment", ...ref, part: 0 },
+    { kind: "downloadAttachment", ...ref, part: 2 },
+  ]);
+});
+
+it("ignores an old Alibaba attachment rejection after opening the same UID in another folder", async () => {
+  const a = setup();
+  const initial = a.remote.getMockImplementation();
+  if (!initial) throw Error("Missing transport fixture");
+  let rejectOld!: (reason: Error) => void;
+  a.remote.mockImplementation(async request => {
+    if (request.kind === "cachedBody") {
+      return { summary, text: `${request.folder ?? "Inbox"} body`, attachments: [{ id: 0, name: "same.txt", size: 8 }] };
+    }
+    if (request.kind === "downloadAttachment") {
+      if (request.folder === "Archive") return { saved: true };
+      return new Promise((_, reject) => { rejectOld = reject; });
+    }
+    return initial(request);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Inbox fixture/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Download attachment same.txt" }));
+  fireEvent.change(screen.getByLabelText("IMAP folder"), { target: { value: "Archive" } });
+  fireEvent.click(await screen.findByRole("button", { name: /Archive fixture/ }));
+  await screen.findByText("Archive body");
+  await act(async () => rejectOld(Error("mail_attachment_changed")));
+  expect(screen.queryByRole("button", { name: "Refresh message for attachments" })).toBeNull();
+  const current = button("Download attachment same.txt");
+  expect(current.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(current);
+  await screen.findByText("Attachment saved.");
+  expect(a.remote).toHaveBeenLastCalledWith({ kind: "downloadAttachment", accountId: "a", folder: "Archive", uidValidity: 7, uid: 30, part: 0 });
+});
+
 it.each([
   { folder: "INBOX", subject: "Inbox fixture", refresh: "Show offline inbox" },
   { folder: "Archive", subject: "Archive fixture", refresh: "Show saved messages" },
