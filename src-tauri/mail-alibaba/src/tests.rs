@@ -1344,18 +1344,38 @@ fn smtp_pre_submission_failure_allows_an_explicit_retry_of_the_same_revision() {
 #[test]
 fn smtp_confirm_revision_reply_and_no_retry_after_ambiguous_delivery() {
     for (dropped, result) in [(false, "accepted"), (true, "unknown")] {
-        let mut db = database();
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("mail.sqlite3");
+        let mut db = Connection::open(&path).unwrap();
+        seed(&db);
         db.execute_batch(DRAFT_ATTACHMENT_SCHEMA).unwrap();
         db.execute("INSERT INTO draft_attachments VALUES('one','a','d','x','proof.bin',?)", [vec![0u8,255,13,10]]).unwrap();
         let mut mail = Mailbox::open(&mut db, "one", "a").unwrap();
+
+        let unused_smtp = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        unused_smtp.set_nonblocking(true).unwrap();
+        let local_address = unused_smtp.local_addr().unwrap();
+        let dial_probe = Alibaba {
+            imap_host: local_address.ip().to_string(),
+            smtp_host: local_address.ip().to_string(),
+            imap_port: local_address.port(),
+            smtp_port: local_address.port(),
+            extra_root: None,
+        };
         assert_eq!(
-            mail.send(&Alibaba::default(), "synthetic", "d", 1, false, None),
+            mail.send(&dial_probe, "synthetic", "d", 1, false, None),
             Err("mail_confirmation_required")
         );
         assert_eq!(
-            mail.send(&Alibaba::default(), "synthetic", "d", 2, true, None),
+            mail.send(&dial_probe, "synthetic", "d", 2, true, None),
             Err("mail_draft_changed")
         );
+        assert_eq!(mail.delivery("d", 1).unwrap(), None);
+        assert_eq!(
+            unused_smtp.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+
         let f = fixture(false, false);
         mail.sync(&f.adapter, "synthetic", None, 2).unwrap();
         f.thread.join().unwrap();
@@ -1376,13 +1396,41 @@ fn smtp_confirm_revision_reply_and_no_retry_after_ambiguous_delivery() {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].decoded().as_ref(), &[0, 255, 13, 10]);
         assert_eq!(files[0].attachment_name(), Some("proof.bin"));
-        // Re-open from disk state; no additional SMTP connection is possible after fixture has stopped.
+        drop(mail);
+        drop(db);
+
+        let mut db = Connection::open(&path).unwrap();
         let mut reopened = Mailbox::open(&mut db, "one", "a").unwrap();
+        assert_eq!(reopened.delivery("d", 1).unwrap().as_deref(), Some(result));
+        assert_eq!(
+            reopened.send(&dial_probe, "synthetic", "d", 1, false, None),
+            Err("mail_confirmation_required")
+        );
         assert_eq!(
             reopened
-                .send(&f.adapter, "synthetic", "d", 1, true, None)
+                .send(&dial_probe, "synthetic", "d", 1, true, None)
                 .unwrap(),
             result
+        );
+        assert_eq!(
+            unused_smtp.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+
+        let saved: (u32, String, String, String) = db
+            .query_row(
+                "SELECT revision, recipient, subject, body FROM drafts WHERE scope='one' AND account='a' AND id='d'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            saved,
+            (1, "reply@example.test".into(), "reply".into(), "synthetic reply".into())
+        );
+        assert_eq!(
+            draft_attachments(&db, "one", "a", "d").unwrap(),
+            [("proof.bin".into(), vec![0, 255, 13, 10])]
         );
         let count: i32 = db
             .query_row("SELECT COUNT(*) FROM alibaba_send", params![], |r| r.get(0))
