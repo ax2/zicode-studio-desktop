@@ -16,6 +16,17 @@ Studio 的工具中心可以安装独立的开发插件。v0.7.1 的公开源码
 | spring-actuator | 0.1.1 | plugin-candidates/spring-actuator-0.1.1-candidate-02 | 42 |
 | agent-assist | 0.1.1 | agent-assist-preview-0.1.1-candidate-02 | 6 |
 
+## Diagnostics 离线缓存
+
+在 Studio 源码目录运行以下命令，可单独获取 Diagnostics 0.1.4 candidate-02，并用同一个缓存为验收准备相互独立的工作副本。
+
+```powershell
+node scripts/restore-devtools-diagnostics-fixture.mjs .cache/diagnostics-fixture .cache/diagnostics-run
+node scripts/restore-devtools-diagnostics-fixture.mjs .cache/diagnostics-fixture .cache/diagnostics-offline --offline
+```
+
+首次获取使用上文固定的公开历史提交。脚本固定原始收据的 SHA-256 和目录索引，对 653 个文件逐一校验。离线模式直接读取同一缓存，不启动 Git。每个输出目录必须是新目录；命令返回其中可供安装的 `package` 路径和旁置的 `verification.json`。如果缓存缺文件或摘要不符，命令返回失败并保留原缓存；可以指定一个新的缓存目录重新获取。
+
 ## 只取一个包
 
 以下 PowerShell 示例使用 Git 和 Node.js 获取 Inspect。选择其他候选时，替换前两行的包目录和收据文件名。收据名由完整插件 ID、版本和 `-verification.json` 组成。使用新的短目录存放勾选的文件，保留 Git 的冻结字节属性。
