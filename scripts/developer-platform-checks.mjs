@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devtools9c17BundleRoot } from "./devtools-fixture-paths.mjs";
-import { fixtureRecoveryHint, inspectFixture, jsonObjectFixture, selectedFixtureRoot, traceFixture, transformsFixture } from "./devtools-detached-fixtures.mjs";
+import { fixtureRecoveryHint, inspectFixture, jsonObjectFixture, selectedFixtureRoot, textFixture, traceFixture, transformsFixture } from "./devtools-detached-fixtures.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "src-tauri/Cargo.toml";
@@ -266,7 +266,7 @@ export const CHECKS = [
       "--", "--ignored", "--exact", "--nocapture"],
     environment: ({ cwd, directory, env }) => ({
       ZICODE_TEST_WORKER_EXE: workerBinaryPath(cwd, process.platform, env.CARGO_BUILD_TARGET, env.CARGO_TARGET_DIR),
-      ZICODE_TEST_TEXT_041_DIR: join(devtools9c17BundleRoot(cwd), "release/text-plugin-0.4.1-candidate-02"),
+      ZICODE_TEST_TEXT_041_DIR: localCandidateDirectory(cwd, textFixture, env),
       ZICODE_TEST_TEXT_041_RECEIPT: join(cwd, "tests/fixtures/devtools-catalog-2026-10-18-ba45d264d48bf094/package-receipts/com.zicode.devtools.text-0.4.1-verification.json"),
       ...inspectCandidateEnvironment(cwd, env),
       ZICODE_TEST_TEXT_041_PI_EVIDENCE_DIR: join(directory, "devtools-text-041"),

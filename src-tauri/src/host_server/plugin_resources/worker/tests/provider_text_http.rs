@@ -30,12 +30,28 @@ async fn frozen_devtools_url_text_011_receiver_runs_after_explicit_transfer() {
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let bundle = crate::host_server::devtools_fixture_paths::devtools_9c17_bundle_root(&project)
         .join("release/plugin-candidates");
-    let fixture = bundle.join("url-text-resource-0.1.1-candidate-01");
-    let receipt: Value = serde_json::from_slice(
-        &std::fs::read(bundle.join("url-text-resource-0.1.1-candidate-01-verification.json"))
-            .unwrap(),
-    )
-    .unwrap();
+    let bundled = bundle.join("url-text-resource-0.1.1-candidate-01");
+    let restored = std::env::var_os("ZICODE_DEVTOOLS_URL_TEXT_RESOURCE_FIXTURE").map(PathBuf::from);
+    let (fixture, receipt_path) = if restored.is_some() || !bundled.is_dir() {
+        let directory = restored.unwrap_or_else(|| project.join(".cache/url-text-resource-run"));
+        (
+            directory.join("package"),
+            directory.join("verification.json"),
+        )
+    } else {
+        (
+            bundled,
+            bundle.join("url-text-resource-0.1.1-candidate-01-verification.json"),
+        )
+    };
+    let receipt_bytes = std::fs::read(receipt_path).expect(
+        "restore the URL Text Resource fixture or set ZICODE_DEVTOOLS_URL_TEXT_RESOURCE_FIXTURE",
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&receipt_bytes)),
+        "5ac954cbb98f82102878b4c799dcbcc7bb02d2ddba08a3867eeea8019b4be10f"
+    );
+    let receipt: Value = serde_json::from_slice(&receipt_bytes).unwrap();
     let mut pending = vec![fixture.clone()];
     let mut count = 0;
     while let Some(directory) = pending.pop() {

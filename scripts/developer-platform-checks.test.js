@@ -257,25 +257,30 @@ describe("developer platform evidence", () => {
     expect(CHECKS.some((step) => step.args.includes("release"))).toBe(false);
   });
 
-  it("uses one restored Inspect 0.1.2 package for Host, Pi and Text's permission control", () => {
+  it("uses restored Text and Inspect packages for the existing Host and Pi checks", () => {
     const checkout = mkdtempSync(join(tmpdir(), "studio-inspect-restored-"));
     try {
       const steps = ["devtools-inspect-012-host-worker", "devtools-inspect-012-pi-worker", "devtools-text-041-pi-worker"]
         .map((id) => CHECKS.find((step) => step.id === id));
       const directory = join(checkout, "evidence");
-      const options = { cwd: checkout, directory, env: {} };
+      const restoredText = join(checkout, "verified-text");
+      mkdirSync(join(restoredText, "package"), { recursive: true });
+      writeFileSync(join(restoredText, "package", "plugin.json"), "{}");
+      const options = { cwd: checkout, directory, env: { ZICODE_DEVTOOLS_TEXT_FIXTURE: restoredText } };
       const restored = join(checkout, "verified-inspect");
       mkdirSync(join(restored, "package"), { recursive: true });
       writeFileSync(join(restored, "package", "plugin.json"), "{}");
       for (const step of steps) {
         expect(() => step.environment(options)).toThrow("restore-devtools-inspect-fixture.mjs");
-        const environment = step.environment({ ...options, env: { ZICODE_DEVTOOLS_INSPECT_FIXTURE: restored } });
+        const environment = step.environment({ ...options, env: { ...options.env, ZICODE_DEVTOOLS_INSPECT_FIXTURE: restored } });
         expect(environment.ZICODE_TEST_INSPECT_012_DIR).toBe(join(restored, "package"));
         expect(environment.ZICODE_TEST_INSPECT_012_RECEIPT).toBe(join(checkout,
           "tests/fixtures/devtools-catalog-2026-10-18-ba45d264d48bf094/package-receipts/com.zicode.devtools.inspect-0.1.2-verification.json"));
       }
-      const text = steps[2].environment({ ...options, env: { ZICODE_DEVTOOLS_INSPECT_FIXTURE: restored } });
-      expect(text.ZICODE_TEST_TEXT_041_DIR).toContain("text-plugin-0.4.1-candidate-02");
+      expect(() => steps[2].environment({ ...options, env: { ZICODE_DEVTOOLS_INSPECT_FIXTURE: restored } }))
+        .toThrow("restore-devtools-text-fixture.mjs");
+      const text = steps[2].environment({ ...options, env: { ...options.env, ZICODE_DEVTOOLS_INSPECT_FIXTURE: restored } });
+      expect(text.ZICODE_TEST_TEXT_041_DIR).toBe(join(restoredText, "package"));
       expect(text.ZICODE_TEST_TEXT_041_RECEIPT).toContain("com.zicode.devtools.text-0.4.1-verification.json");
       expect(text.ZICODE_TEST_CANDIDATE_PI_RECEIPT).toBe(join(directory, "devtools-text-041-pi-receipt.json"));
 
@@ -304,7 +309,7 @@ describe("developer platform evidence", () => {
         const step = CHECKS.find((item) => item.id === id);
         const environment = step.environment({
           cwd: "/checkout", directory: "/evidence",
-          env: { ...jsonEnv, CARGO_TARGET_DIR: absoluteTarget, ZICODE_DEVTOOLS_INSPECT_FIXTURE: restored, ZICODE_DEVTOOLS_TRACE_FIXTURE: restored, ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
+          env: { ...jsonEnv, CARGO_TARGET_DIR: absoluteTarget, ZICODE_DEVTOOLS_INSPECT_FIXTURE: restored, ZICODE_DEVTOOLS_TEXT_FIXTURE: restored, ZICODE_DEVTOOLS_TRACE_FIXTURE: restored, ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
         });
         expect(environment.ZICODE_TEST_RESOURCE_WORKER_EXE ?? environment.ZICODE_TEST_WORKER_EXE)
           .toBe(workerBinaryPath("/checkout", process.platform, null, absoluteTarget));

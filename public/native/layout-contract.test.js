@@ -131,6 +131,10 @@ const superAgentRuntimeCss = readFileSync(
   "utf8",
 );
 const appJs = readFileSync(join(process.cwd(), "public/native/app.js"), "utf8");
+const fileResultPanelJs = readFileSync(
+  join(process.cwd(), "public/native/workspace/file-result-panel.js"),
+  "utf8",
+);
 const sessionSidebarCss = readFileSync(
   join(process.cwd(), "public/native/session/session-sidebar.css"),
   "utf8",
@@ -221,10 +225,13 @@ describe("desktop three-region layout contract", () => {
     expect(helpShortcutsMd).toMatch(/切换工作区|Switch workspace/);
   });
 
-  it("detects runtime process death and surfaces the reconnect hint", () => {
-    expect(appJs).toContain('ProcessClosed|process\\s+(is\\s+)?closed');
-    expect(appJs).toContain('t("Runtime disconnected")');
+  it("connects runtime disconnection feedback to submit, transport and reconnection", () => {
+    expect(appJs).toContain('from "./features/runtime-connection-feedback.js"');
     expect(appJs).toContain("isRuntimeProcessClosedError(error)) markRuntimeDisconnected()");
+    expect(appJs).toContain("onDisconnected: markRuntimeDisconnected");
+    expect(appJs).toContain(
+      'window.addEventListener("picot-config-gateway-ready", resetRuntimeDisconnectNotice)',
+    );
   });
 
   it("keeps the Help manifest complete in both locales", () => {
@@ -666,12 +673,11 @@ describe("desktop three-region layout contract", () => {
     expect(mobileCss).toMatch(
       /\.app-side-panel\.app-side-panel\s*\{[\s\S]*?position:\s*fixed/,
     );
-    expect(appJs).toContain(
+    expect(appJs).toMatch(/setupFileResultPanel\(\{/);
+    expect(fileResultPanelJs).toContain(
       "(max-width: 768px), (max-height: 520px) and (pointer: coarse)",
     );
-    expect(appJs).toMatch(
-      /sidebar\.classList\.add\("collapsed"\)/,
-    );
+    expect(fileResultPanelJs).toContain('sidebar.classList.add("collapsed")');
   });
 
   it("keeps session context menu items touch-safe on mobile", () => {
