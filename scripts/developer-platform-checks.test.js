@@ -194,32 +194,32 @@ describe("developer platform evidence", () => {
     expect(trace011Pi.args).toContain("host_server::trace_pi_tests::embedded_pi_trace_011_both_operations_and_permission_lifecycle");
     expect(trace011Pi.receipt).toBe("devtools-trace-011-pi-receipt.json");
     expect(trace011Pi.advisory).not.toBe(true);
-    const trace011Environment = trace011Pi.environment({ cwd: "/checkout", directory: "/evidence", env: {} });
-    expect(trace011Environment.ZICODE_TEST_TRACE_011_DIR).toContain("trace-0.1.1-candidate-01");
-    expect(trace011Environment.ZICODE_TEST_TRACE_011_RECEIPT).toContain("com.zicode.devtools.trace-0.1.1-verification.json");
-    expect(trace011Environment.ZICODE_TEST_CANDIDATE_PI_RECEIPT).toBe(join("/evidence", "devtools-trace-011-pi-receipt.json"));
     const transforms011Pi = CHECKS.find((step) => step.id === "devtools-transforms-011-pi-worker");
     expect(transforms011Pi.args).toContain("host_server::transforms_pi_tests::embedded_pi_transforms_011_all_operations_and_permission_lifecycle");
     expect(transforms011Pi.receipt).toBe("devtools-transforms-011-pi-receipt.json");
     expect(transforms011Pi.advisory).not.toBe(true);
-    const checkout = mkdtempSync(join(tmpdir(), "studio-transforms-path-"));
+    const checkout = mkdtempSync(join(tmpdir(), "studio-detached-fixture-path-"));
     try {
       const options = { cwd: checkout, directory: "/evidence", env: {} };
-      expect(() => transforms011Pi.environment(options)).toThrow("restore-devtools-transforms-fixture.mjs");
-      const spawn = vi.fn();
-      const missing = runStep(transforms011Pi, { ...options, directory: checkout, spawn });
-      expect(missing.errorCode).toBe("fixture_cache_missing");
-      expect(readFileSync(join(checkout, missing.log), "utf8")).toContain("restore-devtools-transforms-fixture.mjs");
-      expect(spawn).not.toHaveBeenCalled();
       const restored = join(checkout, "restored");
       mkdirSync(join(restored, "package"), { recursive: true });
       writeFileSync(join(restored, "package", "plugin.json"), "{}");
-      const environment = transforms011Pi.environment({
-        ...options, env: { ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
-      });
-      expect(environment.ZICODE_TEST_TRANSFORMS_011_DIR).toBe(join(restored, "package"));
-      expect(environment.ZICODE_TEST_TRANSFORMS_011_RECEIPT).toContain("com.zicode.devtools.transforms-0.1.1-verification.json");
-      expect(environment.ZICODE_TEST_CANDIDATE_PI_RECEIPT).toBe(join("/evidence", "devtools-transforms-011-pi-receipt.json"));
+      for (const [family, step] of [["trace", trace011Pi], ["transforms", transforms011Pi]]) {
+        const upper = family.toUpperCase();
+        const hint = `restore-devtools-${family}-fixture.mjs`;
+        expect(() => step.environment(options)).toThrow(hint);
+        const spawn = vi.fn();
+        const missing = runStep(step, { ...options, directory: checkout, spawn });
+        expect(missing.errorCode).toBe("fixture_cache_missing");
+        expect(readFileSync(join(checkout, missing.log), "utf8")).toContain(hint);
+        expect(spawn).not.toHaveBeenCalled();
+        const environment = step.environment({
+          ...options, env: { [`ZICODE_DEVTOOLS_${upper}_FIXTURE`]: restored },
+        });
+        expect(environment[`ZICODE_TEST_${upper}_011_DIR`]).toBe(join(restored, "package"));
+        expect(environment[`ZICODE_TEST_${upper}_011_RECEIPT`]).toContain(`com.zicode.devtools.${family}-0.1.1-verification.json`);
+        expect(environment.ZICODE_TEST_CANDIDATE_PI_RECEIPT).toBe(join("/evidence", step.receipt));
+      }
     } finally { rmSync(checkout, { recursive: true, force: true }); }
     const jsonHost = CHECKS.find((step) => step.id === "devtools-json-host-worker");
     const jsonPi = CHECKS.find((step) => step.id === "devtools-json-pi-worker");
@@ -279,7 +279,7 @@ describe("developer platform evidence", () => {
         const step = CHECKS.find((item) => item.id === id);
         const environment = step.environment({
           cwd: "/checkout", directory: "/evidence",
-          env: { CARGO_TARGET_DIR: absoluteTarget, ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
+          env: { CARGO_TARGET_DIR: absoluteTarget, ZICODE_DEVTOOLS_TRACE_FIXTURE: restored, ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
         });
         expect(environment.ZICODE_TEST_RESOURCE_WORKER_EXE ?? environment.ZICODE_TEST_WORKER_EXE)
           .toBe(workerBinaryPath("/checkout", process.platform, null, absoluteTarget));

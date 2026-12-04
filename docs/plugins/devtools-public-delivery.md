@@ -2,7 +2,7 @@
 
 Studio 的工具中心可以安装独立的开发插件。v0.7.1 的公开源码保存了下表九个提供方候选目录和对应的外部收据。可只取需要的包，在安装前逐文件核验。具备完整 Studio 源码的机器可直接使用现有目录，无需再下载。
 
-当前源码在 `tests/fixtures/devtools-9c17-bundle/release/` 保留其中七个冻结包。Diagnostics 0.1.4 和 Transforms 0.1.1 使用下面的离线缓存入口。九个包及其原始路径仍可从[固定历史提交](https://github.com/ax2/zicode-studio-desktop/tree/01b44da4fd8432a43d78f73cf5c022f3c7c56b60/tests/fixtures/devtools-catalog-2026-10-18-9c17b7b91e84f1c7-package-bundle)取得，已有旧版检出也可以离线使用。
+当前源码在 `tests/fixtures/devtools-9c17-bundle/release/` 保留其中六个冻结包。Diagnostics 0.1.4、Transforms 0.1.1 和 Trace 0.1.1 使用下面的离线缓存入口。九个包及其原始路径仍可从[固定历史提交](https://github.com/ax2/zicode-studio-desktop/tree/01b44da4fd8432a43d78f73cf5c022f3c7c56b60/tests/fixtures/devtools-catalog-2026-10-18-9c17b7b91e84f1c7-package-bundle)取得，已有旧版检出也可以离线使用。
 
 | 插件 ID 后缀 | 版本 | 包目录（相对 release） | 核对文件数 |
 | --- | --- | --- | ---: |
@@ -16,7 +16,7 @@ Studio 的工具中心可以安装独立的开发插件。v0.7.1 的公开源码
 | spring-actuator | 0.1.1 | plugin-candidates/spring-actuator-0.1.1-candidate-02 | 42 |
 | agent-assist | 0.1.1 | agent-assist-preview-0.1.1-candidate-02 | 6 |
 
-## Diagnostics 和 Transforms 离线缓存
+## Diagnostics、Transforms 和 Trace 离线缓存
 
 在 Studio 源码目录运行对应命令，单独获取所需候选。可以在没有网络时用同一缓存恢复一份独立副本。
 
@@ -25,11 +25,13 @@ node scripts/restore-devtools-diagnostics-fixture.mjs .cache/diagnostics-fixture
 node scripts/restore-devtools-diagnostics-fixture.mjs .cache/diagnostics-fixture .cache/diagnostics-offline --offline
 node scripts/restore-devtools-transforms-fixture.mjs .cache/transforms-fixture .cache/transforms-run
 node scripts/restore-devtools-transforms-fixture.mjs .cache/transforms-fixture .cache/transforms-offline --offline
+node scripts/restore-devtools-trace-fixture.mjs .cache/trace-fixture .cache/trace-run
+node scripts/restore-devtools-trace-fixture.mjs .cache/trace-fixture .cache/trace-offline --offline
 ```
 
-首次获取使用上文固定的公开历史提交。脚本固定各包原始收据的 SHA-256 和目录索引，逐一校验 Diagnostics 的 653 个文件和 Transforms 的 804 个文件。离线模式直接读取同一缓存，无需 Git。每个输出都使用新目录，其中包含 `package` 和旁置的 `verification.json`。缓存缺文件或摘要不符时，命令返回失败并保留原缓存。可以指定一个新的缓存目录重新获取。
+首次获取使用上文固定的公开历史提交。脚本固定各包原始收据的 SHA-256 和目录索引，逐一校验 Diagnostics 的 653 个文件、Transforms 的 804 个文件和 Trace 的 352 个文件。离线模式直接读取同一缓存，无需 Git。每个输出都使用新目录，其中包含 `package` 和旁置的 `verification.json`。缓存缺文件或摘要不符时，命令返回失败并保留原缓存。可以指定一个新的缓存目录重新获取。
 
-本地 9c17 审计和 BA45 核验读取对应的 `.cache/diagnostics-run`、`.cache/transforms-run` 或同版本的缓存。若使用其他恢复目录，将 `ZICODE_DEVTOOLS_DIAGNOSTICS_FIXTURE` 或 `ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE` 指向包含 `package` 和 `verification.json` 的目录。Transforms 的 Pi 门禁使用同一来源。
+本地 9c17 审计和 BA45 核验读取对应的 `.cache/diagnostics-run`、`.cache/transforms-run`、`.cache/trace-run` 或同版本的缓存。若使用其他恢复目录，将对应的 `ZICODE_DEVTOOLS_DIAGNOSTICS_FIXTURE`、`ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE` 或 `ZICODE_DEVTOOLS_TRACE_FIXTURE` 指向包含 `package` 和 `verification.json` 的目录。Transforms 和 Trace 的 Pi 门禁也使用对应来源。
 
 单独运行 BA45 核验时默认使用本机文件，平台门禁使用 `--fetch-fixtures` 按需获取。原有参数 `--fetch-diagnostics` 仍可用于同一核验。设置 `ZICODE_DEVTOOLS_FIXTURES_OFFLINE=1` 可将核验限制为本机文件。缺少缓存时会显示对应的恢复命令。
 
