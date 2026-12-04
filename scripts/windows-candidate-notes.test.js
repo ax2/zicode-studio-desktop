@@ -1,0 +1,93 @@
+// @vitest-environment node
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { expect, it } from "vitest";
+import { parse } from "yaml";
+
+const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
+const launch = promisify(execFile);
+
+it("keeps the manual Windows package path and adds only opt-in JSON replay evidence", () => {
+  const definition = parse(read("../.github/workflows/windows-candidate.yml"));
+  expect(Object.keys(definition.on)).toEqual(["workflow_dispatch"]);
+  expect(definition.on.workflow_dispatch.inputs.notes_replay).toMatchObject({ type: "boolean", default: false });
+  expect(definition.permissions).toEqual({ contents: "read" });
+  expect(Object.keys(definition.jobs)).toEqual(["build"]);
+  const steps = definition.jobs.build.steps;
+  const installUpload = steps.find(step => step.with?.name?.startsWith("studio-windows-candidate-"));
+  const replay = steps.find(step => step.id === "notes-replay");
+  const evidence = steps.find(step => step.with?.name?.startsWith("studio-windows-notes-replay-"));
+  expect(steps.filter(step => step.run?.includes("bun run build"))).toHaveLength(1);
+  expect(steps.indexOf(installUpload)).toBeLessThan(steps.indexOf(replay));
+  expect(installUpload.with.path.trim().split("\n")).toEqual([
+    "${{ steps.candidate.outputs.installer }}", "target/release/bundle/nsis/receipt.json",
+  ]);
+  expect(replay.if).toBe("${{ inputs.notes_replay }}");
+  expect(replay.run).toContain("verify-windows-candidate-notes.ps1");
+  expect(replay.run).toContain("target/release/bundle/nsis/receipt.json");
+  expect(evidence.if).toBe("${{ !cancelled() && inputs.notes_replay }}");
+  expect(evidence.with.path.trim().split("\n")).toEqual([
+    "${{ runner.temp }}/studio-windows-notes-outcome.json", "${{ runner.temp }}/studio-windows-notes-replay.json",
+  ]);
+});
+
+it("pins the public v0.7.10 Windows asset and its two packaged resources", () => {
+  const script = read("./verify-windows-candidate-notes.ps1");
+  expect(script).toContain("https://github.com/ax2/zicode-studio-desktop/releases/download/v0.7.10/ZiCode.Studio.Desktop_0.7.10_x64-setup.exe");
+  expect(script).toContain("81b6a923556d1542d92de2ca02e41a12245c3b3cde2e43a751a2ec18fc63773b");
+  expect(script).toContain("5b9b4e6e4a024db3b4ac129681fe2d986d8af50ddddc303a9f437b055bc3eeca");
+  expect(script).toContain("9055a71228faed02af0b1ce145380c18dd7893f982f2fb32b60d6ece21114745");
+  expect(script).toContain("verify-windows-notes-restart.ps1");
+});
+
+it.skipIf(process.platform !== "win32")("binds the same-job NSIS to its commit, filename, size and bytes before any payload can run", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "windows-notes-receipt-"));
+  const name = "ZiCode Studio Desktop_0.8.1_x64-setup.exe";
+  const commit = "a".repeat(40);
+  const content = "synthetic package bytes";
+  const digest = createHash("sha256").update(content).digest("hex");
+  const installerReceipt = { sourceCommit: commit, version: "0.8.1", platform: "windows-x64", file: name, bytes: content.length, sha256: digest };
+  try {
+    const verifier = fileURLToPath(new URL("./verify-windows-candidate-notes.ps1", import.meta.url));
+    const fixture = join(directory, "test-binding.ps1");
+    const receiptPath = join(directory, "receipt.json");
+    await writeFile(join(directory, name), content);
+    await writeFile(fixture, `
+param($Verifier,$Receipt,$Commit)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$tokens=$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile($Verifier,[ref]$tokens,[ref]$errors)
+if ($errors.Count) { throw 'Invalid Windows candidate verifier' }
+foreach ($function in 'Get-OrdinaryNotesPackageFile','Read-NotesCandidateInstaller') {
+  $definition=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $function},$false)
+  . ([scriptblock]::Create($definition.Extent.Text))
+}
+try {
+  $candidate=Read-NotesCandidateInstaller $Receipt $Commit
+  @{installerSha256=$candidate.installerSha256;version=$candidate.version} | ConvertTo-Json -Compress
+}
+catch { @{error=$_.Exception.Message} | ConvertTo-Json -Compress }
+`);
+    const check = async change => {
+      await writeFile(receiptPath, JSON.stringify({ ...installerReceipt, ...change }));
+      const result = await launch("pwsh", ["-NoProfile", "-File", fixture, verifier, receiptPath, commit], {
+        windowsHide: true, timeout: 6_000,
+      });
+      return JSON.parse(result.stdout);
+    };
+    expect(await check({})).toMatchObject({ installerSha256: digest, version: "0.8.1" });
+    expect((await check({ sourceCommit: "b".repeat(40) })).error).toMatch(/dispatched Windows x64 build/);
+    expect((await check({ file: `..\\${name}` })).error).toMatch(/Invalid Windows installer name/);
+    expect((await check({ bytes: 1 })).error).toMatch(/NSIS bytes differ/);
+    expect((await check({ sha256: "0".repeat(64) })).error).toMatch(/NSIS bytes differ/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 12_000);

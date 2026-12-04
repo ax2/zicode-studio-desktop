@@ -2,6 +2,11 @@ name: Windows candidate
 
 on:
   workflow_dispatch:
+    inputs:
+      notes_replay:
+        description: Verify Notes data compatibility with extracted Windows candidates
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -78,6 +83,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build one Windows installer
+        id: package
         shell: pwsh
         run: |
           $nsis = Join-Path $env:CARGO_TARGET_DIR 'release/bundle/nsis'
@@ -123,4 +129,42 @@ jobs:
             target/release/bundle/nsis/receipt.json
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
+
+      - name: Verify Notes recovery using the packaged candidate
+        id: notes-replay
+        if: ${{ inputs.notes_replay }}
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./scripts/verify-windows-candidate-notes.ps1 `
+            -InstallerReceipt 'target/release/bundle/nsis/receipt.json' `
+            -SourceCommit $env:GITHUB_SHA `
+            -Receipt (Join-Path $env:RUNNER_TEMP 'studio-windows-notes-replay.json')
+
+      - name: Record Notes replay outcome
+        if: ${{ !cancelled() && inputs.notes_replay }}
+        shell: pwsh
+        env:
+          PACKAGE_OUTCOME: ${{ steps.package.outcome }}
+          CANDIDATE_OUTCOME: ${{ steps.candidate.outcome }}
+          NOTES_REPLAY_OUTCOME: ${{ steps.notes-replay.outcome }}
+        run: |
+          [ordered]@{
+            sourceCommit = $env:GITHUB_SHA
+            package = $env:PACKAGE_OUTCOME
+            candidateReceipt = $env:CANDIDATE_OUTCOME
+            notesReplay = $env:NOTES_REPLAY_OUTCOME
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'studio-windows-notes-outcome.json') -Encoding utf8
+
+      - name: Retain Notes replay evidence
+        if: ${{ !cancelled() && inputs.notes_replay }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: studio-windows-notes-replay-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/studio-windows-notes-outcome.json
+            ${{ runner.temp }}/studio-windows-notes-replay.json
+          if-no-files-found: error
           retention-days: 7

@@ -194,6 +194,7 @@ Extract in this order:
 Keep `host_data.rs` as a facade exposing the existing public API where possible.
 Workspace-scoped session lookup and search snippets live in `host_data/session_search.rs`.
 Session backup export, restore, and explicit relinking live in `host_data/session_backup.rs`.
+Session deletion by ID and its header reader live in `host_data/session_delete.rs`.
 
 ### `src-tauri/src/main.rs`
 
