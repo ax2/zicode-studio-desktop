@@ -169,8 +169,8 @@ bun run <script>                # run package.json scripts
 bun run dev              # prepare runtime, extensions, React output, then start tauri dev
 bun run test             # vitest run + check-tauri-permissions
 bun run test:watch       # vitest in watch mode
-bun run check:rust:static # cargo check + clippy + fmt (use after every Rust edit)
-bun run check:rust       # same checks plus cargo test when testing is requested
+bun run check:rust:static # strict Clippy on all targets and advisory formatting
+bun run check:rust       # Cargo check, tests, strict Clippy, and advisory formatting
 bun run fetch:pi         # download the locked pi binary into src-tauri/resources/pi/
 bun run build:extensions # compile picot-bridge and pi-chat extensions into extensions/dist/
 bun run build            # full release build (Tauri beforeBuildCommand prepares resources and UI)
@@ -306,7 +306,7 @@ install of pi. macOS and Linux currently use system Git and shell tools.
 
 ## Post-fix verification (Rust / Tauri)
 
-Run `bun run check:rust:static` for Rust changes before handoff. It runs Cargo check and strict Clippy, with an advisory formatting check. Use it to surface deprecations before upgrading Tauri or its plugins. Run targeted tests for the changed behavior.
+Run `bun run check:rust:static` for Rust changes before handoff. Use it to surface deprecations before upgrading Tauri or its plugins. Run targeted tests for the changed behavior.
 
 For work that needs a desktop binary, combine the changes for the batch and verify one local Windows candidate. Follow the [fast iteration and validation policy](docs/agents/project-management.md#快速迭代与验证用户规则2026-11-18) for scope, evidence and build coordination.
 

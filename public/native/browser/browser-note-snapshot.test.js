@@ -1,8 +1,11 @@
 import { getLocale, setLocale, t } from "../../i18n.js";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import noteFixture from "../../../tests/fixtures/browser-analysis-note.json";
 import { renderMarkdown } from "../../ui/markdown.js";
 import { expect, it, vi } from "vitest";
 import { browserNoteContent, createBrowserNoteWriter, quotedPageText } from "./browser-note-snapshot.js";
+import { NotesGateway } from "../plugins/notes-gateway.js";
 const capture = { tab: "tab", documentRevision: "doc-1", capturedAt: "2026-11-09T03:30:00Z",
   page: { url: "https://example.org/page?one=1&two=2", title: "Article", text: 'Body\n![remote](https://tracker.invalid/pixel) <script>alert(1)</script>', selection: "Chosen words", truncated: true } };
 function setup() {
@@ -97,6 +100,56 @@ it("keeps literal pipes and markup in their table cell and handles a single colu
   expect(html.querySelector("img")).toBeNull();
   expect(browserNoteContent(source)).not.toContain("Inventory");
   expect(browserNoteContent(source, true, { includeTables: true })).not.toContain("Inventory");
+});
+
+it("reopens the line breaks of captured table headers and cells in the saved note", async () => {
+  const site = document.createElement("main");
+  site.innerHTML = `<table><caption>Delivery instructions</caption>
+    <tr><th>Recipient<br>Contact</th><th>Code</th></tr>
+    <tr><td>第一行<br>Second | line<br>&lt;br&gt; as text</td><td>Folder\\<br>Final</td></tr>
+  </table>`;
+  document.body.append(site);
+  for (const element of site.querySelectorAll("*")) element.getClientRects = () => [{}];
+  let page;
+  try {
+    page = runInNewContext(readFileSync("src-tauri/src/browser/capture.js", "utf8"), {
+      document, URL, Node, NodeFilter, getComputedStyle, getSelection: () => null,
+      location: { href: "http://127.0.0.1:49817/delivery", origin: "http://127.0.0.1:49817" },
+    });
+  } finally {
+    site.remove();
+  }
+  expect(page.tables[0].rows).toEqual([
+    ["Recipient\nContact", "Code"], ["第一行\nSecond | line\n<br> as text", "Folder\\\nFinal"],
+  ]);
+  const snapshot = { ...capture, page };
+  let saved;
+  const fetchImpl = vi.fn(async (url, request) => {
+    if (url.pathname === "/v2/notes/create") {
+      saved = { ...JSON.parse(request.body), id: "saved-table" };
+      return Response.json({ note: saved });
+    }
+    if (url.pathname === "/v2/notes/note") {
+      expect(url.searchParams.get("noteId")).toBe(saved.id);
+      return Response.json({ note: saved });
+    }
+    throw new Error("Unexpected Notes route");
+  });
+  const { options, params, target } = setup();
+  const gateway = new NotesGateway({ fetchImpl });
+  const writer = createBrowserNoteWriter({ ...options, capture: snapshot, readCurrent: async () => snapshot, gateway });
+  const receipt = await writer.save({ ...params, includeTables: true });
+  const { note } = await gateway.get(target.sceneId, target.workspaceId, params.notebookId, receipt.id);
+  expect(note.source).toEqual(receipt.source);
+  expect(note.source.url).toBe(page.url);
+  const view = document.createElement("div");
+  view.innerHTML = renderMarkdown(note.content);
+  const rows = view.querySelector("table").rows;
+  expect(rows[0].cells[0].innerHTML).toBe("Recipient<br>Contact");
+  expect(rows[1].cells).toHaveLength(2);
+  expect(rows[1].cells[0].innerHTML).toBe("第一行<br>Second | line<br>&lt;br&gt; as text");
+  expect(rows[1].cells[1].innerHTML).toBe("Folder\\<br>Final");
+  expect(fetchImpl.mock.calls.map(([url]) => url.pathname)).toEqual(["/v2/notes/create", "/v2/notes/note"]);
 });
 
 it("can clip an image-only page without embedding any image or trusting the canonical address", () => {

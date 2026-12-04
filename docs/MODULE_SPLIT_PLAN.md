@@ -192,6 +192,7 @@ Extract in this order:
 4. `src-tauri/src/host_data/models.rs` — response structs and serialization models.
 
 Keep `host_data.rs` as a facade exposing the existing public API where possible.
+Workspace-scoped session lookup and search snippets live in `host_data/session_search.rs`.
 
 ### `src-tauri/src/main.rs`
 

@@ -24,6 +24,15 @@ it("does not confuse website text with internal literal tokens", () => {
   expect(render(quotedPageText(text)).textContent).toBe(text);
 });
 
+it("recognizes a plain table cell break without changing escaped text, inline code or prose", () => {
+  const div = render("A<br>B\n\n| Text |\n| --- |\n| first<br>`<br>`<br>\\<br> &lt;br&gt; |");
+  expect(div.querySelector("p").textContent).toBe("A<br>B");
+  const cell = div.querySelector("td");
+  expect(cell.querySelectorAll("br")).toHaveLength(2);
+  expect(cell.querySelector("code").textContent).toBe("<br>");
+  expect(cell.lastChild.textContent).toBe("<br> <br>");
+});
+
 it("keeps website list markers, separators and renderer-like tokens as text", () => {
   const text = "- item\n+ item\n1. item\n---\n===\n%%CODEBLOCK_0%%\n%%ICODE0%%";
   const div = render(quotedPageText(text));

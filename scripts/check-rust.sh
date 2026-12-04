@@ -41,10 +41,10 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 127
 fi
 
-echo "==> cargo check (all targets)"
-cargo check --manifest-path "$MANIFEST" --all-targets
-
 if [[ "$STATIC_ONLY" -eq 0 ]]; then
+  echo "==> cargo check (all targets)"
+  cargo check --manifest-path "$MANIFEST" --all-targets
+
   echo "==> cargo test"
   cargo test --manifest-path "$MANIFEST"
 fi

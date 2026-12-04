@@ -364,7 +364,7 @@ test("keeps rendered inline values and real line breaks in structured table text
   const capture = { page, capturedAt: "2026-11-25T00:00:00Z" };
   const note = browserNoteContent(capture, false, { includeTables: true });
   expect(note).toContain("| 商品名称 | ¥1,234.50 |");
-  expect(note).toContain("| Address line, one Address line two Final line | Open now\\! |");
+  expect(note).toContain("| Address line, one<br>Address line two<br>Final line | Open now\\! |");
   expect(note).toContain("Address line, one  \nAddress line two  \nFinal line");
   expect(note).not.toContain("hidden cell text");
   const preview = renderBrowserCaptureTables(page.tables);
