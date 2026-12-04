@@ -101,7 +101,7 @@ struct CreateRequest {
 
 enum CreateStep {
     Complete(Result<Value, String>),
-    Wait(CreateRequest, watch::Receiver<bool>),
+    Wait(Box<CreateRequest>, watch::Receiver<bool>),
 }
 
 impl CreateRequest {
@@ -119,7 +119,7 @@ impl CreateRequest {
             return CreateStep::Complete(Err("Browser window closed".into()));
         }
         if let Some(exit) = exit {
-            return CreateStep::Wait(self, exit);
+            return CreateStep::Wait(Box::new(self), exit);
         }
         CreateStep::Complete(execute_with_local_pdf(window, Some(self.profile), self.request, self.local_pdf))
     }
@@ -152,7 +152,7 @@ pub(super) async fn create(
                 let owner = waiting.owner.as_mut().ok_or("Browser window closed")?;
                 let deadline = *deadline.get_or_insert_with(|| tokio::time::Instant::now() + PROFILE_EXIT_TIMEOUT);
                 wait_for_profile_exit(owner, &mut exit, deadline).await?;
-                create = waiting;
+                create = *waiting;
             }
         }
     }
