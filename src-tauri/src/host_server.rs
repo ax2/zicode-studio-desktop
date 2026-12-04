@@ -36,6 +36,7 @@ mod devtools_view_tests;
 #[cfg(test)]
 mod diagnostics_pi_tests;
 mod git_stage;
+mod habit_routes;
 mod http_access;
 #[cfg(test)]
 mod inspect_011_host_tests;
@@ -1003,10 +1004,7 @@ impl HostServer {
             .route("/v2/clipboard/add", post(add_clipboard_http))
             .route("/v2/clipboard/remove", post(remove_clipboard_http))
             .route("/v2/clipboard/clear", post(clear_clipboard_http))
-            .route("/v2/habits", get(list_habits_http))
-            .route("/v2/habits/upsert", post(upsert_habit_http))
-            .route("/v2/habits/toggle", post(toggle_habit_http))
-            .route("/v2/habits/remove", post(remove_habit_http))
+            .merge(habit_routes::routes())
             .route("/v2/translate", post(translate_http))
             .route("/v2/model-tools/models", get(model_tool_catalog))
             .route("/v2/watch", get(list_watch_http))
@@ -3180,111 +3178,6 @@ async fn clear_clipboard_http(
     let removed = crate::clipboard_inbox::clear(&workspace_root)
         .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "clear_failed", &error))?;
     Ok(Json(json!({ "removed": removed })))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HabitsQuery {
-    scene_id: String,
-    workspace_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpsertHabitRequest {
-    scene_id: String,
-    workspace_id: String,
-    #[serde(default)]
-    id: Option<String>,
-    name: String,
-    #[serde(default)]
-    emoji: Option<String>,
-    #[serde(default)]
-    color: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HabitToggleRequest {
-    scene_id: String,
-    workspace_id: String,
-    habit_id: String,
-    date: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoveHabitRequest {
-    scene_id: String,
-    workspace_id: String,
-    habit_id: String,
-}
-
-fn habits_workspace_root(
-    state: &HostState,
-    workspace_id: &str,
-) -> Result<PathBuf, (StatusCode, Json<Value>)> {
-    state
-        .data
-        .workspace_root_path(workspace_id)
-        .map_err(|error| {
-            plugin_api_error(
-                StatusCode::BAD_REQUEST,
-                "workspace_unavailable",
-                &format!("{error:?}"),
-            )
-        })
-}
-
-async fn list_habits_http(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<HabitsQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_habits_authorized(&state, &query.scene_id)?;
-    let workspace_root = habits_workspace_root(&state, &query.workspace_id)?;
-    let (habits, entries) = crate::habit_tracker::list(&workspace_root);
-    Ok(Json(json!({ "habits": habits, "entries": entries })))
-}
-
-async fn upsert_habit_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<UpsertHabitRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_habits_authorized(&state, &request.scene_id)?;
-    let workspace_root = habits_workspace_root(&state, &request.workspace_id)?;
-    let habit = crate::habit_tracker::upsert(
-        &workspace_root,
-        request.id.as_deref(),
-        &request.name,
-        request.emoji.as_deref().unwrap_or("✅"),
-        request.color.as_deref().unwrap_or("#4f8cff"),
-    )
-    .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "upsert_failed", &error))?;
-    Ok(Json(json!({ "habit": habit })))
-}
-
-async fn toggle_habit_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<HabitToggleRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_habits_authorized(&state, &request.scene_id)?;
-    let workspace_root = habits_workspace_root(&state, &request.workspace_id)?;
-    let entry = crate::habit_tracker::toggle(&workspace_root, &request.habit_id, &request.date)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "toggle_failed", &error))?;
-    Ok(Json(json!({ "entry": entry })))
-}
-
-async fn remove_habit_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<RemoveHabitRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_habits_authorized(&state, &request.scene_id)?;
-    let workspace_root = habits_workspace_root(&state, &request.workspace_id)?;
-    let removed = crate::habit_tracker::remove(&workspace_root, &request.habit_id)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "remove_failed", &error))?;
-    Ok(Json(
-        json!({ "removed": removed, "habitId": request.habit_id }),
-    ))
 }
 
 #[derive(Deserialize)]
@@ -6055,38 +5948,6 @@ fn ensure_clipboard_authorized(
             StatusCode::FORBIDDEN,
             "permission_denied",
             "Clipboard storage permission is not granted",
-        ));
-    }
-    Ok(())
-}
-
-fn ensure_habits_authorized(
-    state: &HostState,
-    scene_id: &str,
-) -> Result<(), (StatusCode, Json<Value>)> {
-    let registry = state.plugins.lock().map_err(|_| {
-        plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
-    })?;
-    let plugin = registry
-        .execution_plugin(scene_id, "com.zicode.habits")
-        .filter(|plugin| plugin.enabled)
-        .ok_or_else(|| {
-            plugin_api_error(
-                StatusCode::FORBIDDEN,
-                "plugin_not_enabled",
-                "Habits is not enabled in this scene",
-            )
-        })?;
-    if !plugin
-        .permission_grants
-        .get("storage.plugin")
-        .copied()
-        .unwrap_or(false)
-    {
-        return Err(plugin_api_error(
-            StatusCode::FORBIDDEN,
-            "permission_denied",
-            "Habits storage permission is not granted",
         ));
     }
     Ok(())
