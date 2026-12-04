@@ -26,7 +26,8 @@ test("checks the selected product inputs without consulting the tag workflow", t
   writeFileSync(join(root, "src-tauri/tauri.shell.windows.conf.json"), "{}");
   assert.equal(check("windows").status, 0);
   assert.equal(check("all").status, 0);
-  assert.match(check("windows", true).stderr, /Windows upgrade baseline is required/);
+  assert.equal(check("windows", true).status, 0);
+  assert.equal(check("all", true).status, 0);
   assert.equal(check("macos-intel", true).status, 0);
   assert.equal(check("windows", false).status, 0);
 
@@ -45,4 +46,7 @@ test("checks the selected product inputs without consulting the tag workflow", t
   writeFileSync(join(root, "docs/releases/v0.7.7.md"), "Historical notes");
   writeFileSync(join(root, "docs/releases/v0.7.7.issues.json"), JSON.stringify({ ...plan, milestones: ["v0.7.7"] }));
   assert.equal(check("windows", true, "v0.7.7").status, 0);
+  writeFileSync(join(root, "docs/releases/v0.8.0.md"), "Historical notes");
+  writeFileSync(join(root, "docs/releases/v0.8.0.issues.json"), JSON.stringify({ ...plan, milestones: ["v0.8.0"] }));
+  assert.match(check("windows", true, "v0.8.0").stderr, /Windows upgrade baseline is required/);
 });

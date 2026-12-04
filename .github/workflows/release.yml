@@ -341,8 +341,12 @@ jobs:
           $files = @(Get-ChildItem -LiteralPath target/release/bundle/nsis -Filter '*_x64-setup.exe' -File)
           if ($files.Count -ne 1) { throw 'Expected exactly one candidate installer' }
           $candidate = [version]($env:RELEASE_TAG.Substring(1).Split('-')[0])
-          $argsForBaseline = @{ RequireUpgrade = ($candidate -ge [version]'0.6.8' -and $env:PUBLISHING -eq 'true') }
-          if ($candidate -gt [version]'0.6.2') {
+          $previous = $env:WINDOWS_BASELINE_VERSION
+          $useHistoricalBaseline = $candidate -gt [version]'0.6.2' -and $candidate -lt [version]'0.8.1'
+          $argsForBaseline = @{
+            RequireUpgrade = ([bool]$previous -or ($useHistoricalBaseline -and $candidate -ge [version]'0.6.8' -and $env:PUBLISHING -eq 'true'))
+          }
+          if ($previous -or $useHistoricalBaseline) {
             # Record verified public Windows packages. Historical reruns select the same predecessor.
             $publicDigests = @{
               '0.6.2' = 'e6f18ac3d4de6dfab123755ff75cb3ca7cd6486ed4a11619c5269d8760abdb9c'
@@ -357,7 +361,6 @@ jobs:
               '0.7.5' = 'ef644bb01d36abbe1d2d891bbc9d466dda59c0d4f4ad77c7b474a96b62794273'
               '0.7.6' = 'e4c4f5c5db8e82a45d0ad1484abc900fa4823f00a9ebc7d259b0e06fcf23f2b6'
             }
-            $previous = $env:WINDOWS_BASELINE_VERSION
             $digest = $env:WINDOWS_BASELINE_SHA256
             if (!$previous -and $argsForBaseline.RequireUpgrade -and $candidate -ge [version]'0.7.8') {
               throw 'Tagged Windows upgrade baseline is unavailable'

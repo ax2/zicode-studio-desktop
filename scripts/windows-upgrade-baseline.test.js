@@ -49,6 +49,10 @@ $candidatePath = Join-Path $PSScriptRoot 'candidate.txt'
 $receipt = Join-Path $PSScriptRoot 'receipt.json'
 [IO.File]::WriteAllText($candidatePath, 'synthetic; never executed')
 $matrix = @(
+  (Select-Baseline v0.8.1 'true' 0)
+  (Select-Baseline v0.8.1 'false' 0)
+  (Select-Baseline v0.8.1 'true' 0 '0.8.0' ('b'*64))
+  (Select-Baseline v0.8.1 'true' 22 '0.8.0' ('b'*64))
   (Select-Baseline v0.8.0 'true' 0 '0.7.10' '${v0710InstallerSha256}')
   (Select-Baseline v0.8.0 'true' 22 '0.7.10' '${v0710InstallerSha256}')
   (Select-Baseline v0.7.8 'true' 0 '0.7.7' ('a'*64))
@@ -95,6 +99,10 @@ $missingPin = foreach ($tag in @('v0.7.8', 'v0.8.0')) {
       const historical = current.replaceAll("0.6.7", "0.6.2");
       const latest = current.replaceAll("0.6.7", "0.6.8");
       expect(result.matrix).toEqual([
+        { url: "", required: false, digest: null },
+        { url: "", required: false, digest: null },
+        { url: current.replaceAll("0.6.7", "0.8.0"), required: true, digest: "b".repeat(64) },
+        { url: current.replaceAll("0.6.7", "0.8.0"), required: true, digest: null },
         {
           url: current.replaceAll("0.6.7", "0.7.10"),
           required: true,

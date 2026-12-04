@@ -32,7 +32,7 @@ if (["windows", "all"].includes(process.argv[3])) {
   const compare = (left, right) => left.localeCompare(right, "en", { numeric: true });
   const baseline = plan.windowsUpgradeFrom;
   if (baseline === undefined) {
-    if (process.argv[4] === "true" && compare(version, "0.7.8") >= 0)
+    if (process.argv[4] === "true" && compare(version, "0.7.8") >= 0 && compare(version, "0.8.1") < 0)
       throw Error(`Windows upgrade baseline is required for ${tag}`);
   } else {
     if (typeof baseline?.version !== "string" || !/^\d+\.\d+\.\d+$/.test(baseline.version)
