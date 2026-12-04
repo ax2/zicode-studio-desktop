@@ -1,4 +1,16 @@
 const messages: Record<string, string> = {
+  blog_build_unsupported_config:
+    "Local Hugo builds require a simple JSON or TOML config and site layouts. Themes, modules, additional configs and custom paths use your external build tools.",
+  blog_build_engine_unverified: "Choose the official Hugo 0.170.1 Windows x64 executable.",
+  blog_build_local_required: "Move or copy the site to a local drive before building.",
+  blog_build_review_changed: "Build inputs changed or the review expired. Review the build again.",
+  blog_build_astro_unsupported: "Build Astro externally and publish its existing static files here.",
+  blog_build_busy: "A site build is already running in this window.",
+  blog_build_start_failed: "Studio could not start the verified Hugo executable.",
+  blog_build_staging_failed: "Studio could not create the temporary build copy.",
+  blog_build_timeout: "The local build timed out. See its log for details.",
+  blog_build_no_homepage: "The local build did not produce a static homepage.",
+  blog_build_failed: "The site build failed. See its log for details.",
   blog_publish_target:
     "Choose a local destination outside the blog folder with room for a new site folder.",
   blog_publish_changed:
