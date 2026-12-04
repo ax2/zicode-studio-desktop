@@ -302,8 +302,7 @@ export function setupFileResultPanel({
   }
 
   return {
-    revealFile(path) {
-      sidebar.classList.remove("collapsed");
+    locateFile(path) {
       const relativePath = path ? String(path) : null;
       if (relativePath) {
         const parts = relativePath.split("/").filter(Boolean);

@@ -39,7 +39,7 @@ describe("file result panel", () => {
     await vi.waitFor(() => expect(document.querySelector(".file-item.directory")).toBeTruthy());
     expect(listFiles).toHaveBeenCalledWith("workspace-a", "");
 
-    panel.revealFile("fixture/note.txt");
+    panel.locateFile("fixture/note.txt");
     await vi.waitFor(() =>
       expect(document.querySelector(".file-item.is-highlighted")?.dataset.path).toBe(
         "fixture/note.txt",

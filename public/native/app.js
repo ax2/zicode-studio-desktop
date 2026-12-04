@@ -1542,7 +1542,8 @@ window.addEventListener("zicode:open-session", (event) => {
 window.addEventListener("zicode:open-files", (event) => {
   // The file result panel belongs to the Chat surface.
   pluginShell?.activate("core.chat");
-  fileResultViews?.revealFile(event.detail?.path);
+  document.getElementById("file-sidebar")?.classList.remove("collapsed");
+  fileResultViews?.locateFile(event.detail?.path);
 });
 window.addEventListener("zicode:composer-prefill", (event) => {
   // Welcome-screen starter templates and other surfaces prefill the composer
