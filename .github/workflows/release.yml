@@ -134,6 +134,7 @@ jobs:
             scripts/release-artifact-policy.mjs scripts/release-candidate-files.mjs scripts/release-build-matrix.mjs scripts/verify-release-inventory.mjs scripts/executable-architecture.mjs \
             scripts/macos-bundle-signing.mjs scripts/verify-macos-dmg.mjs scripts/verify-windows-installer-runtime.ps1 scripts/verify-windows-installed-startup.ps1 scripts/verify-windows-installed-shell.mjs \
             "$RUNNER_TEMP/studio-release-verifier/"
+          cp scripts/stage-local-resources.test.js "$RUNNER_TEMP/studio-release-verifier/"
           echo "Verification workflow source: ${{ github.workflow_sha }}"
 
       - name: Checkout pinned release commit
@@ -273,8 +274,31 @@ jobs:
       - name: Check lint and design rules
         run: bun run check
 
+      - name: Apply the reviewed v0.8.0 resource test assertion on Windows
+        id: v080-resource-test
+        if: runner.os == 'Windows' && env.RELEASE_TAG == 'v0.8.0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_file=scripts/stage-local-resources.test.js
+          verifier="$RUNNER_TEMP/studio-release-verifier/stage-local-resources.test.js"
+          [[ "$(git rev-parse HEAD)" == 'a55127ca71fc7eead26adbea3cf83b9612c40250' ]]
+          git diff --quiet -- "$test_file"
+          [[ "$(git rev-parse "HEAD:$test_file")" == 'e3fc1baad188ce4135fb2dabb45abc5030e347d9' ]]
+          [[ "$(git hash-object --path="$test_file" "$verifier")" == '2e9aaab11f6e937fed509cabcaea8dc555703853' ]]
+          cp -- "$verifier" "$test_file"
+
       - name: Test frontend and packaging guards
         run: bun run test
+
+      - name: Restore the frozen v0.8.0 test file before packaging
+        if: ${{ always() && steps.v080-resource-test.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_file=scripts/stage-local-resources.test.js
+          git restore --worktree -- "$test_file"
+          git diff --exit-code -- "$test_file"
 
       - name: Check Rust on Unix
         if: runner.os != 'Windows'
