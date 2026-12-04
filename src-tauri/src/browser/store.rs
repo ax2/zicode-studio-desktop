@@ -67,6 +67,8 @@ mod search_preferences;
 pub use search_preferences::SearchEngine;
 #[path = "profile_settings.rs"]
 pub(crate) mod profile_settings;
+#[path = "profile_preferences.rs"]
+mod profile_preferences;
 pub struct Store(Connection);
 
 fn validate_user_agent(value: Option<&str>) -> Result<(), String> {
@@ -143,6 +145,8 @@ impl Store {
         groups::create(&tx)?;
         windows::create(&tx)?;
         profiles::create(&tx)?;
+        // Keep legacy defaults readable on downgrade. Only explicit profile values use this table.
+        profile_preferences::create(&tx)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self(db))
     }
@@ -178,21 +182,33 @@ impl Store {
             None => self.0.execute("DELETE FROM browser_http_proxies WHERE profile=?1", [profile]),
         }.map(|_| ()).map_err(|error| error.to_string())
     }
-    pub fn state(&self, owner: &str) -> Result<State, String> {
-        let (mode, default_profile): (String, String) = self
+    fn default_profile(&self) -> Result<String, String> {
+        let profile: String = self.0.query_row(
+            "SELECT profile FROM browser_preferences WHERE id=1", [], |row| row.get(0),
+        ).map_err(|error| error.to_string())?;
+        uuid::Uuid::parse_str(&profile).map_err(|_| "Invalid browser profile identity")?;
+        Ok(profile)
+    }
+
+    pub(crate) fn startup_mode(&self) -> Result<StartupMode, String> {
+        let mode: String = self
             .0
             .query_row(
-                "SELECT startup,profile FROM browser_preferences WHERE id=1",
+                "SELECT startup FROM browser_preferences WHERE id=1",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |row| row.get(0),
             )
             .map_err(|e| e.to_string())?;
-        uuid::Uuid::parse_str(&default_profile).map_err(|_| "Invalid browser profile identity")?;
-        let startup_mode = match mode.as_str() {
-            "browser" => StartupMode::Browser,
-            "workspace" => StartupMode::Workspace,
-            _ => return Err("Invalid browser startup preference".into()),
-        };
+        match mode.as_str() {
+            "browser" => Ok(StartupMode::Browser),
+            "workspace" => Ok(StartupMode::Workspace),
+            _ => Err("Invalid browser startup preference".into()),
+        }
+    }
+
+    pub fn state(&self, owner: &str) -> Result<State, String> {
+        let startup_mode = self.startup_mode()?;
+        let default_profile = self.default_profile()?;
         let read = self.0.unchecked_transaction().map_err(|err| err.to_string())?;
         let saved: Option<(i64, String)> = read
             .query_row(
@@ -214,11 +230,11 @@ impl Store {
         let profile_id=named.as_ref().map(|p|p.id.clone()).unwrap_or(default_profile);
         // Profile IDs are directory components, including IDs recovered from older metadata.
         uuid::Uuid::parse_str(&profile_id).map_err(|_|"Invalid browser profile identity")?;
+        let (search_engine, vertical_tabs) = self.effective_profile_preferences(&profile_id)?;
         Ok(State {
             profile_name:named.map(|p|p.name),private:crate::browser_windows::private(owner),
-            vertical_tabs: self.0.query_row("SELECT COALESCE((SELECT vertical FROM browser_tab_layout WHERE id=1),0)", [], |row| row.get(0))
-                .map_err(|err| err.to_string())?,
-            search_engine: self.search_engine()?,
+            vertical_tabs,
+            search_engine,
             startup_mode,
             profile_id,
             session,
@@ -237,6 +253,7 @@ impl Store {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+    #[cfg(test)]
     pub fn set_vertical_tabs(&self, vertical: bool) -> Result<(), String> {
         self.0.execute(
             "INSERT INTO browser_tab_layout(id,vertical) VALUES(1,?1)

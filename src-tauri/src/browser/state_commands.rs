@@ -28,13 +28,13 @@ pub(crate) async fn browser_set_startup_mode(
 #[tauri::command]
 pub(crate) async fn browser_set_vertical_tabs(window: WebviewWindow, vertical: bool) -> Result<(), String> {
     let (root, owner) = context(&window)?;
-    tauri::async_runtime::spawn_blocking(move || crate::browser_private::store(&root,&owner,|s|s.set_vertical_tabs(vertical)))
+    tauri::async_runtime::spawn_blocking(move || crate::browser_private::store(&root,&owner,|s|s.set_window_vertical_tabs(&owner,vertical)))
         .await.map_err(|_| "Browser metadata worker stopped")?
 }
 #[tauri::command]
 pub(crate) async fn browser_set_search_engine(window: WebviewWindow, engine: SearchEngine) -> Result<SearchEngine, String> {
     let (root, owner) = context(&window)?;
-    tauri::async_runtime::spawn_blocking(move || crate::browser_private::store(&root,&owner,|s|s.set_search_engine(engine)))
+    tauri::async_runtime::spawn_blocking(move || crate::browser_private::store(&root,&owner,|s|s.set_window_search_engine(&owner,engine)))
         .await.map_err(|_| "Browser metadata worker stopped")?
 }
 #[tauri::command]

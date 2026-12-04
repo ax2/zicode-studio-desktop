@@ -1,17 +1,32 @@
 //! Fixed search providers; no arbitrary template or executable URL is persisted.
+#[cfg(test)]
 use super::Store;
 use serde::{Deserialize, Serialize};
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum SearchEngine { Bing, Baidu, Google, DuckDuckGo }
+impl SearchEngine {
+    pub(super) fn from_preference(value: String) -> Result<Self, String> {
+        serde_json::from_value(serde_json::Value::String(value)).map_err(|_| "Invalid browser search preference".into())
+    }
+
+    pub(super) fn preference(self) -> &'static str {
+        match self {
+            Self::Bing => "bing",
+            Self::Baidu => "baidu",
+            Self::Google => "google",
+            Self::DuckDuckGo => "duckDuckGo",
+        }
+    }
+}
+#[cfg(test)]
 impl Store {
     pub fn search_engine(&self) -> Result<SearchEngine, String> {
         let value: String = self.0.query_row("SELECT engine FROM browser_search_preferences WHERE id=1", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-        serde_json::from_value(serde_json::Value::String(value)).map_err(|_| "Invalid browser search preference".into())
+        SearchEngine::from_preference(value)
     }
     pub fn set_search_engine(&self, engine: SearchEngine) -> Result<SearchEngine, String> {
-        let value = serde_json::to_value(engine).map_err(|e| e.to_string())?;
-        self.0.execute("UPDATE browser_search_preferences SET engine=?1 WHERE id=1", [value.as_str().ok_or("Invalid search engine")?]).map_err(|e| e.to_string())?;
+        self.0.execute("UPDATE browser_search_preferences SET engine=?1 WHERE id=1", [engine.preference()]).map_err(|e| e.to_string())?;
         Ok(engine)
     }
 }

@@ -8,9 +8,7 @@ pub(crate) fn initial_app() -> Result<Option<&'static str>, String> {
     if crate::explorer_entry::initial_intent().is_some() || !cfg!(windows) {
         return Ok(None);
     }
-    let mode = Store::open(&crate::app_paths::data_root()?.join("browser"))?
-        .state("startup")?
-        .startup_mode;
+    let mode = Store::open(&crate::app_paths::data_root()?.join("browser"))?.startup_mode()?;
     Ok(default_app(mode))
 }
 
