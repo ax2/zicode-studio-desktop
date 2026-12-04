@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-function localOrigin(value) {
+export function localOrigin(value) {
   const url = new URL(value);
   if (
     url.protocol !== "http:" ||
@@ -76,7 +76,7 @@ async function inspectInstalledViews() {
   }
 }
 
-function evaluateViews(endpoint, origin) {
+function evaluateShell(endpoint, origin, probe, args) {
   const socket = new WebSocket(endpoint);
   let timeout;
   return new Promise((resolve, reject) => {
@@ -89,7 +89,7 @@ function evaluateViews(endpoint, origin) {
             id: 1,
             method: "Runtime.evaluate",
             params: {
-              expression: `location.origin === ${JSON.stringify(origin)} ? (${inspectInstalledViews})() : null`,
+              expression: `location.origin === ${JSON.stringify(origin)} ? (${probe})(...${JSON.stringify(args)}) : null`,
               awaitPromise: true,
               returnByValue: true,
             },
@@ -125,7 +125,7 @@ function evaluateViews(endpoint, origin) {
   });
 }
 
-async function main(debugUrl, hostUrl) {
+export async function inspectInstalledShell(debugUrl, hostUrl, probe, ...args) {
   const debug = localOrigin(debugUrl);
   const host = localOrigin(hostUrl);
   if (debug.origin === host.origin)
@@ -135,13 +135,14 @@ async function main(debugUrl, hostUrl) {
     const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(2000) });
     if (!response.ok) throw new Error("Installed Studio debugger discovery failed");
     const candidate = selectInstalledShell(await response.json(), host, debug);
-    if (candidate) return evaluateViews(candidate, host.origin);
+    if (candidate) return evaluateShell(candidate, host.origin, probe, args);
     await delay(120);
   }
   throw new Error("The installed Studio shell was not found");
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const result = await main(...process.argv.slice(2));
+  const [, , debugUrl, hostUrl] = process.argv;
+  const result = await inspectInstalledShell(debugUrl, hostUrl, inspectInstalledViews);
   console.log(JSON.stringify(result));
 }
