@@ -68,6 +68,14 @@ export const jsonObjectFixture = frozenFixture("json-object", "0.1.1", "03", {
   logicalBytes: 371_860,
 });
 
+export const springActuatorFixture = frozenFixture("spring-actuator", "0.1.1", "02", {
+  indexSha256: "89dd2facddf4ead4d234cf902dcdbd1cbf08fde3ffdd9ec3be42b6b68a55d330",
+  receiptSha256: "b662d2f028ba70f0327fe19ca17753bc18ea5f54a7d4651c7f762399b0786036",
+  receiptBytes: 79_166,
+  fileCount: 42,
+  logicalBytes: 130_016,
+});
+
 function cacheRoot(checkout, fixture) {
   return join(checkout, ".cache", `${fixture.name}-fixture`);
 }
@@ -217,7 +225,13 @@ export async function restoreVerifiedFixture(cache, destination, offline, fixtur
 }
 
 export function detachedFixtureFor(entry) {
-  return [diagnosticsFixture, transformsFixture, traceFixture, jsonObjectFixture].find(
+  return [
+    diagnosticsFixture,
+    transformsFixture,
+    traceFixture,
+    jsonObjectFixture,
+    springActuatorFixture,
+  ].find(
     (fixture) =>
       fixture.packageId === entry.packageId &&
       fixture.version === entry.packageVersion &&

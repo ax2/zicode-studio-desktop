@@ -360,8 +360,9 @@
 ## 13. 与现有代码的复用清单
 
 - `RemoteAuth`：配对令牌、设备令牌、撤销、限流（`src-tauri/src/remote_auth.rs`）；
-- 严格认证语义：`authorize_public_http` / `websocket_upgrade_public`
-  （`src-tauri/src/host_server.rs`）；
+- 公网 HTTP 认证由 `src-tauri/src/host_server/http_access.rs` 的
+  `authorize_public_http` 执行，WebSocket 升级由 `src-tauri/src/host_server.rs`
+  的 `websocket_upgrade_public` 处理。
 - 移动端前端：`public/native`（配对、会话、消息、笔记、文件）；
 - 自愈机制：bootstrap 重试、WSS 重连重解析、UnknownInstance 重绑；
 - 现有局域网/隧道方案（`docs/public-access-frp.md`）保留为开发者自用路径。
