@@ -20,8 +20,10 @@ if (process.platform === "win32") {
   const manifest = join(ROOT, "src-tauri", "Cargo.toml");
   const run = (arguments_) => spawnSync("cargo", arguments_, { stdio: "inherit", env, windowsHide: true });
   const checks = [
-    ["check", "--manifest-path", manifest, "--all-targets"],
-    ...(!args.length ? [["test", "--manifest-path", manifest]] : []),
+    ...(args.length ? [] : [
+      ["check", "--manifest-path", manifest, "--all-targets"],
+      ["test", "--manifest-path", manifest],
+    ]),
     ["clippy", "--manifest-path", manifest, "--all-targets", "--", "-D", "warnings"],
   ];
   for (const check of checks) {

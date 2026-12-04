@@ -21,12 +21,17 @@ async function run(args = []) {
 it("uses native Cargo and hidden subprocesses for static checks while retaining compiler paths", async () => {
   spawn.mockReturnValue({ status: 0 });
   await run(["--static-only"]);
-  expect(spawn.mock.calls.map(call => [call[0], call[1][0]])).toEqual([["cargo", "check"], ["cargo", "clippy"], ["cargo", "fmt"]]);
+  expect(spawn.mock.calls.map(call => [call[0], call[1][0]])).toEqual([["cargo", "clippy"], ["cargo", "fmt"]]);
   const options = spawn.mock.calls[0][2];
   expect(options.windowsHide).toBe(true);
   const key = Object.keys(process.env).find(name => name.toUpperCase() === "PATH");
   if (key) expect(options.env[key]).toContain(process.env[key]);
-  expect(spawn.mock.calls[1][1].slice(-3)).toEqual(["--", "-D", "warnings"]);
+  expect(spawn.mock.calls[0][1].slice(-4)).toEqual(["--all-targets", "--", "-D", "warnings"]);
+});
+it("stops before formatting when the static compiler or lint check fails", async () => {
+  spawn.mockReturnValue({ status: 101 });
+  await expect(run(["--static-only"])).rejects.toThrow("exit:101");
+  expect(spawn.mock.calls.map(call => call[1][0])).toEqual(["clippy"]);
 });
 it("includes tests for the full check and stops immediately on Cargo failure", async () => {
   spawn.mockReturnValueOnce({ status: 0 }).mockReturnValueOnce({ status: 101 });
@@ -37,8 +42,9 @@ it("rejects unsupported flags without starting a subprocess", async () => {
   await expect(run(["--skip-checks"])).rejects.toThrow("exit:2");
   expect(spawn).not.toHaveBeenCalled();
 });
-it("keeps formatting advisory after successful check and clippy", async () => {
-  spawn.mockReturnValueOnce({ status: 0 }).mockReturnValueOnce({ status: 0 }).mockReturnValueOnce({ status: 1 });
+it("keeps formatting advisory after successful Clippy", async () => {
+  spawn.mockReturnValueOnce({ status: 0 }).mockReturnValueOnce({ status: 1 });
   await run(["--static-only"]);
-  expect(console.warn).toHaveBeenCalled();expect(process.exit).not.toHaveBeenCalled();
+  expect(console.warn).toHaveBeenCalled();
+  expect(process.exit).not.toHaveBeenCalled();
 });

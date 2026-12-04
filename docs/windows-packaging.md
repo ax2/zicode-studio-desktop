@@ -12,6 +12,9 @@ bun run build:frontend
 bun run check:rust:static
 ```
 
+本机静态检查通过严格 Clippy 完成所有 Rust 目标的类型检查，并提示格式差异。
+完整检查 `bun run check:rust` 依次执行 Cargo check、测试、严格 Clippy 和格式提示。
+
 源码模式提示找不到前端资源时，在当前工作树重新生成后启动应用。安装版从自身安装目录读取 `public/`。
 若安装版报告资源缺失，使用对应版本的已验证安装器修复安装。
 
