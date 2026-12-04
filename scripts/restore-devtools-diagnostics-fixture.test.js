@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import {
+  agentAssistFixture,
   detachedFixtureFor,
   diagnosticsFixture,
   inspectFixture,
@@ -135,7 +136,7 @@ it("keeps the normal CLI offline and tells an offline verifier how to prepare th
   expect(readdirSync(f.root)).toEqual([]);
 });
 
-it.each([transformsFixture, traceFixture, jsonObjectFixture, springActuatorFixture, inspectFixture])("gives $name its own frozen receipt and offline recovery command", async (definition) => {
+it.each([transformsFixture, traceFixture, jsonObjectFixture, springActuatorFixture, inspectFixture, agentAssistFixture])("gives $name its own frozen receipt and offline recovery command", async (definition) => {
   const f = fixture();
   const entry = {
     packageId: definition.packageId,
