@@ -176,6 +176,8 @@ The LAN and public HTTP authentication middleware lives in
 `host_server/http_access.rs`. The facade wires each middleware to its listener.
 Session listing, backup export and restore live in `host_server/session_routes.rs`.
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
+The loopback model gateway and its streaming response handling live in
+`host_server/model_gateway_http.rs`.
 
 ### `src-tauri/src/host_data.rs`
 

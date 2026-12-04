@@ -48,6 +48,7 @@ mod lifecycle;
 mod lifecycle_service;
 mod manual_tool_calls;
 mod manual_tool_catalog;
+mod model_gateway_http;
 mod model_tools_http;
 mod notes_create;
 mod notes_sync_task;
@@ -122,10 +123,10 @@ use axum::extract::{ConnectInfo, DefaultBodyLimit, Json, State};
 use axum::extract::{Path, Query};
 use axum::http::header::{CACHE_CONTROL, PRAGMA};
 use axum::http::HeaderValue;
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{get, post};
 use axum::Router;
 use base64::Engine;
 use futures_util::StreamExt;
@@ -145,9 +146,6 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
 
 const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
-const MAX_MODEL_GATEWAY_BODY_BYTES: usize = 16 * 1024 * 1024;
-const MODEL_GATEWAY_HEADER_TIMEOUT: Duration = Duration::from_secs(180);
-const QVERIS_GATEWAY_TARGET: &str = "https://aigateway.qveris.ai/v1";
 const MAX_ATTACHMENT_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IDPHOTO_HTTP_BODY_BYTES: usize = 20 * 1024 * 1024;
 const MAX_DOCUMENT_HTTP_BODY_BYTES: usize = 50 * 1024 * 1024;
@@ -1038,10 +1036,7 @@ impl HostServer {
             .route("/v2/auth/exchange", post(exchange_pairing))
             .route("/v2/auth/ca.pem", get(download_remote_ca))
             .route("/v2/lan-qr", get(lan_qr))
-            .route(
-                "/v2/model-gateway/{*path}",
-                any(model_gateway_proxy).layer(DefaultBodyLimit::max(MAX_MODEL_GATEWAY_BODY_BYTES)),
-            )
+            .merge(model_gateway_http::routes())
             .route("/v2/new-session", post(new_session))
             .route("/v2/resolve-workspace", post(resolve_workspace))
             .fallback_service(static_service);
@@ -1877,85 +1872,6 @@ fn qr_data_url(url: &str) -> Result<String, (StatusCode, Json<Value>)> {
         "data:image/svg+xml;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(svg.as_bytes())
     ))
-}
-
-/// Local model gateway proxy. Pi (running on this machine) sends OpenAI-style
-/// requests that may use the `developer` role, which the QVeris gateway
-/// rejects (it only accepts system/user/assistant/tool/latest_reminder). The
-/// proxy normalizes `developer` to `system` and forwards to QVeris, so chat
-/// works for both the desktop and mobile clients that share this runtime.
-async fn model_gateway_proxy(
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    method: Method,
-    Path(path): Path<String>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if !peer.ip().is_loopback() {
-        return api_error(StatusCode::FORBIDDEN, "loopback_only").into_response();
-    }
-    let auth_state = authorization_log_state(&headers);
-    log::info!(
-        "[model-gateway] {method} auth={auth_state} body={} bytes",
-        body.len()
-    );
-    let target = format!("{QVERIS_GATEWAY_TARGET}/{path}");
-    let payload = if method == Method::POST {
-        rewrite_developer_roles(&body).unwrap_or(body)
-    } else {
-        body
-    };
-    let mut request = reqwest::Client::new()
-        .request(method, &target)
-        .body(payload);
-    for name in ["authorization", "content-type", "accept"] {
-        if let Some(value) = headers.get(name) {
-            request = request.header(name, value);
-        }
-    }
-    let upstream = match tokio::time::timeout(MODEL_GATEWAY_HEADER_TIMEOUT, request.send()).await {
-        Ok(Ok(response)) => response,
-        Ok(Err(_)) => {
-            return api_error(StatusCode::BAD_GATEWAY, "model_gateway_unreachable").into_response();
-        }
-        Err(_) => {
-            return api_error(StatusCode::GATEWAY_TIMEOUT, "model_gateway_timeout").into_response()
-        }
-    };
-    let status = upstream.status();
-    log::info!("[model-gateway] upstream {status}; streaming response body");
-    let mut builder = Response::builder().status(status);
-    for name in ["content-type", "cache-control", "retry-after"] {
-        if let Some(value) = upstream.headers().get(name) {
-            builder = builder.header(name, value.clone());
-        }
-    }
-    builder
-        .body(Body::from_stream(upstream.bytes_stream()))
-        .unwrap_or_else(|_| {
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, "model_gateway_stream").into_response()
-        })
-}
-
-/// Record only presence; even a masked prefix or length can reveal credential details.
-fn authorization_log_state(headers: &HeaderMap) -> &'static str {
-    if headers.contains_key("authorization") {
-        "present"
-    } else {
-        "absent"
-    }
-}
-
-fn rewrite_developer_roles(body: &Bytes) -> Result<Bytes, serde_json::Error> {
-    let mut value: Value = serde_json::from_slice(body)?;
-    if let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) {
-        for message in messages {
-            if message.get("role").and_then(Value::as_str) == Some("developer") {
-                message["role"] = Value::String("system".to_owned());
-            }
-        }
-    }
-    Ok(Bytes::from(serde_json::to_vec(&value)?))
 }
 
 #[derive(Deserialize)]
@@ -6560,14 +6476,13 @@ fn now_seconds() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        authorization_log_state, extension_ui_requires_owner, is_public_ip, lan_qr_issuer_allowed,
-        messages_from_entries_response, rewrite_developer_roles, websocket_origin_allowed, HostServer,
+        extension_ui_requires_owner, is_public_ip, lan_qr_issuer_allowed,
+        messages_from_entries_response, websocket_origin_allowed, HostServer,
     };
     use crate::metadata_store::MetadataStore;
     use crate::native_pi_manager::NativePiManager;
     use crate::remote_auth::RemoteAuth;
     use crate::runtime_coordinator::RuntimeTarget;
-    use axum::body::Bytes;
     use futures_util::{SinkExt, StreamExt};
     use serde_json::{json, Value};
     use std::collections::HashSet;
@@ -6577,34 +6492,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use tokio::sync::mpsc;
-
-    #[test]
-    fn logs_only_authorization_presence() {
-        let mut headers = axum::http::HeaderMap::new();
-        assert_eq!(authorization_log_state(&headers), "absent");
-        let token = "Bearer sk-0123456789abcdef0123456789abcdef";
-        headers.insert("authorization", token.parse().unwrap());
-        let state = authorization_log_state(&headers);
-        assert_eq!(state, "present");
-        assert!(!state.contains("Bearer"));
-        assert!(!state.contains(&token.len().to_string()));
-    }
-
-    #[test]
-    fn rewrites_developer_roles_to_system_before_forwarding() {
-        let body = Bytes::from(
-            r#"{"model":"deepseek-v4-flash","messages":[{"role":"developer","content":"x"},{"role":"user","content":"hi"}]}"#,
-        );
-        let rewritten = rewrite_developer_roles(&body).unwrap();
-        let value: Value = serde_json::from_slice(&rewritten).unwrap();
-        let roles: Vec<&str> = value["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|message| message["role"].as_str().unwrap())
-            .collect();
-        assert_eq!(roles, vec!["system", "user"]);
-    }
 
     async fn remove_temp_dir_when_released(path: &Path) {
         let mut last_error = None;
