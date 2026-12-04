@@ -167,6 +167,8 @@ Extract in this order:
 4. `src-tauri/src/host_server/dispatch.rs` — host RPC dispatch to data/control/runtime managers.
 
 Keep `host_server.rs` as the public facade that constructs and starts the server.
+The LAN and public HTTP authentication middleware lives in
+`host_server/http_access.rs`. The facade wires each middleware to its listener.
 
 ### `src-tauri/src/host_data.rs`
 

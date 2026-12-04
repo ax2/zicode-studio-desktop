@@ -37,8 +37,9 @@ Windows 桌面
 不能直接把局域网 HTTPS 端口（57652）转发到公网：frp/SSH 隧道在桌面看来源地址都是
 127.0.0.1，而桌面对回环地址放行设备认证，等于把全部会话和文件暴露给任何知道端口的人。
 
-因此新增**严格认证公网网关**（`host_server.rs` 的 `authorize_public_http` 与
-`websocket_upgrade_public`）：
+因此新增**严格认证公网网关**。HTTP 检查由
+`host_server/http_access.rs` 的 `authorize_public_http` 执行，
+WebSocket 升级由 `host_server.rs` 的 `websocket_upgrade_public` 处理。
 
 - 除公开路径（静态资源、`/health`、`/v2/auth/exchange`、`/v2/auth/ca.pem`、`/v2/ws`）
   外，一律要求 `Authorization: Bearer <设备令牌>`，回环地址不豁免；
