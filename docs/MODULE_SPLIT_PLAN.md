@@ -49,6 +49,11 @@ Current role: bootstrap, dependency creation, DOM lookup, routing, runtime event
 
 Target role: app composition root only.
 
+The [file result panel](../public/native/workspace/file-result-panel.js) owns
+the Files, Artifacts, and Changes views, including file navigation and tool
+diffs. The app wires the workspace gateways and activates Chat when another
+surface opens the panel.
+
 Extract in this order:
 
 1. **DOM references**
