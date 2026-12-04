@@ -141,7 +141,7 @@ it("repairs missing and same-size changed files across resource batches", async 
       utimesSync(target, time, time);
     }
     expect(await staging.stageLocalResources(root, debug, { ui: "public" })).toBe(2);
-    expect(readFileSync(join(output, "17.bin"))).toEqual(readFileSync(join(ui, "17.bin")));
+    expect(readFileSync(join(output, "17.bin")).equals(readFileSync(join(ui, "17.bin")))).toBe(true);
     expect(readFileSync(join(output, "18.bin"), "utf8")).toBe("18.bin");
     expect(await staging.stageLocalResources(root, debug, { ui: "public" })).toBe(0);
   } finally {
