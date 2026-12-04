@@ -141,6 +141,27 @@ impl HostServer {
         }
     }
 
+    #[cfg(test)]
+    pub fn stop(mut self) {
+        self.request_shutdown();
+        self.state.project_tasks.stop_all();
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
+        if let Some(handle) = self.lan_shutdown.take() {
+            handle.graceful_shutdown(Some(Duration::from_secs(5)));
+        }
+        if let Some(shutdown) = self.enrollment_shutdown.take() {
+            let _ = shutdown.send(());
+        }
+        if let Some(handle) = self.public_shutdown.take() {
+            handle.graceful_shutdown(Some(Duration::from_secs(5)));
+        }
+        if let Some(shutdown) = self.relay_shutdown.take() {
+            let _ = shutdown.send(());
+        }
+    }
+
     /// Wait for tracked listeners, background jobs and upgraded connections.
     /// External clones of storage/runtime handles are not owned by this barrier.
     #[cfg(test)]
@@ -160,6 +181,34 @@ impl HostServer {
                 &self.state.terminals.completion_tracker(),
             )
             .await
+    }
+}
+
+impl Drop for HostServer {
+    fn drop(&mut self) {
+        self.request_shutdown();
+        self.state.project_tasks.stop_all();
+        // Abort the periodic runtime reaper so it releases its Arc<HostState>;
+        // otherwise the state (and its temp directory) outlives the server in
+        // tests and the cleanup assertion fails on locked files.
+        if let Some(reaper) = self.reaper_task.take() {
+            reaper.abort();
+        }
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
+        if let Some(handle) = self.lan_shutdown.take() {
+            handle.graceful_shutdown(Some(Duration::from_secs(5)));
+        }
+        if let Some(shutdown) = self.enrollment_shutdown.take() {
+            let _ = shutdown.send(());
+        }
+        if let Some(handle) = self.public_shutdown.take() {
+            handle.graceful_shutdown(Some(Duration::from_secs(5)));
+        }
+        if let Some(shutdown) = self.relay_shutdown.take() {
+            let _ = shutdown.send(());
+        }
     }
 }
 

@@ -90,6 +90,8 @@ mod note_draft_storage;
 use note_draft_storage::note_draft_storage;
 mod mail_local;
 mod blog_workspace;
+#[cfg(windows)]
+mod windows_directory;
 use blog_workspace::blog_workspace;
 mod mail_attachment;
 use mail_local::mail_local;

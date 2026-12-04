@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { t } from "../../shared/i18n";
 
 export type DefaultHomepage = {
@@ -8,9 +9,11 @@ export type DefaultHomepage = {
 export function SiteDetails({
   homepage,
   recommendations,
+  children,
 }: {
   homepage: DefaultHomepage;
   recommendations: boolean;
+  children?: ReactNode;
 }) {
   return (
     <details className="blog-site-details">
@@ -30,7 +33,7 @@ export function SiteDetails({
         <dt>{t("Homepage recommendations")}</dt>
         <dd>{recommendations ? t("Available") : t("Unavailable")}</dd>
         <dt>{t("Site preview and publishing")}</dt>
-        <dd>{t("Use your site's build and publishing tools.")}</dd>
+        <dd>{children ?? t("Use your site's build and publishing tools.")}</dd>
       </dl>
     </details>
   );

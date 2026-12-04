@@ -3,6 +3,8 @@ mod assets;
 mod catalog;
 mod git;
 mod homepage;
+#[cfg(windows)]
+mod local_publish;
 mod site;
 
 use serde_json::{json, Value};
@@ -46,6 +48,7 @@ fn listing(root: Option<&Path>) -> Result<Value, String> {
         "collection": layout.collection(),
         "catalog": catalog,
         "defaultHomepage": homepage::inspect(root, layout),
+        "localPublishing": cfg!(windows),
         "homepagePicks": site::resolve(root, "@homepagePicks", false).is_ok(),
         "changedPaths": state.as_ref().map(|s| &s.changed).cloned().unwrap_or_default(),
         "pendingPush": state.as_ref().is_ok_and(|s| s.pending),
@@ -62,14 +65,17 @@ pub(crate) async fn blog_workspace(
     path: Option<String>,
     text: Option<String>,
     expected: Option<String>,
+    confirmation_id: Option<String>,
     paths: Option<Vec<String>>,
     owners: Option<Vec<String>>,
     deletions: Option<Vec<String>>,
 ) -> Result<Value, String> {
+    #[cfg(not(windows))]
+    let _ = confirmation_id;
     crate::require_workspace_window(&window)?;
     let config = crate::app_paths::data_root()?.join("blog-workspace.json");
     tauri::async_runtime::spawn_blocking(move || {
-        let picked = if action == "choose" {
+        let picked = if action == "choose" || (cfg!(windows) && action == "prepareLocalPublish") {
             window
                 .app_handle()
                 .dialog()
@@ -81,7 +87,10 @@ pub(crate) async fn blog_workspace(
         };
         let _guard = OPERATIONS.lock().map_err(|_| "blog_busy")?;
         crate::require_workspace_window(&window)?;
-        if let Some(directory) = picked {
+        if action == "choose" {
+            let Some(directory) = picked else {
+                return listing(selection(&config)?.as_deref());
+            };
             let selected = site::detect(&directory.into_path().map_err(|_| "blog_invalid_site")?)?;
             let result = listing(Some(&selected))?;
             fs::create_dir_all(config.parent().ok_or("blog_selection_invalid")?)
@@ -91,7 +100,7 @@ pub(crate) async fn blog_workspace(
             return Ok(result);
         }
         let root = selection(&config)?;
-        if matches!(action.as_str(), "list" | "choose") {
+        if action == "list" {
             return listing(root.as_deref());
         }
         let root = root.ok_or("blog_select_site")?;
@@ -102,6 +111,28 @@ pub(crate) async fn blog_workspace(
             return Err("blog_site_changed".into());
         }
         match action.as_str() {
+            #[cfg(windows)]
+            "prepareLocalPublish" => {
+                let parent = picked
+                    .map(|directory| directory.into_path().map_err(|_| "blog_publish_target"))
+                    .transpose()?;
+                Ok(json!(local_publish::prepare(
+                    window.label(), &root, parent.as_deref()
+                )?))
+            }
+            #[cfg(windows)]
+            "confirmLocalPublish" => Ok(json!(local_publish::confirm(
+                window.label(), &root,
+                confirmation_id.as_deref().ok_or("blog_publish_changed")?
+            )?)),
+            #[cfg(windows)]
+            "cancelLocalPublish" => {
+                local_publish::cancel(
+                    window.label(), &root,
+                    confirmation_id.as_deref().ok_or("blog_publish_changed")?
+                )?;
+                Ok(Value::Null)
+            }
             "read" => Ok(json!(site::read(&site::resolve(
                 &root,
                 path.as_deref().ok_or("blog_invalid_path")?,

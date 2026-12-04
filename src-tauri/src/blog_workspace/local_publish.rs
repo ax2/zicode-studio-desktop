@@ -1,0 +1,397 @@
+use super::site::{self, Layout};
+use crate::windows_directory;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs::{self, File, OpenOptions},
+    io::{self, ErrorKind, Read, Write},
+    os::windows::fs::OpenOptionsExt,
+    path::{Component, Path, PathBuf, Prefix},
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, GetDriveTypeW,
+};
+
+const EXPIRES_AFTER: Duration = Duration::from_secs(10 * 60);
+const MAX_ENTRIES: usize = 10_000;
+const MAX_OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
+const CHANGED: &str = "blog_publish_changed";
+const INVALID_TARGET: &str = "blog_publish_target";
+const WRITE_FAILED: &str = "blog_publish_write_failed";
+
+static PLANS: LazyLock<Mutex<Plans>> = LazyLock::new(|| Mutex::new(Plans::default()));
+
+#[derive(Default)]
+struct Plans(HashMap<String, Pending>);
+
+struct Pending {
+    root: PathBuf,
+    id: Uuid,
+    expires: Instant,
+    publication: Publication,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Review {
+    confirmation_id: String,
+    source: PathBuf,
+    destination: PathBuf,
+    files: Vec<String>,
+    total_bytes: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Receipt {
+    destination: PathBuf,
+    files: usize,
+    verified: bool,
+}
+
+struct Publication {
+    source: PathBuf,
+    destination: PathBuf,
+    destination_parent: windows_directory::DirectoryId,
+    manifest: Manifest,
+}
+
+#[derive(PartialEq, Eq)]
+struct Manifest {
+    files: BTreeMap<String, FileProof>,
+    bytes: u64,
+}
+
+#[derive(PartialEq, Eq)]
+struct FileProof(u64, [u8; 32]);
+
+impl Plans {
+    fn install(
+        &mut self,
+        owner: &str,
+        root: &Path,
+        parent: Option<&Path>,
+    ) -> Result<Option<Review>, &'static str> {
+        self.0.retain(|_, p| p.expires > Instant::now());
+        self.0.remove(owner);
+        let Some(parent) = parent else {
+            return Ok(None);
+        };
+        let publication = Publication::inspect(root, parent)?;
+        let id = Uuid::new_v4();
+        let review = Review {
+            confirmation_id: id.to_string(),
+            source: presented(&publication.source),
+            destination: presented(&publication.destination),
+            files: publication.manifest.files.keys().cloned().collect(),
+            total_bytes: publication.manifest.bytes,
+        };
+        self.0.insert(
+            owner.into(),
+            Pending {
+                id,
+                root: root.to_owned(),
+                expires: Instant::now() + EXPIRES_AFTER,
+                publication,
+            },
+        );
+        Ok(Some(review))
+    }
+
+    fn take(&mut self, owner: &str, root: &Path, id: &str) -> Result<Publication, &'static str> {
+        self.0.retain(|_, p| p.expires > Instant::now());
+        let id = Uuid::parse_str(id).map_err(|_| CHANGED)?;
+        if !self
+            .0
+            .get(owner)
+            .is_some_and(|p| p.id == id && p.root == root)
+        {
+            return Err(CHANGED);
+        }
+        self.0.remove(owner).map(|p| p.publication).ok_or(CHANGED)
+    }
+}
+
+pub(super) fn prepare(
+    owner: &str,
+    root: &Path,
+    parent: Option<&Path>,
+) -> Result<Option<Review>, String> {
+    Ok(PLANS
+        .lock()
+        .map_err(|_| "blog_busy")?
+        .install(owner, root, parent)?)
+}
+
+pub(super) fn confirm(owner: &str, root: &Path, id: &str) -> Result<Receipt, String> {
+    let plan = PLANS
+        .lock()
+        .map_err(|_| "blog_busy")?
+        .take(owner, root, id)?;
+    Ok(plan.commit()?)
+}
+
+pub(super) fn cancel(owner: &str, root: &Path, id: &str) -> Result<(), String> {
+    PLANS
+        .lock()
+        .map_err(|_| "blog_busy")?
+        .take(owner, root, id)?;
+    Ok(())
+}
+
+fn presented(path: &Path) -> PathBuf {
+    crate::process_command::working_directory(path)
+}
+
+fn is_local_drive(path: &Path) -> bool {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return false;
+    };
+    let drive = format!("{}:\\", char::from(letter));
+    let wide: Vec<_> = drive.as_str().encode_utf16().chain([0]).collect();
+    // Removable disk, fixed disk and RAM disk. Mapped network folders are outside this sink.
+    matches!(unsafe { GetDriveTypeW(wide.as_ptr()) }, 2 | 3 | 6)
+}
+
+fn vacant(path: &Path) -> Result<(), &'static str> {
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        _ => Err(INVALID_TARGET),
+    }
+}
+
+fn pinned(path: &Path) -> io::Result<Vec<File>> {
+    let (resolved, handles) = windows_directory::hold(path)?;
+    if resolved != path {
+        return Err(io::Error::other("directory changed"));
+    }
+    Ok(handles)
+}
+
+fn directory_id(handles: &[File]) -> io::Result<windows_directory::DirectoryId> {
+    windows_directory::identity(
+        handles
+            .last()
+            .ok_or_else(|| io::Error::other("missing directory handle"))?,
+    )
+}
+
+fn hold_child_directories(root: &Path, path: &Path, create: bool) -> io::Result<Vec<File>> {
+    let mut current = root.to_owned();
+    let mut handles = Vec::new();
+    let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+    for name in relative.components() {
+        let Component::Normal(name) = name else {
+            return Err(io::Error::other("invalid child directory"));
+        };
+        current.push(name);
+        if create {
+            match fs::create_dir(&current) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        handles.push(windows_directory::open(&current, false)?);
+    }
+    Ok(handles)
+}
+
+impl Publication {
+    fn inspect(root: &Path, parent: &Path) -> Result<Self, &'static str> {
+        if !is_local_drive(parent) || !is_local_drive(root) {
+            return Err(INVALID_TARGET);
+        }
+        let (parent, held) = windows_directory::hold(parent).map_err(|_| INVALID_TARGET)?;
+        if !is_local_drive(&parent) || parent.starts_with(root) {
+            return Err(INVALID_TARGET);
+        }
+        let destination = parent.join(root.file_name().ok_or(INVALID_TARGET)?);
+        vacant(&destination)?;
+        let destination_parent = directory_id(&held).map_err(|_| INVALID_TARGET)?;
+        let layout = Layout::at(root).map_err(|_| CHANGED)?;
+        let homepage = site::checked(root, layout.default_homepage(), false)
+            .map_err(|_| "blog_publish_output_missing")?;
+        let source = homepage
+            .parent()
+            .ok_or("blog_publish_output_missing")?
+            .to_owned();
+        let manifest = Manifest::read(&source)?;
+        if !manifest
+            .files
+            .get("index.html")
+            .is_some_and(|proof| proof.0 > 0)
+        {
+            return Err("blog_publish_output_missing");
+        }
+        Ok(Self {
+            source,
+            destination,
+            destination_parent,
+            manifest,
+        })
+    }
+
+    fn commit(self) -> Result<Receipt, &'static str> {
+        let parent = self.destination.parent().ok_or(INVALID_TARGET)?;
+        let parent_handles = pinned(parent).map_err(|_| INVALID_TARGET)?;
+        if directory_id(&parent_handles).map_err(|_| INVALID_TARGET)? != self.destination_parent {
+            return Err(INVALID_TARGET);
+        }
+        vacant(&self.destination)?;
+        if Manifest::read(&self.source).map_err(|_| CHANGED)? != self.manifest {
+            return Err(CHANGED);
+        }
+
+        let staged = tempfile::Builder::new()
+            .prefix(".zicode-site-")
+            .tempdir_in(parent)
+            .map_err(|_| WRITE_FAILED)?;
+        let stage_handle =
+            windows_directory::open(staged.path(), true).map_err(|_| WRITE_FAILED)?;
+        for (id, proof) in &self.manifest.files {
+            let relative = local_path(id);
+            let source = self.source.join(&relative);
+            let _held = pinned(source.parent().ok_or(CHANGED)?).map_err(|_| CHANGED)?;
+            let source = open_regular(&source).map_err(|_| CHANGED)?;
+            let target = staged.path().join(relative);
+            let _target_directories =
+                hold_child_directories(staged.path(), target.parent().ok_or(WRITE_FAILED)?, true)
+                    .map_err(|_| WRITE_FAILED)?;
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)
+                .map_err(|_| WRITE_FAILED)?;
+            let copied = measure(source, &mut output, proof.0).map_err(|_| WRITE_FAILED)?;
+            if &copied != proof {
+                return Err(CHANGED);
+            }
+            output.sync_all().map_err(|_| WRITE_FAILED)?;
+        }
+        if Manifest::read_pinned(staged.path()).map_err(|_| WRITE_FAILED)? != self.manifest {
+            return Err(WRITE_FAILED);
+        }
+        windows_directory::publish_open(&stage_handle, &self.destination)
+            .map_err(|_| WRITE_FAILED)?;
+        drop(staged.keep());
+        drop(stage_handle);
+        let verified =
+            Manifest::read(&self.destination).is_ok_and(|actual| actual == self.manifest);
+        Ok(Receipt {
+            destination: presented(&self.destination),
+            files: self.manifest.files.len(),
+            verified,
+        })
+    }
+}
+
+fn local_path(relative: &str) -> PathBuf {
+    relative.split('/').collect()
+}
+
+fn open_regular(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || site::linked(&metadata) {
+        return Err(io::Error::other("not a regular file"));
+    }
+    Ok(file)
+}
+
+fn measure(mut input: File, mut out: impl Write, maximum: u64) -> io::Result<FileProof> {
+    let mut hash = Sha256::new();
+    let mut bytes = 0;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = input.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        bytes += count as u64;
+        if bytes > maximum {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "file exceeded approved size",
+            ));
+        }
+        hash.update(&buffer[..count]);
+        out.write_all(&buffer[..count])?;
+    }
+    Ok(FileProof(bytes, hash.finalize().into()))
+}
+
+impl Manifest {
+    fn read(root: &Path) -> Result<Self, &'static str> {
+        let _root = pinned(root).map_err(|_| "blog_publish_output_invalid")?;
+        Self::read_pinned(root)
+    }
+
+    fn read_pinned(root: &Path) -> Result<Self, &'static str> {
+        const INVALID_OUTPUT: &str = "blog_publish_output_invalid";
+        const TOO_LARGE: &str = "blog_publish_output_limit";
+        let mut files = BTreeMap::new();
+        let mut bytes = 0;
+        let mut entries = 0;
+        let mut dirs = vec![root.to_owned()];
+        while let Some(directory) = dirs.pop() {
+            let _held =
+                hold_child_directories(root, &directory, false).map_err(|_| INVALID_OUTPUT)?;
+            for entry in directory.read_dir().map_err(|_| INVALID_OUTPUT)? {
+                entries += 1;
+                if entries > MAX_ENTRIES {
+                    return Err(TOO_LARGE);
+                }
+                let entry = entry.map_err(|_| INVALID_OUTPUT)?;
+                let path = entry.path();
+                let metadata = path.symlink_metadata().map_err(|_| INVALID_OUTPUT)?;
+                if site::linked(&metadata) || entry.file_name().eq_ignore_ascii_case(".git") {
+                    return Err(INVALID_OUTPUT);
+                }
+                if metadata.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if metadata.len() > MAX_OUTPUT_BYTES - bytes {
+                    return Err(TOO_LARGE);
+                }
+                let name = path
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .ok_or(INVALID_OUTPUT)?
+                    .replace(std::path::MAIN_SEPARATOR, "/");
+                if name.chars().any(char::is_control) {
+                    return Err(INVALID_OUTPUT);
+                }
+                let file = open_regular(&path).map_err(|_| INVALID_OUTPUT)?;
+                let proof =
+                    measure(file, io::sink(), MAX_OUTPUT_BYTES - bytes).map_err(|error| {
+                        if error.kind() == ErrorKind::InvalidData {
+                            TOO_LARGE
+                        } else {
+                            INVALID_OUTPUT
+                        }
+                    })?;
+                bytes += proof.0;
+                files.insert(name, proof);
+            }
+        }
+        Ok(Self { files, bytes })
+    }
+}
+
+#[cfg(test)]
+#[path = "local_publish/tests.rs"]
+mod tests;

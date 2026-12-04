@@ -6,6 +6,75 @@ import { Blog, type Invoke, type Site } from "./index";
 afterEach(cleanup);
 
 it.each([
+  ["astro", "dist"],
+  ["hugo", "public"],
+] as const)(
+  "requires a fresh confirmation before publishing the %s output",
+  async (framework, buildDir) => {
+    setLocale("en");
+    const site: Site = {
+      root: "C:/offline/studio-site",
+      paths: [],
+      framework,
+      homepagePicks: false,
+      changedPaths: [],
+      pendingPush: false,
+      localPublishing: true,
+      defaultHomepage: { path: `${buildDir}/index.html`, status: "found" },
+    };
+    const destination = "C:/owned/publish/studio-site";
+    const source = `${site.root}/${buildDir}`;
+    const requests: Record<string, unknown>[] = [];
+    let attempt = 0;
+    const invoke = vi.fn(async (request) => {
+      requests.push(request);
+      switch (request.action) {
+        case "list":
+          return site;
+        case "prepareLocalPublish":
+          attempt += 1;
+          return {
+            confirmationId: `review-${attempt}`,
+            destination,
+            source,
+            files: ["index.html", "assets/main.css"],
+            totalBytes: 252,
+          };
+        case "cancelLocalPublish":
+          return null;
+        case "confirmLocalPublish":
+          return { verified: true, destination, files: 2 };
+        default:
+          throw new Error("unexpected action");
+      }
+    }) as Invoke;
+    const view = render(<Blog invoke={invoke} />);
+    fireEvent.click(await view.findByText("Site details"));
+    fireEvent.click(view.getByText("Publish built site to a folder"));
+    expect(await view.findByText(source)).toBeTruthy();
+    expect(view.getByText(destination)).toBeTruthy();
+    expect(view.getByText("assets/main.css")).toBeTruthy();
+    expect(requests.map((request) => request.action)).toEqual(["list", "prepareLocalPublish"]);
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(requests.at(-1)).toEqual({
+      action: "cancelLocalPublish",
+      site: site.root,
+      confirmationId: "review-1",
+    }));
+    expect(view.queryByText("Confirm local publication")).toBeNull();
+    fireEvent.click(view.getByText("Publish built site to a folder"));
+    fireEvent.click(await view.findByText("Confirm local publication"));
+    expect(await view.findByText(/Published and verified locally/)).toBeTruthy();
+    expect(view.getByText(destination)).toBeTruthy();
+    expect(requests.at(-1)).toEqual({
+      action: "confirmLocalPublish",
+      site: site.root,
+      confirmationId: "review-2",
+    });
+  },
+);
+
+it.each([
   {
     framework: "astro" as const,
     label: "Astro",

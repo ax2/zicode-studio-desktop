@@ -9,8 +9,9 @@ import {
   type Article,
   type Framework,
 } from "./article";
-import { messageForError } from "./messages";
 import { BlogDraftPreview } from "./BlogDraftPreview";
+import { LocalSitePublish } from "./LocalSitePublish";
+import { messageForError } from "./messages";
 import { type DefaultHomepage, SiteDetails } from "./SiteDetails";
 import { SyncArticles } from "./SyncArticles";
 
@@ -21,6 +22,7 @@ export type Site = {
   collection?: string;
   catalog?: Record<string, { title: string; categories: string[]; tags: string[] }>;
   defaultHomepage?: DefaultHomepage;
+  localPublishing?: boolean;
   homepagePicks: boolean;
   changedPaths: string[];
   pendingPush: boolean;
@@ -32,6 +34,7 @@ type Request = {
   path?: string;
   text?: string;
   expected?: string | null;
+  confirmationId?: string;
   paths?: string[];
   owners?: string[];
   deletions?: string[];
@@ -250,7 +253,17 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                 key={root}
                 homepage={site.defaultHomepage}
                 recommendations={picks !== null}
-              />
+              >
+                {site.localPublishing && (
+                  <LocalSitePublish
+                    site={root}
+                    disabled={busy}
+                    dirty={dirty}
+                    invoke={invoke}
+                    run={run}
+                  />
+                )}
+              </SiteDetails>
             )}
             <div className="blog-filter">
               <input
