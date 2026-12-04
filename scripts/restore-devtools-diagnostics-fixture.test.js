@@ -20,6 +20,7 @@ import {
   inspectFixture,
   jsonObjectFixture,
   springActuatorFixture,
+  textFixture,
   resolveDetachedFixture,
   traceFixture,
   transformsFixture,
@@ -136,7 +137,7 @@ it("keeps the normal CLI offline and tells an offline verifier how to prepare th
   expect(readdirSync(f.root)).toEqual([]);
 });
 
-it.each([transformsFixture, traceFixture, jsonObjectFixture, springActuatorFixture, inspectFixture, agentAssistFixture])("gives $name its own frozen receipt and offline recovery command", async (definition) => {
+it.each([transformsFixture, traceFixture, jsonObjectFixture, springActuatorFixture, inspectFixture, agentAssistFixture, textFixture])("gives $name its own frozen receipt and offline recovery command", async (definition) => {
   const f = fixture();
   const entry = {
     packageId: definition.packageId,

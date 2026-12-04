@@ -2,7 +2,7 @@
 
 Studio 的工具中心可以安装独立的开发插件。下表列出 v0.7.1 公开源码保存的九个候选和对应收据。从当前检出、离线缓存或固定历史来源取得所需的包，在安装前逐文件核验。
 
-当前源码在 `tests/fixtures/devtools-9c17-bundle/release/` 保留 Text 和 URL Text Resource。其余七个冻结包使用下面的离线缓存入口。九个包及其原始路径仍可从[固定历史提交](https://github.com/ax2/zicode-studio-desktop/tree/01b44da4fd8432a43d78f73cf5c022f3c7c56b60/tests/fixtures/devtools-catalog-2026-10-18-9c17b7b91e84f1c7-package-bundle)取得，已有旧版检出也可以离线使用。
+当前源码在 `tests/fixtures/devtools-9c17-bundle/release/` 保留 URL Text Resource。其余八个冻结包使用下面的离线缓存入口。九个包及其原始路径仍可从[固定历史提交](https://github.com/ax2/zicode-studio-desktop/tree/01b44da4fd8432a43d78f73cf5c022f3c7c56b60/tests/fixtures/devtools-catalog-2026-10-18-9c17b7b91e84f1c7-package-bundle)取得，已有旧版检出也可以离线使用。
 
 | 插件 ID 后缀 | 版本 | 包目录（相对 release） | 核对文件数 |
 | --- | --- | --- | ---: |
@@ -35,6 +35,8 @@ node scripts/restore-devtools-inspect-fixture.mjs .cache/inspect-fixture .cache/
 node scripts/restore-devtools-inspect-fixture.mjs .cache/inspect-fixture .cache/inspect-offline --offline
 node scripts/restore-devtools-agent-assist-fixture.mjs .cache/agent-assist-fixture .cache/agent-assist-run
 node scripts/restore-devtools-agent-assist-fixture.mjs .cache/agent-assist-fixture .cache/agent-assist-offline --offline
+node scripts/restore-devtools-text-fixture.mjs .cache/text-fixture .cache/text-run
+node scripts/restore-devtools-text-fixture.mjs .cache/text-fixture .cache/text-offline --offline
 ```
 
 首次获取使用上文固定的公开历史提交。脚本固定各包原始收据的 SHA-256 和目录索引，按表逐一校验各包文件。离线模式直接读取同一缓存，无需 Git。每个输出都使用新目录，其中包含 `package` 和旁置的 `verification.json`。缓存缺文件或摘要不符时，命令返回失败并保留原缓存。可以指定一个新的缓存目录重新获取。
@@ -46,6 +48,8 @@ node scripts/restore-devtools-agent-assist-fixture.mjs .cache/agent-assist-fixtu
 9c17、BA45、原生 Inspect 验收和 Text 权限验收中的 Inspect 对照均使用 `.cache/inspect-run`、同版本的缓存或 `ZICODE_DEVTOOLS_INSPECT_FIXTURE` 指定的恢复目录。直接运行 Text 的 Rust 验收时，可将 `ZICODE_TEST_INSPECT_012_DIR` 和 `ZICODE_TEST_INSPECT_012_RECEIPT` 分别指向恢复目录中的 `package` 和 `verification.json`。
 
 9c17 审计读取历史 Agent Assist 0.1.1 的 `.cache/agent-assist-run`、同版本的缓存或 `ZICODE_DEVTOOLS_AGENT_ASSIST_FIXTURE` 指定的恢复目录。BA45 的工具目录使用独立的 Agent Assist 0.1.3 候选。
+
+9c17、BA45 和 Text 0.4.1 的原生 Pi 验收都可读取 `.cache/text-run`、同版本的缓存或 `ZICODE_DEVTOOLS_TEXT_FIXTURE` 指定的恢复目录。平台验收继续使用 Inspect 0.1.2 作为权限对照。
 
 单独运行 BA45 核验时默认使用本机文件，平台门禁使用 `--fetch-fixtures` 按需获取。原有参数 `--fetch-diagnostics` 仍可用于同一核验。设置 `ZICODE_DEVTOOLS_FIXTURES_OFFLINE=1` 可将核验限制为本机文件。缺少缓存时会显示对应的恢复命令。
 
