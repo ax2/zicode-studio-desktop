@@ -1,10 +1,12 @@
 // @vitest-environment node
 
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { verifyDevtoolsPackage } from "./verify-devtools-package.mjs";
+import { jsonObjectFixture } from "./devtools-detached-fixtures.mjs";
 import { devtools9c17BundleRoot, resolveDevtoolsProviderRoot } from "./devtools-fixture-paths.mjs";
 import {
   aggregateStatus,
@@ -15,16 +17,29 @@ import {
   workerBinaryPath,
 } from "./developer-platform-checks.mjs";
 
+function stubRestoredJsonObject(directory) {
+  mkdirSync(join(directory, "package"), { recursive: true });
+  writeFileSync(join(directory, "package", "plugin.json"), "{}");
+  writeFileSync(join(directory, "verification.json"), "{}");
+  return { ZICODE_DEVTOOLS_JSON_OBJECT_FIXTURE: directory };
+}
+
 it("uses the new bundle and keeps the historical checkout and audit path readable", () => {
   const checkout = mkdtempSync(join(tmpdir(), "studio-devtools-paths-"));
   const current = join(checkout, "tests/fixtures/devtools-9c17-bundle");
   const archived = join(checkout, "tests/fixtures/devtools-catalog-2026-10-18-9c17b7b91e84f1c7-package-bundle");
   try {
-    mkdirSync(archived, { recursive: true });
+    const packageDirectory = join(archived, jsonObjectFixture.packagePath);
+    mkdirSync(packageDirectory, { recursive: true });
+    writeFileSync(join(packageDirectory, "plugin.json"), "{}");
+    writeFileSync(`${packageDirectory}-verification.json`, "{}");
     expect(devtools9c17BundleRoot(checkout)).toBe(archived);
     const json = CHECKS.find((step) => step.id === "devtools-json-host-worker");
-    expect(json.environment({ cwd: checkout, directory: checkout, env: {} }).ZICODE_TEST_JSON_DIR)
-      .toBe(join(archived, "release/plugin-candidates/json-object-0.1.1-candidate-03"));
+    expect(json.environment({ cwd: checkout, directory: checkout, env: {} }))
+      .toMatchObject({
+        ZICODE_TEST_JSON_DIR: packageDirectory,
+        ZICODE_TEST_JSON_RECEIPT: `${packageDirectory}-verification.json`,
+      });
     expect(resolveDevtoolsProviderRoot(checkout, archived)).toBe(archived);
     mkdirSync(current, { recursive: true });
     expect(devtools9c17BundleRoot(checkout)).toBe(current);
@@ -232,19 +247,6 @@ describe("developer platform evidence", () => {
     }
     expect(CHECKS.indexOf(workerBinary)).toBeLessThan(CHECKS.indexOf(jsonHost));
     expect(CHECKS.indexOf(jsonHost)).toBeLessThan(CHECKS.indexOf(jsonPi));
-    expect(jsonHost.environment({ cwd: "/checkout", directory: "/evidence", env: {} })).toEqual({
-      ZICODE_TEST_WORKER_EXE: workerBinaryPath("/checkout"),
-      ZICODE_TEST_JSON_DIR: join("/checkout", "tests/fixtures/devtools-9c17-bundle/release/plugin-candidates/json-object-0.1.1-candidate-03"),
-      ZICODE_TEST_JSON_RECEIPT: join("/checkout", "tests/fixtures/devtools-9c17-bundle/release/plugin-candidates/json-object-0.1.1-candidate-03-verification.json"),
-      ZICODE_TEST_JSON_HOST_RECEIPT: join("/evidence", "devtools-json-host-receipt.json"),
-    });
-    expect(jsonPi.environment({ cwd: "/checkout", directory: "/evidence", env: {} })).toEqual({
-      ZICODE_TEST_WORKER_EXE: workerBinaryPath("/checkout"),
-      ZICODE_TEST_JSON_DIR: join("/checkout", "tests/fixtures/devtools-9c17-bundle/release/plugin-candidates/json-object-0.1.1-candidate-03"),
-      ZICODE_TEST_JSON_RECEIPT: join("/checkout", "tests/fixtures/devtools-9c17-bundle/release/plugin-candidates/json-object-0.1.1-candidate-03-verification.json"),
-      ZICODE_TEST_JSON_PI_RECEIPT: join("/evidence", "devtools-json-pi-receipt.json"),
-      ZICODE_TEST_PREPARED_RESOURCES: "1",
-    });
     expect(CHECKS.find((step) => step.id === "python-venv-lifecycle").args).toContain(
       "project_tasks::python_tests::runs_unittest_with_a_real_project_environment",
     );
@@ -273,13 +275,12 @@ describe("developer platform evidence", () => {
     const directory = mkdtempSync(join(tmpdir(), "zicode-worker-check-"));
     try {
       const restored = join(directory, "restored");
-      mkdirSync(join(restored, "package"), { recursive: true });
-      writeFileSync(join(restored, "package", "plugin.json"), "{}");
+      const jsonEnv = stubRestoredJsonObject(restored);
       for (const id of ["resource-worker-http", "devtools-inspect-pi-worker", "devtools-inspect-012-host-worker", "devtools-inspect-012-pi-worker", "devtools-text-041-pi-worker", "devtools-trace-011-pi-worker", "devtools-transforms-011-pi-worker", "devtools-json-host-worker", "devtools-json-pi-worker"]) {
         const step = CHECKS.find((item) => item.id === id);
         const environment = step.environment({
           cwd: "/checkout", directory: "/evidence",
-          env: { CARGO_TARGET_DIR: absoluteTarget, ZICODE_DEVTOOLS_TRACE_FIXTURE: restored, ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
+          env: { ...jsonEnv, CARGO_TARGET_DIR: absoluteTarget, ZICODE_DEVTOOLS_TRACE_FIXTURE: restored, ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
         });
         expect(environment.ZICODE_TEST_RESOURCE_WORKER_EXE ?? environment.ZICODE_TEST_WORKER_EXE)
           .toBe(workerBinaryPath("/checkout", process.platform, null, absoluteTarget));
@@ -351,18 +352,42 @@ describe("developer platform evidence", () => {
     }
   });
 
-  it("binds both JSON runtime checks to a fully verified frozen provider receipt", async () => {
+  it("binds both JSON runtime checks to the same restored package and frozen receipt", async () => {
     const steps = CHECKS.filter((step) => ["devtools-json-host-worker", "devtools-json-pi-worker"].includes(step.id));
-    const environments = steps.map((step) => step.environment({ cwd: process.cwd(), directory: "/evidence", env: {} }));
-    expect(environments[1].ZICODE_TEST_JSON_DIR).toBe(environments[0].ZICODE_TEST_JSON_DIR);
-    expect(environments[1].ZICODE_TEST_JSON_RECEIPT).toBe(environments[0].ZICODE_TEST_JSON_RECEIPT);
-    const verified = await verifyDevtoolsPackage(environments[0].ZICODE_TEST_JSON_DIR, environments[0].ZICODE_TEST_JSON_RECEIPT);
-    expect(verified).toMatchObject({
-      verified: true, fileCount: 43,
-      indexSha256: "757c53ddf8b0e0ef0c4dc2c66d466682fe5920c8bbed7e42d7b0c15c037beb9a",
-      directoryIndex: { status: "matched" },
-      signatureVerified: false,
-    });
+    const directory = mkdtempSync(join(tmpdir(), "zicode-json-fixture-input-"));
+    try {
+      const restored = join(directory, "restored");
+      const options = { cwd: directory, directory, env: { ZICODE_DEVTOOLS_JSON_OBJECT_FIXTURE: restored } };
+      const spawn = vi.fn();
+      for (const step of steps) {
+        const missing = runStep(step, { ...options, spawn });
+        expect(missing.errorCode).toBe("fixture_cache_missing");
+        expect(readFileSync(join(directory, missing.log), "utf8")).toContain("restore-devtools-json-object-fixture.mjs");
+      }
+      mkdirSync(join(restored, "package"), { recursive: true });
+      writeFileSync(join(restored, "package", "plugin.json"), "{}");
+      for (const step of steps)
+        expect(runStep(step, { ...options, spawn }).errorCode).toBe("fixture_cache_incomplete");
+      expect(spawn).not.toHaveBeenCalled();
+      stubRestoredJsonObject(restored);
+      const [host, pi] = steps.map((step) => step.environment(options));
+      const input = {
+        ZICODE_TEST_JSON_DIR: join(restored, "package"),
+        ZICODE_TEST_JSON_RECEIPT: join(restored, "verification.json"),
+        ZICODE_TEST_WORKER_EXE: workerBinaryPath(directory),
+      };
+      expect(host).toEqual({ ...input, ZICODE_TEST_JSON_HOST_RECEIPT: join(directory, steps[0].receipt) });
+      expect(pi).toEqual({
+        ...input, ZICODE_TEST_JSON_PI_RECEIPT: join(directory, steps[1].receipt), ZICODE_TEST_PREPARED_RESOURCES: "1",
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+    const frozen = readFileSync("tests/fixtures/devtools-catalog-2026-10-18-ba45d264d48bf094/package-receipts/com.zicode.devtools.json-object-0.1.1-verification.json");
+    expect(createHash("sha256").update(frozen).digest("hex")).toBe(jsonObjectFixture.receiptSha256);
+    const parsed = JSON.parse(frozen);
+    expect(parsed.directoryIndexSha256).toBe(jsonObjectFixture.indexSha256);
+    expect(parsed.files).toHaveLength(jsonObjectFixture.fileCount);
     const legacy = await verifyDevtoolsPackage("tests/fixtures/devtools-json-object-candidate06", "tests/fixtures/devtools-json-object-candidate06.verification.json");
     expect(legacy.directoryIndex.status).toBe("encoding-unverified");
   });
@@ -392,7 +417,10 @@ describe("developer platform evidence", () => {
       for (const [id, fields, invalid] of cases) {
         const step = CHECKS.find((item) => item.id === id);
         const path = join(directory, step.receipt);
-        const options = { cwd: directory, directory, env: {}, spawn: () => ({ status: 0 }) };
+        const options = {
+          cwd: directory, directory, env: stubRestoredJsonObject(join(directory, "restored")),
+          spawn: () => ({ status: 0 }),
+        };
         writeFileSync(path, JSON.stringify({ ...common, ...fields }));
         expect(runStep(step, options).status).toBe("passed");
         writeFileSync(path, JSON.stringify({ ...common, ...fields, ...invalid }));

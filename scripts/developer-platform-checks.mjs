@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devtools9c17BundleRoot } from "./devtools-fixture-paths.mjs";
-import { fixtureRecoveryHint, selectedFixtureRoot, traceFixture, transformsFixture } from "./devtools-detached-fixtures.mjs";
+import { fixtureRecoveryHint, jsonObjectFixture, selectedFixtureRoot, traceFixture, transformsFixture } from "./devtools-detached-fixtures.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "src-tauri/Cargo.toml";
@@ -18,6 +18,17 @@ function localCandidateDirectory(cwd, fixture, env) {
   if (!existsSync(join(candidate, "plugin.json")))
     throw Object.assign(Error(fixtureRecoveryHint(fixture)), { code: "fixture_cache_missing" });
   return candidate;
+}
+
+function jsonObjectCandidateEnvironment(cwd, env) {
+  const archived = join(devtools9c17BundleRoot(cwd), jsonObjectFixture.packagePath);
+  const candidate = localCandidateDirectory(cwd, jsonObjectFixture, env);
+  const receipt = candidate === archived
+    ? `${archived}-verification.json`
+    : join(dirname(candidate), "verification.json");
+  if (!existsSync(receipt))
+    throw Object.assign(Error(fixtureRecoveryHint(jsonObjectFixture)), { code: "fixture_cache_incomplete" });
+  return { ZICODE_TEST_JSON_DIR: candidate, ZICODE_TEST_JSON_RECEIPT: receipt };
 }
 const TARGET_REPOSITORY = JSON.parse(
   readFileSync(join(ROOT, "scripts", "release-repository.json"), "utf8"),
@@ -316,8 +327,8 @@ export const CHECKS = [
     validateReceipt: (receipt) =>
       receipt.mechanismPassed === true &&
       receipt.candidateFamily === "json-object" &&
-      receipt.candidateIndexSha256 === "757c53ddf8b0e0ef0c4dc2c66d466682fe5920c8bbed7e42d7b0c15c037beb9a" &&
-      receipt.fileCount === 43 &&
+      receipt.candidateIndexSha256 === jsonObjectFixture.receiptSha256 &&
+      receipt.fileCount === jsonObjectFixture.fileCount &&
       receipt.sourceAndReceiverExecuted === true &&
       receipt.unconfirmedRejected === true &&
       receipt.jsonSaved === true &&
@@ -328,8 +339,7 @@ export const CHECKS = [
       "--", "--ignored", "--exact", "--nocapture"],
     environment: ({ cwd, directory, env }) => ({
       ZICODE_TEST_WORKER_EXE: workerBinaryPath(cwd, process.platform, env.CARGO_BUILD_TARGET, env.CARGO_TARGET_DIR),
-      ZICODE_TEST_JSON_DIR: join(devtools9c17BundleRoot(cwd), "release/plugin-candidates/json-object-0.1.1-candidate-03"),
-      ZICODE_TEST_JSON_RECEIPT: join(devtools9c17BundleRoot(cwd), "release/plugin-candidates/json-object-0.1.1-candidate-03-verification.json"),
+      ...jsonObjectCandidateEnvironment(cwd, env),
       ZICODE_TEST_JSON_HOST_RECEIPT: join(directory, "devtools-json-host-receipt.json"),
     }),
   },
@@ -341,7 +351,7 @@ export const CHECKS = [
       receipt.mechanismPassed === true &&
       receipt.preparedResources === true &&
       receipt.candidateFamily === "json-object" &&
-      receipt.candidateIndexSha256 === "757c53ddf8b0e0ef0c4dc2c66d466682fe5920c8bbed7e42d7b0c15c037beb9a" &&
+      receipt.candidateIndexSha256 === jsonObjectFixture.receiptSha256 &&
       receipt.capabilityCount === 2 &&
       receipt.piToolCount === 1 &&
       receipt.phaseCount === 2 &&
@@ -355,8 +365,7 @@ export const CHECKS = [
       "--", "--ignored", "--exact", "--nocapture"],
     environment: ({ cwd, directory, env }) => ({
       ZICODE_TEST_WORKER_EXE: workerBinaryPath(cwd, process.platform, env.CARGO_BUILD_TARGET, env.CARGO_TARGET_DIR),
-      ZICODE_TEST_JSON_DIR: join(devtools9c17BundleRoot(cwd), "release/plugin-candidates/json-object-0.1.1-candidate-03"),
-      ZICODE_TEST_JSON_RECEIPT: join(devtools9c17BundleRoot(cwd), "release/plugin-candidates/json-object-0.1.1-candidate-03-verification.json"),
+      ...jsonObjectCandidateEnvironment(cwd, env),
       ZICODE_TEST_JSON_PI_RECEIPT: join(directory, "devtools-json-pi-receipt.json"),
       ZICODE_TEST_PREPARED_RESOURCES: "1",
     }),
