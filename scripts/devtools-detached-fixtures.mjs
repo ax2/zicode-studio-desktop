@@ -104,6 +104,14 @@ export const textFixture = frozenFixture("text", "0.4.1", "02", {
   logicalBytes: 1_032_175,
 });
 
+export const urlTextResourceFixture = frozenFixture("url-text-resource", "0.1.1", "01", {
+  indexSha256: "7a2fc4de330654ce4a0a910ea262373f6bffad0719e8574da673edecf60cf353",
+  receiptSha256: "5ac954cbb98f82102878b4c799dcbcc7bb02d2ddba08a3867eeea8019b4be10f",
+  receiptBytes: 17_931,
+  fileCount: 95,
+  logicalBytes: 687_946,
+});
+
 function cacheRoot(checkout, fixture) {
   return join(checkout, ".cache", `${fixture.name}-fixture`);
 }
@@ -262,6 +270,7 @@ export function detachedFixtureFor(entry) {
     inspectFixture,
     agentAssistFixture,
     textFixture,
+    urlTextResourceFixture,
   ].find(
     (fixture) =>
       fixture.packageId === entry.packageId &&
