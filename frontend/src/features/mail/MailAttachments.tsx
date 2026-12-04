@@ -28,11 +28,11 @@ export function MailAttachments({ items, invoke, message, canDownload = true, st
       const result = await invoke<{ saved: boolean }>({kind:"downloadAttachment", ...message, part});
       setStatus(t(result.saved ? "Attachment saved." : "Download canceled."));
     } catch (error) {
-      const reason = String(error);
-      if (/^(?:Error:\s*)?mail_attachment_changed$/.test(reason)) {
+      const reason = String(error).replace(/^Error:\s*/, "");
+      if (reason === "mail_attachment_changed") {
         onStale?.();
         setStatus(onStale ? "" : t("The inbox changed. Refresh it before continuing."));
-      } else if (onReauthorize && /^(?:Error:\s*)?gmail_reauthorize$/.test(reason)) {
+      } else if (onReauthorize && (reason === "gmail_reauthorize" || reason === "mail_client_password_or_admin_policy")) {
         onReauthorize();
         setStatus("");
       } else {

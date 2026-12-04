@@ -551,6 +551,115 @@ function setupSavedGmailReply(legacy = false, beforeRefresh?: (attempt: number) 
   return { gmail, reply };
 }
 
+it("keeps Alibaba attachment downloads offline after IMAP rejects the saved client password", async () => {
+  setLocale("en");
+  const accounts = ["expired", "peer"].map(id => ({ id, address: `${id}@example.test`, provider: "alibaba" }));
+  const summaries = Object.fromEntries(accounts.map(({ id }) => [id, {
+    uid: 42, subject: `${id} archived invoice`, sender: "sender@example.test", replyTo: "reply@example.test",
+  }]));
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return accounts;
+    if (request.kind === "drafts") return [];
+    if (request.kind === "search") return { more: false, items: accounts.map(({ id, address }) => ({
+      account: id, address, id: "42", provider: "alibaba", folder: "Archive", epoch: 7,
+      subject: summaries[id].subject, sender: summaries[id].sender,
+    })) };
+    throw Error("Unexpected local operation");
+  });
+  let updated = false;
+  let readAllowed = true;
+  let lateDownload: Promise<never> | undefined;
+  const alibaba = vi.fn(async (request: Record<string, unknown>) => {
+    const id = String(request.accountId);
+    switch (request.kind) {
+      case "credentialStatus": return { configured: true, enabled: true };
+      case "cachedFolders": return [{ id: "Archive", name: "Archive" }];
+      case "cachedPage": return { messages: request.folder === "Archive" ? [summaries[id]] : [], uidValidity: 7, next: null };
+      case "cachedBody": return { summary: summaries[id], text: `${id} saved body`, attachments: [{ id: 0, name: "receipt.txt", size: 12 }] };
+      case "downloadAttachment":
+        if (id === "expired" && (!updated || !readAllowed)) throw Error("mail_client_password_or_admin_policy");
+        if (lateDownload) await lateDownload;
+        return { saved: true };
+      case "setPassword":
+        if (id !== "expired") throw Error("Wrong password owner");
+        updated = true;
+        return { configured: true };
+      case "sync":
+        if (!readAllowed) throw Error("mail_client_password_or_admin_policy");
+        return { messages: [summaries[id]], uidValidity: 7, next: null };
+      default: throw Error("Unexpected Alibaba operation");
+    }
+  });
+  render(<Mail invoke={local as Invoke} transport={alibaba as Invoke} />);
+  async function openArchive(id: string) {
+    const inbox = within(await screen.findByRole("region", { name: "Alibaba Mail inbox" }));
+    await inbox.findByRole("option", { name: "Archive" });
+    await act(async () => fireEvent.change(inbox.getByLabelText("IMAP folder"), { target: { value: "Archive" } }));
+    await act(async () => fireEvent.click(await inbox.findByRole("button", { name: new RegExp(summaries[id].subject) })));
+    const result = within(await inbox.findByRole("article", { name: "Selected message" }));
+    await result.findByText(`${id} saved body`);
+    return result;
+  }
+  const downloadButton = (reader: ReturnType<typeof within>) => reader.getByRole("button", { name: "Download attachment receipt.txt" });
+  const downloads = () => alibaba.mock.calls.map(([request]) => request).filter(request => request.kind === "downloadAttachment");
+  const first = await openArchive("expired");
+  const attachment = downloadButton(first);
+  expect(attachment.getAttribute("aria-disabled")).toBeNull();
+  await act(async () => fireEvent.click(attachment));
+  expect(attachment.getAttribute("aria-disabled")).toBe("true");
+  expect(first.getByText("expired saved body")).toBeTruthy();
+  await act(async () => fireEvent.click(attachment));
+  expect(downloads()).toHaveLength(1);
+
+  const account = screen.getByLabelText("Mail account");
+  await act(async () => fireEvent.change(account, { target: { value: "peer" } }));
+  const peer = await openArchive("peer");
+  expect(downloadButton(peer).getAttribute("aria-disabled")).toBeNull();
+  await act(async () => fireEvent.click(downloadButton(peer)));
+  expect(await peer.findByText("Attachment saved.")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "invoice" } });
+  const search = within(screen.getByRole("group", { name: "Search cached inboxes" }));
+  await act(async () => fireEvent.click(search.getByRole("button", { name: "Search" })));
+  fireEvent.click(await search.findByRole("button", { name: /expired archived invoice/ }));
+  const cached = within(await search.findByRole("article", { name: "Cached message" }));
+  expect((await cached.findByRole("button", { name: "Download attachment receipt.txt" })).getAttribute("aria-disabled")).toBe("true");
+
+  await act(async () => fireEvent.change(account, { target: { value: "expired" } }));
+  const reopened = await openArchive("expired");
+  expect(downloadButton(reopened).getAttribute("aria-disabled")).toBe("true");
+  fireEvent.change(screen.getByLabelText("Client password"), { target: { value: "synthetic-value" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save client password" })));
+  expect(downloadButton(reopened).getAttribute("aria-disabled")).toBeNull();
+  expect(downloads()).toHaveLength(2);
+  await act(async () => fireEvent.click(downloadButton(reopened)));
+  expect(await reopened.findByText("Attachment saved.")).toBeTruthy();
+  expect(downloads()).toEqual(["expired", "peer", "expired"].map(accountId => ({
+    kind: "downloadAttachment", accountId, folder: "Archive", uidValidity: 7, uid: 42, part: 0,
+  })));
+
+  let rejectStale!: (reason: Error) => void;
+  lateDownload = new Promise<never>((_resolve, reject) => { rejectStale = reject; });
+  fireEvent.click(downloadButton(reopened));
+  fireEvent.change(screen.getByLabelText("Client password"), { target: { value: "synthetic-replacement" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save client password" })));
+  await act(async () => rejectStale(Error("mail_client_password_or_admin_policy")));
+  expect(downloadButton(reopened).getAttribute("aria-disabled")).toBeNull();
+  expect(screen.queryByText("Sign-in was refused. Check the client password and your administrator’s IMAP permissions.")).toBeNull();
+  lateDownload = undefined;
+  readAllowed = false;
+  await act(async () => fireEvent.click(downloadButton(reopened)));
+  expect(downloadButton(reopened).getAttribute("aria-disabled")).toBe("true");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh from server" })));
+  expect(downloadButton(reopened).getAttribute("aria-disabled")).toBe("true");
+  readAllowed = true;
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh from server" })));
+  expect(downloadButton(reopened).getAttribute("aria-disabled")).toBeNull();
+  expect(reopened.getByText("expired saved body")).toBeTruthy();
+  expect(alibaba.mock.calls.filter(([request]) => request.kind === "sync")).toHaveLength(2);
+  expect(alibaba.mock.calls.some(([request]) => ["read", "send", "forgetPassword"].includes(String(request.kind)))).toBe(false);
+});
+
 async function showGmailMail(source: "inbox" | "search") {
   const account = await screen.findByLabelText<HTMLSelectElement>("Mail account");
   if (source === "inbox") {

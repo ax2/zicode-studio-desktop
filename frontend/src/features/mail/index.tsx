@@ -14,6 +14,7 @@ export type Draft={id?:string,revision:number,recipient:string,subject:string,bo
 export type Invoke=<T>(request:Record<string,unknown>)=>Promise<T>;
 type AttachmentRefresh = { account: string; id: string; revision: number };
 type GmailAuthorization = GmailAccess & { revision: number; loss?: GmailGrantLoss };
+type AlibabaAuthorization = { configured: boolean; revision: number; readRejected: boolean };
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
   mail_attachment_read: "Could not read the selected file. Check its location and permissions.",
@@ -43,20 +44,22 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
   } | null>(null);
   const focusReply=useRef<string | undefined>(undefined);
   const [passwordOwner,setPasswordOwner]=useState("");
-  const [alibabaReadAccess, setAlibabaReadAccess] = useState(() => new Map<string, boolean>());
+  const [alibabaAuthorizations, setAlibabaAuthorizations] = useState(() => new Map<string, AlibabaAuthorization>());
   const [mailActivity,setMailActivity]=useState<{account:string;activity:AlibabaActivity}|null>(null);
   const owner=accounts.find(a=>a.id===account);
   const [label,setLabel]=useState("INBOX");
   const [gmailAuthorizations, setGmailAuthorizations] = useState(() => new Map<string, GmailAuthorization>());
   const gmailAuthorization = gmailAuthorizations.get(account);
+  const alibabaAuthorization = alibabaAuthorizations.get(account);
   const observedReadAccess = useMemo(() => {
-    const access = new Map(alibabaReadAccess);
+    const access = new Map<string, boolean>();
+    for (const [id, grant] of alibabaAuthorizations) access.set(id, grant.configured && !grant.readRejected);
     for (const [id, grant] of gmailAuthorizations) {
       if (grant.loss === "connection") access.set(id, false);
       else if (grant.read !== undefined) access.set(id, grant.read);
     }
     return access;
-  }, [alibabaReadAccess, gmailAuthorizations]);
+  }, [alibabaAuthorizations, gmailAuthorizations]);
   const gmail=owner?.provider==="gmail"&&gmailTransport;
   const alibaba=owner?.provider==="alibaba"&&transport;
   const activity=alibaba ? mailActivity?.account===account ? mailActivity.activity : "blocking" : null;
@@ -126,7 +129,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     setLabel("INBOX");
     setDraftsUnavailable(false);
     setPasswordOwner("");
-    setAlibabaReadAccess(new Map());
+    setAlibabaAuthorizations(new Map());
     setGmailAuthorizations(new Map());
     setMailActivity(null);
     focusReply.current = undefined;
@@ -241,12 +244,32 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
       return new Map(current).set(account, { ...grant, send: false, loss: grant.loss === "connection" ? "connection" : loss });
     });
   }
+  function reportAlibabaCredential(configured?: boolean, passwordChanged = false) {
+    setPasswordOwner(configured ? account : "");
+    if (configured === undefined) return;
+    setAlibabaAuthorizations(current => {
+      const previous = current.get(account);
+      if (previous?.configured === configured && !passwordChanged) return current;
+      return new Map(current).set(account, {
+        configured,
+        revision: (previous?.revision ?? 0) + (passwordChanged ? 1 : 0),
+        readRejected: !passwordChanged && previous?.readRejected === true,
+      });
+    });
+  }
+  function reportAlibabaReadRejection(rejected: boolean) {
+    setAlibabaAuthorizations(current => {
+      const grant = current.get(account);
+      if (!grant || grant.readRejected === rejected || grant.revision !== alibabaAuthorization?.revision) return current;
+      return new Map(current).set(account, { ...grant, readRejected: rejected });
+    });
+  }
   const recoveringAttachments = attachmentRefresh !== null;
   const draftBlocked = busy || recoveringAttachments || draftsUnavailable;
   const savedDraftReady = Boolean(edit.id) && !recoveringAttachments;
   const canDownloadFromCurrent = gmail
     ? observedReadAccess.get(account) === true
-    : alibaba ? passwordOwner === account : undefined;
+    : alibaba ? passwordOwner === account && !alibabaAuthorization?.readRejected : undefined;
   return <section className="mail-local"><h2>{t("Mail")}</h2>
     {!alibaba&&!gmail&&<p>{t("Local drafts only. No mailbox is connected.")}</p>}
     <fieldset disabled={busy}><legend>{t("Mail accounts")}</legend>
@@ -266,12 +289,8 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     {gmail&&owner&&<GmailInbox key={account} id={account} address={owner.address} label={label} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
       grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked}/>}
     {alibaba&&<AlibabaInbox key={account} id={account} folder={label} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
-      onConfigured={value => {
-        setPasswordOwner(value ? account : "");
-        if (value !== undefined) {
-          setAlibabaReadAccess(previous => previous.get(account) === value ? previous : new Map(previous).set(account, value));
-        }
-      }} onReply={openReply} draftBusy={draftBlocked}/>}
+      onConfigured={reportAlibabaCredential} readRejected={alibabaAuthorization?.readRejected} onReadRejection={reportAlibabaReadRejection}
+      onReply={openReply} draftBusy={draftBlocked}/>}
     {account&&draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
       <p role="alert">{t("Could not load this account’s saved drafts.")}</p>
       <button className="ui-button" type="button" onClick={()=>void run(isCurrent=>load(account,isCurrent))}>{t("Reload drafts")}</button>
