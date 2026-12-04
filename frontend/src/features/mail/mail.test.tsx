@@ -530,7 +530,7 @@ function setupSavedGmailReply(legacy = false, beforeRefresh?: (attempt: number) 
   });
   let refreshed = !legacy;
   let refreshAttempt = 0;
-  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+  const gmail = vi.fn(async (request: Record<string, unknown>): Promise<unknown> => {
     switch (request.kind) {
       case "status": return { connected: true, read: request.accountId !== "peer" || peerCanRead, send: false };
       case "cachedLabels": return [];
@@ -565,6 +565,81 @@ async function showGmailMail(source: "inbox" | "search") {
   }
   return within(screen.getByRole("article", { name: source === "inbox" ? "Selected message" : "Cached message" }));
 }
+
+it("keeps an expired Gmail inbox attachment offline until its own account reconnects", async () => {
+  const { gmail } = setupSavedGmailReply(false, async () => {});
+  const backend = gmail.getMockImplementation();
+  if (!backend) throw Error("Missing Gmail fixture");
+  let reconnected = false;
+  gmail.mockImplementation(async request => {
+    if (request.kind === "connect") {
+      reconnected = true;
+      return { connected: true, read: true, send: false };
+    }
+    if (request.kind === "downloadAttachment") {
+      if (!reconnected) throw Error("gmail_reauthorize");
+      return { saved: true };
+    }
+    return backend(request);
+  });
+  const downloads = () => gmail.mock.calls.filter(([request]) => request.kind === "downloadAttachment");
+  const reading = await showGmailMail("inbox");
+  const attachment = await reading.findByRole("button", { name: "Download attachment existing.txt" });
+  await waitFor(() => expect(attachment.getAttribute("aria-disabled")).toBeNull());
+  await act(async () => fireEvent.click(attachment));
+  expect(attachment.getAttribute("aria-disabled")).toBe("true");
+  expect(reading.getByText("Cached body")).toBeTruthy();
+  await act(async () => fireEvent.click(attachment));
+  expect(downloads()).toHaveLength(1);
+
+  const account = screen.getByLabelText<HTMLSelectElement>("Mail account");
+  await act(async () => fireEvent.change(account, { target: { value: "primary" } }));
+  expect(await screen.findByRole("button", { name: "Reconnect Gmail" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sign in to read Gmail" })).toBeNull();
+  const searchReading = await showGmailMail("search");
+  const searchAttachment = await searchReading.findByRole("button", { name: "Download attachment existing.txt" });
+  expect(searchAttachment.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => fireEvent.click(searchAttachment));
+  expect(downloads()).toHaveLength(1);
+
+  await act(async () => fireEvent.change(account, { target: { value: "peer" } }));
+  const inbox = within(screen.getByRole("region", { name: "Gmail inbox" }));
+  const result = await inbox.findByRole("button", { name: /Peer customer mail/ });
+  await act(async () => fireEvent.click(result));
+  const reopened = within(await inbox.findByRole("article", { name: "Selected message" }));
+  const reopenAttachment = await reopened.findByRole("button", { name: "Download attachment existing.txt" });
+  expect(reopenAttachment.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Sign in to read Gmail" })));
+  expect(reopenAttachment.getAttribute("aria-disabled")).toBeNull();
+  expect(downloads()).toHaveLength(1);
+  await act(async () => fireEvent.click(reopenAttachment));
+  expect(await reopened.findByText("Attachment saved.")).toBeTruthy();
+  expect(downloads()).toEqual(Array.from({ length: 2 }, () => [{ kind: "downloadAttachment", accountId: "peer", id: "same", part: 0 }]));
+});
+
+it("ignores an expired attachment response from before the Gmail account reconnected", async () => {
+  const { gmail } = setupSavedGmailReply(false, async () => {});
+  const backend = gmail.getMockImplementation();
+  if (!backend) throw Error("Missing Gmail fixture");
+  let rejectDownload!: (reason: Error) => void;
+  gmail.mockImplementation(async request => {
+    if (request.kind === "downloadAttachment") {
+      return new Promise((_resolve, reject) => { rejectDownload = reject; });
+    }
+    if (request.kind === "connect") return { connected: true, read: true, send: false };
+    return backend(request);
+  });
+  const reading = await showGmailMail("inbox");
+  const attachment = await reading.findByRole("button", { name: "Download attachment existing.txt" });
+  await waitFor(() => expect(attachment.getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(attachment);
+  expect(rejectDownload).toBeTypeOf("function");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reconnect Gmail" })));
+  await act(async () => rejectDownload(Error("gmail_reauthorize")));
+  expect(screen.queryByRole("button", { name: "Sign in to read Gmail" })).toBeNull();
+  expect(attachment.getAttribute("aria-disabled")).toBeNull();
+  expect(reading.queryByText("Connect this mail account to download attachments.")).toBeNull();
+});
 
 it.each(["inbox", "search"] as const)("opens a Gmail reply from the %s without separate read or send calls", async source => {
   const { gmail, reply } = setupSavedGmailReply();

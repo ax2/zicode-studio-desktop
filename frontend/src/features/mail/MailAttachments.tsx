@@ -5,13 +5,14 @@ import type { Invoke } from "./index";
 export type Attachment = { id: number; name: string; size: number };
 export type MessageRef = {accountId: string; id: string} | {accountId: string; folder?:string; uidValidity: number; uid: number};
 
-export function MailAttachments({ items, invoke, message, canDownload = true, stale = false, onStale }: {
+export function MailAttachments({ items, invoke, message, canDownload = true, stale = false, onStale, onReauthorize }: {
   items?: Attachment[];
   invoke?: Invoke;
   message: MessageRef;
   canDownload?: boolean;
   stale?: boolean;
   onStale?: () => void;
+  onReauthorize?: () => void;
 }) {
   const connectionHint = useId();
   const lock = useRef(false);
@@ -31,6 +32,9 @@ export function MailAttachments({ items, invoke, message, canDownload = true, st
       if (/^(?:Error:\s*)?mail_attachment_changed$/.test(reason)) {
         onStale?.();
         setStatus(onStale ? "" : t("The inbox changed. Refresh it before continuing."));
+      } else if (onReauthorize && /^(?:Error:\s*)?gmail_reauthorize$/.test(reason)) {
+        onReauthorize();
+        setStatus("");
       } else {
         setStatus(t(reason.includes("mail_attachment_exists") ? "A file with that name already exists. Choose another name." :
           /credentials_disabled|password_missing|reauthorize/.test(reason) ? "Connect this mail account to download attachments." : "Could not download the attachment."));
