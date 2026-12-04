@@ -5,6 +5,10 @@ pub(crate) mod selection;
 mod bookmark_html;
 pub(crate) mod bookmark_files;
 #[cfg(windows)]
+mod profile_backup_dialog;
+#[cfg(any(windows, test))]
+mod profile_backup_files;
+#[cfg(windows)]
 pub(crate) mod download_journal;
 #[cfg(windows)]
 mod download_commands;
@@ -119,7 +123,8 @@ pub enum Request {
     },
     GetUserAgent,
     SetUserAgent { value: Option<String> },
-    ProfileSettings { request: crate::browser_store::profile_settings::Request },
+    #[cfg(windows)]
+    ProfileSettings { request: profile_backup_dialog::Request },
     GetHttpProxy,
     SetHttpProxy { value: Option<String> },
     MenuLanguage { chinese: bool },
@@ -208,15 +213,7 @@ pub(crate) async fn browser_control(
                 Request::Create { url, bounds: Viewport { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
                     tab_id: Some(tab), popup_request: None, zoom: 1.0, muted: false }
             }
-            Request::ProfileSettings { request } => {
-                if crate::browser_windows::private(window.label()) {
-                    return Err("Browser profile backups are unavailable in private windows".into());
-                }
-                let root = crate::app_paths::data_root()?.join("browser");
-                return tauri::async_runtime::spawn_blocking(move || {
-                    crate::browser_store::Store::open(&root)?.portable_settings(request)
-                }).await.map_err(|_| "Browser profile settings worker stopped")?;
-            }
+            Request::ProfileSettings { request } => return profile_backup_dialog::handle(window, request).await,
             action @ (Request::GetUserAgent | Request::SetUserAgent { .. }) => {
                 let owner = window.label().to_owned();
                 let root = crate::app_paths::data_root()?.join("browser");

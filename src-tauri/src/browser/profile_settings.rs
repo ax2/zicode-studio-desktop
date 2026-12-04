@@ -4,12 +4,13 @@
 use super::{profile_preferences::Overrides, validate_user_agent, SearchEngine, Store};
 use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 const LEGACY_BACKUP_VERSION: u32 = 1;
 const BACKUP_VERSION: u32 = 2;
-const MAX_BACKUP_BYTES: usize = 4 * 1024;
+pub(crate) const MAX_BACKUP_BYTES: usize = 4 * 1024;
 
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(
     tag = "kind",
@@ -104,9 +105,18 @@ struct Header {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Preview {
-    profile_id: String,
+    pub profile_id: String,
     current: Settings,
     replacement: Settings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inherited: Option<Inherited>,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Inherited {
+    search_engine: SearchEngine,
+    vertical_tabs: bool,
 }
 
 fn decode(text: &str) -> Result<Settings, String> {
@@ -131,6 +141,16 @@ fn decode(text: &str) -> Result<Settings, String> {
 }
 
 impl Store {
+    pub(crate) fn portable_profile_list(&self, owner: &str) -> Result<Value, String> {
+        let default_profile = self.default_profile()?;
+        let current_profile = self.profile_for_window(owner)?.map(|profile| profile.id);
+        Ok(serde_json::json!({
+            "defaultProfileId": default_profile,
+            "currentProfileId": current_profile.as_deref().unwrap_or(&default_profile),
+            "profiles": self.profiles()?,
+        }))
+    }
+
     fn read_portable_settings(&self, profile_id: &str, version: u32) -> Result<Settings, String> {
         uuid::Uuid::parse_str(profile_id).map_err(|_| "Invalid browser profile identity")?;
         let exists = self
@@ -172,7 +192,15 @@ impl Store {
         Ok(settings)
     }
 
-    fn apply_portable_settings(
+    fn inherited_portable_settings(&self) -> Result<Inherited, String> {
+        let (search_engine, vertical_tabs) = self.effective_profile_preferences(None)?;
+        Ok(Inherited {
+            search_engine,
+            vertical_tabs,
+        })
+    }
+
+    pub(crate) fn apply_portable_settings(
         &self,
         profile_id: &str,
         preview: Preview,
@@ -193,6 +221,11 @@ impl Store {
         validate_user_agent(preview.replacement.user_agent())?;
         let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)
             .map_err(|error| error.to_string())?;
+        if version == BACKUP_VERSION
+            && preview.inherited.as_ref() != Some(&self.inherited_portable_settings()?)
+        {
+            return Err("Browser profile settings changed; review the backup again".into());
+        }
         let current = self.read_portable_settings(profile_id, version)?;
         if current == preview.replacement {
             tx.commit().map_err(|error| error.to_string())?;
@@ -222,22 +255,46 @@ impl Store {
         Ok(true)
     }
 
+    pub(crate) fn export_portable_settings(&self, profile_id: &str) -> Result<Value, String> {
+        serde_json::to_value(Backup {
+            format: Format::BrowserProfileSettings,
+            schema_version: BACKUP_VERSION,
+            settings: self.portable_snapshot(profile_id, BACKUP_VERSION)?,
+        })
+        .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn preview_portable_settings(
+        &self,
+        profile_id: String,
+        backup: &str,
+    ) -> Result<Preview, String> {
+        let replacement = decode(backup)?;
+        let version = replacement.version();
+        let tx = self
+            .0
+            .unchecked_transaction()
+            .map_err(|error| error.to_string())?;
+        let current = self.read_portable_settings(&profile_id, version)?;
+        let inherited = (version == BACKUP_VERSION)
+            .then(|| self.inherited_portable_settings())
+            .transpose()?;
+        tx.commit().map_err(|error| error.to_string())?;
+        Ok(Preview {
+            profile_id,
+            current,
+            replacement,
+            inherited,
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn portable_settings(&self, request: Request) -> Result<Value, String> {
         match request {
-            Request::Export { profile_id } => serde_json::to_value(Backup {
-                format: Format::BrowserProfileSettings,
-                schema_version: BACKUP_VERSION,
-                settings: self.portable_snapshot(&profile_id, BACKUP_VERSION)?,
-            })
-            .map_err(|error| error.to_string()),
+            Request::Export { profile_id } => self.export_portable_settings(&profile_id),
             Request::Preview { profile_id, backup } => {
-                let replacement = decode(&backup)?;
-                serde_json::to_value(Preview {
-                    current: self.portable_snapshot(&profile_id, replacement.version())?,
-                    replacement,
-                    profile_id,
-                })
-                .map_err(|error| error.to_string())
+                serde_json::to_value(self.preview_portable_settings(profile_id, &backup)?)
+                    .map_err(|error| error.to_string())
             }
             Request::Apply {
                 profile_id,
@@ -245,7 +302,7 @@ impl Store {
                 confirmed,
             } => {
                 let changed = self.apply_portable_settings(&profile_id, preview, confirmed)?;
-                Ok(json!({ "profileId": profile_id, "changed": changed }))
+                Ok(serde_json::json!({ "profileId": profile_id, "changed": changed }))
             }
         }
     }

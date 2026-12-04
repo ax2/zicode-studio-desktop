@@ -21,7 +21,7 @@ pub(super) fn create(db: &Connection) -> Result<(), String> {
 impl Store {
     pub(super) fn effective_profile_preferences(
         &self,
-        profile: &str,
+        profile: Option<&str>,
     ) -> Result<(SearchEngine, bool), String> {
         let (engine, vertical) = self
             .0

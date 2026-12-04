@@ -1,5 +1,6 @@
 use super::*;
 use crate::browser_store::{SearchEngine, StartupMode};
+use serde_json::json;
 
 fn call(store: &Store, request: Value) -> Result<Value, String> {
     store.portable_settings(serde_json::from_value(request).map_err(|error| error.to_string())?)
@@ -73,7 +74,8 @@ fn portable_settings_use_only_the_reviewed_profile_and_survive_reopen() {
         json!({
             "profileId": target,
             "current": { "userAgent": "Fixture/Target", "searchEngine": null, "verticalTabs": null },
-            "replacement": { "userAgent": "Fixture/Source", "searchEngine": "google", "verticalTabs": false }
+            "replacement": { "userAgent": "Fixture/Source", "searchEngine": "google", "verticalTabs": false },
+            "inherited": { "searchEngine": "baidu", "verticalTabs": true }
         })
     );
     assert_eq!(

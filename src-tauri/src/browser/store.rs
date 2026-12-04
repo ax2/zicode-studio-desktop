@@ -230,7 +230,7 @@ impl Store {
         let profile_id=named.as_ref().map(|p|p.id.clone()).unwrap_or(default_profile);
         // Profile IDs are directory components, including IDs recovered from older metadata.
         uuid::Uuid::parse_str(&profile_id).map_err(|_|"Invalid browser profile identity")?;
-        let (search_engine, vertical_tabs) = self.effective_profile_preferences(&profile_id)?;
+        let (search_engine, vertical_tabs) = self.effective_profile_preferences(Some(&profile_id))?;
         Ok(State {
             profile_name:named.map(|p|p.name),private:crate::browser_windows::private(owner),
             vertical_tabs,
