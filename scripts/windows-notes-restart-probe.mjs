@@ -65,7 +65,7 @@ export async function probeNotesRestart(phase, fixture) {
       const payload = await crypto.subtle.encrypt({ name: "AES-GCM", iv,
         additionalData: encode.encode(JSON.stringify([id, revision, scope])) }, key, plaintext);
       await new Promise((resolve, reject) => {
-        const transaction = db.transaction(["keys", "drafts"], "readwrite");
+        const transaction = db.transaction(["keys", "drafts"], "readwrite", { durability: "strict" });
         transaction.onabort = () => reject(transaction.error);
         transaction.oncomplete = resolve;
         if (isNewKey) transaction.objectStore("keys").put(key, "aes-gcm");
