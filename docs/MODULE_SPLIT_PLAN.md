@@ -205,6 +205,11 @@ Extract in this order:
 Keep `main.rs` as a short app entrypoint.
 Desktop plugin package commands live in `src-tauri/src/desktop_plugin_packages.rs`.
 
+### `src-tauri/src/plugin_registry.rs`
+
+Built-in manifests and default flags live in `plugin_registry/builtin_catalog.rs`.
+The registry retains manifest validation and registration.
+
 ### `src-tauri/src/native_pi_manager.rs` and `src-tauri/src/pi_launch.rs`
 
 - Split process spawning, environment construction, RPC IO loop, and shutdown policy into separate helpers only when changing that area.
