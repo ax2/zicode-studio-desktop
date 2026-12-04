@@ -365,7 +365,8 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       {message&&<article aria-label={t("Selected message")}><h3 translate="no">{message.subject||t("No subject")}</h3><p translate="no">{message.from}</p>
         {body?<><MailBody text={body.plainText} html={body.html}/>
           <MailAttachments key={message.id} items={body.attachments} invoke={invoke} message={{accountId:id,id:message.id}}
-            canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh} onStale={() => {
+            canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
+            onReauthorize={() => onGrantLost("connection")} onStale={() => {
               if (activeBody.current === body) setStaleAttachments(previous => new Set(previous).add(message.id));
             }}/>
           {attachmentsNeedRefresh && <>
