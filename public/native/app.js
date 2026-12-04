@@ -108,6 +108,10 @@ import { setupSceneIndicator } from "./react/scene-indicator.js";
 import { setupSessionSearchDialog } from "./react/session-search-dialog.js";
 import { SessionSidebar } from "./react/session-sidebar.js";
 import { getSelectedSceneId, setupAppUpdater, setupSettingsPanel } from "./react/settings.js";
+import {
+  createRuntimeConnectionFeedback,
+  isRuntimeProcessClosedError,
+} from "./features/runtime-connection-feedback.js";
 import { renderStartupFailure } from "./features/startup-failure.js";
 import { setupTaskCenterApp } from "./react/tasks.js";
 import { setupTranslationApp } from "./react/translate.js";
@@ -206,6 +210,13 @@ const messageRenderer = new MessageRenderer(messagesElement, {
   },
 });
 const toolRenderer = new ToolCardRenderer(messagesElement);
+const { showError, markRuntimeDisconnected, resetRuntimeDisconnectNotice } =
+  createRuntimeConnectionFeedback({
+    renderError: (message) => messageRenderer.renderError(message),
+    notify: (options) => notifications.notify(options),
+    setStatus,
+    startNewSession: () => document.getElementById("new-session-btn")?.click(),
+  });
 const composer = setupComposer({
   onSubmit: ({ altKey }) => {
     sendComposerInput({ altKey }).catch((error) => {
@@ -564,17 +575,14 @@ runtime.subscribe((frame) => {
   if (previous.queue !== store.queue) composer?.setQueue(store.queue);
   handleRuntimeEvent(frame.event).catch(showError);
 });
-let runtimeDisconnectNotified = false;
 setupConfigGatewayConnectionListener({
   adapter,
   isReady: () => configGatewayTargetReady,
-  onDisconnected: () => markRuntimeDisconnected(),
+  onDisconnected: markRuntimeDisconnected,
 });
 for (const childTarget of dispatchedTargets.values()) adapter.subscribeTarget(childTarget);
 adapter.connect();
-window.addEventListener("picot-config-gateway-ready", () => {
-  runtimeDisconnectNotified = false;
-});
+window.addEventListener("picot-config-gateway-ready", resetRuntimeDisconnectNotice);
 
 // Wire DOM-only event handlers immediately, before any network awaits, so the
 // UI (settings overlay, file browser, composer, abort) stays responsive even
@@ -3058,37 +3066,6 @@ function abortCurrentRun() {
   // that only the UI can send. Without this, an unanswered/cancelled prompt
   // leaves the run wedged forever with Stop appearing to do nothing.
   extensionUi.cancelForeground();
-}
-
-function showError(error) {
-  // Keep the status reflecting the actual connection state; the adapter's
-  // connection listener owns "Connected"/"Disconnected". Showing an error
-  // must not pretend the WebSocket went down.
-  const message = isRuntimeProcessClosedError(error)
-    ? t("Pi runtime is disconnected. Try again or start a new session.")
-    : t(error?.message || String(error));
-  messageRenderer.renderError(message);
-}
-
-function isRuntimeProcessClosedError(error) {
-  const message = error instanceof Error ? error.message : String(error);
-  return /ProcessClosed|process\s+(is\s+)?closed/i.test(message);
-}
-
-function markRuntimeDisconnected() {
-  setStatus("Disconnected");
-  if (!runtimeDisconnectNotified) {
-    runtimeDisconnectNotified = true;
-    notifications.notify({
-      title: t("Runtime disconnected"),
-      message: t("Start a new session to reconnect"),
-      type: "warning",
-      action: {
-        label: t("New session"),
-        run: () => document.getElementById("new-session-btn")?.click(),
-      },
-    });
-  }
 }
 
 messagesElement.addEventListener("openmodelsettings", () => {
