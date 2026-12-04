@@ -11,7 +11,7 @@
 
 ## 验证记录
 
-本机通过 PowerShell 运行了包协议和文件保护检查。相同输入产生相同包字节，清单和 PNG 逐字节一致。文件被篡改或清单包含目录跳转时拒绝导入。合成导入失败后，原包、相邻 `.meta` 与旁侧工程文件保持原字节。测试输出含两个可复用的 PNG 序列和独立的文件验证目录。
+本机通过 PowerShell 运行了包协议和文件保护检查。相同输入产生相同包字节，清单和 PNG 逐字节一致。文件被篡改或清单包含目录跳转时拒绝导入。合成导入失败后，原包、相邻 `.meta` 与旁侧工程文件保持原字节。测试输出含两个可复用的 PNG 序列和独立的文件验证目录。另用现成的 Windows Studio 探针在隔离资料中完成实际 PNG 序列导出，适配器从 Windows 扩展路径读回并保留了原文件、非等间隔帧时长、锚点和循环设置。
 
 ```powershell
 pwsh -File docs/visual-assets/verify-animation-unity.ps1 -OutputRoot .cache/unity-animation-sample

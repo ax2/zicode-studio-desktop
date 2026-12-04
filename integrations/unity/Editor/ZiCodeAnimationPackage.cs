@@ -73,7 +73,7 @@ namespace ZiCode.UnityEditor
                         long size = bytes.Length;
                         foreach (var name in manifest.FrameFiles)
                         {
-                            var frame = ReadFile(Path.Combine(root, name), MaxFrameBytes);
+                            var frame = ReadFile(Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar)), MaxFrameBytes);
                             size += frame.Length;
                             ValidateFrame(manifest, name, frame, size);
                             preflightFrame?.Invoke(frame);

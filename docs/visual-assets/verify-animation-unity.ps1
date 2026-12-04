@@ -57,6 +57,12 @@ $firstInfo = $codec::Pack($first, $firstPackage, $null)
 $codec::Pack($first, $secondPack, $null) | Out-Null
 $firstSha = $codec::FileSha256($firstPackage)
 Assert-Equal ($codec::FileSha256($secondPack)) $firstSha 'Repeat package SHA-256'
+if ($IsWindows) {
+    $extendedManifest = if ($first.StartsWith('\\')) { '\\?\UNC\' + $first.Substring(2) } else { '\\?\' + $first }
+    $extendedPackage = Join-Path $root 'extended-source.zicodeanimation'
+    $codec::Pack($extendedManifest, $extendedPackage, $null) | Out-Null
+    Assert-Equal ($codec::FileSha256($extendedPackage)) $firstSha 'Extended Windows export path retains the ZIP bytes'
+}
 Assert-Equal ($firstInfo.Recipe.Frames.DurationMs -join ',') '125,275' 'Uneven source duration'
 Assert-Equal $firstInfo.Canvas.OriginY 1 'Source bottom anchor'
 
@@ -120,6 +126,7 @@ Assert-Equal ($codec::FileSha256($target)) $updatedSha 'Rejected external input 
     packageBytesDeterministic = $true; exactOriginalFrames = $true; preservedMetadata = $true
     unrelatedAssetPreserved = $true; rollbackRestoredSource = $true; rejectsFrameTamperingAndTraversal = $true
     rejectsStaleConfirmationAndOccupiedPath = $true
+    windowsExtendedSourcePath = $IsWindows
     unityEditorExecuted = $false; firstManifest = $first; updatedManifest = $update
     firstPackageSha256 = $firstSha; reimportPackageSha256 = $updatedSha
 } | ConvertTo-Json
