@@ -74,7 +74,7 @@ if ($null -eq $engine) {
 }
 
 $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-$result.Text
+($result.Lines | ForEach-Object { $_.Text }) -join [char]10
 "#;
 
 #[derive(Deserialize)]
@@ -354,6 +354,20 @@ mod tests {
         let text = run_windows_ocr(Path::new(&path), Some("en-US"), None, false)
             .expect("Windows child process recognizes the image");
         assert_eq!(text.trim(), "STUDIO LAYOUT CHECK");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires zh-CN Windows OCR and ZICODE_OCR_TEST_MULTILINE_FILE with the two-line fixture"]
+    fn windows_child_preserves_recognized_line_breaks() {
+        let path = std::env::var_os("ZICODE_OCR_TEST_MULTILINE_FILE").expect("OCR fixture path");
+        let text = run_windows_ocr(Path::new(&path), Some("zh-CN"), None, true)
+            .expect("Windows child process recognizes the image");
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| line.chars().filter(|ch| !ch.is_whitespace()).collect())
+            .collect();
+        assert_eq!(lines, ["例行设备巡检", "机房温度正常"]);
     }
 
     #[test]
