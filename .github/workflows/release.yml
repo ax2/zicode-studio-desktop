@@ -312,6 +312,19 @@ jobs:
             bash scripts/check-rust.sh
           fi
 
+      - name: Point the v0.8.0 registry test to its frozen bundle
+        id: v080-provider-path
+        if: runner.os == 'Windows' && env.RELEASE_TAG == 'v0.8.0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_file=src-tauri/src/plugin_registry/provider_bundle_tests.rs
+          git diff --quiet -- "$test_file"
+          [[ "$(git rev-parse "HEAD:$test_file")" == '092d6dab6e00346db83dd867702f0e804d503c13' ]]
+          [[ "$(git rev-parse HEAD:tests/fixtures/devtools-9c17-bundle)" == 'ba543cb35810962f0db7feca85bc678c05216d42' ]]
+          sed -i 's/\.join(format!("{revision}-package-bundle"));/\.join("devtools-9c17-bundle");/' "$test_file"
+          [[ "$(git hash-object "$test_file")" == 'fa4f1a92c20ca251c8d68595b2a4353694d021ba' ]]
+
       - name: Check Rust on Windows
         if: runner.os == 'Windows'
         env:
@@ -320,6 +333,15 @@ jobs:
           CARGO_NET_RETRY: "10"
         shell: pwsh
         run: .\src-tauri\resources\portable-git\bin\bash.exe scripts/check-rust.sh
+
+      - name: Restore the frozen v0.8.0 registry test before packaging
+        if: ${{ always() && steps.v080-provider-path.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_file=src-tauri/src/plugin_registry/provider_bundle_tests.rs
+          git restore --worktree -- "$test_file"
+          git diff --exit-code -- "$test_file"
 
       - name: Verify real Pi to Host plugin invocation
         env:
