@@ -1,0 +1,141 @@
+#Requires -Version 7.4
+# The extracted payloads verify data compatibility. The Release workflow verifies installed upgrades.
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory)][string]$InstallerReceipt,
+  [Parameter(Mandatory)][string]$SourceCommit,
+  [Parameter(Mandatory)][string]$Receipt
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Get-OrdinaryNotesPackageFile([string]$Path) {
+  $file = Get-Item -LiteralPath $Path
+  if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Expected a regular candidate package file'
+  }
+  return $file
+}
+
+function Read-NotesCandidateInstaller([string]$ReceiptPath, [string]$ExpectedCommit) {
+  if ($ExpectedCommit -cnotmatch '^[a-f0-9]{40}$') { throw 'Expected the dispatched commit SHA' }
+  $receiptFile = Get-OrdinaryNotesPackageFile $ReceiptPath
+  $recorded = Get-Content -LiteralPath $receiptFile.FullName -Raw | ConvertFrom-Json -AsHashtable
+  if ($recorded['sourceCommit'] -cne $ExpectedCommit -or $recorded['platform'] -cne 'windows-x64' -or
+      $recorded['version'] -cnotmatch '^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$') {
+    throw 'Candidate receipt does not match the dispatched Windows x64 build'
+  }
+  $name = $recorded['file']
+  if ($name -isnot [string] -or $name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or
+      !$name.EndsWith("_$($recorded['version'])_x64-setup.exe", [StringComparison]::Ordinal)) {
+    throw 'Invalid Windows installer name in the candidate receipt'
+  }
+  $installer = Get-OrdinaryNotesPackageFile (Join-Path $receiptFile.DirectoryName $name)
+  $digest = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($installer.Length -le 0 -or $installer.Length -ne $recorded['bytes'] -or $digest -cne $recorded['sha256']) {
+    throw 'Candidate NSIS bytes differ from the same-job receipt'
+  }
+  return @{ installer=$installer; receiptSha256=(Get-FileHash -LiteralPath $receiptFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant();
+    installerSha256=$digest; version=$recorded['version'] }
+}
+
+function Expand-NotesCandidate([string]$ArchiveTool, [string]$Installer, [string]$Destination) {
+  & $ArchiveTool x $Installer "-o$Destination" -y | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Could not extract the verified NSIS payload' }
+  if (Get-ChildItem -LiteralPath $Destination -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1) {
+    throw 'Unexpected linked path in the extracted Windows candidate'
+  }
+  $entries = @(Get-ChildItem -LiteralPath $Destination -Recurse -File -Filter 'zicode-studio-desktop.exe')
+  if ($entries.Count -ne 1) { throw 'Expected exactly one Studio executable in the NSIS payload' }
+  $exe = $entries[0]
+  $notes = Get-OrdinaryNotesPackageFile (Join-Path $exe.DirectoryName 'public/native/react/notes.js')
+  return @{ executable=$exe.FullName; executableSha256=(Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant();
+    notesSha256=(Get-FileHash -LiteralPath $notes.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+}
+
+if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
+    $env:STUDIO_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GH_TOKEN -or $env:GITHUB_TOKEN) {
+  throw 'Notes candidate replay requires a disposable GitHub-hosted Windows runner without repository tokens'
+}
+
+$report = [ordered]@{ schemaVersion=1; sourceCommit=$SourceCommit; status='failed'; stage='candidate-receipt'; payloadsRemoved=$false }
+$runDirectory = $null
+$runnerTemp = $null
+$summary = [IO.File]::Open([IO.Path]::GetFullPath($Receipt), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+try {
+  $candidate = Read-NotesCandidateInstaller $InstallerReceipt $SourceCommit
+  $report.candidate = [ordered]@{ version=$candidate.version; installer=$candidate.installer.Name; bytes=$candidate.installer.Length; installerSha256=$candidate.installerSha256;
+    installerReceiptSha256=$candidate.receiptSha256 }
+  $report.stage = 'public-baseline'
+  $baselineSha256 = '81b6a923556d1542d92de2ca02e41a12245c3b3cde2e43a751a2ec18fc63773b'
+  $baselineExeSha256 = '5b9b4e6e4a024db3b4ac129681fe2d986d8af50ddddc303a9f437b055bc3eeca'
+  $baselineNotesSha256 = '9055a71228faed02af0b1ce145380c18dd7893f982f2fb32b60d6ece21114745'
+  $baselineUrl = 'https://github.com/ax2/zicode-studio-desktop/releases/download/v0.7.10/ZiCode.Studio.Desktop_0.7.10_x64-setup.exe'
+  $report.baseline = [ordered]@{ version='0.7.10'; installerSha256=$baselineSha256 }
+
+  $runnerTemp = (Get-Item -LiteralPath $env:RUNNER_TEMP).FullName
+  $runDirectory = Join-Path $runnerTemp ('n21-' + [guid]::NewGuid().ToString('N').Substring(0,12))
+  if (Test-Path -LiteralPath $runDirectory) { throw 'A Windows Notes replay directory already exists' }
+  $null = New-Item -ItemType Directory -Path $runDirectory
+  $baseline = Join-Path $runDirectory 'baseline.exe'
+  curl.exe --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 2 --max-time 300 --output $baseline $baselineUrl
+  if ($LASTEXITCODE -ne 0) { throw 'Could not download the pinned public v0.7.10 Windows x64 installer' }
+  $baselineFile = Get-OrdinaryNotesPackageFile $baseline
+  if ($baselineFile.Length -ne 370683834 -or (Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -cne $baselineSha256) {
+    throw 'The downloaded v0.7.10 Windows x64 installer did not match the pinned SHA-256'
+  }
+  $report.baseline.bytes = $baselineFile.Length
+  $archiveTool = (Get-Command 7z.exe -CommandType Application).Source
+  $old = Expand-NotesCandidate $archiveTool $baseline (Join-Path $runDirectory 'old')
+  if ($old.executableSha256 -cne $baselineExeSha256 -or $old.notesSha256 -cne $baselineNotesSha256) {
+    throw 'The extracted v0.7.10 executable or Notes asset did not match its verified original bytes'
+  }
+  $report.baseline.executableSha256 = $old.executableSha256
+  $report.baseline.notesAssetSha256 = $old.notesSha256
+  $report.stage = 'candidate-payload'
+  $new = Expand-NotesCandidate $archiveTool $candidate.installer.FullName (Join-Path $runDirectory 'new')
+  $boundCandidate = Read-NotesCandidateInstaller $InstallerReceipt $SourceCommit
+  if ($boundCandidate.installerSha256 -cne $candidate.installerSha256 -or $boundCandidate.receiptSha256 -cne $candidate.receiptSha256) {
+    throw 'The candidate installer or its receipt changed during extraction'
+  }
+  $report.candidate.executableSha256 = $new.executableSha256
+  $report.candidate.notesAssetSha256 = $new.notesSha256
+
+  $report.stage = 'isolated-replay'
+  $replayPath = Join-Path $runDirectory 'replay.json'
+  try {
+    & "$PSScriptRoot/verify-windows-notes-restart.ps1" `
+      -OldExecutable $old.executable -OldExecutableSha256 $old.executableSha256 -OldNotesSha256 $old.notesSha256 `
+      -NewExecutable $new.executable -NewExecutableSha256 $new.executableSha256 -NewNotesSha256 $new.notesSha256 `
+      -Receipt $replayPath | Out-Null
+  } finally {
+    if (Test-Path -LiteralPath $replayPath -PathType Leaf) {
+      $report.replay = Get-Content -LiteralPath $replayPath -Raw | ConvertFrom-Json -AsHashtable
+    }
+  }
+  if (!$report.Contains('replay') -or $report.replay.status -cne 'passed') { throw 'The three-phase replay did not produce a passing receipt' }
+  $report.status = 'passed'
+} catch {
+  $report.error = $_.Exception.Message
+  throw
+} finally {
+  if ($runDirectory -and (Test-Path -LiteralPath $runDirectory)) {
+    try {
+      $resolved = Get-Item -LiteralPath $runDirectory
+      if ($resolved.FullName -ine $runDirectory -or $resolved.Parent.FullName -ine $runnerTemp -or $resolved.Name -cnotmatch '^n21-[a-f0-9]{12}$' -or
+          ($resolved.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+          (Get-ChildItem -LiteralPath $resolved.FullName -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)) {
+        throw 'Refusing to remove a path outside the owned runner extraction directory'
+      }
+      Remove-Item -LiteralPath $resolved.FullName -Recurse -Force
+      $report.payloadsRemoved = !(Test-Path -LiteralPath $runDirectory)
+    } catch { $report.cleanupError = $_.Exception.Message }
+  }
+  if (!$report.payloadsRemoved) { $report.status = 'failed' }
+  try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($report | ConvertTo-Json -Depth 12) + "`n")
+    $summary.Write($bytes, 0, $bytes.Length)
+  } finally { $summary.Dispose() }
+}
+if ($report.status -cne 'passed') { throw 'Hosted Notes verification or payload cleanup failed; see the replay receipt' }
