@@ -49,6 +49,11 @@ Current role: bootstrap, dependency creation, DOM lookup, routing, runtime event
 
 Target role: app composition root only.
 
+The [file result panel](../public/native/workspace/file-result-panel.js) owns
+the Files, Artifacts, and Changes views, including file navigation and tool
+diffs. The app wires the workspace gateways and activates Chat when another
+surface opens the panel.
+
 Extract in this order:
 
 1. **DOM references**
@@ -169,6 +174,7 @@ Extract in this order:
 Keep `host_server.rs` as the public facade that constructs and starts the server.
 The LAN and public HTTP authentication middleware lives in
 `host_server/http_access.rs`. The facade wires each middleware to its listener.
+Session listing, backup export and restore live in `host_server/session_routes.rs`.
 
 ### `src-tauri/src/host_data.rs`
 

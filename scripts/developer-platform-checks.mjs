@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devtools9c17BundleRoot } from "./devtools-fixture-paths.mjs";
-import { fixtureRecoveryHint, jsonObjectFixture, selectedFixtureRoot, traceFixture, transformsFixture } from "./devtools-detached-fixtures.mjs";
+import { fixtureRecoveryHint, inspectFixture, jsonObjectFixture, selectedFixtureRoot, traceFixture, transformsFixture } from "./devtools-detached-fixtures.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "src-tauri/Cargo.toml";
@@ -18,6 +18,13 @@ function localCandidateDirectory(cwd, fixture, env) {
   if (!existsSync(join(candidate, "plugin.json")))
     throw Object.assign(Error(fixtureRecoveryHint(fixture)), { code: "fixture_cache_missing" });
   return candidate;
+}
+
+function inspectCandidateEnvironment(cwd, env) {
+  return {
+    ZICODE_TEST_INSPECT_012_DIR: localCandidateDirectory(cwd, inspectFixture, env),
+    ZICODE_TEST_INSPECT_012_RECEIPT: join(cwd, "tests/fixtures/devtools-catalog-2026-10-18-ba45d264d48bf094/package-receipts/com.zicode.devtools.inspect-0.1.2-verification.json"),
+  };
 }
 
 function jsonObjectCandidateEnvironment(cwd, env) {
@@ -212,8 +219,7 @@ export const CHECKS = [
       "--", "--ignored", "--exact", "--nocapture"],
     environment: ({ cwd, env }) => ({
       ZICODE_TEST_WORKER_EXE: workerBinaryPath(cwd, process.platform, env.CARGO_BUILD_TARGET, env.CARGO_TARGET_DIR),
-      ZICODE_TEST_INSPECT_012_DIR: join(devtools9c17BundleRoot(cwd), "release/plugin-candidates/inspect-0.1.2-candidate-01"),
-      ZICODE_TEST_INSPECT_012_RECEIPT: join(cwd, "tests/fixtures/devtools-catalog-2026-10-18-ba45d264d48bf094/package-receipts/com.zicode.devtools.inspect-0.1.2-verification.json"),
+      ...inspectCandidateEnvironment(cwd, env),
     }),
   },
   {
@@ -233,8 +239,7 @@ export const CHECKS = [
       "--", "--ignored", "--exact", "--nocapture"],
     environment: ({ cwd, directory, env }) => ({
       ZICODE_TEST_WORKER_EXE: workerBinaryPath(cwd, process.platform, env.CARGO_BUILD_TARGET, env.CARGO_TARGET_DIR),
-      ZICODE_TEST_INSPECT_012_DIR: join(devtools9c17BundleRoot(cwd), "release/plugin-candidates/inspect-0.1.2-candidate-01"),
-      ZICODE_TEST_INSPECT_012_RECEIPT: join(cwd, "tests/fixtures/devtools-catalog-2026-10-18-ba45d264d48bf094/package-receipts/com.zicode.devtools.inspect-0.1.2-verification.json"),
+      ...inspectCandidateEnvironment(cwd, env),
       ZICODE_TEST_INSPECT_012_PI_EVIDENCE_DIR: join(directory, "devtools-inspect-012"),
       ZICODE_TEST_CANDIDATE_PI_RECEIPT: join(directory, "devtools-inspect-012-pi-receipt.json"),
       ZICODE_TEST_PREPARED_RESOURCES: "1",
@@ -263,6 +268,7 @@ export const CHECKS = [
       ZICODE_TEST_WORKER_EXE: workerBinaryPath(cwd, process.platform, env.CARGO_BUILD_TARGET, env.CARGO_TARGET_DIR),
       ZICODE_TEST_TEXT_041_DIR: join(devtools9c17BundleRoot(cwd), "release/text-plugin-0.4.1-candidate-02"),
       ZICODE_TEST_TEXT_041_RECEIPT: join(cwd, "tests/fixtures/devtools-catalog-2026-10-18-ba45d264d48bf094/package-receipts/com.zicode.devtools.text-0.4.1-verification.json"),
+      ...inspectCandidateEnvironment(cwd, env),
       ZICODE_TEST_TEXT_041_PI_EVIDENCE_DIR: join(directory, "devtools-text-041"),
       ZICODE_TEST_CANDIDATE_PI_RECEIPT: join(directory, "devtools-text-041-pi-receipt.json"),
       ZICODE_TEST_PREPARED_RESOURCES: "1",

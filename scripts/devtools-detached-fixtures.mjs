@@ -76,6 +76,14 @@ export const springActuatorFixture = frozenFixture("spring-actuator", "0.1.1", "
   logicalBytes: 130_016,
 });
 
+export const inspectFixture = frozenFixture("inspect", "0.1.2", "01", {
+  indexSha256: "1d3af04bb9e35fa9594a673ff71058e56ffbb94e516f4086dba275472d1678ee",
+  receiptSha256: "29afb75e81cea5e7606ad238708b6bef796809eb1df8ee9ab58e66b1b011c202",
+  receiptBytes: 113_873,
+  fileCount: 616,
+  logicalBytes: 2_341_254,
+});
+
 function cacheRoot(checkout, fixture) {
   return join(checkout, ".cache", `${fixture.name}-fixture`);
 }
@@ -231,6 +239,7 @@ export function detachedFixtureFor(entry) {
     traceFixture,
     jsonObjectFixture,
     springActuatorFixture,
+    inspectFixture,
   ].find(
     (fixture) =>
       fixture.packageId === entry.packageId &&
