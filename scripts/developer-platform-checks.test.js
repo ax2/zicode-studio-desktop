@@ -193,18 +193,11 @@ describe("developer platform evidence", () => {
       expect(step.args).toContain("--ignored");
       expect(step.args).toContain("--exact");
       expect(step.advisory).not.toBe(true);
-      const environment = step.environment({ cwd: "/checkout", directory: "/evidence", env: {} });
-      expect(environment.ZICODE_TEST_INSPECT_012_DIR).toContain("inspect-0.1.2-candidate-01");
-      expect(environment.ZICODE_TEST_INSPECT_012_RECEIPT).toContain("com.zicode.devtools.inspect-0.1.2-verification.json");
     }
     const text041Pi = CHECKS.find((step) => step.id === "devtools-text-041-pi-worker");
     expect(text041Pi.args).toContain("host_server::text_pi_tests::embedded_pi_text_041_seven_operations_and_permission_lifecycle");
     expect(text041Pi.receipt).toBe("devtools-text-041-pi-receipt.json");
     expect(text041Pi.advisory).not.toBe(true);
-    const text041Environment = text041Pi.environment({ cwd: "/checkout", directory: "/evidence", env: {} });
-    expect(text041Environment.ZICODE_TEST_TEXT_041_DIR).toContain("text-plugin-0.4.1-candidate-02");
-    expect(text041Environment.ZICODE_TEST_TEXT_041_RECEIPT).toContain("com.zicode.devtools.text-0.4.1-verification.json");
-    expect(text041Environment.ZICODE_TEST_CANDIDATE_PI_RECEIPT).toBe(join("/evidence", "devtools-text-041-pi-receipt.json"));
     const trace011Pi = CHECKS.find((step) => step.id === "devtools-trace-011-pi-worker");
     expect(trace011Pi.args).toContain("host_server::trace_pi_tests::embedded_pi_trace_011_both_operations_and_permission_lifecycle");
     expect(trace011Pi.receipt).toBe("devtools-trace-011-pi-receipt.json");
@@ -264,6 +257,37 @@ describe("developer platform evidence", () => {
     expect(CHECKS.some((step) => step.args.includes("release"))).toBe(false);
   });
 
+  it("uses one restored Inspect 0.1.2 package for Host, Pi and Text's permission control", () => {
+    const checkout = mkdtempSync(join(tmpdir(), "studio-inspect-restored-"));
+    try {
+      const steps = ["devtools-inspect-012-host-worker", "devtools-inspect-012-pi-worker", "devtools-text-041-pi-worker"]
+        .map((id) => CHECKS.find((step) => step.id === id));
+      const directory = join(checkout, "evidence");
+      const options = { cwd: checkout, directory, env: {} };
+      const restored = join(checkout, "verified-inspect");
+      mkdirSync(join(restored, "package"), { recursive: true });
+      writeFileSync(join(restored, "package", "plugin.json"), "{}");
+      for (const step of steps) {
+        expect(() => step.environment(options)).toThrow("restore-devtools-inspect-fixture.mjs");
+        const environment = step.environment({ ...options, env: { ZICODE_DEVTOOLS_INSPECT_FIXTURE: restored } });
+        expect(environment.ZICODE_TEST_INSPECT_012_DIR).toBe(join(restored, "package"));
+        expect(environment.ZICODE_TEST_INSPECT_012_RECEIPT).toBe(join(checkout,
+          "tests/fixtures/devtools-catalog-2026-10-18-ba45d264d48bf094/package-receipts/com.zicode.devtools.inspect-0.1.2-verification.json"));
+      }
+      const text = steps[2].environment({ ...options, env: { ZICODE_DEVTOOLS_INSPECT_FIXTURE: restored } });
+      expect(text.ZICODE_TEST_TEXT_041_DIR).toContain("text-plugin-0.4.1-candidate-02");
+      expect(text.ZICODE_TEST_TEXT_041_RECEIPT).toContain("com.zicode.devtools.text-0.4.1-verification.json");
+      expect(text.ZICODE_TEST_CANDIDATE_PI_RECEIPT).toBe(join(directory, "devtools-text-041-pi-receipt.json"));
+
+      const bundled = join(devtools9c17BundleRoot(checkout), "release/plugin-candidates/inspect-0.1.2-candidate-01");
+      mkdirSync(bundled, { recursive: true });
+      writeFileSync(join(bundled, "plugin.json"), "{}");
+      expect(steps[0].environment(options).ZICODE_TEST_INSPECT_012_DIR).toBe(bundled);
+    } finally {
+      rmSync(checkout, { recursive: true, force: true });
+    }
+  });
+
   it("passes the platform binary and a per-run receipt to the real Worker check", () => {
     expect(workerBinaryPath("/checkout", "linux")).toBe(join("/checkout", "target", "debug", "zicode-studio-desktop"));
     expect(workerBinaryPath("C:\\checkout", "win32")).toBe(join("C:\\checkout", "target", "debug", "zicode-studio-desktop.exe"));
@@ -280,7 +304,7 @@ describe("developer platform evidence", () => {
         const step = CHECKS.find((item) => item.id === id);
         const environment = step.environment({
           cwd: "/checkout", directory: "/evidence",
-          env: { ...jsonEnv, CARGO_TARGET_DIR: absoluteTarget, ZICODE_DEVTOOLS_TRACE_FIXTURE: restored, ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
+          env: { ...jsonEnv, CARGO_TARGET_DIR: absoluteTarget, ZICODE_DEVTOOLS_INSPECT_FIXTURE: restored, ZICODE_DEVTOOLS_TRACE_FIXTURE: restored, ZICODE_DEVTOOLS_TRANSFORMS_FIXTURE: restored },
         });
         expect(environment.ZICODE_TEST_RESOURCE_WORKER_EXE ?? environment.ZICODE_TEST_WORKER_EXE)
           .toBe(workerBinaryPath("/checkout", process.platform, null, absoluteTarget));

@@ -180,10 +180,22 @@ async fn run_compute_candidate_inner(
     .unwrap();
     let (control_id, control_source, control_tool, control_input, control_expected) =
         if family == "text" {
+            let control_source = match std::env::var_os("ZICODE_TEST_INSPECT_012_DIR") {
+                Some(directory) => {
+                    let source = PathBuf::from(directory);
+                    let receipt = PathBuf::from(
+                        std::env::var_os("ZICODE_TEST_INSPECT_012_RECEIPT")
+                            .expect("an external Inspect control requires its receipt"),
+                    );
+                    super::inspect_011_host_tests::verify_receipt(&project, &source, &receipt, 616);
+                    source
+                }
+                None => super::devtools_fixture_paths::devtools_9c17_bundle_root(&project)
+                    .join("release/plugin-candidates/inspect-0.1.2-candidate-01"),
+            };
             (
                 "com.zicode.devtools.inspect",
-                super::devtools_fixture_paths::devtools_9c17_bundle_root(&project)
-                    .join("release/plugin-candidates/inspect-0.1.2-candidate-01"),
+                control_source,
                 "devtools_inspect_unicode_nfc",
                 json!({"text":"Hello"}),
                 "Hello".to_owned(),
