@@ -96,11 +96,10 @@ This repo uses the single-context domain docs layout: root `CONTEXT.md` plus ADR
 
 ## Disk and artifact budget (required)
 
-- Latest user retention policy (2026-10-10): retain one current complete debug runtime
-  and one latest complete release runtime. Reuse `target/debug` and `target/release`;
-  do not export dated daily runtime copies. Before removing superseded copies,
-  preserve referenced evidence and check consumers. A previously denied cleanup
-  remains denied: document exact manual candidates rather than retrying it.
+- Retain one current local build result and one shared Cargo target cache across
+  worktrees. Replace superseded local outputs after validation. Follow the
+  [disk policy](docs/agents/disk-budget.md) before replacement, cleanup, or a
+  non-default cache location.
 - Local development keeps the current application version unchanged. Identify work by Git
   revision, dirty state and evidence date; bump the app version only for an intentional release.
 - Use `bun run dev` for daily work and `bun run build:local` for an explicitly needed local
@@ -116,7 +115,7 @@ This repo uses the single-context domain docs layout: root `CONTEXT.md` plus ADR
   and plugin contract/tool versions have their own deliberate versioning requirements.
 
 - Before and after a build/test session, run `pwsh -NoProfile -File scripts/storage-budget.ps1`.
-  Follow [disk policy](docs/agents/disk-budget.md). A failed scan is unknown, not zero usage.
+  Use its scan status to verify the cleanup.
 - Use one project-owned Cargo target directory. Do not create per-turn target directories,
   duplicate toolchains, dependency trees, or full repository copies. Record any explicit override.
 - Reference sizes: Cargo outputs 12 GiB, download cache 1 GiB, task scratch 512 MiB; review
@@ -124,9 +123,8 @@ This repo uses the single-context domain docs layout: root `CONTEXT.md` plus ADR
   or stop useful development. Preserve caches that subsequent work will reuse (latest user policy).
 - Documentation/contract-only edits require no Rust build, runtime download, or dependency reinstall.
   Batch code edits, run relevant checks once, and reuse cache until diagnosis and reruns finish.
-- Preserve useful build output across validation milestones. Only clean genuinely unreferenced
-  output after proving its resolved target is project-owned,
-  no consumer is active, and deliverable EXEs/installers have been retained outside that target.
+- Preserve useful compiler caches. Clean superseded local outputs after checking the
+  resolved project path, active consumers, and referenced release evidence.
 - New scratch belongs in `.cache/task-scratch/<task-id>` with an owner/purpose and bounded lifetime;
   remove this task's unreferenced scratch after completion. Keep compact failure logs, latest pass
   evidence and referenced representative screenshots. Preserve existing historical evidence.
