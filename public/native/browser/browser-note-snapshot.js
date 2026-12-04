@@ -16,7 +16,8 @@ function tableMarkdown({ caption, rows, firstRowHeader }) {
   const body = firstRowHeader ? rows.slice(1) : rows;
   const row = cells => `| ${cells.join(" | ")} |`;
   const quote = value => quotedPageText(value.replace(/\s+/g, " "));
-  const lines = [row(header.map(quote)), row(header.map(() => "---")), ...body.map(cells => row(cells.map(quote)))];
+  const quoteCell = value => value.split(/\r\n?|\n/).map(quote).join("<br>");
+  const lines = [row(header.map(quoteCell)), row(header.map(() => "---")), ...body.map(cells => row(cells.map(quoteCell)))];
   return (caption ? quote(caption) + "\n\n" : "") + lines.join("\n");
 }
 const linkMarkdown = ({ label, url }) => quotedPageText(label ? `${label} — ${url}` : url);

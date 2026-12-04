@@ -5,7 +5,7 @@
  * task lists, images, paragraphs.
  */
 
-import { protectMarkdownLiterals } from "./markdown-literals.js";
+import { protectMarkdownLiterals, renderMarkdownTableCell } from "./markdown-literals.js";
 import { t } from "../i18n.js";
 import remend from "../vendor/remend.js";
 import { copyText } from "./copy.js";
@@ -141,7 +141,7 @@ export function renderMarkdown(text) {
       html += `<div class="table-wrapper" tabindex="0" role="region" aria-label="${t("Scrollable table")}"><table><thead><tr>`;
       headerRow.forEach((cell, idx) => {
         const align = alignments[idx] || "left";
-        html += `<th style="text-align:${align}">${renderInline(cell.trim())}</th>`;
+        html += `<th style="text-align:${align}">${renderMarkdownTableCell(cell.trim(), renderInline)}</th>`;
       });
       html += "</tr></thead><tbody>";
 
@@ -154,7 +154,7 @@ export function renderMarkdown(text) {
         html += "<tr>";
         rowCells.forEach((cell, idx) => {
           const align = alignments[idx] || "left";
-          html += `<td style="text-align:${align}">${renderInline(cell.trim())}</td>`;
+          html += `<td style="text-align:${align}">${renderMarkdownTableCell(cell.trim(), renderInline)}</td>`;
         });
         html += "</tr>";
         i++;
