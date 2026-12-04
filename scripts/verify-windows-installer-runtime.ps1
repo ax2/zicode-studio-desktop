@@ -233,7 +233,10 @@ if ($checkStartup) {
     $checkFrontend = [version]($Version.Split('-')[0]) -ge [version]'0.8.3'
     $frontend = & "$PSScriptRoot/verify-windows-installed-startup.ps1" -Executable $installed -ProfileDirectory (Join-Path $testRoot 'startup-profile') -CheckFrontend:$checkFrontend
     $report.startup = @{executableSha256=(Get-FileHash -LiteralPath $installed).Hash; mode='tools-only'; visibleEnabledEntry='Mail'}
-    if ($frontend) { $report.startup.frontendAssetHashes = $frontend }
+    if ($frontend) {
+      $report.startup.frontendAssetHashes = $frontend.assetHashes
+      $report.startup.visitedRoutes = $frontend.visited
+    }
   }
 }
 if ((Get-FileHash -LiteralPath $setup).Hash -ne $report.installerSha256) {throw 'Candidate installer changed during verification'}

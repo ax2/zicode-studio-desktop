@@ -51,25 +51,66 @@ function Get-InstalledFrontendProof([string]$PublicDirectory, [uri]$Origin, [Net
   return $hashes
 }
 
-Add-Type -AssemblyName UIAutomationClient
+function Find-InstalledWebViewDebugger([string]$ProfileDirectory) {
+  $webview = [IO.Path]::GetFullPath((Join-Path $ProfileDirectory 'data/webview'))
+  $portFile = Join-Path $webview 'EBWebView/DevToolsActivePort'
+  if (!(Test-Path -LiteralPath $portFile -PathType Leaf)) { return }
+  if ((Get-Item -LiteralPath $portFile).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw 'Unexpected linked Studio debug port receipt'
+  }
+  [int]$port = 0
+  if (![int]::TryParse((Get-Content -LiteralPath $portFile -TotalCount 1), [ref]$port) -or $port -lt 1 -or $port -gt 65535) { return }
+  $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+  if (!($listeners | Where-Object LocalAddress -CEQ '127.0.0.1')) { return }
+  foreach ($listener in $listeners) {
+    if ($listener.LocalAddress -cnotin '127.0.0.1','::1') { throw 'Studio WebView debugger is not loopback-only' }
+    $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
+    if ($owner.Name -ine 'msedgewebview2.exe' -or !$owner.CommandLine -or
+        !$owner.CommandLine.Contains($webview, [StringComparison]::OrdinalIgnoreCase)) {
+      throw 'Studio WebView debugger belongs to a different profile'
+    }
+  }
+  return [uri]"http://127.0.0.1:$port/"
+}
+
+if (!$CheckFrontend) { Add-Type -AssemblyName UIAutomationClient }
 $exe = (Get-Item -LiteralPath $Executable).FullName
 if (Test-Path -LiteralPath $ProfileDirectory) { throw 'Startup acceptance requires a new isolated profile' }
+$ProfileDirectory = [IO.Path]::GetFullPath($ProfileDirectory)
 $start = [Diagnostics.ProcessStartInfo]::new($exe)
 $start.UseShellExecute = $false
 $start.WorkingDirectory = [IO.Path]::GetDirectoryName($exe)
 $start.ArgumentList.Add('--isolated-profile')
-$start.ArgumentList.Add([IO.Path]::GetFullPath($ProfileDirectory))
+$start.ArgumentList.Add($ProfileDirectory)
 $start.ArgumentList.Add('--tools-only')
+if ($CheckFrontend) {
+  $start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1'
+}
 $app = [Diagnostics.Process]::Start($start)
 $client = $null
-$mailVisible = $false
 try {
+  $deadline = [DateTime]::UtcNow.AddSeconds(90)
   if ($CheckFrontend) {
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.UseProxy = $false
     $handler.AllowAutoRedirect = $false
     $client = [Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(3)
+    while ([DateTime]::UtcNow -lt $deadline) {
+      if ($app.HasExited) { throw "Installed Studio exited during startup ($($app.ExitCode))" }
+      $origin = Find-InstalledStartupHost $app $client
+      $debugger = Find-InstalledWebViewDebugger $ProfileDirectory
+      if ($origin -and $debugger) {
+        $assets = Get-InstalledFrontendProof (Join-Path $start.WorkingDirectory 'public') $origin $client
+        $observed = & bun "$PSScriptRoot/verify-windows-installed-shell.mjs" $debugger.AbsoluteUri $origin.AbsoluteUri
+        if ($LASTEXITCODE) { throw 'Installed Studio WebView route verification failed' }
+        $shell = $observed | ConvertFrom-Json -AsHashtable
+        Write-Host 'PASS installed Studio rendered Mail, opened its core views and served the packaged frontend resources'
+        return [ordered]@{ assetHashes=$assets; visited=$shell.visited; visibleEnabledEntry=$shell.visibleEnabledEntry }
+      }
+      Start-Sleep -Milliseconds 400
+    }
+    throw 'Installed Studio did not start its isolated Host and WebView'
   }
   $element = [Windows.Automation.AutomationElement]
   $condition = [Windows.Automation.AndCondition]::new(
@@ -79,7 +120,6 @@ try {
       [Windows.Automation.PropertyCondition]::new($element::NameProperty, '邮箱')
     )
   )
-  $deadline = [DateTime]::UtcNow.AddSeconds(90)
   while ([DateTime]::UtcNow -lt $deadline) {
     $app.Refresh()
     if ($app.HasExited) { throw "Installed Studio exited during startup ($($app.ExitCode))" }
@@ -88,17 +128,8 @@ try {
         $window = $element::FromHandle($app.MainWindowHandle)
         $mail = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
         if ($mail -and $mail.Current.IsEnabled -and !$mail.Current.IsOffscreen) {
-          $mailVisible = $true
-          if (!$CheckFrontend) {
-            Write-Host 'PASS installed Studio rendered the enabled Mail entry in its isolated workspace'
-            return
-          }
-          $origin = Find-InstalledStartupHost $app $client
-          if ($origin) {
-            $hashes = Get-InstalledFrontendProof (Join-Path $start.WorkingDirectory 'public') $origin $client
-            Write-Host 'PASS installed Studio rendered Mail and served the packaged frontend resources'
-            return $hashes
-          }
+          Write-Host 'PASS installed Studio rendered the enabled Mail entry in its isolated workspace'
+          return
         }
       } catch [Windows.Automation.ElementNotAvailableException] {
         # A splash or WebView can be replaced while the native window initializes.
@@ -106,7 +137,6 @@ try {
     }
     Start-Sleep -Milliseconds 500
   }
-  if ($CheckFrontend -and $mailVisible) { throw 'Installed Studio did not expose its own isolated frontend Host' }
   throw 'Installed Studio did not render the Mail entry in its isolated workspace'
 } finally {
   if ($client) { $client.Dispose() }
