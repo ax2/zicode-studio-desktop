@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { NoteDraft } from "./draft-repository";
+import { t } from "../../shared/i18n";
+import { draftScope, type NoteDraft, type NoteDraftRepository } from "./draft-repository";
 import { createNotesStore, type NotesGatewayLike } from "./notesStore";
 
 const stores: ReturnType<typeof createNotesStore>[] = [];
@@ -9,7 +10,7 @@ afterEach(() => {
 function fixture() {
   const records = new Map<string, NoteDraft>();
   const repository = {
-    list: vi.fn(async () => ({ drafts: [...records.values()], unreadable: 0 })),
+    list: vi.fn<NoteDraftRepository["list"]>(async () => ({ drafts: [...records.values()], unreadable: 0 })),
     put: vi.fn(async (draft: NoteDraft) => {
       records.set(draft.id, structuredClone(draft));
     }),
@@ -42,6 +43,23 @@ function fixture() {
   });
   return { store, records, repository, create, target };
 }
+
+it("shows the readable legacy draft with a storage warning when migration cannot finish", async () => {
+  const { store, repository, target } = fixture();
+  const note = { id: "legacy-note", notebookId: "book", title: "Stored", content: "Saved", tags: [] };
+  const draft: NoteDraft = {
+    id: "legacy-fallback", revision: "legacy", scope: draftScope(target), updatedAt: "2026-12-04T02:00:00.000Z",
+    note, title: "Editing", icon: "", content: "Recoverable unsaved edits", tags: [],
+  };
+  repository.list.mockResolvedValue({ drafts: [draft], unreadable: 0, migrationPending: true });
+
+  await store.getState().refreshDrafts();
+
+  expect(store.getState().recoveryDrafts).toEqual([draft]);
+  expect(store.getState().recoveryError).toBe(t(
+    "Local note recovery could not be updated. Keep the editor open or download your draft; retry when storage is available.",
+  ));
+});
 
 it("retains incoming material separately and creates a note only on explicit save", async () => {
   const { store, records, create } = fixture();

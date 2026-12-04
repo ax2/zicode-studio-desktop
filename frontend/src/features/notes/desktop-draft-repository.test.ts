@@ -1,6 +1,7 @@
+// @vitest-environment node
 import { expect, it, vi } from "vitest";
 import { createDesktopNoteDraftRepository } from "./desktop-draft-repository";
-import { draftScope, type NoteDraft } from "./draft-repository";
+import { draftScope, MAX_NOTE_DRAFT_BYTES, type NoteDraft } from "./draft-repository";
 
 const scope = draftScope({ sceneId: "programming", workspaceId: "work" });
 const other = draftScope({ sceneId: "programming", workspaceId: "other" });
@@ -51,6 +52,20 @@ function desktop() {
     }
   });
   return { invoke, native };
+}
+
+const size = (value: NoteDraft) => new TextEncoder().encode(JSON.stringify(value)).length;
+function draftAtLimit(id = JSON.stringify([scope, "d3b5ac93-b340-4a66-82e8-9cfc0037461a", "book", "note"])) {
+  const original = { ...draft, id, content: "" };
+  original.content = "x".repeat(MAX_NOTE_DRAFT_BYTES - size(original));
+  return original;
+}
+
+function enforceNativeLimit(native: ReturnType<typeof records>) {
+  native.put.mockImplementation(async (value) => {
+    if (size(value) > MAX_NOTE_DRAFT_BYTES) throw new Error("note_draft_too_large");
+    native.data.set(value.id, structuredClone(value));
+  });
 }
 
 it("reopens drafts from the same desktop profile even when the WebView origin changes", async () => {
@@ -105,6 +120,88 @@ it("uses the existing desktop version if legacy retirement has to be retried", a
   // This write can come from a different Studio window while the original
   // WebView copy is still waiting to be retired.
   await native.put(latest);
+  native.list.mockResolvedValueOnce({ drafts: [], unreadable: 0 });
   expect(await repo.list(scope)).toEqual({ drafts: [latest], unreadable: 0 });
+  expect(native.data.get(latest.id)).toEqual(latest);
   expect(legacy.data.has(draft.id)).toBe(false);
+});
+
+it("moves a legacy editor draft at the 8 MiB limit into fixed desktop storage", async () => {
+  const { invoke, native } = desktop();
+  const original = draftAtLimit();
+  expect(size(original)).toBe(MAX_NOTE_DRAFT_BYTES);
+  enforceNativeLimit(native);
+  const legacy = records([original]);
+
+  const migrated = await createDesktopNoteDraftRepository(invoke, legacy).list(scope);
+  expect(migrated.unreadable).toBe(0);
+  expect(legacy.data.has(original.id)).toBe(false);
+  const reopened = await createDesktopNoteDraftRepository(invoke, records()).list(scope);
+  expect(reopened).toEqual(migrated);
+  expect(reopened.drafts[0].content).toBe(original.content);
+});
+
+it("keeps a legacy draft readable when an unusually short ID leaves no room for migration", async () => {
+  const { invoke, native } = desktop();
+  const original = draftAtLimit("x");
+  const legacy = records([original]);
+  const result = await createDesktopNoteDraftRepository(invoke, legacy).list(scope);
+
+  expect(result.migrationPending).toBe(true);
+  expect(result.drafts[0].content).toBe(original.content);
+  expect(legacy.data.get(original.id)).toEqual(original);
+  expect(legacy.remove).not.toHaveBeenCalled();
+  expect(native.put).not.toHaveBeenCalled();
+});
+
+it("finishes a migrated draft deletion before other windows can import the same legacy revision", async () => {
+  const { invoke, native } = desktop();
+  enforceNativeLimit(native);
+  const original = draftAtLimit();
+  const legacy = records([original]);
+  legacy.remove.mockRejectedValueOnce(new Error("Legacy transaction unavailable"));
+  const repo = createDesktopNoteDraftRepository(invoke, legacy);
+  const migrated = (await repo.list(scope)).drafts[0];
+  expect(legacy.data.has(original.id)).toBe(true);
+
+  let performed!: () => void;
+  let resume!: () => void;
+  const started = new Promise<void>((resolve) => { performed = resolve; });
+  const release = new Promise<void>((resolve) => { resume = resolve; });
+  legacy.remove.mockImplementationOnce(async (id, revision) => {
+    performed();
+    await release;
+    if (legacy.data.get(id)?.revision === revision) legacy.data.delete(id);
+  });
+
+  const deletion = repo.remove(migrated.id, migrated.revision);
+  await started;
+  const reads = [0, 1].map(() => createDesktopNoteDraftRepository(invoke, legacy).list(scope));
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(native.list).toHaveBeenCalledOnce();
+  } finally {
+    resume();
+    await Promise.all([deletion, ...reads]);
+  }
+  expect(await Promise.all(reads)).toEqual([
+    { drafts: [], unreadable: 0 },
+    { drafts: [], unreadable: 0 },
+  ]);
+  expect(native.data.has(migrated.id)).toBe(false);
+  expect(legacy.data.has(original.id)).toBe(false);
+});
+
+it("uses the shared WebView origin lock for migration and migrated draft removal", async () => {
+  const request = vi.fn(async (_name: string, operation: () => Promise<unknown>) => operation());
+  vi.stubGlobal("navigator", { locks: { request } });
+  try {
+    const { invoke } = desktop();
+    const repo = createDesktopNoteDraftRepository(invoke, records([draft]));
+    const migrated = (await repo.list(scope)).drafts[0];
+    await repo.remove(migrated.id, migrated.revision);
+    expect(request.mock.calls.map(([name]) => name)).toEqual(["webview-draft-v1", "webview-draft-v1"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

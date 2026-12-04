@@ -15,7 +15,7 @@ export interface NoteDraft {
   tags: string[];
 }
 export interface NoteDraftRepository {
-  list(scope: string): Promise<{ drafts: NoteDraft[]; unreadable: number }>;
+  list(scope: string): Promise<{ drafts: NoteDraft[]; unreadable: number; migrationPending?: true }>;
   put(draft: NoteDraft): Promise<void>;
   remove(id: string, revision: string): Promise<void>;
 }
@@ -26,7 +26,7 @@ interface EncryptedDraft {
   iv: Uint8Array<ArrayBuffer>;
   payload: ArrayBuffer;
 }
-const MAX_BYTES = 8 * 1024 * 1024;
+export const MAX_NOTE_DRAFT_BYTES = 8 * 1024 * 1024;
 export const draftScope = (target: { sceneId: string; workspaceId: string }) =>
   JSON.stringify([target.sceneId, target.workspaceId]);
 
@@ -151,7 +151,7 @@ export function createNoteDraftRepository(): NoteDraftRepository {
     async put(draft) {
       if (!isNoteDraft(draft)) throw new Error("Invalid note draft");
       const bytes = new TextEncoder().encode(JSON.stringify(draft));
-      if (bytes.length > MAX_BYTES) throw new Error("Note draft exceeds 8 MiB");
+      if (bytes.length > MAX_NOTE_DRAFT_BYTES) throw new Error("Note draft exceeds 8 MiB");
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const payload = await crypto.subtle.encrypt(
         { name: "AES-GCM", iv, additionalData: aad(draft) },
@@ -177,7 +177,7 @@ export function createNoteDraftRepository(): NoteDraftRepository {
         try {
           if (
             !(record.payload instanceof ArrayBuffer) ||
-            record.payload.byteLength > MAX_BYTES + 16
+            record.payload.byteLength > MAX_NOTE_DRAFT_BYTES + 16
           )
             throw new Error("Invalid encrypted note draft");
           const bytes = await crypto.subtle.decrypt(
