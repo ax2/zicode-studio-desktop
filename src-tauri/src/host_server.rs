@@ -120,7 +120,7 @@ use axum::body::Body;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Json, State};
-use axum::extract::{Path, Query};
+use axum::extract::Query;
 use axum::http::header::{CACHE_CONTROL, PRAGMA};
 use axum::http::HeaderValue;
 use axum::http::{HeaderMap, StatusCode};
