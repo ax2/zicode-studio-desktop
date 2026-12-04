@@ -1846,6 +1846,8 @@ fn main() {
                     }
                 }
                 tauri::WindowEvent::Destroyed if label.starts_with("native-workspace-") => {
+                    #[cfg(windows)]
+                    blog_workspace::detach(label);
                     #[cfg(all(windows, target_arch = "x86_64"))]
                     stable_update::forget_window(label);
                     browser::forget_window(label);
@@ -1929,6 +1931,8 @@ fn main() {
                 }
             }
             tauri::RunEvent::Exit => {
+                #[cfg(windows)]
+                blog_workspace::shutdown();
                 #[cfg(windows)]
                 desktop_clipboard_translation::shutdown(app_handle);
                 #[cfg(windows)]

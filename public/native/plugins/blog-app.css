@@ -67,6 +67,13 @@
   margin-block-start: var(--space-2);
 }
 
+.blog-build-log {
+  max-block-size: calc(var(--control-height-md) * 6);
+  margin: var(--space-2) 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
 .blog-status {
   margin: 0;
   overflow-wrap: anywhere;

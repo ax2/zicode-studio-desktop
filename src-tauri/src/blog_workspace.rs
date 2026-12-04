@@ -4,6 +4,8 @@ mod catalog;
 mod git;
 mod homepage;
 #[cfg(windows)]
+mod hugo_build;
+#[cfg(windows)]
 mod local_publish;
 mod site;
 
@@ -66,12 +68,13 @@ pub(crate) async fn blog_workspace(
     text: Option<String>,
     expected: Option<String>,
     confirmation_id: Option<String>,
+    build_id: Option<String>,
     paths: Option<Vec<String>>,
     owners: Option<Vec<String>>,
     deletions: Option<Vec<String>>,
 ) -> Result<Value, String> {
     #[cfg(not(windows))]
-    let _ = confirmation_id;
+    let _ = (confirmation_id, build_id);
     crate::require_workspace_window(&window)?;
     let config = crate::app_paths::data_root()?.join("blog-workspace.json");
     tauri::async_runtime::spawn_blocking(move || {
@@ -82,9 +85,24 @@ pub(crate) async fn blog_workspace(
                 .file()
                 .set_parent(&window)
                 .blocking_pick_folder()
+        } else if cfg!(windows) && action == "prepareHugoBuild" {
+            window.app_handle().dialog().file().set_parent(&window)
+                .add_filter("Hugo executable", &["exe"]).blocking_pick_file()
         } else {
             None
         };
+        #[cfg(windows)]
+        if matches!(action.as_str(), "hugoBuildStatus" | "cancelHugoBuild") {
+            crate::require_workspace_window(&window)?;
+            let original_site = Path::new(site.as_deref().ok_or("blog_build_review_changed")?);
+            let status = if action == "cancelHugoBuild" {
+                hugo_build::cancel(window.label(), original_site,
+                    confirmation_id.as_deref().ok_or("blog_build_review_changed")?)?
+            } else {
+                hugo_build::status(window.label(), original_site)?
+            };
+            return Ok(json!(status));
+        }
         let _guard = OPERATIONS.lock().map_err(|_| "blog_busy")?;
         crate::require_workspace_window(&window)?;
         if action == "choose" {
@@ -112,13 +130,31 @@ pub(crate) async fn blog_workspace(
         }
         match action.as_str() {
             #[cfg(windows)]
+            "prepareHugoBuild" => {
+                let engine = picked.map(|file| file.into_path().map_err(|_| "blog_build_engine_unverified")).transpose()?;
+                Ok(json!(hugo_build::prepare(window.label(), &root, engine)?))
+            }
+            #[cfg(windows)]
+            "discardHugoBuild" => {
+                hugo_build::discard(window.label(), &root, confirmation_id.as_deref().ok_or("blog_build_review_changed")?)?;
+                Ok(Value::Null)
+            }
+            #[cfg(windows)]
+            "startHugoBuild" => Ok(json!(hugo_build::start(window.label(), &root,
+                confirmation_id.as_deref().ok_or("blog_build_review_changed")?,
+                config.parent().ok_or("blog_build_staging_failed")?
+            )?)),
+            #[cfg(windows)]
             "prepareLocalPublish" => {
                 let parent = picked
                     .map(|directory| directory.into_path().map_err(|_| "blog_publish_target"))
                     .transpose()?;
-                Ok(json!(local_publish::prepare(
-                    window.label(), &root, parent.as_deref()
-                )?))
+                if let Some(id) = build_id {
+                    let generated = hugo_build::output(window.label(), &root, &id)?;
+                    Ok(json!(local_publish::prepare_generated(window.label(), &root, parent.as_deref(), generated)?))
+                } else {
+                    Ok(json!(local_publish::prepare(window.label(), &root, parent.as_deref())?))
+                }
             }
             #[cfg(windows)]
             "confirmLocalPublish" => Ok(json!(local_publish::confirm(
@@ -160,4 +196,16 @@ pub(crate) async fn blog_workspace(
     })
     .await
     .map_err(|_| "blog_unavailable".to_owned())?
+}
+
+#[cfg(windows)]
+pub(crate) fn shutdown() {
+    hugo_build::shutdown();
+    local_publish::shutdown();
+}
+
+#[cfg(windows)]
+pub(crate) fn detach(window: &str) {
+    hugo_build::detach(window);
+    local_publish::detach(window);
 }

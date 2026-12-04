@@ -13,12 +13,14 @@ type Receipt = { destination: string; files: number; verified: boolean };
 
 export function LocalSitePublish({
   site,
+  buildId,
   disabled,
   dirty,
   invoke,
   run,
 }: {
   site: string;
+  buildId: string | null;
   disabled: boolean;
   dirty: boolean;
   invoke: Invoke;
@@ -27,10 +29,16 @@ export function LocalSitePublish({
   const [review, setReview] = useState<Review | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
 
-  function prepare() {
+  function prepare(id?: string) {
     void run(async () => {
       setReceipt(null);
-      setReview(await invoke<Review | null>({ action: "prepareLocalPublish", site }));
+      setReview(
+        await invoke<Review | null>({
+          action: "prepareLocalPublish",
+          site,
+          ...(id ? { buildId: id } : {}),
+        }),
+      );
     });
   }
   function finish(confirm: boolean) {
@@ -49,9 +57,26 @@ export function LocalSitePublish({
   return (
     <div className="blog-local-publish">
       {!review && (
-        <button type="button" className="ui-button" disabled={disabled || dirty} onClick={prepare}>
-          {t("Publish built site to a folder")}
-        </button>
+        <div className="blog-publish-actions">
+          {buildId && (
+            <button
+              type="button"
+              className="ui-button"
+              disabled={disabled || dirty}
+              onClick={() => prepare(buildId)}
+            >
+              {t("Publish this build to a folder")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="ui-button"
+            disabled={disabled || dirty}
+            onClick={() => prepare()}
+          >
+            {t("Publish built site to a folder")}
+          </button>
+        </div>
       )}
       {review && (
         <section aria-label={t("Review local site publication")}>

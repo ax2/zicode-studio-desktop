@@ -10,6 +10,7 @@ import {
   type Framework,
 } from "./article";
 import { BlogDraftPreview } from "./BlogDraftPreview";
+import { HugoBuild } from "./HugoBuild";
 import { LocalSitePublish } from "./LocalSitePublish";
 import { messageForError } from "./messages";
 import { type DefaultHomepage, SiteDetails } from "./SiteDetails";
@@ -35,6 +36,7 @@ type Request = {
   text?: string;
   expected?: string | null;
   confirmationId?: string;
+  buildId?: string;
   paths?: string[];
   owners?: string[];
   deletions?: string[];
@@ -88,6 +90,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   const [picks, setPicks] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [builtSite, setBuiltSite] = useState<{ root: string; id: string | null; active: boolean } | null>(null);
   const lock = useRef(false);
 
   const run = useCallback(async (work: () => Promise<void>) => {
@@ -183,6 +186,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     }) ?? [];
   const article = edit?.article;
   const root = site?.root ?? "";
+  const registerBuild = useCallback((id: string | null, active: boolean) => setBuiltSite({ root, id, active }), [root]);
   const recommended = !!(picks && edit && homepagePicks(picks).slugs.includes(edit.urlSlug));
   return (
     <section className="blog-workspace" aria-label={t("Blog")}>
@@ -198,7 +202,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
         )}
         <button
           className="ui-button"
-          disabled={busy}
+          disabled={busy || (builtSite?.root === root && builtSite.active)}
           onClick={() => {
             if (discard())
               void run(async () => {
@@ -254,15 +258,33 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                 homepage={site.defaultHomepage}
                 recommendations={picks !== null}
               >
-                {site.localPublishing && (
-                  <LocalSitePublish
-                    site={root}
-                    disabled={busy}
-                    dirty={dirty}
-                    invoke={invoke}
-                    run={run}
-                  />
-                )}
+                {site.localPublishing ? (
+                  <>
+                    {site.framework === "astro" && (
+                      <p>
+                        {t("Build Astro externally and publish its existing static files here.")}
+                      </p>
+                    )}
+                    {site.framework === "hugo" && (
+                      <HugoBuild
+                        site={root}
+                        disabled={busy}
+                        dirty={dirty}
+                        invoke={invoke}
+                        run={run}
+                        onBuild={registerBuild}
+                      />
+                    )}
+                    <LocalSitePublish
+                      site={root}
+                      buildId={builtSite?.root === root ? builtSite.id : null}
+                      disabled={busy}
+                      dirty={dirty}
+                      invoke={invoke}
+                      run={run}
+                    />
+                  </>
+                ) : undefined}
               </SiteDetails>
             )}
             <div className="blog-filter">

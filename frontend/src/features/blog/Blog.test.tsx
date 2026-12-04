@@ -8,71 +8,140 @@ afterEach(cleanup);
 it.each([
   ["astro", "dist"],
   ["hugo", "public"],
-] as const)(
-  "requires a fresh confirmation before publishing the %s output",
-  async (framework, buildDir) => {
-    setLocale("en");
-    const site: Site = {
-      root: "C:/offline/studio-site",
-      paths: [],
-      framework,
-      homepagePicks: false,
-      changedPaths: [],
-      pendingPush: false,
-      localPublishing: true,
-      defaultHomepage: { path: `${buildDir}/index.html`, status: "found" },
-    };
-    const destination = "C:/owned/publish/studio-site";
-    const source = `${site.root}/${buildDir}`;
-    const requests: Record<string, unknown>[] = [];
-    let attempt = 0;
-    const invoke = vi.fn(async (request) => {
-      requests.push(request);
-      switch (request.action) {
-        case "list":
-          return site;
-        case "prepareLocalPublish":
-          attempt += 1;
-          return {
-            confirmationId: `review-${attempt}`,
-            destination,
-            source,
-            files: ["index.html", "assets/main.css"],
-            totalBytes: 252,
-          };
-        case "cancelLocalPublish":
-          return null;
-        case "confirmLocalPublish":
-          return { verified: true, destination, files: 2 };
-        default:
-          throw new Error("unexpected action");
-      }
-    }) as Invoke;
-    const view = render(<Blog invoke={invoke} />);
-    fireEvent.click(await view.findByText("Site details"));
-    fireEvent.click(view.getByText("Publish built site to a folder"));
-    expect(await view.findByText(source)).toBeTruthy();
-    expect(view.getByText(destination)).toBeTruthy();
-    expect(view.getByText("assets/main.css")).toBeTruthy();
-    expect(requests.map((request) => request.action)).toEqual(["list", "prepareLocalPublish"]);
-    fireEvent.click(view.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(requests.at(-1)).toEqual({
+] as const)("requires a fresh confirmation before publishing the %s output", async (framework, buildDir) => {
+  setLocale("en");
+  const site: Site = {
+    root: "C:/offline/studio-site",
+    paths: [],
+    framework,
+    homepagePicks: false,
+    changedPaths: [],
+    pendingPush: false,
+    localPublishing: true,
+    defaultHomepage: { path: `${buildDir}/index.html`, status: "found" },
+  };
+  const destination = "C:/owned/publish/studio-site";
+  const source = `${site.root}/${buildDir}`;
+  const requests: Record<string, unknown>[] = [];
+  let attempt = 0;
+  const invoke = vi.fn(async (request) => {
+    requests.push(request);
+    switch (request.action) {
+      case "list":
+        return site;
+      case "hugoBuildStatus":
+        return { state: "idle", buildId: null };
+      case "prepareLocalPublish":
+        attempt += 1;
+        return {
+          confirmationId: `review-${attempt}`,
+          destination,
+          source,
+          files: ["index.html", "assets/main.css"],
+          totalBytes: 252,
+        };
+      case "cancelLocalPublish":
+        return null;
+      case "confirmLocalPublish":
+        return { verified: true, destination, files: 2 };
+      default:
+        throw new Error("unexpected action");
+    }
+  }) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  fireEvent.click(await view.findByText("Site details"));
+  fireEvent.click(view.getByText("Publish built site to a folder"));
+  expect(await view.findByText(source)).toBeTruthy();
+  expect(view.getByText(destination)).toBeTruthy();
+  expect(view.getByText("assets/main.css")).toBeTruthy();
+  expect(requests.map((request) => request.action)).toEqual(
+    framework === "hugo"
+      ? ["list", "hugoBuildStatus", "prepareLocalPublish"]
+      : ["list", "prepareLocalPublish"],
+  );
+  fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(requests.at(-1)).toEqual({
       action: "cancelLocalPublish",
       site: site.root,
       confirmationId: "review-1",
-    }));
-    expect(view.queryByText("Confirm local publication")).toBeNull();
-    fireEvent.click(view.getByText("Publish built site to a folder"));
-    fireEvent.click(await view.findByText("Confirm local publication"));
-    expect(await view.findByText(/Published and verified locally/)).toBeTruthy();
-    expect(view.getByText(destination)).toBeTruthy();
-    expect(requests.at(-1)).toEqual({
-      action: "confirmLocalPublish",
-      site: site.root,
-      confirmationId: "review-2",
-    });
-  },
-);
+    }),
+  );
+  expect(view.queryByText("Confirm local publication")).toBeNull();
+  fireEvent.click(view.getByText("Publish built site to a folder"));
+  fireEvent.click(await view.findByText("Confirm local publication"));
+  expect(await view.findByText(/Published and verified locally/)).toBeTruthy();
+  expect(view.getByText(destination)).toBeTruthy();
+  expect(requests.at(-1)).toEqual({
+    action: "confirmLocalPublish",
+    site: site.root,
+    confirmationId: "review-2",
+  });
+});
+
+it("builds only after confirmation and routes the fresh Hugo artifact to ordinary publication review", async () => {
+  setLocale("en");
+  const site: Site = {
+    root: "C:/owned-hugo",
+    paths: [],
+    framework: "hugo",
+    homepagePicks: false,
+    changedPaths: [],
+    pendingPush: false,
+    localPublishing: true,
+    defaultHomepage: { path: "public/index.html", status: "missing" },
+  };
+  const requests: Record<string, unknown>[] = [];
+  let built = false;
+  const invoke = vi.fn(async (request) => {
+    requests.push(request);
+    switch (request.action) {
+      case "list":
+        return site;
+      case "hugoBuildStatus":
+        return built
+          ? { state: "completed", buildId: "result-1" }
+          : { state: "idle", buildId: null };
+      case "prepareHugoBuild":
+        return {
+          id: "build-review",
+          engine: "Hugo",
+          executable: "C:/tools/hugo.exe",
+          source: site.root,
+          configName: "hugo.toml",
+          files: ["layouts/home.html"],
+        };
+      case "startHugoBuild":
+        built = true;
+        return { id: "run", state: "running", buildId: null };
+      case "prepareLocalPublish":
+        return {
+          confirmationId: "export-review",
+          source: "C:/temporary/public",
+          destination: "C:/owned/new-site",
+          files: ["index.html"],
+          totalBytes: 100,
+        };
+      default:
+        throw new Error("unexpected action");
+    }
+  }) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  fireEvent.click(await view.findByText("Site details"));
+  fireEvent.click(view.getByText("Choose Hugo and review build"));
+  expect(await view.findByText("layouts/home.html")).toBeTruthy();
+  expect(requests.some((request) => request.action === "startHugoBuild")).toBe(false);
+  fireEvent.click(view.getByText("Confirm local build"));
+  fireEvent.click(await view.findByText("Publish this build to a folder"));
+  expect(await view.findByText("Confirm local publication")).toBeTruthy();
+  expect(requests.find((request) => request.action === "startHugoBuild")).toMatchObject({
+    confirmationId: "build-review",
+  });
+  expect(requests.find((request) => request.action === "prepareLocalPublish")).toMatchObject({
+    buildId: "result-1",
+  });
+  expect(requests.some((request) => request.action === "confirmLocalPublish")).toBe(false);
+});
 
 it.each([
   {

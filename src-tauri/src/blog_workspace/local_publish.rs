@@ -8,12 +8,12 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     os::windows::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf, Prefix},
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, GetDriveTypeW,
+    GetDriveTypeW, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
 };
 
 const EXPIRES_AFTER: Duration = Duration::from_secs(10 * 60);
@@ -58,10 +58,11 @@ struct Publication {
     destination: PathBuf,
     destination_parent: windows_directory::DirectoryId,
     manifest: Manifest,
+    _generated: Option<Arc<tempfile::TempDir>>,
 }
 
 #[derive(PartialEq, Eq)]
-struct Manifest {
+pub(super) struct Manifest {
     files: BTreeMap<String, FileProof>,
     bytes: u64,
 }
@@ -76,12 +77,22 @@ impl Plans {
         root: &Path,
         parent: Option<&Path>,
     ) -> Result<Option<Review>, &'static str> {
+        self.install_output(owner, root, parent, None)
+    }
+
+    fn install_output(
+        &mut self,
+        owner: &str,
+        root: &Path,
+        parent: Option<&Path>,
+        generated: Option<Arc<tempfile::TempDir>>,
+    ) -> Result<Option<Review>, &'static str> {
         self.0.retain(|_, p| p.expires > Instant::now());
         self.0.remove(owner);
         let Some(parent) = parent else {
             return Ok(None);
         };
-        let publication = Publication::inspect(root, parent)?;
+        let publication = Publication::inspect_output(root, parent, generated)?;
         let id = Uuid::new_v4();
         let review = Review {
             confirmation_id: id.to_string(),
@@ -127,6 +138,20 @@ pub(super) fn prepare(
         .install(owner, root, parent)?)
 }
 
+pub(super) fn prepare_generated(
+    owner: &str,
+    root: &Path,
+    parent: Option<&Path>,
+    generated: Arc<tempfile::TempDir>,
+) -> Result<Option<Review>, String> {
+    Ok(PLANS.lock().map_err(|_| "blog_busy")?.install_output(
+        owner,
+        root,
+        parent,
+        Some(generated),
+    )?)
+}
+
 pub(super) fn confirm(owner: &str, root: &Path, id: &str) -> Result<Receipt, String> {
     let plan = PLANS
         .lock()
@@ -143,11 +168,23 @@ pub(super) fn cancel(owner: &str, root: &Path, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn shutdown() {
+    if let Ok(mut plans) = PLANS.lock() {
+        plans.0.clear();
+    }
+}
+
+pub(super) fn detach(owner: &str) {
+    if let Ok(mut plans) = PLANS.lock() {
+        plans.0.remove(owner);
+    }
+}
+
 fn presented(path: &Path) -> PathBuf {
     crate::process_command::working_directory(path)
 }
 
-fn is_local_drive(path: &Path) -> bool {
+pub(super) fn is_local_drive(path: &Path) -> bool {
     let Some(Component::Prefix(prefix)) = path.components().next() else {
         return false;
     };
@@ -167,7 +204,7 @@ fn vacant(path: &Path) -> Result<(), &'static str> {
     }
 }
 
-fn pinned(path: &Path) -> io::Result<Vec<File>> {
+pub(super) fn pinned(path: &Path) -> io::Result<Vec<File>> {
     let (resolved, handles) = windows_directory::hold(path)?;
     if resolved != path {
         return Err(io::Error::other("directory changed"));
@@ -205,7 +242,16 @@ fn hold_child_directories(root: &Path, path: &Path, create: bool) -> io::Result<
 }
 
 impl Publication {
+    #[cfg(test)]
     fn inspect(root: &Path, parent: &Path) -> Result<Self, &'static str> {
+        Self::inspect_output(root, parent, None)
+    }
+
+    fn inspect_output(
+        root: &Path,
+        parent: &Path,
+        generated: Option<Arc<tempfile::TempDir>>,
+    ) -> Result<Self, &'static str> {
         if !is_local_drive(parent) || !is_local_drive(root) {
             return Err(INVALID_TARGET);
         }
@@ -216,13 +262,16 @@ impl Publication {
         let destination = parent.join(root.file_name().ok_or(INVALID_TARGET)?);
         vacant(&destination)?;
         let destination_parent = directory_id(&held).map_err(|_| INVALID_TARGET)?;
-        let layout = Layout::at(root).map_err(|_| CHANGED)?;
-        let homepage = site::checked(root, layout.default_homepage(), false)
-            .map_err(|_| "blog_publish_output_missing")?;
-        let source = homepage
-            .parent()
-            .ok_or("blog_publish_output_missing")?
-            .to_owned();
+        let source = if let Some(build) = generated.as_ref() {
+            build.path().join("public")
+        } else {
+            let layout = Layout::at(root).map_err(|_| CHANGED)?;
+            site::checked(root, layout.default_homepage(), false)
+                .map_err(|_| "blog_publish_output_missing")?
+                .parent()
+                .ok_or("blog_publish_output_missing")?
+                .to_owned()
+        };
         let manifest = Manifest::read(&source)?;
         if !manifest
             .files
@@ -236,6 +285,7 @@ impl Publication {
             destination,
             destination_parent,
             manifest,
+            _generated: generated,
         })
     }
 
@@ -256,26 +306,8 @@ impl Publication {
             .map_err(|_| WRITE_FAILED)?;
         let stage_handle =
             windows_directory::open(staged.path(), true).map_err(|_| WRITE_FAILED)?;
-        for (id, proof) in &self.manifest.files {
-            let relative = local_path(id);
-            let source = self.source.join(&relative);
-            let _held = pinned(source.parent().ok_or(CHANGED)?).map_err(|_| CHANGED)?;
-            let source = open_regular(&source).map_err(|_| CHANGED)?;
-            let target = staged.path().join(relative);
-            let _target_directories =
-                hold_child_directories(staged.path(), target.parent().ok_or(WRITE_FAILED)?, true)
-                    .map_err(|_| WRITE_FAILED)?;
-            let mut output = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(target)
-                .map_err(|_| WRITE_FAILED)?;
-            let copied = measure(source, &mut output, proof.0).map_err(|_| WRITE_FAILED)?;
-            if &copied != proof {
-                return Err(CHANGED);
-            }
-            output.sync_all().map_err(|_| WRITE_FAILED)?;
-        }
+        self.manifest
+            .copy_pinned(&self.source, staged.path(), || Ok(()))?;
         if Manifest::read_pinned(staged.path()).map_err(|_| WRITE_FAILED)? != self.manifest {
             return Err(WRITE_FAILED);
         }
@@ -297,7 +329,7 @@ fn local_path(relative: &str) -> PathBuf {
     relative.split('/').collect()
 }
 
-fn open_regular(path: &Path) -> io::Result<File> {
+pub(super) fn open_regular(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
@@ -333,7 +365,65 @@ fn measure(mut input: File, mut out: impl Write, maximum: u64) -> io::Result<Fil
 }
 
 impl Manifest {
-    fn read(root: &Path) -> Result<Self, &'static str> {
+    pub(super) fn empty() -> Self {
+        Self {
+            files: BTreeMap::new(),
+            bytes: 0,
+        }
+    }
+
+    pub(super) fn append(&mut self, prefix: &str, nested: Self) {
+        self.bytes += nested.bytes;
+        self.files.extend(
+            nested
+                .files
+                .into_iter()
+                .map(|(name, value)| (format!("{prefix}/{name}"), value)),
+        );
+    }
+
+    pub(super) fn names(&self) -> impl Iterator<Item = &String> {
+        self.files.keys()
+    }
+
+    pub(super) fn check_limits(&self) -> Result<(), &'static str> {
+        if self.bytes > MAX_OUTPUT_BYTES || self.files.len() > MAX_ENTRIES {
+            return Err("blog_publish_output_limit");
+        }
+        Ok(())
+    }
+
+    pub(super) fn copy_pinned(
+        &self,
+        source_root: &Path,
+        target_root: &Path,
+        checkpoint: impl Fn() -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        for (id, proof) in &self.files {
+            checkpoint()?;
+            let relative = local_path(id);
+            let source = source_root.join(&relative);
+            let _held = pinned(source.parent().ok_or(CHANGED)?).map_err(|_| CHANGED)?;
+            let source = open_regular(&source).map_err(|_| CHANGED)?;
+            let target = target_root.join(relative);
+            let _target =
+                hold_child_directories(target_root, target.parent().ok_or(WRITE_FAILED)?, true)
+                    .map_err(|_| WRITE_FAILED)?;
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)
+                .map_err(|_| WRITE_FAILED)?;
+            let copied = measure(source, &mut output, proof.0).map_err(|_| WRITE_FAILED)?;
+            if &copied != proof {
+                return Err(CHANGED);
+            }
+            output.sync_all().map_err(|_| WRITE_FAILED)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn read(root: &Path) -> Result<Self, &'static str> {
         let _root = pinned(root).map_err(|_| "blog_publish_output_invalid")?;
         Self::read_pinned(root)
     }
