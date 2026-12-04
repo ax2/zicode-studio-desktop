@@ -230,8 +230,10 @@ if (!$PreviousInstaller) {
 if ($checkStartup) {
   Case 'installedStartup' {
     $installed = Join-Path $testDir 'zicode-studio-desktop.exe'
-    & "$PSScriptRoot/verify-windows-installed-startup.ps1" -Executable $installed -ProfileDirectory (Join-Path $testRoot 'startup-profile')
+    $checkFrontend = [version]($Version.Split('-')[0]) -ge [version]'0.8.3'
+    $frontend = & "$PSScriptRoot/verify-windows-installed-startup.ps1" -Executable $installed -ProfileDirectory (Join-Path $testRoot 'startup-profile') -CheckFrontend:$checkFrontend
     $report.startup = @{executableSha256=(Get-FileHash -LiteralPath $installed).Hash; mode='tools-only'; visibleEnabledEntry='Mail'}
+    if ($frontend) { $report.startup.frontendAssetHashes = $frontend }
   }
 }
 if ((Get-FileHash -LiteralPath $setup).Hash -ne $report.installerSha256) {throw 'Candidate installer changed during verification'}

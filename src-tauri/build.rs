@@ -20,7 +20,8 @@ mod build_sensor;
 /// keep working without the binary so `cargo check` / `clippy` / IDE flows
 /// don't require a network round-trip.
 fn main() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    // A shared Cargo target can reuse this compiled script in another checkout.
+    let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo manifest directory"));
     build_sensor::build(&manifest_dir);
     let extension_dist_dir = manifest_dir.join("..").join("extensions").join("dist");
     let resources_dir = manifest_dir.join("resources");

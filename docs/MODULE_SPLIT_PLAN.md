@@ -203,6 +203,7 @@ Extract in this order:
 3. `src-tauri/src/app_setup.rs` — builder/plugin setup and managed state registration.
 
 Keep `main.rs` as a short app entrypoint.
+Desktop plugin package commands live in `src-tauri/src/desktop_plugin_packages.rs`.
 
 ### `src-tauri/src/native_pi_manager.rs` and `src-tauri/src/pi_launch.rs`
 

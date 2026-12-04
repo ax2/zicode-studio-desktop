@@ -1,6 +1,7 @@
 import {
   createNoteDraftRepository,
   isNoteDraft,
+  MAX_NOTE_DRAFT_BYTES,
   type NoteDraft,
   type NoteDraftRepository,
 } from "./draft-repository";
@@ -13,6 +14,26 @@ type Request =
   | { kind: "remove"; id: string; revision: string };
 
 const LEGACY_ID = "webview-draft-v1";
+const COMPACT_LEGACY_PREFIX = "webview-v1:";
+const encoder = new TextEncoder();
+let localLegacyQueue = Promise.resolve();
+
+function withLegacyLock<T>(operation: () => Promise<T>): Promise<T> {
+  // The old database belongs to the WebView origin, so its reads, imports and
+  // removals must be ordered across windows sharing that origin.
+  if (globalThis.navigator?.locks) {
+    return navigator.locks.request(LEGACY_ID, operation);
+  }
+  const pending = localLegacyQueue.then(operation);
+  localLegacyQueue = pending.then(() => {}, () => {});
+  return pending;
+}
+
+async function compactLegacyId(expanded: string) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(expanded)));
+  const token = btoa(String.fromCharCode(...digest)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  return COMPACT_LEGACY_PREFIX + token;
+}
 
 function legacySource(id: string): { id: string; revision: string } | null {
   if (!id.startsWith(`["${LEGACY_ID}",`)) return null;
@@ -40,22 +61,24 @@ export function createDesktopNoteDraftRepository(
   invoke: Invoke,
   legacy: NoteDraftRepository = createNoteDraftRepository(),
 ): NoteDraftRepository {
+  const compactSources = new Map<string, Pick<NoteDraft, "id" | "revision">>();
   const request = (value: Request) => invoke("note_draft_storage", { request: value });
   const persist = async (draft: NoteDraft) => {
     if (!isNoteDraft(draft)) throw new Error("Invalid note draft");
     await request({ kind: "put", draft });
   };
-  const retireLegacy = async (source: { id: string; revision: string }) => {
+  const retireLegacy = async (source: Pick<NoteDraft, "id" | "revision">, migratedId: string) => {
     // If cleanup is temporarily unavailable, the verified native record still
     // wins on the next read and the original WebView copy remains recoverable.
-    await legacy.remove(source.id, source.revision).catch(() => {});
+    await legacy.remove(source.id, source.revision).then(() => compactSources.delete(migratedId)).catch(() => {});
   };
 
-  return {
+  const repository: NoteDraftRepository = {
     async list(scope) {
       const drafts = new Map<string, NoteDraft>();
       let unreadable = 0;
       let nativeAvailable = true;
+      let migrationPending = false;
       try {
         const result = nativeList(await request({ kind: "list", scope }));
         unreadable += result.unreadable;
@@ -76,13 +99,29 @@ export function createDesktopNoteDraftRepository(
             unreadable += 1;
             continue;
           }
-          const id = JSON.stringify([LEGACY_ID, scope, original.id, original.revision]);
-          if (drafts.has(id)) {
-            await retireLegacy(original);
+          const expanded = JSON.stringify([LEGACY_ID, scope, original.id, original.revision]);
+          if (drafts.has(expanded)) {
+            await retireLegacy(original, expanded);
             continue;
           }
-          const migrated = { ...original, id };
+          const migrated = { ...original, id: expanded };
+          let size = encoder.encode(JSON.stringify(migrated)).length;
+          if (size > MAX_NOTE_DRAFT_BYTES) {
+            // Preserve the content and size limit while keeping each original revision distinct.
+            migrated.id = await compactLegacyId(expanded).catch(() => expanded);
+            size += encoder.encode(JSON.stringify(migrated.id)).length - encoder.encode(JSON.stringify(expanded)).length;
+          }
+          const { id } = migrated;
+          if (id !== expanded) compactSources.set(id, { id: original.id, revision: original.revision });
+          if (drafts.has(id)) {
+            await retireLegacy(original, id);
+            continue;
+          }
           drafts.set(id, migrated);
+          if (size > MAX_NOTE_DRAFT_BYTES) {
+            migrationPending = true;
+            continue;
+          }
           if (!nativeAvailable) continue;
           try {
             const installed = await request({ kind: "importLegacy", draft: migrated });
@@ -90,7 +129,7 @@ export function createDesktopNoteDraftRepository(
               throw new Error("Invalid legacy draft migration response");
             }
             drafts.set(id, installed);
-            await retireLegacy(original);
+            await retireLegacy(original, id);
           } catch {
             // The original copy remains visible and can still be downloaded.
             unreadable += 1;
@@ -100,17 +139,32 @@ export function createDesktopNoteDraftRepository(
         unreadable += 1;
       }
 
-      return { drafts: [...drafts.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), unreadable };
+      return {
+        drafts: [...drafts.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+        unreadable,
+        ...(migrationPending ? { migrationPending: true as const } : {}),
+      };
     },
     async put(draft) {
       await persist(draft);
-      const source = legacySource(draft.id);
-      if (source) await retireLegacy(source);
+      const source = legacySource(draft.id) ?? compactSources.get(draft.id);
+      if (source) await retireLegacy(source, draft.id);
     },
     async remove(id, revision) {
       await request({ kind: "remove", id, revision });
-      const source = legacySource(id);
-      if (source) await legacy.remove(source.id, source.revision);
+      const source = legacySource(id) ?? compactSources.get(id);
+      if (source) {
+        await legacy.remove(source.id, source.revision);
+        compactSources.delete(id);
+      }
     },
+  };
+  const migratedId = (id: string) => id.startsWith(COMPACT_LEGACY_PREFIX) || legacySource(id) !== null;
+  return {
+    list: (scope) => withLegacyLock(() => repository.list(scope)),
+    put: (draft) => migratedId(draft.id) ? withLegacyLock(() => repository.put(draft)) : repository.put(draft),
+    remove: (id, revision) => migratedId(id)
+      ? withLegacyLock(() => repository.remove(id, revision))
+      : repository.remove(id, revision),
   };
 }

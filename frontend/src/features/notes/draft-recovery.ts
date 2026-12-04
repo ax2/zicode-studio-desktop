@@ -197,6 +197,7 @@ export function createNoteDraftRecovery({
                 "Some local note drafts could not be read. They have been kept in storage; other drafts are still available.",
               ),
             });
+          if (result.migrationPending) failure();
         }
       } catch {
         if (scope.isCurrent() && sequence === readSequence) failure();
