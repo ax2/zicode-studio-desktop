@@ -19,9 +19,11 @@ const origin = "https://github.com/ax2/zicode-studio-desktop.git";
 const commit = "01b44da4fd8432a43d78f73cf5c022f3c7c56b60";
 const catalog = "tests/fixtures/devtools-catalog-2026-10-18-9c17b7b91e84f1c7";
 
-function frozenFixture(name, version, candidate, expected) {
+function frozenFixture(name, version, candidate, {
+  packagePath = `release/plugin-candidates/${name}-${version}-candidate-${candidate}`,
+  ...expected
+}) {
   const packageId = `com.zicode.devtools.${name}`;
-  const packagePath = `release/plugin-candidates/${name}-${version}-candidate-${candidate}`;
   const receiptPath = `${catalog}/package-receipts/${packageId}-${version}-verification.json`;
   return Object.freeze({
     name,
@@ -82,6 +84,15 @@ export const inspectFixture = frozenFixture("inspect", "0.1.2", "01", {
   receiptBytes: 113_873,
   fileCount: 616,
   logicalBytes: 2_341_254,
+});
+
+export const agentAssistFixture = frozenFixture("agent-assist", "0.1.1", "02", {
+  packagePath: "release/agent-assist-preview-0.1.1-candidate-02",
+  indexSha256: "28cef544d9a46c264763d5c3ac0e447adc224bec989df2ccacacc83462af0f3a",
+  receiptSha256: "d106bc09f6c61bab249b2b6e66434dae8ede55cb17656920bb53273349354838",
+  receiptBytes: 7_873,
+  fileCount: 6,
+  logicalBytes: 41_270,
 });
 
 function cacheRoot(checkout, fixture) {
@@ -240,6 +251,7 @@ export function detachedFixtureFor(entry) {
     jsonObjectFixture,
     springActuatorFixture,
     inspectFixture,
+    agentAssistFixture,
   ].find(
     (fixture) =>
       fixture.packageId === entry.packageId &&
