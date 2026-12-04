@@ -5,6 +5,11 @@
 mod process_command;
 
 #[cfg(all(windows, debug_assertions))]
+#[allow(dead_code)]
+#[path = "../windows_directory.rs"]
+mod windows_directory;
+
+#[cfg(all(windows, debug_assertions))]
 #[path = "../visual_assets/probe.rs"]
 mod visual_assets;
 

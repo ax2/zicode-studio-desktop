@@ -1,8 +1,9 @@
 use super::{
-    animation,
+    Result, animation,
     animation_request::{AnimationFormat, AnimationIntent, AnimationSource},
-    animation_stage, backup_destination, catalog, imports, reference_source, worker, Result,
+    animation_stage, backup_destination, catalog, imports, reference_source, worker,
 };
+pub(super) use crate::windows_directory::publish;
 use animation::sequence;
 use rusqlite::{Connection, TransactionBehavior};
 use serde::Deserialize;
@@ -10,11 +11,9 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     env, fs,
-    os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     time::Duration,
 };
-use windows_sys::Win32::Storage::FileSystem::MoveFileW;
 
 pub(super) fn stage_sequence(
     stage: &Path,
@@ -242,16 +241,6 @@ fn has_entry_count(directory: &Path, expected: usize) -> std::io::Result<bool> {
         .take(expected + 1)
         .try_fold(0, |count, entry| entry.map(|_| count + 1))?;
     Ok(count == expected)
-}
-
-pub(super) fn publish(project: &Path, destination: &Path) -> std::io::Result<()> {
-    let source: Vec<u16> = project.as_os_str().encode_wide().chain([0]).collect();
-    let target: Vec<u16> = destination.as_os_str().encode_wide().chain([0]).collect();
-    // MoveFileW fails if another process creates the destination before publication.
-    if unsafe { MoveFileW(source.as_ptr(), target.as_ptr()) } == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 pub(super) struct Stage {

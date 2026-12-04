@@ -17,10 +17,7 @@ enum Status {
 }
 
 pub(super) fn inspect(root: &Path, layout: Layout) -> DefaultHomepage {
-    let path = match layout {
-        Layout::Astro => "dist/index.html",
-        Layout::Hugo(_) => "public/index.html",
-    };
+    let path = layout.default_homepage();
     let status = match site::checked(root, path, true) {
         Ok(file) => match fs::symlink_metadata(file) {
             Ok(metadata) if metadata.is_file() && metadata.len() > 0 => Status::Found,

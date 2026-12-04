@@ -1,4 +1,12 @@
 const messages: Record<string, string> = {
+  blog_publish_target:
+    "Choose a local destination outside the blog folder with room for a new site folder.",
+  blog_publish_changed:
+    "The publication review expired or the output changed. Review the files again.",
+  blog_publish_output_missing: "Build the site to its default output directory first.",
+  blog_publish_output_invalid: "The build output could not be read or contains unsupported files.",
+  blog_publish_output_limit: "The build output exceeds the local publication limit.",
+  blog_publish_write_failed: "Local publication failed. Check the destination and try again.",
   blog_asset_not_image:
     "An attachment does not match its image format. Check the file before syncing.",
   blog_article_retirement_required:

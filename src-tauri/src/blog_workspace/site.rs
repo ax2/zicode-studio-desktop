@@ -9,7 +9,7 @@ pub(super) const COLLECTION: &str = "src/content/blog";
 pub(super) const PICKS: &str = "src/lib/homepagePicks.ts";
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
-fn linked(meta: &fs::Metadata) -> bool {
+pub(super) fn linked(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -97,6 +97,13 @@ impl Layout {
         match self {
             Self::Astro => COLLECTION,
             Self::Hugo(collection) => collection,
+        }
+    }
+
+    pub(super) fn default_homepage(self) -> &'static str {
+        match self {
+            Self::Astro => "dist/index.html",
+            Self::Hugo(_) => "public/index.html",
         }
     }
 

@@ -54,6 +54,19 @@
   margin: 0 0 0.45rem;
 }
 
+.blog-local-publish ul {
+  max-block-size: calc(var(--control-height-md) * 6);
+  overflow: auto;
+  padding-inline-start: var(--space-4);
+}
+
+.blog-publish-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+
 .blog-status {
   margin: 0;
   overflow-wrap: anywhere;
