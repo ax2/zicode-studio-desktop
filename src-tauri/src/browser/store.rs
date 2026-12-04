@@ -65,7 +65,20 @@ pub mod history;
 #[path = "search_preferences.rs"]
 mod search_preferences;
 pub use search_preferences::SearchEngine;
+#[path = "profile_settings.rs"]
+pub(crate) mod profile_settings;
 pub struct Store(Connection);
+
+fn validate_user_agent(value: Option<&str>) -> Result<(), String> {
+    if let Some(value) = value {
+        if value.is_empty() || value.len() > 512 || value.trim() != value
+            || !value.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+            return Err("Use 1–512 printable ASCII characters without surrounding spaces".into());
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn open(root: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
@@ -138,11 +151,8 @@ impl Store {
             .optional().map_err(|e| e.to_string())
     }
     pub(crate) fn set_user_agent(&self, profile: &str, value: Option<&str>) -> Result<(), String> {
+        validate_user_agent(value)?;
         if let Some(value) = value {
-            if value.is_empty() || value.len() > 512 || value.trim() != value
-                || !value.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
-                return Err("Use 1–512 printable ASCII characters without surrounding spaces".into());
-            }
             self.0.execute("INSERT INTO browser_user_agents(profile,value) VALUES(?1,?2) ON CONFLICT(profile) DO UPDATE SET value=excluded.value", [profile,value]).map_err(|e| e.to_string())?;
         } else {
             self.0.execute("DELETE FROM browser_user_agents WHERE profile=?1", [profile]).map_err(|e| e.to_string())?;
