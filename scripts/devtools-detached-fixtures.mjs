@@ -52,6 +52,14 @@ export const transformsFixture = frozenFixture("transforms", "0.1.1", "01", {
   logicalBytes: 4_421_575,
 });
 
+export const traceFixture = frozenFixture("trace", "0.1.1", "01", {
+  indexSha256: "2e8b35249384757bc1c809bf971e2feccfc9396211a4efde7ca4f29fda9820c0",
+  receiptSha256: "abc8d9a4d895538e7508627f3ba37719569b18992e1276f51634473ed15d6244",
+  receiptBytes: 174_143,
+  fileCount: 352,
+  logicalBytes: 1_428_569,
+});
+
 function cacheRoot(checkout, fixture) {
   return join(checkout, ".cache", `${fixture.name}-fixture`);
 }
@@ -201,7 +209,7 @@ export async function restoreVerifiedFixture(cache, destination, offline, fixtur
 }
 
 export function detachedFixtureFor(entry) {
-  return [diagnosticsFixture, transformsFixture].find(
+  return [diagnosticsFixture, transformsFixture, traceFixture].find(
     (fixture) =>
       fixture.packageId === entry.packageId &&
       fixture.version === entry.packageVersion &&

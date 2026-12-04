@@ -17,6 +17,7 @@ import {
   detachedFixtureFor,
   diagnosticsFixture,
   resolveDetachedFixture,
+  traceFixture,
   transformsFixture,
 } from "./devtools-detached-fixtures.mjs";
 import {
@@ -131,22 +132,23 @@ it("keeps the normal CLI offline and tells an offline verifier how to prepare th
   expect(readdirSync(f.root)).toEqual([]);
 });
 
-it("keeps Transforms separate from the Diagnostics lock and provides its own offline recovery command", async () => {
+it.each([transformsFixture, traceFixture])("gives $name its own frozen receipt and offline recovery command", async (definition) => {
   const f = fixture();
   const entry = {
-    packageId: transformsFixture.packageId,
-    packageVersion: transformsFixture.version,
-    directoryIndexSha256: transformsFixture.indexSha256,
+    packageId: definition.packageId,
+    packageVersion: definition.version,
+    directoryIndexSha256: definition.indexSha256,
   };
-  expect(detachedFixtureFor(entry)).toBe(transformsFixture);
+  expect(detachedFixtureFor(entry)).toBe(definition);
   expect(
     detachedFixtureFor({ ...entry, directoryIndexSha256: diagnosticsFixture.indexSha256 }),
   ).toBeUndefined();
   expect(detachedFixtureFor({ ...entry, packageVersion: "0.1.0" })).toBeUndefined();
-  const transformsCommand = fileURLToPath(
-    new URL("./restore-devtools-transforms-fixture.mjs", import.meta.url),
+  const script = `./restore-devtools-${definition.name}-fixture.mjs`;
+  const recover = fileURLToPath(
+    new URL(script, import.meta.url),
   );
-  const result = spawnSync(process.execPath, [transformsCommand, f.cache, f.output, "--offline"], {
+  const result = spawnSync(process.execPath, [recover, f.cache, f.output, "--offline"], {
     encoding: "utf8",
     env: { ...process.env, PATH: "" },
     windowsHide: true,
@@ -154,10 +156,10 @@ it("keeps Transforms separate from the Diagnostics lock and provides its own off
   expect(result.status).toBe(1);
   expect(JSON.parse(result.stderr)).toEqual({ restored: false, code: "fixture_cache_missing" });
   await expect(
-    resolveDetachedFixture(f.root, transformsFixture, {
+    resolveDetachedFixture(f.root, definition, {
       fetchMissing: true,
       env: { ZICODE_DEVTOOLS_FIXTURES_OFFLINE: "1" },
     }),
-  ).rejects.toThrow("scripts/restore-devtools-transforms-fixture.mjs");
+  ).rejects.toThrow(`scripts/restore-devtools-${definition.name}-fixture.mjs`);
   expect(readdirSync(f.root)).toEqual([]);
 });

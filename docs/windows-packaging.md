@@ -1,5 +1,25 @@
 # Windows 打包
 
+## 本机开发与构建
+
+使用锁定的前端依赖。`bun run build:frontend` 统一生成 React、CSS 和 Chart.js 资源。
+`bun run dev` 等待生成任务完成再启动开发窗口，Windows 安装包也使用这一生成入口。
+Windows 发布工作流使用 Bun `1.3.14`，依赖版本由 `bun.lock` 锁定。
+
+```powershell
+bun install --frozen-lockfile
+bun run build:frontend
+bun run check:rust:static
+```
+
+源码模式提示找不到前端资源时，在当前工作树重新生成后启动应用。安装版从自身安装目录读取 `public/`。
+若安装版报告资源缺失，使用对应版本的已验证安装器修复安装。
+
+若 MSVC 编译依赖时报告 `D8050`，检查当前 PowerShell 是否加载了 Visual Studio 的 x64
+开发环境，并检查 `TEMP`、`TMP` 是否指向较短、可写的本机目录。若 Rust 构建脚本在
+`extensions/dist` 或 `src-tauri/gen/schemas` 写入时报错误 5，可在可写的较短目录新建
+隔离工作树。相同工具链和目标平台可通过 `CARGO_TARGET_DIR` 复用现有构建缓存。
+
 ## 1. 安装内容
 
 ```text
@@ -60,7 +80,8 @@ ZiCodeStudioDesktop\
 5. 构建扩展。
 6. 运行测试和 Rust 检查。
 7. 构建 NSIS EXE。
-8. 创建 GitHub Release。
+8. 验证安装、运行中保护及从已固定基线升级，检查安装包清单和摘要。
+9. 通过验收后创建 GitHub Release，写入对应标签的发行说明。
 
 正式分发还需要 Windows Authenticode 代码签名，以减少 SmartScreen 警告。
 仓库已公开，安装包可从 GitHub Releases 下载。当前尚未启用 Tauri 自动更新
