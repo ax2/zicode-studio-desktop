@@ -5,6 +5,11 @@
 # the [default] set, which the capability references.
 
 [[permission]]
+identifier = "allow-note-draft-storage"
+description = "Permit trusted Windows workspace pages to maintain encrypted local note recovery drafts."
+commands.allow = ["note_draft_storage"]
+
+[[permission]]
 identifier = "allow-notes-sync-conflicts"
 description = "Allow a trusted workspace to inspect captured Notes conflicts and explicitly commit complete choices locally."
 commands.allow = ["notes_sync_conflicts"]
@@ -480,6 +485,7 @@ permissions = [
   "allow-blog-workspace",
   "allow-notes-sync-task",
   "allow-notes-sync-conflicts",
+  "allow-note-draft-storage",
   "allow-send-desktop-notification",
   "allow-publish-notes-notebook",
   "allow-list-workspaces",

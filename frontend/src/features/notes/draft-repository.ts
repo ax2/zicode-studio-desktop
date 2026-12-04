@@ -43,7 +43,7 @@ function done(transaction: IDBTransaction) {
       reject(transaction.error ?? new Error("Draft transaction aborted"));
   });
 }
-function valid(value: unknown): value is NoteDraft {
+export function isNoteDraft(value: unknown): value is NoteDraft {
   if (!value || typeof value !== "object") return false;
   const draft = value as NoteDraft;
   const strings = [
@@ -149,7 +149,7 @@ export function createNoteDraftRepository(): NoteDraftRepository {
     new TextEncoder().encode(JSON.stringify([record.id, record.revision, record.scope]));
   return {
     async put(draft) {
-      if (!valid(draft)) throw new Error("Invalid note draft");
+      if (!isNoteDraft(draft)) throw new Error("Invalid note draft");
       const bytes = new TextEncoder().encode(JSON.stringify(draft));
       if (bytes.length > MAX_BYTES) throw new Error("Note draft exceeds 8 MiB");
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -187,7 +187,7 @@ export function createNoteDraftRepository(): NoteDraftRepository {
           );
           const draft: unknown = JSON.parse(new TextDecoder().decode(bytes));
           if (
-            !valid(draft) ||
+            !isNoteDraft(draft) ||
             draft.id !== record.id ||
             draft.scope !== scope ||
             draft.revision !== record.revision

@@ -81,6 +81,8 @@ mod model_tools;
 mod native_pi_manager;
 #[cfg_attr(not(test), allow(dead_code))] // Some conflict-resolution APIs remain staged for a later UI.
 mod notes_sync;
+mod note_draft_storage;
+use note_draft_storage::note_draft_storage;
 mod mail_local;
 mod blog_workspace;
 use blog_workspace::blog_workspace;
@@ -614,7 +616,7 @@ async fn list_automation_workspaces(
     .map_err(|error| format!("Automation inventory stopped unexpectedly: {error}"))
 }
 
-fn require_workspace_window(window: &WebviewWindow) -> Result<(), String> {
+fn require_workspace_window(window: &WebviewWindow) -> Result<reqwest::Url, String> {
     if !window.label().starts_with("native-workspace-") {
         return Err("Automation worker controls require a desktop workspace window".into());
     }
@@ -629,7 +631,7 @@ fn require_workspace_window(window: &WebviewWindow) -> Result<(), String> {
     if current.origin() != expected.origin() {
         return Err("Automation worker controls require the desktop host origin".into());
     }
-    Ok(())
+    Ok(current)
 }
 
 #[tauri::command]
@@ -1795,6 +1797,7 @@ fn main() {
             blog_workspace,
             notes_sync_task,
             notes_sync_conflicts,
+            note_draft_storage,
             get_system_information,
             browser_control,
             mail_alibaba,

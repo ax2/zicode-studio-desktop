@@ -1,6 +1,7 @@
 import { watchNotesSyncLocalChanges } from "../../shared/notes-sync-refresh";
 import { createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { createDesktopNoteDraftRepository } from "./desktop-draft-repository";
 import { NotesContent, NotesNav } from "./NotesApp";
 import {
   createNotesStore,
@@ -27,7 +28,12 @@ export interface NotesAppHandle {
 
 export function setupNotesApp(options: NotesStoreOptions): NotesAppHandle | null {
   if (!options.gateway) return null;
-  const store = createNotesStore(options);
+  const draftRepository = options.draftRepository ?? (
+    options.invoke && navigator.platform.startsWith("Win")
+      ? createDesktopNoteDraftRepository(options.invoke)
+      : undefined
+  );
+  const store = createNotesStore({ ...options, draftRepository });
   const stopSyncRefresh = watchNotesSyncLocalChanges(() => options.getTarget?.()?.workspaceId, () => store.getState().load({ preserveSelection: true }));
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
