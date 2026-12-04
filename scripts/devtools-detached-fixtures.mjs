@@ -30,7 +30,7 @@ function frozenFixture(name, version, candidate, expected) {
     packagePath,
     commit,
     ...expected,
-    override: `ZICODE_DEVTOOLS_${name.toUpperCase()}_FIXTURE`,
+    override: `ZICODE_DEVTOOLS_${name.toUpperCase().replaceAll("-", "_")}_FIXTURE`,
     acquire: (payload, temporary) =>
       acquire(payload, temporary, `${catalog}-package-bundle/${packagePath}`, receiptPath),
   });
@@ -58,6 +58,14 @@ export const traceFixture = frozenFixture("trace", "0.1.1", "01", {
   receiptBytes: 174_143,
   fileCount: 352,
   logicalBytes: 1_428_569,
+});
+
+export const jsonObjectFixture = frozenFixture("json-object", "0.1.1", "03", {
+  indexSha256: "ea76508d7e0987ae914730bcaeabdf1988570687cc5227be2a30e377635981cc",
+  receiptSha256: "757c53ddf8b0e0ef0c4dc2c66d466682fe5920c8bbed7e42d7b0c15c037beb9a",
+  receiptBytes: 33_384,
+  fileCount: 43,
+  logicalBytes: 371_860,
 });
 
 function cacheRoot(checkout, fixture) {
@@ -209,7 +217,7 @@ export async function restoreVerifiedFixture(cache, destination, offline, fixtur
 }
 
 export function detachedFixtureFor(entry) {
-  return [diagnosticsFixture, transformsFixture, traceFixture].find(
+  return [diagnosticsFixture, transformsFixture, traceFixture, jsonObjectFixture].find(
     (fixture) =>
       fixture.packageId === entry.packageId &&
       fixture.version === entry.packageVersion &&
