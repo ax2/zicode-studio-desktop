@@ -1,0 +1,126 @@
+name: Windows candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-candidate-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Package Windows x64 candidate
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      PI_TARGET_PLATFORM: windows-x64
+      CARGO_HTTP_MULTIPLEXING: "false"
+      CARGO_NET_RETRY: "10"
+    steps:
+      - name: Enable Windows long paths
+        shell: pwsh
+        run: git config --global core.longpaths true
+
+      - name: Checkout dispatched commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Prepare hosted Windows source
+        shell: pwsh
+        run: |
+          if ((git rev-parse --verify HEAD) -cne $env:GITHUB_SHA -or $LASTEXITCODE -ne 0) {
+            throw 'Candidate checkout does not match the dispatched commit'
+          }
+          # Exclude the development mirror while keeping the checked-out commit intact.
+          git sparse-checkout set --no-cone '/*' '!/.cargo/config.toml'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CARGO_TARGET_DIR=$env:GITHUB_WORKSPACE/target" >> $env:GITHUB_ENV
+
+          $config = Get-Content -Raw -LiteralPath 'src-tauri/tauri.conf.json' | ConvertFrom-Json
+          if ($config.bundle.createUpdaterArtifacts -isnot [bool] -or $config.bundle.createUpdaterArtifacts) {
+            throw 'Candidate packaging requires updater artifacts to be disabled'
+          }
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify the Windows x64 target
+        run: bun scripts/check-release-target.mjs
+
+      - name: Restore shared Windows Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> ../target"
+          shared-key: developer-platform-windows-2022-platform
+          save-if: false
+
+      - name: Restore embedded runtimes
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            .cache/pi-binaries
+            .cache/portable-git
+            .cache/webview2
+            .cache/bun-runtime
+          key: windows-x64-runtimes-${{ hashFiles('scripts/pi-version.json', 'scripts/portable-git-version.json', 'scripts/webview2-version.json', 'scripts/bun-runtime-version.json') }}
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build one Windows installer
+        shell: pwsh
+        run: |
+          $nsis = Join-Path $env:CARGO_TARGET_DIR 'release/bundle/nsis'
+          if ((Test-Path -LiteralPath $nsis) -and (Get-ChildItem -LiteralPath $nsis -File -Filter '*.exe')) {
+            throw 'Found an installer before building the candidate'
+          }
+          bun run build
+          exit $LASTEXITCODE
+
+      - name: Record the candidate installer
+        id: candidate
+        shell: pwsh
+        run: |
+          git diff --exit-code HEAD -- bun.lock src-tauri/Cargo.lock shell/Cargo.lock src-tauri/tauri.conf.json
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate build changed locked inputs or the app version' }
+
+          $nsis = 'target/release/bundle/nsis'
+          $installers = @(Get-ChildItem -LiteralPath $nsis -File -Filter '*.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one candidate installer' }
+
+          $installer = $installers[0]
+          $version = (Get-Content -Raw -LiteralPath 'src-tauri/tauri.conf.json' | ConvertFrom-Json).version
+          if ($installer.Length -le 0 -or !$installer.Name.EndsWith("_${version}_x64-setup.exe", [StringComparison]::Ordinal)) {
+            throw 'Candidate installer does not match the source version and target'
+          }
+
+          [ordered]@{
+            sourceCommit = $env:GITHUB_SHA
+            version = $version
+            platform = 'windows-x64'
+            file = $installer.Name
+            bytes = $installer.Length
+            sha256 = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $nsis 'receipt.json') -Encoding utf8
+          "installer=$nsis/$($installer.Name)" >> $env:GITHUB_OUTPUT
+
+      - name: Upload the candidate and receipt
+        uses: actions/upload-artifact@v7
+        with:
+          name: studio-windows-candidate-${{ github.sha }}
+          path: |
+            ${{ steps.candidate.outputs.installer }}
+            target/release/bundle/nsis/receipt.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
