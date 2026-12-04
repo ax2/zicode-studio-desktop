@@ -174,6 +174,7 @@ Extract in this order:
 Keep `host_server.rs` as the public facade that constructs and starts the server.
 The LAN and public HTTP authentication middleware lives in
 `host_server/http_access.rs`. The facade wires each middleware to its listener.
+Session listing, backup export and restore live in `host_server/session_routes.rs`.
 
 ### `src-tauri/src/host_data.rs`
 

@@ -89,6 +89,7 @@ impl HostServer {
 #[cfg(test)]
 mod plugin_broker_tests;
 mod project_environment;
+mod session_routes;
 #[cfg(test)]
 mod shutdown_tests;
 mod terminal;
@@ -99,7 +100,7 @@ use model_tools_http::{model_tool_catalog, summarize_note, translate_http};
 use websocket_session::handle_websocket;
 
 use crate::artifact_store::{ArtifactDocument, ArtifactDraft, ArtifactError, ArtifactStore};
-use crate::host_data::{HostDataError, HostDataPlane, SessionBackupEntry};
+use crate::host_data::{HostDataError, HostDataPlane};
 use crate::host_router::{HostRouter, RoutedAction, PROTOCOL_VERSION};
 use crate::native_pi_manager::{NativeLaunchSpec, NativePiManager};
 use crate::notes_vault::{
@@ -697,12 +698,7 @@ impl HostServer {
             .route("/health", get(health))
             .route("/v2/bootstrap", get(bootstrap_target))
             .route("/v2/remote-config", get(remote_config))
-            .route("/v2/sessions", get(list_all_sessions_http))
-            .route("/v2/sessions/export", get(export_sessions_http))
-            .route(
-                "/v2/sessions/import",
-                post(import_sessions_http).layer(DefaultBodyLimit::max(MAX_BACKUP_HTTP_BODY_BYTES)),
-            )
+            .merge(session_routes::routes())
             .route("/v2/plugins", get(list_plugins))
             .route("/v2/plugins/enablement", post(set_plugin_enablement))
             .route("/v2/plugins/permission", post(set_plugin_permission))
@@ -1969,22 +1965,6 @@ fn rewrite_developer_roles(body: &Bytes) -> Result<Bytes, serde_json::Error> {
 struct BootstrapQuery {
     workspace_id: String,
     session_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SessionsQuery {
-    workspace_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ImportSessionsRequest {
-    workspace_id: String,
-    #[serde(default)]
-    sessions: Vec<SessionBackupEntry>,
-    #[serde(default)]
-    relink_source_path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -4501,59 +4481,6 @@ async fn uninstall_plugin(
         "pluginId": request.plugin_id,
         "uninstalled": true,
         "dataPreserved": true,
-    })))
-}
-
-async fn list_all_sessions_http(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<SessionsQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let sessions = state
-        .data
-        .list_all_sessions(&query.workspace_id)
-        .map_err(host_data_http_error)?;
-    let mut sessions = serde_json::to_value(sessions)
-        .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "serialization_failed"))?;
-    if let Ok(statuses) = state.runtimes.statuses() {
-        annotate_live_sessions(&mut sessions, statuses);
-    }
-    Ok(Json(json!({ "sessions": sessions })))
-}
-
-async fn export_sessions_http(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<SessionsQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let backup = state
-        .data
-        .export_sessions(&query.workspace_id)
-        .map_err(host_data_http_error)?;
-    Ok(Json(json!({
-        "schemaVersion": 1,
-        "workspaceId": query.workspace_id,
-        "backup": backup,
-    })))
-}
-
-async fn import_sessions_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<ImportSessionsRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let result = match request.relink_source_path.as_deref() {
-        Some(source_path) => state.data.import_sessions_relinked(
-            &request.workspace_id,
-            &request.sessions,
-            source_path,
-        ),
-        None => state
-            .data
-            .import_sessions(&request.workspace_id, &request.sessions),
-    }
-    .map_err(host_data_http_error)?;
-    Ok(Json(json!({
-        "imported": result.imported,
-        "skipped": result.skipped,
-        "errors": result.errors,
     })))
 }
 
