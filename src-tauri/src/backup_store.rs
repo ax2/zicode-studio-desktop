@@ -95,6 +95,11 @@ fn has_restorable_metadata(backup: &WorkspaceBackup) -> bool {
         })
 }
 
+fn not_future_dated(backup: &WorkspaceBackup, now_secs: i64) -> bool {
+    chrono::DateTime::parse_from_rfc3339(&backup.created_at)
+        .is_ok_and(|created| created.timestamp() <= now_secs)
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreReport {
@@ -341,10 +346,12 @@ fn prune_old_backups(workspace_id: &str, protected_ids: &[&str]) -> Result<(), S
     if !directory.is_dir() {
         return Ok(());
     }
+    let now_secs = chrono::Utc::now().timestamp();
     let mut backups: Vec<_> = list_workspace_backups(workspace_id)?
         .into_iter()
         .filter(|backup| {
             has_restorable_metadata(backup)
+                && not_future_dated(backup, now_secs)
                 && backup.workspace_id == workspace_id
                 && validate_backup_id(&backup.id).is_ok()
         })
@@ -961,7 +968,9 @@ pub fn backup_if_due(
     let _lock = lock_system_restore(&crate::app_paths::system_root()?)?;
     let latest = list_workspace_backups(workspace_id)?
         .into_iter()
-        .find(has_restorable_metadata);
+        .find(|backup| {
+            has_restorable_metadata(backup) && not_future_dated(backup, now_secs as i64)
+        });
     if let Some(latest) = &latest {
         if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&latest.created_at) {
             if (now_secs as i64) < parsed.timestamp() + BACKUP_INTERVAL_SECS as i64 {
@@ -1312,6 +1321,84 @@ mod tests {
         assert_eq!(list_workspace_backups(&workspace_id).unwrap().len(), 2);
         cleanup(&workspace_id);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn future_dated_snapshot_does_not_displace_valid_retained_backup() {
+        if !super::test_support::isolated() {
+            return;
+        }
+        let root = test_root();
+        let workspace = root.join("ws-future-retention");
+        let workspace_id = unique_workspace_id("ws-future-retention");
+        let note = workspace.join(".zicode/notes/a.md");
+        fs::create_dir_all(note.parent().unwrap()).unwrap();
+        fs::write(&note, "first").unwrap();
+        let first = create_workspace_backup(&workspace_id, &workspace).unwrap();
+        let directory = backups_root().unwrap().join(&workspace_id);
+        for index in 1..MAX_BACKUPS_PER_WORKSPACE {
+            fs::write(&note, format!("other-{index}")).unwrap();
+            create_workspace_backup(&workspace_id, &workspace).unwrap();
+        }
+        let path = directory.join(&first.id).join("backup.json");
+        let mut future = first.clone();
+        future.created_at = "2099-01-01T00:00:00Z".into();
+        fs::write(&path, serde_json::to_vec_pretty(&future).unwrap()).unwrap();
+        let before = list_workspace_backups(&workspace_id).unwrap();
+        let oldest_valid = before.last().unwrap().id.clone();
+        fs::write(&note, "newest").unwrap();
+        let newest = create_workspace_backup(&workspace_id, &workspace).unwrap();
+        assert!(
+            directory.join(&oldest_valid).is_dir(),
+            "a future-dated snapshot must not displace a valid backup"
+        );
+        assert!(directory.join(&first.id).is_dir());
+        assert!(directory.join(&newest.id).is_dir());
+        cleanup(&workspace_id);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn future_dated_snapshot_does_not_suppress_changed_automatic_backup() {
+        if !super::test_support::isolated() {
+            return;
+        }
+        let root = test_root();
+        let workspace = root.join("ws-future");
+        let workspace_id = unique_workspace_id("ws-future");
+        let note = workspace.join(".zicode/notes/a.md");
+        fs::create_dir_all(note.parent().unwrap()).unwrap();
+        fs::write(&note, "original").unwrap();
+        let first = create_workspace_backup(&workspace_id, &workspace).unwrap();
+        let metadata = backups_root()
+            .unwrap()
+            .join(&workspace_id)
+            .join(&first.id)
+            .join("backup.json");
+        let mut future = first.clone();
+        future.created_at = "2099-01-01T00:00:00Z".into();
+        fs::write(&metadata, serde_json::to_vec_pretty(&future).unwrap()).unwrap();
+        fs::write(&note, "changed").unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let backup = backup_if_due(&workspace_id, &workspace, now)
+            .unwrap()
+            .expect("a future timestamp must not suppress a changed backup");
+        assert_ne!(backup.id, first.id);
+        assert!(backup_if_due(&workspace_id, &workspace, now)
+            .unwrap()
+            .is_none());
+        fs::write(&note, "later").unwrap();
+        restore_workspace_backup(&workspace_id, &workspace, &backup.id).unwrap();
+        assert_eq!(fs::read(&note).unwrap(), b"changed");
+        assert_eq!(
+            fs::read_to_string(metadata).unwrap(),
+            serde_json::to_string_pretty(&future).unwrap()
+        );
+        cleanup(&workspace_id);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
