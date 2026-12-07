@@ -162,6 +162,53 @@ it("queries the original request after a lost receipt and never retries a submis
 });
 
 it.each([
+  "success",
+  "lost receipt",
+])("keeps history selected after delayed submission: %s", async (outcome) => {
+  const { invoke: base, actions } = host();
+  let finish!: (value: unknown) => void;
+  let fail!: (reason: unknown) => void;
+  let submittedId = "";
+  const pending = new Promise((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
+  const invoke = vi.fn<Invoke>((command, args) => {
+    const request = args.request as Record<string, unknown>;
+    const action = request.action as Record<string, unknown> | undefined;
+    if (request.kind === "creation" && action?.kind === "submit") {
+      submittedId = action.id as string;
+      return pending;
+    }
+    return base(command, args);
+  });
+  render(<OutfitWorkspace invoke={invoke} workspaceId="workspace" />);
+  await review();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm upload and generate outfit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load saved image tasks" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Character outfit change · Blue jacket · image-fixture",
+    }),
+  );
+  await screen.findByText("Request ID · saved-job");
+  if (outcome === "success") finish({});
+  else fail(new Error("lost receipt"));
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+  expect(screen.getByText("Request ID · saved-job")).toBeTruthy();
+  expect(actions.some((action) => action.kind === "status" && action.id === submittedId)).toBe(
+    false,
+  );
+  expect(
+    invoke.mock.calls.filter(
+      ([, args]) =>
+        ((args.request as Record<string, unknown>).action as Record<string, unknown> | undefined)
+          ?.kind === "submit",
+    ),
+  ).toHaveLength(1);
+});
+
+it.each([
   "cancel",
   "fail",
 ])("withdraws the old plan while replacing an image, including %s", async (outcome) => {
