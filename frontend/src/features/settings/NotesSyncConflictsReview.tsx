@@ -1,6 +1,6 @@
 import { t } from "../../shared/i18n";
 import { ConflictVersion, conflictTitle, NotesSyncConflictVersions } from "./NotesSyncConflictVersions";
-import { type ConflictApplied, type ConflictChoice, type ConflictInvoke, type ConflictScope } from "./notes-sync-conflict-state";
+import type { ConflictApplied, ConflictChoice, ConflictInvoke, ConflictScope } from "./notes-sync-conflict-state";
 import { useNotesSyncConflicts } from "./useNotesSyncConflicts";
 
 export const conflictChoiceLabels: Record<ConflictChoice, string> = { local: "Keep local", remote: "Keep cloud", both: "Keep both" };
@@ -17,7 +17,7 @@ export function NotesSyncConflictsReview({ scope, enabled, current, invoke, libr
     <p className="ui-muted">{t("These versions were captured by this sync conflict. Reviewing and saving choices do not connect to the cloud; the next manual sync checks any newer cloud changes again.")}</p>
     {!enabled && <p role="alert">{t("Save or discard unsaved cloud sync settings before reviewing conflicts.")}</p>}
     {review.failure && <p role="alert">{t(review.failure.message)}</p>}
-    {review.busy && <p role="status">{t("Loading...")}</p>}
+    {review.busy && <p role="status">{t(review.applying ? "Saving conflict choices…" : "Loading...")}</p>}
     {review.applied ? <div role="status">
       <p>{t("Conflict choices are saved on this device and are waiting to upload. Use Sync now to upload them.")}</p>
       <p>{t("Conflict copies: {notes} notes in {notebooks} notebooks.").replace("{notes}", String(review.applied.copiedNotes)).replace("{notebooks}", String(review.applied.copiedNotebooks))}</p>
@@ -59,6 +59,6 @@ export function NotesSyncConflictsReview({ scope, enabled, current, invoke, libr
         </div>
       </section>}
     </>}
-    <button type="button" className="ui-button ui-button--secondary" onClick={onClose}>{t("Close conflict review")}</button>
+    <button type="button" className="ui-button ui-button--secondary" disabled={review.applying} onClick={onClose}>{t("Close conflict review")}</button>
   </section>;
 }

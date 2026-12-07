@@ -12,6 +12,7 @@ export function useNotesSyncConflicts(identity: ConflictScope, enabled: boolean,
   const [detail, setDetail] = useState<ConflictRow | null>(null), [detailId, setDetailId] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ message: string; blocked: boolean } | null>(null);
   const [busy, setBusy] = useState(false), [confirming, setConfirming] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [applied, setApplied] = useState<ConflictApplied | null>(null);
   const generation = useRef(0), inFlight = useRef(false), available = useRef(enabled), active = useRef(current), done = useRef(onApplied);
   available.current = enabled; active.current = current; done.current = onApplied;
@@ -19,20 +20,20 @@ export function useNotesSyncConflicts(identity: ConflictScope, enabled: boolean,
     if (inFlight.current) return;
     if (!available.current || !active.current()) { setFailure(conflictFailure("notes_sync_review_changed")); setConfirming(false); return; }
     const epoch = generation.current;
-    inFlight.current = true; setBusy(true); setFailure(null); setConfirming(false);
+    inFlight.current = true; setBusy(true); setApplying(fields.kind === "apply"); setFailure(null); setConfirming(false);
     try {
       const value = parse(await invoke("notes_sync_conflicts", { request: { ...scope, ...fields } }));
       if (generation.current === epoch && active.current()) accept(value);
     } catch (error) {
       if (generation.current === epoch) setFailure(conflictFailure(error, fields.kind === "apply" ? "apply" : "read"));
     } finally {
-      if (generation.current === epoch) { inFlight.current = false; setBusy(false); }
+      if (generation.current === epoch) { inFlight.current = false; setBusy(false); setApplying(false); }
     }
   }, [invoke, scope]);
   useEffect(() => {
     generation.current++;
     setPages([]); setPageIndex(0); setSelected(new Map()); setDetail(null); setDetailId(null);
-    setFailure(null); setConfirming(false); setApplied(null);
+    setFailure(null); setConfirming(false); setApplied(null); setApplying(false);
     void request({ kind: "list", cursor: 0 }, value => parseConflictPage(value, scope, 0), value => setPages([value as ConflictPage]));
     return () => { generation.current++; inFlight.current = false; };
   }, [request, scope]);
@@ -88,6 +89,6 @@ export function useNotesSyncConflicts(identity: ConflictScope, enabled: boolean,
     });
   }
   return { pages, page, pageIndex, total, rows, selected, detail, detailId, busy, failure, confirming, applied,
-    complete, canUse, choose, next, previous, compare, retry, apply,
+    complete, canUse, applying, choose, next, previous, compare, retry, apply,
     review: () => { if (canUse && complete) setConfirming(true); }, cancelConfirmation: () => setConfirming(false) };
 }
