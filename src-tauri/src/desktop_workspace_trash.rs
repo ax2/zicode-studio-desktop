@@ -1,5 +1,6 @@
+use crate::desktop_workspace_storage::resolve_workspace_root;
 use crate::host_server::HostServer;
-use crate::{resolve_workspace_root, WorkspaceLauncher};
+use crate::WorkspaceLauncher;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};

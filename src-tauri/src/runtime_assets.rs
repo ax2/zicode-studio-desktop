@@ -67,10 +67,24 @@ pub fn public_dir(resource_dir: Option<PathBuf>) -> PathBuf {
 }
 
 pub fn validate(public: &Path) -> Result<(), String> {
-    if public.join("index.html").is_file() {
+    // These generated entry points are loaded by index.html and the workbench shell.
+    let missing: Vec<_> = [
+        "index.html",
+        "style.bundle.css",
+        "native/react/vendor.js",
+        "native/react/plugin-shell.js",
+    ]
+    .into_iter()
+    .filter(|file| !public.join(file).is_file())
+    .collect();
+    if missing.is_empty() {
         return Ok(());
     }
-    Err(format!("Studio interface files are missing at {}. Restore the public directory beside the installed runtime or reinstall Studio.", public.display()))
+    Err(format!(
+        "Studio interface files are missing at {} ({}). Run bun run build:frontend from a source checkout before starting Studio. Restore the public directory for an installed copy or reinstall Studio.",
+        public.display(),
+        missing.join(", ")
+    ))
 }
 
 #[cfg(test)]
@@ -162,6 +176,30 @@ mod tests {
         assert!(validate(&resolved)
             .unwrap_err()
             .contains("interface files are missing"));
+    }
+
+    #[test]
+    fn startup_requires_the_generated_styles_and_react_shell() {
+        let root = TempDir::new().unwrap();
+        let source = page(root.path(), "workspace");
+
+        let missing = validate(&source).expect_err("index.html alone cannot start the workbench");
+        assert!(missing.contains("style.bundle.css"));
+        assert!(missing.contains("native/react/vendor.js"));
+        assert!(missing.contains("native/react/plugin-shell.js"));
+        assert!(missing.contains("bun run build:frontend"));
+        assert!(missing.contains("reinstall Studio"));
+
+        for file in [
+            "style.bundle.css",
+            "native/react/vendor.js",
+            "native/react/plugin-shell.js",
+        ] {
+            let path = source.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "generated").unwrap();
+        }
+        assert!(validate(&source).is_ok());
     }
 
     #[test]
