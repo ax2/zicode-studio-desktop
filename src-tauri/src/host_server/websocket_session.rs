@@ -71,7 +71,6 @@ fn websocket_origin_allowed_strict(headers: &HeaderMap, allowed_origins: &HashSe
         .is_some_and(|origin| allowed_origins.contains(origin))
 }
 
-
 pub(super) async fn handle_websocket(
     mut socket: WebSocket,
     state: Arc<HostState>,
