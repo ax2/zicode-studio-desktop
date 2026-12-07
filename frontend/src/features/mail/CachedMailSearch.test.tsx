@@ -963,6 +963,29 @@ it.each([
   expect(document.activeElement).toBe(moveFocus || empty ? input : expected);
 });
 
+it.each([false, true])("keeps keyboard focus when inbox sync replaces a pending page read (moved: %s)", async moved => {
+  let finishPage!: (page: typeof secondPage) => void;
+  let finishRefresh!: (page: typeof secondPage) => void;
+  const invoke = vi.fn().mockResolvedValueOnce(firstPage)
+    .mockImplementationOnce(() => new Promise(resolve => { finishPage = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve; }));
+  beginAllAccountSearch(invoke as Invoke, vi.fn() as Invoke);
+  const next = await screen.findByRole("button", { name: "Next" });
+  next.focus();
+  fireEvent.click(next);
+  await act(async () => window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: "b" })));
+  const input = screen.getByRole("searchbox");
+  if (moved) input.focus();
+
+  await act(async () => finishRefresh(secondPage));
+  const result = screen.getByRole("button", { name: /^Second fixture/ });
+  expect(document.activeElement).toBe(moved ? input : result);
+  await act(async () => finishPage({ items: [], more: false }));
+  expect(document.activeElement).toBe(moved ? input : result);
+  expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+  expect(invoke.mock.calls.map(([request]) => request.offset)).toEqual([0, 40, 40]);
+});
+
 it.each(["query", "account", "label"])("ignores a pending search page after changing the %s", async change => {
   setLocale("en");
   const accounts = [
