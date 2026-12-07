@@ -33,6 +33,16 @@ it("restores quota rejection and refreshes without sending another paid request"
   ]);
 });
 
+it("shows a discarded format mismatch without claiming success or retrying generation", async () => {
+  const request = vi.fn(async () => ({ job: { id: "format-job", state: "unknown",
+    error: "visual_assets_creation_result_format_mismatch", created: 1 }, active: false, archived: null }));
+  render(<OutfitTask id="format-job" request={request} library={vi.fn()} libraryId="library" />);
+  await screen.findByText(/provider returned an image in a different format/);
+  expect(screen.getByText(/outcome is unknown/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Approve and save generated image" })).toBeNull();
+  expect(request.mock.calls).toEqual([[{ kind: "status", id: "format-job" }]]);
+});
+
 it("reads the restored library's generation source without the original local task database", async () => {
   const actions: Record<string, unknown>[] = [];
   const invoke = vi.fn<Invoke>(async (_command, args) => {

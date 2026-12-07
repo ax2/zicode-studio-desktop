@@ -186,6 +186,10 @@ impl Store {
         checkpoint("after-result-commit")?;
         Ok(())
     }
+    pub fn note_format_mismatch(&self, id: Uuid) -> Result<()> {
+        self.db()?.execute("INSERT INTO image_job_error (id,error) SELECT id,'visual_assets_creation_result_format_mismatch' FROM image_job WHERE id=?1 AND workspace=?2 AND scene=?3 AND state='unknown' ON CONFLICT(id) DO NOTHING", params![id.to_string(),self.workspace,self.scene])?;
+        Ok(())
+    }
     pub fn reject(&self, id: Uuid, reason: &str) -> Result<()> {
         if !super::creation_errors::rejected(reason) {
             return Err("visual_assets_creation_error_invalid".into());

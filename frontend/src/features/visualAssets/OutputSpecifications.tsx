@@ -37,7 +37,6 @@ export function OutputSpecifications({
         <dd>{t(hasTransparency ? "Contains transparent or translucent pixels" : "All pixels are opaque")}</dd>
       </dl>
       {sizeDiffers && <p>{t("Actual dimensions differ from the requested size.")}</p>}
-      {requested.format && requested.format !== format && <p>{t("Actual format differs from the requested format.")}</p>}
       {backgroundDiffers && <p>{t("Actual transparency differs from the requested background.")}</p>}
     </>
   );

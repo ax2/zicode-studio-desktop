@@ -229,6 +229,8 @@ fn dispatch(work: Dispatch) {
                 _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
             }
         };
+        let format_mismatch = response.as_ref().is_some_and(|response|
+            response.result.as_ref().is_err_and(|error| error == "visual_assets_creation_result_format_mismatch"));
         let (output, rejected, provider_request_id) = if let Some(response) = response {
             let rejected = response
                 .result
@@ -247,6 +249,11 @@ fn dispatch(work: Dispatch) {
                 store.record_provider_request(id, &request_id).is_ok()
             })
             .await;
+        }
+        if format_mismatch {
+            let store = work.store.clone();
+            let id = work.id;
+            let _ = tauri::async_runtime::spawn_blocking(move || store.note_format_mismatch(id)).await;
         }
         if let Some(reason) = rejected {
             let store = work.store.clone();

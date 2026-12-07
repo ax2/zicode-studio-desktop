@@ -262,7 +262,7 @@ impl Plan {
             None => Some("png"),
         };
         if expected.is_some_and(|expected| expected != actual) {
-            return Err("visual_assets_creation_result_invalid".into());
+            return Err("visual_assets_creation_result_format_mismatch".into());
         }
         Ok(actual)
     }

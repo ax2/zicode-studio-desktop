@@ -224,7 +224,7 @@ export default {
   "All pixels are opaque": "所有像素均不透明",
   "Original image specifications could not be read.": "无法读取原件的实际规格。",
   "Actual dimensions differ from the requested size.": "实际尺寸与所选尺寸不同。",
-  "Actual format differs from the requested format.": "实际格式与所选格式不同。",
+  "The provider returned an image in a different format. It was not saved or approved. Check the saved task before trying again; the provider may have charged for the request.": "服务商返回的图片格式与请求不符，图片未保存或采纳。再次尝试前请检查已保存的任务；服务商可能已对此请求收费。",
   "Actual transparency differs from the requested background.": "图片透明度与所选背景要求不同。",
   "Choose a template and edit its brief. Image options depend on the selected model.":
     "选择模板并编辑简报。可用的图像选项由所选模型决定。",
