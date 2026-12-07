@@ -139,6 +139,31 @@ it("keeps the normal CLI offline and tells an offline verifier how to prepare th
   expect(readdirSync(f.root)).toEqual([]);
 });
 
+it("resolves the nine registry fixtures with the original Inspect 0.1.2 identity", () => {
+  const receipt = JSON.parse(readFileSync(
+    "tests/fixtures/devtools-catalog-2026-10-18-9c17b7b91e84f1c7-verification.json",
+    "utf8",
+  ));
+  expect(receipt.packages).toHaveLength(9);
+  for (const entry of receipt.packages) {
+    const fixture = detachedFixtureFor(entry);
+    expect(fixture).toMatchObject({
+      packageId: entry.packageId,
+      version: entry.packageVersion,
+      indexSha256: entry.directoryIndexSha256,
+    });
+  }
+  const inspect = receipt.packages.find(entry => entry.packageId === "com.zicode.devtools.inspect");
+  expect(inspect.packageVersion).toBe("0.1.2");
+  expect(detachedFixtureFor(inspect)).toBe(inspectFixture);
+  expect(detachedFixtureFor({ ...inspect, packageVersion: "0.1.4" })).toBeUndefined();
+  expect(detachedFixtureFor({
+    packageId: inspectStrictFixture.packageId,
+    packageVersion: inspectStrictFixture.version,
+    directoryIndexSha256: inspectStrictFixture.indexSha256,
+  })).toBe(inspectStrictFixture);
+});
+
 it.each([transformsFixture, traceFixture, jsonObjectFixture, springActuatorFixture, inspectFixture, inspectStrictFixture, agentAssistFixture, textFixture, urlTextResourceFixture])("gives $name its own frozen receipt and offline recovery command", async (definition) => {
   const f = fixture();
   const entry = {
