@@ -36,6 +36,7 @@ mod devtools_view_tests;
 #[cfg(test)]
 mod diagnostics_pi_tests;
 mod git_stage;
+mod clipboard_routes;
 mod habit_routes;
 mod http_access;
 #[cfg(test)]
@@ -96,9 +97,13 @@ mod session_routes;
 mod shutdown_tests;
 mod terminal;
 mod tool_access;
+mod watch_routes;
 mod websocket_session;
 use http_access::desktop_http_token_authorized;
 use model_tools_http::{model_tool_catalog, summarize_note, translate_http};
+use watch_routes::{
+    add_watch_http, check_watch_http, list_watch_http, remove_watch_http, update_watch_http,
+};
 use websocket_session::handle_websocket;
 
 use crate::artifact_store::{ArtifactDocument, ArtifactDraft, ArtifactError, ArtifactStore};
@@ -998,10 +1003,7 @@ impl HostServer {
                 post(import_document_http)
                     .layer(DefaultBodyLimit::max(MAX_DOCUMENT_HTTP_BODY_BYTES)),
             )
-            .route("/v2/clipboard", get(list_clipboard_http))
-            .route("/v2/clipboard/add", post(add_clipboard_http))
-            .route("/v2/clipboard/remove", post(remove_clipboard_http))
-            .route("/v2/clipboard/clear", post(clear_clipboard_http))
+            .merge(clipboard_routes::routes())
             .merge(habit_routes::routes())
             .route("/v2/translate", post(translate_http))
             .route("/v2/model-tools/models", get(model_tool_catalog))
@@ -2934,121 +2936,6 @@ async fn import_document_http(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ClipboardQuery {
-    scene_id: String,
-    workspace_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClipboardAddRequest {
-    scene_id: String,
-    workspace_id: String,
-    text: String,
-    #[serde(default)]
-    source: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClipboardRemoveRequest {
-    scene_id: String,
-    workspace_id: String,
-    id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClipboardClearRequest {
-    scene_id: String,
-    workspace_id: String,
-}
-
-async fn list_clipboard_http(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<ClipboardQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_clipboard_authorized(&state, &query.scene_id)?;
-    let workspace_root = state
-        .data
-        .workspace_root_path(&query.workspace_id)
-        .map_err(|error| {
-            plugin_api_error(
-                StatusCode::BAD_REQUEST,
-                "workspace_unavailable",
-                &format!("{error:?}"),
-            )
-        })?;
-    let items = crate::clipboard_inbox::list(&workspace_root);
-    Ok(Json(json!({ "items": items })))
-}
-
-async fn add_clipboard_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<ClipboardAddRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_clipboard_authorized(&state, &request.scene_id)?;
-    let workspace_root = state
-        .data
-        .workspace_root_path(&request.workspace_id)
-        .map_err(|error| {
-            plugin_api_error(
-                StatusCode::BAD_REQUEST,
-                "workspace_unavailable",
-                &format!("{error:?}"),
-            )
-        })?;
-    let item = crate::clipboard_inbox::add(
-        &workspace_root,
-        &request.text,
-        request.source.as_deref().unwrap_or("manual"),
-    )
-    .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "add_failed", &error))?;
-    Ok(Json(json!({ "item": item })))
-}
-
-async fn remove_clipboard_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<ClipboardRemoveRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_clipboard_authorized(&state, &request.scene_id)?;
-    let workspace_root = state
-        .data
-        .workspace_root_path(&request.workspace_id)
-        .map_err(|error| {
-            plugin_api_error(
-                StatusCode::BAD_REQUEST,
-                "workspace_unavailable",
-                &format!("{error:?}"),
-            )
-        })?;
-    let removed = crate::clipboard_inbox::remove(&workspace_root, &request.id)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "remove_failed", &error))?;
-    Ok(Json(json!({ "removed": removed, "id": request.id })))
-}
-
-async fn clear_clipboard_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<ClipboardClearRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_clipboard_authorized(&state, &request.scene_id)?;
-    let workspace_root = state
-        .data
-        .workspace_root_path(&request.workspace_id)
-        .map_err(|error| {
-            plugin_api_error(
-                StatusCode::BAD_REQUEST,
-                "workspace_unavailable",
-                &format!("{error:?}"),
-            )
-        })?;
-    let removed = crate::clipboard_inbox::clear(&workspace_root)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "clear_failed", &error))?;
-    Ok(Json(json!({ "removed": removed })))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ArticlesSceneQuery {
     scene_id: String,
 }
@@ -3557,115 +3444,6 @@ fn image_mime_from_name(name: &str) -> Option<&'static str> {
         "webp" => Some("image/webp"),
         _ => None,
     }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WatchQuery {
-    scene_id: String,
-    workspace_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AddWatchRequest {
-    scene_id: String,
-    workspace_id: String,
-    name: String,
-    url: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WatchIdRequest {
-    scene_id: String,
-    workspace_id: String,
-    id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateWatchRequest {
-    scene_id: String,
-    workspace_id: String,
-    id: String,
-    name: String,
-    url: String,
-}
-
-fn watch_workspace_root(
-    state: &HostState,
-    workspace_id: &str,
-) -> Result<PathBuf, (StatusCode, Json<Value>)> {
-    state
-        .data
-        .workspace_root_path(workspace_id)
-        .map_err(|error| {
-            plugin_api_error(
-                StatusCode::BAD_REQUEST,
-                "workspace_unavailable",
-                &format!("{error:?}"),
-            )
-        })
-}
-
-async fn list_watch_http(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<WatchQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_watch_authorized(&state, &query.scene_id)?;
-    let workspace_root = watch_workspace_root(&state, &query.workspace_id)?;
-    let items = crate::web_watch::list(&workspace_root);
-    Ok(Json(json!({ "items": items })))
-}
-
-async fn add_watch_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<AddWatchRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_watch_authorized(&state, &request.scene_id)?;
-    let workspace_root = watch_workspace_root(&state, &request.workspace_id)?;
-    let item = crate::web_watch::add(&workspace_root, &request.name, &request.url)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "add_failed", &error))?;
-    Ok(Json(json!({ "item": item })))
-}
-
-async fn update_watch_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<UpdateWatchRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_watch_authorized(&state, &request.scene_id)?;
-    let workspace_root = watch_workspace_root(&state, &request.workspace_id)?;
-    let item = crate::web_watch::update(&workspace_root, &request.id, &request.name, &request.url)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "update_failed", &error))?;
-    Ok(Json(json!({ "item": item })))
-}
-
-async fn check_watch_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<WatchIdRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_watch_authorized(&state, &request.scene_id)?;
-    let workspace_root = watch_workspace_root(&state, &request.workspace_id)?;
-    let result = crate::web_watch::check(&workspace_root, &request.id)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "check_failed", &error))?;
-    Ok(Json(serde_json::to_value(result).map_err(|_| {
-        api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Cannot serialize watch result",
-        )
-    })?))
-}
-
-async fn remove_watch_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<WatchIdRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_watch_authorized(&state, &request.scene_id)?;
-    let workspace_root = watch_workspace_root(&state, &request.workspace_id)?;
-    let removed = crate::web_watch::remove(&workspace_root, &request.id)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "remove_failed", &error))?;
-    Ok(Json(json!({ "removed": removed, "id": request.id })))
 }
 
 #[derive(Deserialize)]
@@ -5783,38 +5561,6 @@ fn ensure_documents_authorized(
             StatusCode::FORBIDDEN,
             "permission_denied",
             "Documents storage permission is not granted",
-        ));
-    }
-    Ok(())
-}
-
-fn ensure_clipboard_authorized(
-    state: &HostState,
-    scene_id: &str,
-) -> Result<(), (StatusCode, Json<Value>)> {
-    let registry = state.plugins.lock().map_err(|_| {
-        plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
-    })?;
-    let plugin = registry
-        .execution_plugin(scene_id, "com.zicode.clipboard")
-        .filter(|plugin| plugin.enabled)
-        .ok_or_else(|| {
-            plugin_api_error(
-                StatusCode::FORBIDDEN,
-                "plugin_not_enabled",
-                "Clipboard is not enabled in this scene",
-            )
-        })?;
-    if !plugin
-        .permission_grants
-        .get("storage.plugin")
-        .copied()
-        .unwrap_or(false)
-    {
-        return Err(plugin_api_error(
-            StatusCode::FORBIDDEN,
-            "permission_denied",
-            "Clipboard storage permission is not granted",
         ));
     }
     Ok(())
