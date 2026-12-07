@@ -30,7 +30,7 @@ pub struct Record {
 }
 struct Entry {
     record: Record,
-    operation: ICoreWebView2DownloadOperation,
+    operation: Option<ICoreWebView2DownloadOperation>,
     pending: Option<(ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral)>,
     staging: Option<PathBuf>,
     cancelling: bool,
@@ -108,7 +108,7 @@ impl Downloads {
                     if let Some(downloads) = changed.upgrade() { downloads.update(&callback_id); }
                     Ok(())
                 })), &mut token) { pending.1.Complete()?; return Err(error); }
-                downloads.entries.borrow_mut().insert(id, Entry { record: record.clone(), operation, pending: Some(pending), staging: None, cancelling: false, last_progress: None });
+                downloads.entries.borrow_mut().insert(id, Entry { record: record.clone(), operation: Some(operation), pending: Some(pending), staging: None, cancelling: false, last_progress: None });
                 downloads.emit(record);
                 Ok(())
                 })();
@@ -158,13 +158,14 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
         let operation = {
             let entries = self.entries.borrow();
             let entry = entries.get(id).ok_or("Download is no longer available")?;
-            match (paused, entry.record.state.as_str()) {
+            let operation = match (paused, entry.record.state.as_str()) {
                 (true, "paused") | (false, "downloading") => return Ok(()),
-                (true, "downloading") => entry.operation.clone(),
-                (false, "paused") if entry.record.can_resume => entry.operation.clone(),
+                (true, "downloading") => entry.operation.as_ref(),
+                (false, "paused") if entry.record.can_resume => entry.operation.as_ref(),
                 (false, "paused") => return Err("This download cannot continue".into()),
                 _ => return Err("Download is not ready to pause or continue".into()),
-            }
+            };
+            operation.cloned().ok_or("Download is no longer available")?
         };
         // Native state-change events may run synchronously inside these calls.
         let result = unsafe { if paused { operation.Pause() } else { operation.Resume() } };
@@ -174,7 +175,7 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
     fn update(&self, id: &str) {
         let operation = self.entries.borrow().get(id)
             .filter(|entry| !entry.cancelling && active(&entry.record.state))
-            .map(|entry| (entry.operation.clone(), entry.pending.is_some()));
+            .and_then(|entry| entry.operation.clone().map(|operation| (operation, entry.pending.is_some())));
         let Some((operation, waiting)) = operation else { return; };
         let mut received = 0;
         if unsafe { operation.BytesReceived(&mut received) }.is_err() { return; }
@@ -240,8 +241,9 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
         let (pending, operation) = {
             let mut entries = self.entries.borrow_mut(); let entry = entries.get_mut(id).ok_or("Download is no longer available")?;
             if !active(&entry.record.state) || entry.cancelling { return Ok(()); }
+            let operation = entry.operation.clone().ok_or("Download is no longer available")?;
             entry.cancelling = true;
-            (entry.pending.clone(), entry.operation.clone())
+            (entry.pending.clone(), operation)
         };
         let was_pending = pending.is_some();
         let result = unsafe { if let Some((args, deferral)) = pending {
@@ -279,6 +281,28 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
     pub fn cancel_tab(&self, tab: &str) {
         let ids: Vec<_> = self.entries.borrow().values().filter(|e| e.record.tab == tab && active(&e.record.state)).map(|e| e.record.id.clone()).collect();
         for id in ids { let _ = self.cancel(&id); }
+    }
+    pub(super) fn finish_tab_close(&self, tab: &str) {
+        let ids: Vec<_> = self.entries.borrow().values()
+            .filter(|entry| entry.record.tab == tab && active(&entry.record.state))
+            .map(|entry| entry.record.id.clone())
+            .collect();
+        for id in ids {
+            self.update(&id);
+            let (record, operation, pending) = {
+                let mut entries = self.entries.borrow_mut();
+                let Some(entry) = entries.get_mut(&id).filter(|entry| active(&entry.record.state)) else { continue; };
+                // A closed controller can leave WebView2's operation in progress
+                // indefinitely, even after Cancel succeeds. Keep the staged file.
+                entry.record.state = "interrupted".into();
+                entry.record.can_resume = false;
+                entry.record.error = Some("The tab was closed before the browser confirmed that the download stopped.".into());
+                (entry.record.clone(), entry.operation.take(), entry.pending.take())
+            };
+            // Release these COM references outside the entries borrow.
+            drop((operation, pending));
+            self.emit(record);
+        }
     }
     #[allow(dead_code)] // The standalone engine probe has no trusted save/list chrome.
 pub fn list(&self) -> Vec<Record> {
