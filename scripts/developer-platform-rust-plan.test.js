@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 import { describe, expect, it } from "vitest";
 import { CHECKS } from "./developer-platform-checks.mjs";
 import { bindWindowsCargoRunner, planWindowsTestReuse, REUSABLE_TEST_IDS, selectWindowsTestExecutable } from "./developer-platform-rust-plan.mjs";
