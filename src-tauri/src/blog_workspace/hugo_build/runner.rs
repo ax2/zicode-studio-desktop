@@ -1,5 +1,6 @@
 use super::super::local_publish::{is_local_drive, open_regular, pinned, Manifest};
 use super::inputs::Inputs;
+use super::Output;
 use crate::{process_command, project_tasks::process_tree};
 use sha2::{Digest, Sha256};
 use std::{
@@ -25,12 +26,6 @@ pub(super) const CANCELLED: &str = "blog_build_cancelled";
 pub(super) const CHANGED: &str = "blog_build_review_changed";
 const DISK: &str = "blog_build_staging_failed";
 const TOOL: &str = "blog_build_engine_unverified";
-
-pub(super) struct Output {
-    pub directory: Arc<tempfile::TempDir>,
-    pub files: usize,
-    pub diagnostics: String,
-}
 
 pub(super) fn engine_bytes(exe: &Path) -> Result<Vec<u8>, &'static str> {
     if !is_local_drive(exe) {
