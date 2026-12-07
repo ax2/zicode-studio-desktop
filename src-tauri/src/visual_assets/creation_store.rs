@@ -10,6 +10,7 @@ use std::{
     fs::{File, OpenOptions},
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    time::Duration,
 };
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -53,8 +54,11 @@ impl Store {
         Ok(store)
     }
     pub(super) fn db(&self) -> Result<Connection> {
+        self.db_with_busy_timeout(Duration::from_millis(250))
+    }
+    fn db_with_busy_timeout(&self, timeout: Duration) -> Result<Connection> {
         let db = Connection::open(&self.path)?;
-        db.busy_timeout(std::time::Duration::from_millis(250))?;
+        db.busy_timeout(timeout)?;
         db.execute_batch(
             "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;",
         )?;
@@ -193,11 +197,12 @@ impl Store {
         )?;
         Ok(())
     }
-    pub fn reject(&self, id: Uuid, reason: &str) -> Result<()> {
+    pub fn reject(&self, id: Uuid, reason: &str, provider_request_id: Option<&str>) -> Result<()> {
         if !super::creation_errors::rejected(reason) {
             return Err("visual_assets_creation_error_invalid".into());
         }
-        let mut db = self.db()?;
+        // The provider has already replied. Wait only for the local journal write.
+        let mut db = self.db_with_busy_timeout(Duration::from_secs(2))?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let changed = tx.execute("UPDATE image_job SET state='rejected' WHERE id=?1 AND workspace=?2 AND scene=?3 AND state='unknown'",params![id.to_string(),self.workspace,self.scene])?;
         if changed == 1 {
@@ -205,6 +210,12 @@ impl Store {
                 "INSERT INTO image_job_error VALUES (?1,?2)",
                 params![id.to_string(), reason],
             )?;
+            if let Some(request_id) = provider_request_id {
+                tx.execute(
+                    "INSERT OR IGNORE INTO image_job_provider_request VALUES (?1,?2)",
+                    params![id.to_string(), request_id],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(())
