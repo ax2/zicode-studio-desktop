@@ -100,6 +100,33 @@ describe("mobile function area", () => {
     expect(document.activeElement).toBe(toggle);
   });
 
+  it("restores focus when a focused desktop sidebar collapses on a narrow window", () => {
+    controller = render(1180);
+    const sidebar = document.getElementById("sidebar");
+    const search = document.getElementById("session-search-input");
+    const toggle = document.getElementById("sidebar-toggle");
+    search.focus();
+    resize(420);
+    expect(sidebar.classList.contains("collapsed")).toBe(true);
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("does not move external focus when a desktop sidebar collapses on resize", () => {
+    controller = render(1180);
+    const bottom = document.getElementById("bottom-navigation");
+    bottom.focus();
+    resize(420);
+    expect(document.getElementById("sidebar").classList.contains("collapsed")).toBe(true);
+    expect(document.activeElement).toBe(bottom);
+  });
+
+  it("does not create keyboard focus when a desktop sidebar collapses on resize", () => {
+    controller = render(1180);
+    expect(document.activeElement).toBe(document.body);
+    resize(420);
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("leaves Escape to an open top-level dialog before dismissing the drawer", () => {
     controller = render();
     const toggle = document.getElementById("sidebar-toggle");

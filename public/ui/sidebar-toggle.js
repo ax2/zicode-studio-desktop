@@ -127,7 +127,10 @@ export function setupSidebarToggle({ mobileBreakpoint = 768 } = {}) {
   };
   const handleResize = () => {
     const nextMobile = isMobile();
-    if (nextMobile && !mobile) setCollapsed(true, { discardHistory: true });
+    if (nextMobile && !mobile) {
+      if (sidebar.contains(document.activeElement)) dismissDrawer({ discardHistory: true });
+      else setCollapsed(true, { discardHistory: true });
+    }
     if (!nextMobile && mobile) {
       if (ownsDrawerEntry && !sidebar.classList.contains("collapsed")) {
         // Only consume our own top entry. A new route or a nested layer owns its history.
