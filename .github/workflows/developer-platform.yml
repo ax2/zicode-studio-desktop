@@ -90,6 +90,9 @@ jobs:
           else
             node scripts/developer-platform-checks.mjs --out "${{ runner.temp }}/zicode-platform-checks"
           fi
+      - name: Verify clipboard routes with a real Host
+        if: runner.os == 'Windows'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --bin zicode-studio-desktop host_server::clipboard_routes::tests::clipboard_routes_enforce_scene_grants_and_workspace_isolation -- --ignored --exact
       - name: Preserve check results
         if: always()
         uses: actions/upload-artifact@v4
