@@ -37,6 +37,64 @@ function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody
 }
 const button=(name:string)=>screen.getByRole("button",{name});
 
+it.each([
+  ["sync", "mail_password_missing", "Save an Alibaba Mail client password first."],
+  ["catchUp", "mail_password_missing", "Save an Alibaba Mail client password first."],
+  ["folders", "mail_vault_unavailable", "Windows credential storage is unavailable."],
+  ["sync", "mail_credentials_disabled", "System credentials are disabled in this profile."],
+] as const)("keeps cached Alibaba mail when %s loses local credentials (%s)", async (operation, failure, message) => {
+  const a = setup();
+  const initial = a.remote.getMockImplementation();
+  if (!initial) throw Error("Missing transport fixture");
+  const latest = { ...summary, uid: 31, subject: "Committed latest inbox message" };
+  let unavailable = false;
+  a.remote.mockImplementation(async request => {
+    if (request.kind === "cachedBody") {
+      return {summary, text: "Saved offline body", attachments: [{id: 0, name: "saved.pdf", size: 12}]};
+    }
+    if (unavailable && request.kind === operation) throw Error(failure);
+    if (request.kind === "sync" && unavailable && operation === "catchUp") {
+      return {uidValidity: 7, messages: [latest, summary], next: null, pending: true};
+    }
+    if (request.kind === "setPassword") unavailable = false;
+    return initial(request);
+  });
+  fireEvent.click(await screen.findByRole("button", {name: /Inbox fixture/}));
+  await screen.findByText("Saved offline body");
+  await act(async () => fireEvent.click(button("Prepared")));
+  const review = await screen.findByRole("button", {name: "Review before sending"});
+  await waitFor(() => expect(review.matches(":disabled")).toBe(false));
+  const connection = within(screen.getByRole("group", {name: "Mail connection"}));
+  unavailable = true;
+  fireEvent.click(button(operation === "folders" ? "Refresh folder list" : "Refresh from server"));
+  expect((await connection.findByRole("alert")).textContent).toBe(message);
+  expect(screen.getByText("Saved offline body")).toBeTruthy();
+  expect(button("Download attachment saved.pdf").getAttribute("aria-disabled")).toBe("true");
+  expect(button("Refresh from server").matches(":disabled")).toBe(true);
+  expect(review.matches(":disabled")).toBe(true);
+  expect(screen.getByLabelText("Recipient")).toHaveProperty("value", "receiver@example.test");
+  if (operation === "catchUp") {
+    expect(screen.getByText(latest.subject)).toBeTruthy();
+    expect(screen.getByText("Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.")).toBeTruthy();
+  }
+
+  const beforeRecovery = a.kinds().length;
+  if (failure === "mail_password_missing") {
+    fireEvent.change(connection.getByLabelText("Client password"), {target: {value: "synthetic replacement"}});
+    fireEvent.click(button("Save client password"));
+  } else {
+    unavailable = false;
+    fireEvent.click(connection.getByRole("button", {name: "Retry"}));
+  }
+  await connection.findByText("Client password saved on this device.");
+  expect(connection.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Saved offline body")).toBeTruthy();
+  expect(button("Download attachment saved.pdf").getAttribute("aria-disabled")).toBeNull();
+  await waitFor(() => expect(review.matches(":disabled")).toBe(false));
+  expect(a.kinds().slice(beforeRecovery)).toEqual([failure === "mail_password_missing" ? "setPassword" : "credentialStatus"]);
+  expect(a.kinds()).not.toContain("send");
+});
+
 it.each(["sync", "folders", "read", "catchUp"] as const)(
   "retains cached mail and marks only IMAP as rejected after %s denies the client password",
   async operation => {
