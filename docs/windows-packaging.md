@@ -23,6 +23,22 @@ bun run check:rust:static
 `extensions/dist` 或 `src-tauri/gen/schemas` 写入时报错误 5，可在可写的较短目录新建
 隔离工作树。相同工具链和目标平台可通过 `CARGO_TARGET_DIR` 复用现有构建缓存。
 
+## 候选构建与回执核对
+
+完整 Windows 候选按验收批次手动触发一次。工作流按选定提交构建一个 NSIS 安装包，并单独上传小型 `receipt.json`，便于先确认批次。日常改动和短检查继续复用本机缓存。[Windows candidate](../.github/workflows/windows-candidate.yml)
+
+下载同一次作业的回执和安装包后，在该批次的源码提交上执行以下命令。安装包和回执可以存放在不同目录。
+
+```powershell
+$commit = (git rev-parse --verify HEAD).Trim()
+$version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+pwsh -NoProfile -File scripts/verify-windows-candidate-notes.ps1 -VerifyInstaller `
+  -InstallerReceipt '.\receipt\receipt.json' -SourceCommit $commit -Version $version `
+  -Installer ".\candidate\ZiCode Studio Desktop_${version}_x64-setup.exe"
+```
+
+脚本核对提交、版本、架构、文件名、大小和 SHA-256，仅输出验证结果。核对成功后，再使用独立资料验收候选。
+
 ## 1. 安装内容
 
 ```text
@@ -83,7 +99,7 @@ ZiCodeStudioDesktop\
 5. 构建扩展。
 6. 运行测试和 Rust 检查。
 7. 构建 NSIS EXE。
-8. 验证安装、运行中保护及从已固定基线升级，检查安装包清单和摘要。
+8. 验证新版安装、运行中保护和安装后的启动，核对安装包清单与摘要。跨版本升级仅在明确要求的专项验收中运行。
 9. 通过验收后创建 GitHub Release，写入对应标签的发行说明。
 
 正式分发还需要 Windows Authenticode 代码签名，以减少 SmartScreen 警告。
