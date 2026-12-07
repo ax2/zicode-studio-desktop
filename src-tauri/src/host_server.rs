@@ -5502,38 +5502,6 @@ fn ensure_translate_authorized(
     Ok(())
 }
 
-fn ensure_watch_authorized(
-    state: &HostState,
-    scene_id: &str,
-) -> Result<(), (StatusCode, Json<Value>)> {
-    let registry = state.plugins.lock().map_err(|_| {
-        plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
-    })?;
-    let plugin = registry
-        .execution_plugin(scene_id, "com.zicode.watch")
-        .filter(|plugin| plugin.enabled)
-        .ok_or_else(|| {
-            plugin_api_error(
-                StatusCode::FORBIDDEN,
-                "plugin_not_enabled",
-                "Web Watch is not enabled in this scene",
-            )
-        })?;
-    if !plugin
-        .permission_grants
-        .get("network.fetch")
-        .copied()
-        .unwrap_or(false)
-    {
-        return Err(plugin_api_error(
-            StatusCode::FORBIDDEN,
-            "permission_denied",
-            "Web Watch network permission is not granted",
-        ));
-    }
-    Ok(())
-}
-
 fn ensure_articles_authorized(
     state: &HostState,
     scene_id: &str,
