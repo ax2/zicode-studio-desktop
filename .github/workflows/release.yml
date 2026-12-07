@@ -24,6 +24,10 @@ on:
           - windows
           - all
           - macos-intel
+      notes_replay:
+        description: Verify Notes migration using this Windows release installer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -73,6 +77,12 @@ jobs:
           RELEASE_PLATFORM: ${{ inputs.platform || 'windows' }}
           PUBLISHING: ${{ github.event_name == 'push' || inputs.publish == true }}
         run: node "$RUNNER_TEMP/check-release-notes-inputs.mjs" "$RELEASE_TAG" "$RELEASE_PLATFORM" "$PUBLISHING"
+
+      - name: Validate Notes replay scope
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.notes_replay && inputs.platform != 'windows' }}
+        run: |
+          echo "::error::Notes replay requires the Windows-only release platform"
+          exit 1
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -133,6 +143,8 @@ jobs:
           cp scripts/verify-release-artifacts.mjs scripts/release-draft-assets.mjs \
             scripts/release-artifact-policy.mjs scripts/release-candidate-files.mjs scripts/release-build-matrix.mjs scripts/verify-release-inventory.mjs scripts/executable-architecture.mjs \
             scripts/macos-bundle-signing.mjs scripts/verify-macos-dmg.mjs scripts/verify-windows-installer-runtime.ps1 scripts/verify-windows-installed-startup.ps1 scripts/verify-windows-installed-shell.mjs \
+            scripts/verify-windows-candidate-notes.ps1 scripts/verify-windows-notes-restart.ps1 scripts/verify-windows-notes-restart.mjs \
+            scripts/windows-notes-restart-platform.ps1 scripts/windows-notes-restart-sequence.ps1 scripts/windows-notes-restart-probe.mjs scripts/windows-notes-candidate-process.cs \
             "$RUNNER_TEMP/studio-release-verifier/"
           echo "Verification workflow source: ${{ github.workflow_sha }}"
 
@@ -327,6 +339,58 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: bun run tauri build --bundles ${{ matrix.bundles }} ${{ runner.os == 'Windows' && '--config src-tauri/tauri.shell.windows.conf.json' || '' }} ${{ steps.macos-bundle-config.outputs.args }}
+
+      - name: Verify Notes migration using this Windows release installer
+        id: release-notes-replay
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.notes_replay && runner.os == 'Windows' }}
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RELEASE_SHA: ${{ needs.prepare-release.outputs.release_sha }}
+          APP_VERSION: ${{ needs.prepare-release.outputs.app_version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse --verify HEAD) -cne $env:RELEASE_SHA -or $LASTEXITCODE -ne 0) {
+            throw 'Release checkout differs from the frozen source commit'
+          }
+          $nsis = 'target/release/bundle/nsis'
+          $installers = @(Get-ChildItem -LiteralPath $nsis -File -Filter '*_x64-setup.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one Windows release installer' }
+          $installer = $installers[0]
+          if ($installer.Length -le 0 -or !$installer.Name.EndsWith("_$($env:APP_VERSION)_x64-setup.exe", [StringComparison]::Ordinal)) {
+            throw 'Windows release installer does not match the frozen version'
+          }
+          $receiptPath = Join-Path $nsis 'notes-candidate-receipt.json'
+          $digest = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          [ordered]@{
+            sourceCommit = $env:RELEASE_SHA
+            version = $env:APP_VERSION
+            platform = 'windows-x64'
+            file = $installer.Name
+            bytes = $installer.Length
+            sha256 = $digest
+          } | ConvertTo-Json | Set-Content -LiteralPath $receiptPath -Encoding utf8
+          $reportPath = Join-Path $env:RUNNER_TEMP 'studio-release-notes-replay.json'
+          & "$env:RUNNER_TEMP/studio-release-verifier/verify-windows-candidate-notes.ps1" `
+            -InstallerReceipt $receiptPath -SourceCommit $env:RELEASE_SHA -Receipt $reportPath
+          $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+          $builtExe = 'target/release/zicode-studio-desktop.exe'
+          $builtDigest = (Get-FileHash -LiteralPath $builtExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($report.status -cne 'passed' -or $report.candidate.executableSha256 -cne $builtDigest -or
+              (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest) {
+            throw 'Notes replay candidate differs from the release installer or built executable'
+          }
+
+      - name: Retain Windows Notes replay evidence
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.notes_replay && runner.os == 'Windows' && steps.release-notes-replay.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-notes-replay-${{ env.RELEASE_TAG }}
+          path: |
+            target/release/bundle/nsis/notes-candidate-receipt.json
+            ${{ runner.temp }}/studio-release-notes-replay.json
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify actual Windows installer process guards and installation
         id: installer-acceptance
