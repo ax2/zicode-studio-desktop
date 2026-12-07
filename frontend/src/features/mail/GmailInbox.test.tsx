@@ -14,6 +14,57 @@ function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")]){
   const view=render(<Mail invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
+it.each([false, true])("rechecks Gmail read access after attachment permission denial: %s", async readAllowed => {
+  let statusReads = 0;
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return ++statusReads === 1
+      ? { connected:true, read:true, send:true } : { connected:true, read:readAllowed, send:true };
+    if (request.kind === "cachedPage") return { items:[entry], nextCursor:null };
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedBody") return { ...entry, plainText:"Cached body", attachments:[{ id:0, name:"fixture.txt", size:10 }] };
+    if (request.kind === "downloadAttachment") throw Error("gmail_permission_denied");
+    throw Error("unexpected request");
+  });
+  const inbox = within(await screen.findByRole("region", { name:"Gmail inbox" }));
+  fireEvent.click(await inbox.findByRole("button", { name:/Inbox fixture/ }));
+  const download = await inbox.findByRole("button", { name:"Download attachment fixture.txt" });
+  expect(download.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(download);
+  await waitFor(() => expect(calls.mock.calls.filter(([request]) => request.kind === "status")).toHaveLength(2));
+  await inbox.findByText(readAllowed ? "Gmail is connected for reading and sending." : "Gmail is connected for sending only.");
+  expect(download.getAttribute("aria-disabled")).toBe(readAllowed ? null : "true");
+  expect((inbox.getByRole("button", { name:"Refresh from server" }) as HTMLButtonElement).disabled).toBe(!readAllowed);
+  expect(inbox.getByText("Cached body")).toBeTruthy();
+  expect(calls.mock.calls.filter(([request]) => request.kind === "downloadAttachment")).toHaveLength(1);
+  expect(calls.mock.calls.filter(([request]) => request.kind === "status")).toHaveLength(2);
+});
+it("ignores a late attachment permission read after switching Gmail accounts", async () => {
+  let ownerChecks = 0;
+  let finish!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") {
+      if (request.accountId === "one" && ++ownerChecks === 2) return pending;
+      return { connected:true, read:true, send:true };
+    }
+    if (request.kind === "cachedPage") return { items:[entry], nextCursor:null };
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedBody") return { ...entry, plainText:"Cached body", attachments:[{ id:0, name:"fixture.txt", size:10 }] };
+    if (request.kind === "downloadAttachment") throw Error("gmail_permission_denied");
+    throw Error("unexpected request");
+  }, [account("one"), account("two")]);
+  const inbox = within(await screen.findByRole("region", { name:"Gmail inbox" }));
+  fireEvent.click(await inbox.findByRole("button", { name:/Inbox fixture/ }));
+  fireEvent.click(await inbox.findByRole("button", { name:"Download attachment fixture.txt" }));
+  await waitFor(() => expect(ownerChecks).toBe(2));
+  fireEvent.change(screen.getByRole("combobox", { name:"Mail account" }), { target:{value:"two"} });
+  await waitFor(() => expect(screen.getByRole("combobox", { name:"Mail account" })).toHaveProperty("value", "two"));
+  await act(async () => finish({ connected:true, read:false, send:true }));
+  const current = within(screen.getByRole("region", { name:"Gmail inbox" }));
+  await current.findByText("Gmail is connected for reading and sending.");
+  expect((current.getByRole("button", { name:"Refresh from server" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(calls.mock.calls.filter(([request]) => request.kind === "downloadAttachment")).toHaveLength(1);
+});
 it.each(["configureClient", "clearClient"] as const)(
   "restores the Gmail connection view after %s succeeds following a temporary vault failure",
   async operation => {

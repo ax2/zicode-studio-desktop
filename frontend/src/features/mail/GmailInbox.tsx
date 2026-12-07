@@ -91,6 +91,18 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     setGrant(grant);
     grantCallback.current({ read: Boolean(grant.connected && grant.read), send: Boolean(grant.connected && grant.send) }, authorized);
   }, []);
+  const attachmentInvoke = useCallback<Invoke>(async <T,>(action: Record<string, unknown>) => {
+    const generation = epoch.current;
+    try {
+      return await invoke<T>(action);
+    } catch (reason) {
+      if (gmailErrorCode(reason) === "gmail_permission_denied") {
+        const current = await invoke<Grant>({ kind: "status", accountId: id }).catch(() => null);
+        if (current && epoch.current === generation) saveGrant(current);
+      }
+      throw reason;
+    }
+  }, [id, invoke, saveGrant]);
   useEffect(()=>{
     const gen=++epoch.current;
     operationFocus.current = undefined;
@@ -397,7 +409,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
       {message&&<article aria-label={t("Selected message")}><h3 translate="no">{message.subject||t("No subject")}</h3><p translate="no">{message.from}</p>
         {body?<><MailBody text={body.plainText} html={body.html}/>
-          <MailAttachments key={message.id} items={body.attachments} invoke={invoke} message={{accountId:id,id:message.id}}
+          <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}}
             canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
             onReauthorize={() => onGrantLost("connection")} onStale={() => {
               if (activeBody.current === body) setStaleAttachments(previous => new Set(previous).add(message.id));
