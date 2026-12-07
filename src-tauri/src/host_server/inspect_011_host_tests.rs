@@ -31,23 +31,57 @@ pub(super) fn verify_receipt(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires ZICODE_TEST_INSPECT_011_DIR, ZICODE_TEST_INSPECT_011_RECEIPT and ZICODE_TEST_WORKER_EXE; run alone"]
 async fn current_inspect_candidate_runs_all_eight_operations_in_real_host_worker() {
-    run_inspect_host_candidate("011", "0.1.1", 606).await;
+    run_inspect_host_candidate("011", "0.1.1", 606, None).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires ZICODE_TEST_INSPECT_012_DIR, ZICODE_TEST_INSPECT_012_RECEIPT and ZICODE_TEST_WORKER_EXE; run alone"]
 async fn current_inspect_012_runs_all_eight_operations_in_real_host_worker() {
-    run_inspect_host_candidate("012", "0.1.2", 616).await;
+    run_inspect_host_candidate("012", "0.1.2", 616, None).await;
 }
 
-async fn run_inspect_host_candidate(suffix: &str, version: &str, file_count: usize) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the restored Inspect 0.1.4 fixture and ZICODE_TEST_WORKER_EXE; run alone"]
+async fn frozen_inspect_014_checks_strict_yaml_in_real_host_worker() {
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let candidate = PathBuf::from(std::env::var_os(format!("ZICODE_TEST_INSPECT_{suffix}_DIR")).unwrap())
-        .canonicalize()
+    let restored = crate::process_command::new_command("node")
+        .arg(project.join("scripts/restore-devtools-inspect-strict-yaml-fixture.mjs"))
+        .arg("--resolve")
+        .env("ZICODE_DEVTOOLS_FIXTURES_OFFLINE", "1")
+        .current_dir(&project)
+        .output()
         .unwrap();
-    let receipt = PathBuf::from(std::env::var_os(format!("ZICODE_TEST_INSPECT_{suffix}_RECEIPT")).unwrap())
-        .canonicalize()
-        .unwrap();
+    assert!(
+        restored.status.success(),
+        "Cannot verify the Inspect 0.1.4 fixture: {}",
+        String::from_utf8_lossy(&restored.stderr)
+    );
+    let candidate = PathBuf::from(std::str::from_utf8(&restored.stdout).unwrap().trim());
+    run_inspect_host_candidate("014", "0.1.4", 619, Some(candidate)).await;
+}
+
+async fn run_inspect_host_candidate(
+    suffix: &str,
+    version: &str,
+    file_count: usize,
+    restored_strict_fixture: Option<PathBuf>,
+) {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let strict_yaml = restored_strict_fixture.is_some();
+    let (candidate, receipt) = match restored_strict_fixture {
+        Some(candidate) => {
+            let receipt = candidate.parent().unwrap().join("verification.json");
+            (candidate, receipt)
+        }
+        None => (
+            PathBuf::from(std::env::var_os(format!("ZICODE_TEST_INSPECT_{suffix}_DIR")).unwrap()),
+            PathBuf::from(
+                std::env::var_os(format!("ZICODE_TEST_INSPECT_{suffix}_RECEIPT")).unwrap(),
+            ),
+        ),
+    };
+    let candidate = candidate.canonicalize().unwrap();
+    let receipt = receipt.canonicalize().unwrap();
     let executable = PathBuf::from(std::env::var_os("ZICODE_TEST_WORKER_EXE").unwrap())
         .canonicalize()
         .unwrap();
@@ -90,11 +124,14 @@ async fn run_inspect_host_candidate(suffix: &str, version: &str, file_count: usi
         &receipt,
         file_count,
     );
-    host.state
-        .capability_broker
-        .lock()
-        .unwrap()
-        .worker_executable = Some(executable);
+    let (events, worker_events) = std::sync::mpsc::channel();
+    {
+        let mut broker = host.state.capability_broker.lock().unwrap();
+        broker.worker_executable = Some(executable);
+        broker.worker_observer = Some(Arc::new(move |event, pid| {
+            let _ = events.send((event, pid));
+        }));
+    }
 
     let catalog: Value =
         serde_json::from_slice(&std::fs::read(candidate.join("catalog.json")).unwrap()).unwrap();
@@ -128,6 +165,14 @@ async fn run_inspect_host_candidate(suffix: &str, version: &str, file_count: usi
 
     for tool in tools {
         let capability = tool["capabilityId"].as_str().unwrap();
+        if strict_yaml
+            && !matches!(
+                capability,
+                "devtools.inspect.yaml.to_json" | "devtools.inspect.yaml.from_json"
+            )
+        {
+            continue;
+        }
         let case = cases
             .iter()
             .find(|case| {
@@ -153,7 +198,16 @@ async fn run_inspect_host_candidate(suffix: &str, version: &str, file_count: usi
         eprintln!("Inspect {version} actual Host/Worker passed: {capability}");
     }
 
-    let invalid = request("devtools.inspect.yaml.to_json", json!({"text":"a: ["}));
+    let invalid_input = if strict_yaml {
+        cases
+            .iter()
+            .find(|case| case["id"] == "yaml-duplicate-rejected")
+            .unwrap()["input"]
+            .clone()
+    } else {
+        json!({"text":"a: ["})
+    };
+    let invalid = request("devtools.inspect.yaml.to_json", invalid_input);
     let response: Value = client
         .post(&endpoint)
         .header("x-zicode-desktop-token", host.desktop_token())
@@ -181,6 +235,22 @@ async fn run_inspect_host_candidate(suffix: &str, version: &str, file_count: usi
         .unwrap()
         .status()
         .is_success());
+    if strict_yaml {
+        let started: Vec<_> = worker_events
+            .try_iter()
+            .filter(|(event, _)| *event == "started")
+            .map(|(_, pid)| pid)
+            .collect();
+        assert_eq!(
+            started.len(),
+            3,
+            "YAML calls must launch real Worker processes"
+        );
+        assert!(started.iter().all(|pid| *pid != 0));
+        eprintln!(
+            "Inspect {version} duplicate YAML key rejected by actual Worker; PIDs {started:?}"
+        );
+    }
     host.stop_and_wait().await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
