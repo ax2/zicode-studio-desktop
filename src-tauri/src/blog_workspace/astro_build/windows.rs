@@ -73,7 +73,7 @@ pub(super) fn run(
     let temp = stage.join("temp");
     let runtime = bun.parent().ok_or((START, String::new()))?;
     profile
-        .restrict(stage, runtime, &source, &temp, &stage.join("public"))
+        .restrict(stage, runtime, &source, &temp)
         .map_err(start_error(
             "apply Astro AppContainer directory permissions",
         ))?;
@@ -203,14 +203,7 @@ impl Profile {
         Ok(())
     }
 
-    fn restrict(
-        &self,
-        stage: &Path,
-        runtime: &Path,
-        source: &Path,
-        temp: &Path,
-        public: &Path,
-    ) -> io::Result<()> {
+    fn restrict(&self, stage: &Path, runtime: &Path, source: &Path, temp: &Path) -> io::Result<()> {
         let package = sid_text(self.sid)?;
         let token = process_token(unsafe { GetCurrentProcess() })?;
         let owner = token_data(&token, TokenUser)?;
@@ -220,7 +213,7 @@ impl Profile {
         set_directory(runtime, &user, &package, true, false)?;
         // Protect dependencies before the source is given its writable inheritable ACL.
         set_directory(&source.join("node_modules"), &user, &package, true, false)?;
-        for writable in [source, temp, public] {
+        for writable in [source, temp] {
             set_directory(writable, &user, &package, true, true)?;
         }
         Ok(())
