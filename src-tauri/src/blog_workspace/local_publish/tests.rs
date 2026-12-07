@@ -264,3 +264,28 @@ fn real_generated_astro_and_hugo_outputs() {
         );
     }
 }
+
+#[test]
+fn snapshot_copy_pins_parent_directories_between_adjacent_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let source = root.join("source");
+    let target = root.join("target");
+    fs::create_dir_all(source.join("package")).unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(source.join("package/a.js"), "first").unwrap();
+    fs::write(source.join("package/b.js"), "second").unwrap();
+    let manifest = Manifest::read_dependencies(&source).unwrap();
+    let attempts = std::cell::Cell::new(0);
+    manifest
+        .copy_snapshot(&source, &target, || {
+            if attempts.replace(attempts.get() + 1) == 1 {
+                assert!(fs::rename(source.join("package"), root.join("moved-source")).is_err());
+                assert!(fs::rename(target.join("package"), root.join("moved-target")).is_err());
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(attempts.get(), 2);
+    assert_eq!(fs::read(target.join("package/b.js")).unwrap(), b"second");
+}
