@@ -10,8 +10,10 @@ pub(super) fn handles_host_operation(plugin: &str, capability: &str) -> bool {
             "habits.list" | "habits.upsert" | "habits.toggle" | "habits.remove"
         )
 }
-// An official package has not yet been frozen. Never add fixture digests here.
-const TRUSTED_HABITS_PACKAGE_DIGESTS: &[&str] = &[];
+// Habits 1.0.0 built from packages/habits-view.
+const TRUSTED_HABITS_PACKAGE_DIGESTS: &[&str] = &[
+    "1910790a98e5abdfe2282481ce672c2114cfff569830cdeca52cf2b3961e6067",
+];
 
 /// Derive a read-only entry selection from current Host state, never from the View.
 /// A supplied revision is a recheck, not an authorization credential.
