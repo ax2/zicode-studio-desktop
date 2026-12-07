@@ -10,6 +10,23 @@ const original: ImageSettings = { baseUrl: "https://images.example.org/v1", mode
 const second: ImageSettings = { ...original, baseUrl: "http://127.0.0.1:8188/v1", model: "local-manual", requiresKey: false };
 afterEach(() => { cleanup(); setLocale("zh-CN"); vi.restoreAllMocks(); });
 
+it("distinguishes a missing current credential from changing the endpoint", () => {
+  setLocale("en");
+  const request = vi.fn(async () => ({}));
+  const view = render(<ImageModelSettings settings={original} configured={false} request={request} disabled={false}
+    onSaved={() => {}} onBusyChange={() => {}} onEdit={() => {}} />);
+  fireEvent.click(screen.getByText("Image model settings"));
+  expect(screen.getByText("No key is configured for this endpoint.")).toBeTruthy();
+  expect(screen.queryByText("A different endpoint needs its own API key.")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Image API base URL"), { target:{value:"https://second.example.test/v1"} });
+  expect(screen.getByText("A different endpoint needs its own API key.")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Image API base URL"), { target:{value:original.baseUrl} });
+  view.rerender(<ImageModelSettings settings={original} configured request={request} disabled={false}
+    onSaved={() => {}} onBusyChange={() => {}} onEdit={() => {}} />);
+  expect(screen.getByText("A key is configured for this endpoint.")).toBeTruthy();
+  expect(request).not.toHaveBeenCalled();
+});
+
 it("does not ask to replace settings when only the post-selection list refresh fails", async () => {
   setLocale("en");
   let reads = 0;
