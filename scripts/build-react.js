@@ -27,12 +27,10 @@ const sharedExternal = [
 
 async function bundle(options) {
   const { outputFiles } = await build({ ...options, write: false });
-  for (const file of outputFiles) writeBuildOutput(file.path, file.contents);
-  return outputFiles.map((file) => file.path);
+  return outputFiles;
 }
 
 async function run() {
-  mkdirSync(outdir, { recursive: true });
   const vendorOutputs = await bundle({
     entryPoints: { vendor: path.join(root, "frontend/src/vendor.ts") },
     outdir,
@@ -77,7 +75,11 @@ async function run() {
     minify: true,
     logLevel: "info",
   });
-  pruneReactOutputs(outdir, [...vendorOutputs, ...featureOutputs]);
+  // A failed feature build must leave the previous vendor bundle in place.
+  const outputs = [...vendorOutputs, ...featureOutputs];
+  mkdirSync(outdir, { recursive: true });
+  for (const file of outputs) writeBuildOutput(file.path, file.contents);
+  pruneReactOutputs(outdir, outputs.map((file) => file.path));
 }
 
 run().catch((error) => {
