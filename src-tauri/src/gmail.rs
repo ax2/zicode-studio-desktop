@@ -127,6 +127,7 @@ pub(crate) enum Request {
         client_id: String,
         client_secret: String,
     },
+    ClearClient,
     Cancel,
     Disconnect {
         #[serde(default, rename = "clearCache")]
@@ -305,7 +306,7 @@ pub(crate) async fn mail_gmail(
         let mut g = gate.state.lock().map_err(|_| "gmail_unavailable")?;
         if matches!(
             request,
-            Request::Connect { .. } | Request::Disconnect { .. } | Request::ConfigureClient { .. }
+            Request::Connect { .. } | Request::Disconnect { .. } | Request::ConfigureClient { .. } | Request::ClearClient
         ) {
             g.invalidate()
         }
@@ -348,6 +349,16 @@ pub(crate) async fn mail_gmail(
         let saved = read_secret(&key)?;
         Config::save(&key, client_id.clone(), client_secret)?;
         return Ok(saved_grant_status(saved.as_ref(), Some(&client_id)));
+    }
+    if matches!(request, Request::ClearClient) {
+        let _g = current()?;
+        let saved = read_secret(&key)?;
+        let fallback = Config::load_environment().ok();
+        Config::clear(&key)?;
+        return Ok(saved_grant_status(
+            saved.as_ref(),
+            fallback.as_ref().map(|config| config.id.as_str()),
+        ));
     }
     let client = oauth::client()?;
     if let Request::Disconnect { clear_cache } = request {
