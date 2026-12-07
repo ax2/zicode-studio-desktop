@@ -24,7 +24,8 @@ const none: Grant = { connected: false };
 
 export function gmailError(e: unknown): string {
   switch(gmailErrorCode(e)){
-    case "gmail_client_not_configured":return t("Gmail sign-in is not configured in this Studio installation.");
+    case "gmail_client_not_configured":return t("Configure a Google OAuth client in Gmail OAuth client settings.");
+    case "gmail_client_invalid":return t("Check the Google OAuth client ID and secret.");
     case "gmail_authorization_denied":return t("Google authorization was declined. Your drafts are unchanged.");
     case "gmail_authorization_timeout":case "gmail_cancelled":return t("Sign-in expired or was canceled. You can start again.");
     case "gmail_credentials_disabled":return t("System credentials are disabled in this profile.");
@@ -47,6 +48,8 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   onGrantLost:(loss:GmailGrantLoss)=>void;onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;
 }) {
   const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
   const [savedGrantUnavailable, setSavedGrantUnavailable] = useState(false);
   const grant = grantLoss === "connection" ? none :
     grantLoss === "sending" ? { ...savedGrant, send: false } : savedGrant;
@@ -330,6 +333,25 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
         : disconnected && <button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(false, event.currentTarget)}>{t("Sign in to read Gmail")}</button>}
       {!disconnected&&<button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(grant.send === true, event.currentTarget)}>{t("Reconnect Gmail")}</button>}
       {!disconnected&&!grant.send&&<button className="ui-button" type="button" onClick={event => connect(true, event.currentTarget)}>{t("Authorize sending with Gmail")}</button>}
+      <details>
+        <summary>{t("Gmail OAuth client settings")}</summary>
+        <p>{t("Enter the Desktop app client credentials from Google Cloud. They are saved in this device's credential store.")}</p>
+        <form onSubmit={event => {
+          event.preventDefault();
+          void run("configureClient", () => invoke<Grant>({
+            kind: "configureClient", accountId: id, clientId: clientId.trim(), clientSecret,
+          }), result => {
+            setClientId("");
+            setClientSecret("");
+            saveGrant(result);
+            setNotice(t("Gmail client settings saved. Sign in to authorize this account."));
+          });
+        }}>
+          <label>{t("Google OAuth client ID")} <input className="ui-input" value={clientId} onChange={event => setClientId(event.target.value)} autoComplete="off" required /></label>
+          <label>{t("Google OAuth client secret")} <input className="ui-input" type="password" value={clientSecret} onChange={event => setClientSecret(event.target.value)} autoComplete="new-password" required /></label>
+          <button className="ui-button" type="submit">{t("Save Gmail client settings")}</button>
+        </form>
+      </details>
       <MailDisconnect connected={!disconnected} label={t("Disconnect Gmail")} prompt={t("Disconnect Gmail on this device? Saved drafts will remain.")}
         disconnect={clear=>run("disconnect",()=>invoke<{revoked:boolean}>({kind:"disconnect",accountId:id,clearCache:clear}),r=>{
           saveGrant(none);

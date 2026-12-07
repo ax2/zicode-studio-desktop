@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::{Client, Url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::future::Future;
 use tokio::{
@@ -30,21 +30,62 @@ pub struct Config {
     pub id: String,
     pub secret: Zeroizing<String>,
 }
+#[derive(Serialize, Deserialize)]
+struct StoredConfig {
+    id: String,
+    secret: String,
+}
+impl Drop for StoredConfig {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.secret.zeroize();
+    }
+}
 impl Config {
-    pub fn load() -> Result<Self> {
-        let id =
-            std::env::var("STUDIO_GMAIL_CLIENT_ID").map_err(|_| "gmail_client_not_configured")?;
-        if !id.ends_with(".apps.googleusercontent.com") || id.len() > 256 {
-            return Err("gmail_client_not_configured");
-        }
-        let secret = Zeroizing::new(
-            std::env::var("STUDIO_GMAIL_CLIENT_SECRET")
-                .map_err(|_| "gmail_client_not_configured")?,
-        );
-        if secret.is_empty() {
-            return Err("gmail_client_not_configured");
+    fn checked(id: String, secret: String) -> Result<Self> {
+        let secret = Zeroizing::new(secret);
+        if !id.ends_with(".apps.googleusercontent.com")
+            || id.len() > 256
+            || id.chars().any(|c| c.is_whitespace() || c.is_control())
+            || secret.is_empty()
+            || secret.len() > 2048
+            || secret.chars().any(char::is_control)
+        {
+            return Err("gmail_client_invalid");
         }
         Ok(Self { id, secret })
+    }
+    pub fn save(key: &str, id: String, secret: String) -> Result<()> {
+        let config = Self::checked(id, secret)?;
+        let stored = StoredConfig {
+            id: config.id,
+            secret: config.secret.to_string(),
+        };
+        let encoded = Zeroizing::new(
+            serde_json::to_string(&stored).map_err(|_| "gmail_credentials_unavailable")?,
+        );
+        keyring::Entry::new(super::SERVICE, &format!("{key}:oauth-client"))
+            .and_then(|entry| entry.set_password(&encoded))
+            .map_err(|_| "gmail_credentials_unavailable")
+    }
+    pub fn load(key: &str) -> Result<Self> {
+        let entry = keyring::Entry::new(super::SERVICE, &format!("{key}:oauth-client"))
+            .map_err(|_| "gmail_credentials_unavailable")?;
+        match entry.get_password() {
+            Ok(raw) => {
+                let stored: StoredConfig = serde_json::from_str(&Zeroizing::new(raw))
+                    .map_err(|_| "gmail_credentials_unavailable")?;
+                return Self::checked(stored.id.clone(), stored.secret.clone())
+                    .map_err(|_| "gmail_client_not_configured");
+            }
+            Err(keyring::Error::NoEntry) => {}
+            Err(_) => return Err("gmail_credentials_unavailable"),
+        }
+        let id =
+            std::env::var("STUDIO_GMAIL_CLIENT_ID").map_err(|_| "gmail_client_not_configured")?;
+        let secret = std::env::var("STUDIO_GMAIL_CLIENT_SECRET")
+            .map_err(|_| "gmail_client_not_configured")?;
+        Self::checked(id, secret).map_err(|_| "gmail_client_not_configured")
     }
 }
 pub struct Login {
@@ -223,4 +264,28 @@ pub async fn tokens(
         return Err("gmail_invalid_response");
     }
     Ok(tok)
+}
+
+#[cfg(test)]
+mod client_config_tests {
+    use super::Config;
+
+    #[test]
+    fn validates_oauth_client_credentials_before_storage() {
+        let valid = Config::checked(
+            "fixture.apps.googleusercontent.com".into(),
+            "fixture-secret".into(),
+        )
+        .unwrap();
+        assert_eq!(valid.id, "fixture.apps.googleusercontent.com");
+        assert!(Config::checked("invalid".into(), "fixture-secret".into()).is_err());
+        assert!(Config::checked(
+            "bad id.apps.googleusercontent.com".into(),
+            "fixture-secret".into()
+        )
+        .is_err());
+        assert!(Config::checked(valid.id.clone(), String::new()).is_err());
+        assert!(Config::checked(valid.id.clone(), "line\nbreak".into()).is_err());
+        assert!(Config::checked(valid.id, "x".repeat(2049)).is_err());
+    }
 }
