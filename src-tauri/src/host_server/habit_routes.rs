@@ -407,8 +407,13 @@ mod tests {
         const BUILTIN: &str = "com.zicode.habits";
         const SCENE: &str = "programming";
         const LEGACY_ID: &str = "51a5d397dfb149f38e1570c62250bdf4";
-        const PACKAGE_DIGEST: &str =
-            "808b65b8a7303a8918586b9524decb37284a36549b0976492ad269fbe73461a4";
+        let package_digest = std::env::var("ZICODE_TEST_HABITS_DIGEST").unwrap();
+        assert!(
+            package_digest.len() == 64
+                && package_digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        );
         const LEGACY_DIGEST: &str =
             "72c9f0fb4c38f848becc17704c6215bcb796a96e1366da68299f40ffd8533be2";
         let package = PathBuf::from(std::env::var_os("ZICODE_TEST_HABITS_PACKAGE").unwrap());
@@ -464,7 +469,7 @@ mod tests {
 
         let preview = host.preview_developer_plugin(&package).unwrap();
         assert_eq!(preview.plugin_id, BUNDLE);
-        assert_eq!(preview.content_sha256, PACKAGE_DIGEST);
+        assert_eq!(preview.content_sha256, package_digest);
         assert_eq!(preview.permissions, vec!["storage.plugin"]);
         assert_eq!(preview.capability_count, 4);
         host.install_previewed_developer_plugin(&package, &preview.content_sha256)
@@ -502,7 +507,7 @@ mod tests {
             .capability_broker
             .lock()
             .unwrap()
-            .habits_fixture_digest = Some(PACKAGE_DIGEST.into());
+            .habits_fixture_digest = Some(package_digest);
         let view = response_json(
             get(
                 "/v2/plugin-views/source",
