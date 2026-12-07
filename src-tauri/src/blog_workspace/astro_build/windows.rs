@@ -1,9 +1,16 @@
 //! A fixed Windows launcher for the reviewed Astro snapshot. No inherited environment.
+#[path = "windows/job_events.rs"]
+mod job_events;
+#[path = "windows/log.rs"]
+mod log;
+
 use super::MANAGED_CONFIG_NAME;
+use job_events::JobEvents;
+use log::read_log;
 use std::{
     ffi::OsStr,
     fs::File,
-    io::{self, Read},
+    io,
     mem::{size_of, size_of_val},
     os::windows::{
         ffi::OsStrExt,
@@ -55,7 +62,6 @@ use windows_sys::Win32::{
 };
 
 const TIME_LIMIT: Duration = Duration::from_secs(120);
-const LOG_LIMIT: usize = 48 * 1024;
 const START: &str = "blog_build_start_failed";
 const FAILED: &str = "blog_build_failed";
 const CANCELLED: &str = "blog_build_cancelled";
@@ -101,8 +107,15 @@ pub(super) fn run(
     if let Err(error) = child.drain() {
         return Err(start_error("stop the Astro process job")(error));
     }
+    child.poll_events();
+    let memory_limit = child.memory_limit_observed();
     drop(child);
-    let diagnostics = log.join().unwrap_or_default();
+    let mut diagnostics = log.join().unwrap_or_default();
+    if memory_limit && !matches!(result, Ok(0)) {
+        diagnostics.push_str(
+            "\nWindows Job reported a job memory limit event; an allocation was rejected.\n",
+        );
+    }
     if let Err(error) = profile.remove() {
         return Err((
             START,
@@ -418,6 +431,7 @@ struct Child {
     job: OwnedHandle,
     process: OwnedHandle,
     assigned: bool,
+    events: Option<JobEvents>,
 }
 
 impl Child {
@@ -444,6 +458,8 @@ impl Child {
                 size_of_val(&limits) as u32,
             )
         })?;
+        // Telemetry must not change whether the isolated build can start.
+        let events = JobEvents::attach(job.as_raw_handle()).ok();
         let stdin = inherit(input.as_raw_handle())?;
         let stdout = inherit(output)?;
         let handles = [stdin.as_raw_handle(), stdout.as_raw_handle()];
@@ -494,6 +510,7 @@ impl Child {
             job,
             process,
             assigned: false,
+            events,
         };
         let thread = handle(info.hThread)?;
         let job = child.job.as_raw_handle();
@@ -517,6 +534,7 @@ impl Child {
     fn wait(&self, cancel: &CancellationToken) -> Result<u32, &'static str> {
         let deadline = Instant::now() + TIME_LIMIT;
         while !cancel.is_cancelled() {
+            self.poll_events();
             match unsafe { WaitForSingleObject(self.process.as_raw_handle(), 50) } {
                 WAIT_OBJECT_0 => {
                     let mut code = 0;
@@ -530,6 +548,18 @@ impl Child {
             }
         }
         Err(CANCELLED)
+    }
+
+    fn poll_events(&self) {
+        if let Some(events) = &self.events {
+            events.poll();
+        }
+    }
+
+    fn memory_limit_observed(&self) -> bool {
+        self.events
+            .as_ref()
+            .is_some_and(JobEvents::observed_memory_limit)
     }
 
     fn drain(&self) -> io::Result<()> {
@@ -596,6 +626,8 @@ fn environment(temp: &Path, source: &Path, runtime: &Path) -> io::Result<Vec<u16
     let mut entries = [
         format!("APPDATA={}", temp.display()),
         "ASTRO_TELEMETRY_DISABLED=1".into(),
+        // Astro compiles WASM and JavaScript in the same bounded Windows job.
+        "BUN_JSC_useConcurrentJIT=0".into(),
         "CI=1".into(),
         format!("ESBUILD_BINARY_PATH={}", esbuild.display()),
         format!("HOME={}", temp.display()),
@@ -611,25 +643,6 @@ fn environment(temp: &Path, source: &Path, runtime: &Path) -> io::Result<Vec<u16
     ];
     entries.sort_unstable_by_key(|entry| entry.to_ascii_lowercase());
     Ok(entries.iter().flat_map(wide).chain(Some(0)).collect())
-}
-
-fn read_log(mut reader: impl Read) -> String {
-    let mut captured = Vec::new();
-    let mut buffer = [0; 4096];
-    let mut truncated = false;
-    while let Ok(count) = reader.read(&mut buffer) {
-        if count == 0 {
-            break;
-        }
-        let take = count.min(LOG_LIMIT - captured.len());
-        captured.extend_from_slice(&buffer[..take]);
-        truncated |= count > take;
-    }
-    let mut log = String::from_utf8_lossy(&captured).trim().to_owned();
-    if truncated {
-        log.push_str("\n[output truncated]");
-    }
-    log
 }
 
 #[cfg(test)]

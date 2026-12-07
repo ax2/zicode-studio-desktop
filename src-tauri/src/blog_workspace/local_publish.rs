@@ -458,16 +458,24 @@ impl Manifest {
         checkpoint: impl Fn() -> Result<(), &'static str>,
         durable: bool,
     ) -> Result<(), &'static str> {
+        let mut pinned_parent: Option<(PathBuf, Vec<File>, Vec<File>)> = None;
         for (id, proof) in &self.files {
             checkpoint()?;
             let relative = local_path(id);
-            let source = source_root.join(&relative);
-            let _held = pinned(source.parent().ok_or(CHANGED)?).map_err(|_| CHANGED)?;
-            let source = open_regular(&source).map_err(|_| CHANGED)?;
-            let target = target_root.join(relative);
-            let _target =
-                hold_child_directories(target_root, target.parent().ok_or(WRITE_FAILED)?, true)
+            let parent = relative.parent().ok_or(CHANGED)?;
+            if pinned_parent
+                .as_ref()
+                .is_none_or(|(held, _, _)| held != parent)
+            {
+                let source_directory = source_root.join(parent);
+                let target_directory = target_root.join(parent);
+                let source_handles = pinned(&source_directory).map_err(|_| CHANGED)?;
+                let target_handles = hold_child_directories(target_root, &target_directory, true)
                     .map_err(|_| WRITE_FAILED)?;
+                pinned_parent = Some((parent.to_owned(), source_handles, target_handles));
+            }
+            let source = open_regular(&source_root.join(&relative)).map_err(|_| CHANGED)?;
+            let target = target_root.join(relative);
             let mut output = OpenOptions::new()
                 .write(true)
                 .create_new(true)

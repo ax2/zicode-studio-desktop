@@ -8,9 +8,10 @@ if (
 	Object.keys(config).some((key) => !supported.has(key)) ||
 	(config.output !== undefined && config.output !== "static")
 ) {
-	throw new Error(
-		"Studio supports static Astro configuration with only site, base, and trailingSlash.",
-	);
+	const reason =
+		"Studio supports static Astro configuration with only site, base, and trailingSlash.";
+	console.error(reason);
+	throw new Error(reason);
 }
 
 export default {
