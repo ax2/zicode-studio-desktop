@@ -171,8 +171,13 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     });
     setEdit(editor(path, raw, framework));
     setDirty(false);
-    await loadSite(await invoke<Site>({ action: "list" }));
-    setStatus(t("Article saved locally"));
+    try {
+      await loadSite(await invoke<Site>({ action: "list" }));
+      setStatus(t("Article saved locally"));
+    } catch (error) {
+      // The write already succeeded; do not report the subsequent refresh as a failed save.
+      setStatus(`${t("Article saved locally")} · ${t(messageForError(error))}`);
+    }
   }
   const paths =
     site?.paths.filter((p) => {
