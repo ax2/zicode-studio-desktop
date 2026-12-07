@@ -994,6 +994,46 @@ it("focuses the opened reader and returns to the exact account result while its 
   expect(screen.getByText("First account body")).toBeTruthy();
 });
 
+it.each([
+  ["studio-mail-cache-cleared", false],
+  ["studio-mail-cache-updated", false],
+  ["studio-mail-cache-updated", true],
+] as const)("restores focus after %s invalidates an open cross-account reader (focus moved: %s)", async (event, moved) => {
+  setLocale("en");
+  const original = { ...secondHit, provider: "alibaba", folder: "Archive", epoch: 7 };
+  const replacement = { ...original, epoch: 8, subject: "Replacement Archive message" };
+  const accounts = [firstHit, original].map(hit => ({id: hit.account, provider: hit.provider, address: hit.address}));
+  const invoke = vi.fn().mockResolvedValueOnce({items: [firstHit, original], more: false})
+    .mockResolvedValueOnce({items: event === "studio-mail-cache-cleared" ? [firstHit] : [firstHit, replacement], more: false});
+  const gmail = vi.fn(async () => ({plainText: "First account cached body"}));
+  const alibaba = vi.fn(async (request: Record<string, unknown>) => ({text: request.uidValidity === 7 ? "Old Archive body" : "Replacement Archive body"}));
+  render(<CachedMailSearch accounts={accounts} current="a" invoke={invoke as Invoke} observedReadAccess={observedReadAccess}
+    gmail={emptyDirectory(gmail as Invoke)} alibaba={alibaba as Invoke}/>);
+  fireEvent.change(screen.getByLabelText("Search scope"), {target: {value: ""}});
+  fireEvent.change(screen.getByLabelText("Search cached mail"), {target: {value: "fixture"}});
+  fireEvent.click(screen.getByRole("button", {name: "Search"}));
+  const old = await screen.findByRole("button", {name: /^Second fixture/});
+  old.focus();
+  fireEvent.click(old);
+  await screen.findByText("Old Archive body");
+  expect(document.activeElement).toBe(screen.getByRole("heading", {name: "Second fixture"}));
+  const input = screen.getByRole("searchbox");
+  if (moved) input.focus();
+  await act(async () => window.dispatchEvent(new CustomEvent(event, {detail: "b"})));
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(screen.queryByRole("button", {name: /^Second fixture/})).toBeNull();
+  const first = screen.getByRole("button", {name: /^First fixture/});
+  expect(document.activeElement).toBe(moved ? input : first);
+  expect(input).toHaveProperty("value", "fixture");
+  expect(gmail).not.toHaveBeenCalled();
+  expect(alibaba).toHaveBeenCalledExactlyOnceWith({kind: "cachedBody", accountId: "b", folder: "Archive", uidValidity: 7, uid: 42});
+  if (event === "studio-mail-cache-updated") {
+    fireEvent.click(screen.getByRole("button", {name: /^Replacement Archive message/}));
+    await screen.findByText("Replacement Archive body");
+    expect(alibaba).toHaveBeenLastCalledWith({kind: "cachedBody", accountId: "b", folder: "Archive", uidValidity: 8, uid: 42});
+  }
+});
+
 it.each(["Next", "Previous"] as const)("keeps the %s pagination control focused through a failed read", async control => {
   let fail!: (reason: Error) => void;
   const pending = new Promise<never>((_resolve, reject) => { fail = reject; });

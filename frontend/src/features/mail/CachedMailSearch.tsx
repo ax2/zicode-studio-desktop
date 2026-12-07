@@ -91,14 +91,15 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const refreshRetryInFlight = useRef(false);
   const firstResult = useRef<HTMLButtonElement>(null);
   const pendingPageControl = useRef<HTMLButtonElement | null>(null);
-  const paginationFocus = useRef<HTMLButtonElement | null>(null);
+  const focusOnRemoval = useRef<Element | null>(null);
+  const readingArticle = useRef<HTMLElement>(null);
   const readingHeading = useRef<HTMLHeadingElement>(null);
   const openedResult = useRef<{button: HTMLButtonElement; focusPending: boolean} | null>(null);
   useLayoutEffect(() => {
-    const button = paginationFocus.current;
-    paginationFocus.current = null;
-    if (!button || button.isConnected) return;
-    const owner = button.ownerDocument;
+    const previous = focusOnRemoval.current;
+    focusOnRemoval.current = null;
+    if (!previous || previous.isConnected) return;
+    const owner = previous.ownerDocument;
     if (owner.activeElement !== owner.body) return;
     (firstResult.current ?? queryInput.current)?.focus();
   });
@@ -130,6 +131,9 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
 
   const closeReading = useCallback((account?: string) => {
     if (account && readingRequest.current?.hit.account !== account) return;
+    const article = readingArticle.current;
+    const active = article?.ownerDocument.activeElement;
+    if (active && article?.contains(active)) focusOnRemoval.current = active;
     readingRequest.current = null;
     openedResult.current = null;
     setReading(null);
@@ -140,7 +144,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     requestedOffset.current = null;
     displayedOffset.current = null;
     pendingPageControl.current = null;
-    paginationFocus.current = null;
+    focusOnRemoval.current = null;
     ++searchGeneration.current;
     updatedAccounts.current.clear();
     refreshRetryInFlight.current = false;
@@ -230,7 +234,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       displayedOffset.current = nextOffset;
       requestedOffset.current = nextOffset;
       const focusOwner = pendingPageControl.current ?? button ?? refreshRetry.current;
-      paginationFocus.current = focusOwner && focusOwner.ownerDocument.activeElement === focusOwner ? focusOwner : null;
+      if (focusOwner && focusOwner.ownerDocument.activeElement === focusOwner) focusOnRemoval.current = focusOwner;
       setFailedRefresh(null);
       setPage(results);
       setOffset(nextOffset);
@@ -408,7 +412,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       {offset>0 && <button className="ui-button" type="button" aria-disabled={searchBlocked || undefined} onClick={event => navigatePage(offset - 40, event.currentTarget)}>{t("Previous")}</button>}
       {page.more && <button className="ui-button" type="button" aria-disabled={searchBlocked || undefined} onClick={event => navigatePage(offset + 40, event.currentTarget)}>{t("Next")}</button>}
     </>}
-    {reading && <article aria-label={t("Cached message")} aria-busy={loadingBody || replying}>
+    {reading && <article ref={readingArticle} aria-label={t("Cached message")} aria-busy={loadingBody || replying}>
       <h3 ref={readingHeading} tabIndex={-1} translate="no">{reading.hit.subject||t("No subject")}</h3>
       <button className="ui-button" type="button" onClick={returnToResults}>{t("Back to search results")}</button>
       <p translate="no">{reading.hit.sender} · {reading.hit.address}</p>
