@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { ArchivedOutput } from "./ComfyOutputReview";
 import { ComfyOutputs, useComfyOutputReview } from "./ComfyOutputReview";
@@ -96,8 +96,9 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
   );
   const [port, setPort] = useState("8188");
   const [attempts, setAttempts] = useState<Attempt[] | null>(null);
-  const [readStatus, setReadStatus] = useState<"ordinary" | "uncertain">();
-  const readScope = confirmationStatus === "uncertain" ? "uncertain" : "ordinary";
+  const [readStatus, setReadStatus] = useState<"ordinary" | "pending" | "uncertain">();
+  const readScope = confirmationStatus ?? "ordinary";
+  const confirmedAttempt = useRef<Attempt | null>(null);
   const [checking, setChecking] = useState(false);
   const [statusError, setStatusError] = useState(false);
   const [reload, setReload] = useState(0);
@@ -116,6 +117,7 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
         setConfirmationStatus("pending");
         try {
           const { attempt } = (await request({ kind: "confirm", token })) as { attempt: Attempt };
+          confirmedAttempt.current = attempt;
           setConfirmationStatus(null);
           setAttempts((entries) => [
             attempt,
@@ -140,10 +142,18 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
   useEffect(() => {
     let current = true;
     setStatusError(false);
+    if (readScope === "pending") {
+      setReadStatus("pending");
+      setAttempts(null);
+      return () => { current = false; };
+    }
     void request({ kind: "list", selection }).then(
       (result) => {
         if (current) {
-          setAttempts((result as { attempts: Attempt[] }).attempts);
+          const entries = (result as { attempts: Attempt[] }).attempts;
+          const confirmed = confirmedAttempt.current;
+          setAttempts(confirmed && !entries.some((entry) => entry.id === confirmed.id) ? [confirmed, ...entries] : entries);
+          if (confirmed && entries.some((entry) => entry.id === confirmed.id)) confirmedAttempt.current = null;
           setReadStatus(readScope);
         }
       },
