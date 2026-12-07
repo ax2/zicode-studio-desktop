@@ -121,6 +121,8 @@ export default {
   "Choose a person and describe the outfit. Review the model and images before uploading.":
     "选择人物图片并描述新服装，上传前核对模型和图片。",
   "Reload image settings": "重新加载图像设置",
+  "The previous confirmation outcome is unknown. Check saved attempts before starting another plan.": "上次确认的结果未知。开始新计划前，请检查已保存的任务。",
+  "Start another plan after checking": "检查后开始新计划",
   "Reloading replaces unsaved image model edits.": "重新加载会替换尚未保存的图像模型修改。",
   "Person image": "人物原图",
   "Clothing reference (optional)": "服装参考图（可选）",
