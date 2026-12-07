@@ -80,13 +80,14 @@ export function AssetLibrary({
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh explicitly reloads the current page after import or retry.
   useEffect(() => {
     let current = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     setBusy(true);
     setError("");
     setListing(null);
     setPreviews({});
     const request = (value: Record<string, unknown>) =>
       invoke("visual_assets_control", { workspaceId, request: value });
-    async function load() {
+    async function load(attempt = 0) {
       try {
         const result = (await request({
           kind: "list",
@@ -134,6 +135,14 @@ export function AssetLibrary({
         }
       } catch (reason) {
         if (current) {
+          // The catalog can be briefly locked by another local read. Only retry
+          // this list request; imports and other user actions remain explicit.
+          const code = reason instanceof Error ? reason.message : String(reason);
+          const delay = [80, 160, 320][attempt];
+          if (code === "visual_assets_busy" && delay !== undefined) {
+            retryTimer = setTimeout(() => void load(attempt + 1), delay);
+            return;
+          }
           setError(
             t(
               String(reason).includes("visual_assets_invalid_tags")
@@ -150,6 +159,7 @@ export function AssetLibrary({
     void load();
     return () => {
       current = false;
+      clearTimeout(retryTimer);
     };
   }, [invoke, workspaceId, after, query, tag, collectionId, duplicatesOnly, refresh]);
 
