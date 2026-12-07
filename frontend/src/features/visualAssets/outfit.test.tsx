@@ -77,6 +77,54 @@ const plan: OutfitPlan = {
   references: [{ assetId: 1, name: "person.png", sha256: "source-hash" }],
   prompt: "Frozen blue jacket prompt",
 };
+
+it.each(["missing task", "invalid preview"] as const)(
+  "withdraws approval after refresh: %s",
+  async (outcome) => {
+    let refreshing = false;
+    const request = vi.fn(async (action: Record<string, unknown>) => {
+      if (action.kind === "status") {
+        const lost = refreshing && outcome === "missing task";
+        return {
+          job: lost ? null : { id: "saved-job", state: "ready", plan, created: 1 },
+          active: false,
+          archived: null,
+        };
+      }
+      if (action.kind === "preview") {
+        return {
+          mimeType: refreshing ? "text/html" : "image/png",
+          base64: "aW1hZ2U=",
+          sha256: "output-hash",
+        };
+      }
+      throw new Error(`Unexpected ${action.kind}`);
+    });
+    const approveName = "Approve and save outfit result";
+    render(<OutfitTask id="saved-job" request={request} library={vi.fn()} libraryId="library" />);
+
+    fireEvent.load(await screen.findByAltText("Generated outfit"));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: approveName }).disabled).toBe(false);
+    refreshing = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh generation status" }));
+    await screen.findByText(
+      outcome === "missing task"
+        ? "No saved image task was found. Check settings and review a new plan."
+        : "Preview unavailable",
+    );
+    expect(screen.queryByRole("button", { name: approveName })).toBeNull();
+    expect(screen.queryByAltText("Generated outfit")).toBeNull();
+
+    refreshing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh generation status" }));
+    const image = await screen.findByAltText("Generated outfit");
+    const approve = screen.getByRole<HTMLButtonElement>("button", { name: approveName });
+    expect(approve.disabled).toBe(true);
+    fireEvent.load(image);
+    expect(approve.disabled).toBe(false);
+  },
+);
+
 function host(state: "unknown" | "ready" = "unknown", lostReceipt = false) {
   const actions: Record<string, unknown>[] = [];
   const invoke = vi.fn<Invoke>(async (_command, args) => {

@@ -50,6 +50,8 @@ export function OutfitTask({
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     setError("");
+    setPreview(undefined);
+    setLoadedDigest("");
     async function read(attempt = 0) {
       let next: Status;
       try {
@@ -75,8 +77,18 @@ export function OutfitTask({
             id,
             ...(inspect ? { inspect: true } : {}),
           })) as Preview & { mimeType: string };
-          if (current && result.mimeType === "image/png" && result.base64.length <= 700_000)
+          if (!current) return;
+          if (
+            result?.mimeType === "image/png" &&
+            typeof result.base64 === "string" &&
+            result.base64.length > 0 &&
+            result.base64.length <= 700_000 &&
+            result.sha256
+          ) {
             setPreview(result);
+          } else {
+            setError(t("Preview unavailable"));
+          }
         }
         if (next.active && next.job?.state === "unknown")
           timer = setTimeout(() => void read(), 2500);
@@ -102,7 +114,8 @@ export function OutfitTask({
     }
   }
   async function approve() {
-    if (!preview || loadedDigest !== preview.sha256 || saving.current) return;
+    if (status?.job?.state !== "ready" || !preview || loadedDigest !== preview.sha256 || saving.current)
+      return;
     saving.current = true;
     setBusy(true);
     setError("");
@@ -254,7 +267,7 @@ export function OutfitTask({
           )}
         </p>
       ) : (
-        preview && (
+        status?.job?.state === "ready" && preview && (
           <button
             type="button"
             className="ui-button ui-button--primary"
