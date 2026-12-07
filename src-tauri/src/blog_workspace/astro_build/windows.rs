@@ -626,6 +626,8 @@ fn environment(temp: &Path, source: &Path, runtime: &Path) -> io::Result<Vec<u16
     let mut entries = [
         format!("APPDATA={}", temp.display()),
         "ASTRO_TELEMETRY_DISABLED=1".into(),
+        // Astro compiles WASM and JavaScript in the same bounded Windows job.
+        "BUN_JSC_useConcurrentJIT=0".into(),
         "CI=1".into(),
         format!("ESBUILD_BINARY_PATH={}", esbuild.display()),
         format!("HOME={}", temp.display()),
