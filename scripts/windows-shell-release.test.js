@@ -215,8 +215,12 @@ it("builds the Windows bridge before bundling and requires the installer DLL in 
   const exporter = read("./export-windows-candidate.ps1");
   expect(exporter).toContain("$files = @($entries[0], $shell)");
   expect(exporter).toContain("Copy-Item -LiteralPath $shell.FullName -Destination (Join-Path $candidate $shellName)");
+  expect(workflow).toContain("export-windows-candidate.ps1 -AttestedShellSha256 $verified.shellSha256");
+  expect(exporter).toContain("$expectedShell = $AttestedShellSha256");
   expect(exporter).toContain("Get-FileHash -LiteralPath $stagedShell -Algorithm SHA256");
-  expect(exporter).toContain("Installer Explorer selection bridge differs from the staged build");
+  const shellHash = "(Get-FileHash -LiteralPath $shell.FullName -Algorithm SHA256).Hash.ToLowerInvariant()";
+  const mismatch = exporter.split(`if (${shellHash} -cne $expectedShell) {`)[1]?.split("}")[0];
+  expect(mismatch).toContain("throw 'Installer Explorer selection bridge differs from the verified build digest'");
 });
 
 it("fails a successful local compile when the resource update is rejected", async () => {

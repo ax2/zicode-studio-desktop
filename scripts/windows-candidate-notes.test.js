@@ -16,9 +16,15 @@ const launch = promisify(execFile);
 it("uploads one Windows installer and makes its receipt independently available before optional replay", () => {
   const definition = parse(read("../.github/workflows/windows-candidate.yml"));
   expect(Object.keys(definition.on)).toEqual(["workflow_dispatch"]);
-  expect(definition.on.workflow_dispatch.inputs.notes_replay).toMatchObject({ type: "boolean", default: false });
+  const inputs = definition.on.workflow_dispatch.inputs;
+  expect(inputs.notes_replay).toMatchObject({ type: "boolean", default: false });
+  expect(inputs.attest_candidate).toMatchObject({ type: "boolean", default: false });
   expect(definition.permissions).toEqual({ contents: "read" });
-  expect(Object.keys(definition.jobs)).toEqual(["build"]);
+  expect(Object.keys(definition.jobs)).toEqual(["build", "attest-standard"]);
+  expect(definition.jobs["attest-standard"]).toMatchObject({
+    needs: "build",
+    if: "github.repository == 'ax2/zicode-studio-desktop' && inputs.rust_profile == 'standard' && inputs.attest_candidate",
+  });
   const steps = definition.jobs.build.steps;
   const installUpload = steps.find(step => step.with?.name?.startsWith("studio-windows-candidate-"));
   const receiptUpload = steps.find(step => step.with?.name?.startsWith("studio-windows-receipt-"));
