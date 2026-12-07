@@ -659,7 +659,7 @@ pub(super) fn builtin_manifests() -> Vec<(Value, bool, bool)> {
                         {
                             "name": "idphoto_layout",
                             "title": "证件照排版",
-                            "description": "把一张人像照片按证件照模板（一寸/二寸/签证等）裁剪、可选替换底色（白/红/蓝/浅蓝），排版到打印纸（5寸/6寸/A4）并输出 PNG；返回可直接展示与打印的图片地址。image 参数传照片的 data URL 或文件路径。",
+                            "description": "把一张人像照片按证件照模板（一寸/二寸/签证等）裁剪、可选替换底色（白/红/蓝/浅蓝），排版到打印纸（5寸/6寸/A4）并输出 PNG；返回可直接展示与打印的图片地址。image 传 PNG、JPEG 或 WebP 的 Base64 data URL，或当前工作区内不超过 64 MiB 的普通图片文件相对路径或绝对路径。工作区之外的原图请在证件照工作台选择。",
                             "capability": "idphoto.layout",
                             "inputSchema": {
                                 "type": "object",

@@ -9,7 +9,9 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageBuffer, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+mod files;
 pub(crate) mod output;
 
 pub const DPI: f64 = 300.0;
@@ -82,8 +84,7 @@ pub struct IdPhotoSlot {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdPhotoRequest {
-    /// data URL（`data:image/...;base64,...`）或文件路径（绝对路径，
-    /// 或相对工作区根目录的路径）
+    /// 工作台只传图片 data URL。Pi 也可传当前工作区内的相对或绝对路径。
     pub image: String,
     pub template: String,
     pub sheet: String,
@@ -161,25 +162,36 @@ fn background_rgb(name: &str) -> Option<[u8; 3]> {
     }
 }
 
-/// 解码输入：data URL 或文件路径。
 fn decode_image(input: &str, workspace_root: &Path) -> Result<DynamicImage, String> {
-    if let Some(payload) = input.strip_prefix("data:") {
-        let base64_part = payload
-            .split_once(',')
-            .map(|(_, body)| body)
-            .ok_or_else(|| "Invalid data URL".to_string())?;
+    let (bytes, declared) = if let Some(payload) = input.strip_prefix("data:") {
+        let (header, data) = payload.split_once(',').ok_or("Invalid photo data URL")?;
+        let format = match header.to_ascii_lowercase().as_str() {
+            "image/png;base64" => image::ImageFormat::Png,
+            "image/jpeg;base64" | "image/jpg;base64" => image::ImageFormat::Jpeg,
+            "image/webp;base64" => image::ImageFormat::WebP,
+            _ => return Err("Expected a PNG, JPEG or WebP photo data URL".into()),
+        };
         let bytes = base64::engine::general_purpose::STANDARD
-            .decode(base64_part)
-            .map_err(|error| format!("Invalid base64 image: {error}"))?;
-        return image::load_from_memory(&bytes)
-            .map_err(|error| format!("Cannot decode image: {error}"));
-    }
-    let path = if Path::new(input).is_absolute() {
-        PathBuf::from(input)
+            .decode(data)
+            .map_err(|_| "Invalid base64 photo")?;
+        (bytes, Some(format))
     } else {
-        workspace_root.join(input)
+        let bytes = files::read_source(workspace_root, Path::new(input))
+            .map_err(|_| "Choose a regular photo up to 64 MiB inside this workspace, or add it in ID Photo Layout.")?;
+        (bytes, None)
     };
-    image::open(&path).map_err(|error| format!("Cannot open image {}: {error}", path.display()))
+    let format = image::guess_format(&bytes).map_err(|_| "Cannot identify the selected photo")?;
+    if declared.is_some_and(|mime| mime != format) {
+        return Err("Photo format does not match its declared type".into());
+    }
+    if !matches!(
+        format,
+        image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP
+    ) {
+        return Err("Choose a PNG, JPEG or WebP photo".into());
+    }
+    image::load_from_memory_with_format(&bytes, format)
+        .map_err(|_| "Cannot decode the selected photo".into())
 }
 
 /// 边缘洪水填充替换底色：把与边框主色相近的连通背景区域替换为目标色。
@@ -656,6 +668,68 @@ mod tests {
         assert_eq!(decoded.width(), mm_to_px(102.0));
         assert_eq!(decoded.height(), mm_to_px(152.0));
         std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn workspace_photo_generates_a_sheet_without_changing_the_original() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().canonicalize().unwrap();
+        let relative = Path::new("photos").join("合成人像.png");
+        let original = workspace.path().join(&relative);
+        std::fs::create_dir(original.parent().unwrap()).unwrap();
+        RgbaImage::from_pixel(50, 70, Rgba([80, 90, 115, 255]))
+            .save(&original)
+            .unwrap();
+        let before = std::fs::read(&original).unwrap();
+        let mut request = IdPhotoRequest {
+            image: relative.to_str().unwrap().into(),
+            template: "one_inch".into(),
+            sheet: "5inch".into(),
+            background: "keep".into(),
+            tolerance: 48,
+            crop: None,
+            cols: None,
+            rows: None,
+            border_px: 0,
+            slots: None,
+        };
+        let first = layout(&request, &root, "fixture").unwrap();
+        request.image = original.to_str().unwrap().into();
+        let second = layout(&request, &root, "fixture").unwrap();
+        assert_ne!(first.file_name, second.file_name);
+        assert_eq!(
+            output::read(&root, &first.file_name).unwrap(),
+            output::read(&root, &second.file_name).unwrap()
+        );
+        assert_eq!(std::fs::read(&original).unwrap(), before);
+        let unrelated = tempfile::tempdir().unwrap();
+        let error = layout(&request, unrelated.path(), "other").err().unwrap();
+        assert!(error.contains("inside this workspace"));
+        assert!(!error.contains(&request.image));
+        assert!(!unrelated.path().join(".zicode").exists());
+    }
+
+    #[test]
+    fn inline_photo_type_must_match_the_image_bytes() {
+        let workspace = tempfile::tempdir().unwrap();
+        let img = DynamicImage::ImageRgb8(image::RgbImage::new(20, 28));
+        for (format, mime) in [
+            (image::ImageFormat::Png, "image/png"),
+            (image::ImageFormat::Jpeg, "image/jpeg"),
+            (image::ImageFormat::WebP, "image/webp"),
+        ] {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut bytes, format).unwrap();
+            let body = base64::engine::general_purpose::STANDARD.encode(bytes.into_inner());
+            let data = format!("data:{mime};base64,{body}");
+            assert_eq!(decode_image(&data, workspace.path()).unwrap().width(), 20);
+            let wrong_type = if mime == "image/png" {
+                "image/jpeg"
+            } else {
+                "image/png"
+            };
+            assert!(decode_image(&data.replace(mime, wrong_type), workspace.path()).is_err());
+        }
     }
 
     #[test]
