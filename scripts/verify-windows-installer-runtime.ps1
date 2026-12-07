@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Installer,[Parameter(Mandatory)][string]$Version,
-  [Parameter(Mandatory)][string]$Receipt,[string]$PreviousInstaller,[string]$PreviousSha256,[switch]$RequireUpgrade)
+  [Parameter(Mandatory)][string]$Receipt,[string]$PreviousInstaller,[string]$PreviousSha256,[switch]$RequireUpgrade,
+  [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PublisherCertificateSha256)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:STUDIO_RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -18,6 +19,33 @@ function Case($id,[scriptblock]$body) {
   try { & $body; $report.cases[$id]=@{status='passed'} }
   catch {$report.cases[$id]=@{status='failed';reason=$_.Exception.Message}; throw}
   finally {Save-Receipt}
+}
+function Verify-CandidateSignature([string]$Path,[ValidateSet('installer','application')][string]$Role) {
+  $options = @{PublisherCertificateSha256=$PublisherCertificateSha256}
+  if ($Role -eq 'installer') {$options.InstallerPath=$Path} else {$options.ApplicationPath=$Path}
+  $proof = & "$PSScriptRoot/verify-windows-release-signatures.ps1" @options | ConvertFrom-Json
+  if ($proof.schemaVersion -ne 1 -or $proof.artifacts.Count -ne 1 -or $proof.artifacts[0].role -cne $Role) {
+    throw 'Unexpected signature verification receipt'
+  }
+  return $proof.artifacts[0]
+}
+function Open-VerifiedCandidate([string]$Path,[string]$Sha256) {
+  # Retain the read lock while Windows opens and executes the verified file.
+  $stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+  try {
+    $current = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream))
+    if ($current -ine $Sha256) {throw 'Signed candidate changed before execution'}
+    return $stream
+  } catch {
+    $stream.Dispose()
+    throw
+  }
+}
+if ($PublisherCertificateSha256) {
+  $report.signatures = [ordered]@{publisherCertificateSha256=$PublisherCertificateSha256.ToLowerInvariant();installer=$null;application=$null}
+  foreach ($id in @('installerSignature','installedExecutableSignature')) {
+    $report.cases[$id]=@{status='notRun';reason='Earlier step did not complete'}
+  }
 }
 Save-Receipt
 $setup=(Get-Item -LiteralPath $Installer -ErrorAction Stop).FullName
@@ -38,6 +66,15 @@ if (!$PreviousInstaller) {
   $report.previousInstallerSha256=$PreviousSha256
 }
 Save-Receipt
+if ($PublisherCertificateSha256) {
+  Case 'installerSignature' {
+    $signature = Verify-CandidateSignature $setup 'installer'
+    if ($signature.sha256 -ine $report.installerSha256 -or $signature.bytes -ne $report.installerBytes) {
+      throw 'Installer bytes differ from the signature verification receipt'
+    }
+    $report.signatures.installer = $signature
+  }
+}
 Add-Type @'
 using System;
 using System.Collections.Generic;
@@ -131,8 +168,16 @@ function Canary {
   } finally { $ready.Dispose() }
 }
 function Run-Installer($file,$mode,$code) {
-  $p=Start-Process -FilePath $file -ArgumentList "$mode /NS /D=$testDir" -WindowStyle Hidden -PassThru
-  if (!$p.WaitForExit(180000) -or $p.ExitCode -ne $code) {throw "Unexpected installer result: mode=$mode exit=$($p.ExitCode), expected=$code"}
+  $locked = $null
+  try {
+    if ($PublisherCertificateSha256 -and $file -ieq $setup) {
+      $locked = Open-VerifiedCandidate $setup $report.signatures.installer.sha256
+    }
+    $p=Start-Process -FilePath $file -ArgumentList "$mode /NS /D=$testDir" -WindowStyle Hidden -PassThru
+    if (!$p.WaitForExit(180000) -or $p.ExitCode -ne $code) {throw "Unexpected installer result: mode=$mode exit=$($p.ExitCode), expected=$code"}
+  } finally {
+    if ($locked) {$locked.Dispose()}
+  }
 }
 $regKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZiCode Studio Desktop'
 function Assert-Clean {
@@ -154,11 +199,12 @@ Case 'lateStartInteractive' {
 $deskName='Guard64-'+[guid]::NewGuid().ToString('N')
 $desk=[Issue64Gui]::CreateDesktop($deskName,[IntPtr]::Zero,[IntPtr]::Zero,0,0x1ff,[IntPtr]::Zero)
 if ($desk -eq [IntPtr]::Zero) {throw 'Isolated test desktop unavailable'}
-$gui=[Issue64Gui]::Start($setup,"/NS /D=$testDir",$testRoot,$deskName)
-[void][Issue64Gui]::CloseHandle($gui.thread)
-$report.wizard=[ordered]@{pid=$gui.pid;image=[Issue64Gui]::Image($gui.process);firstAction=$null;warningSeen=$false;exitCode=$null}
-$owned=$null; $warning=$false
+$gui=$null; $locked=$null; $owned=$null; $warning=$false
 try {
+  if ($PublisherCertificateSha256) {$locked = Open-VerifiedCandidate $setup $report.signatures.installer.sha256}
+  $gui=[Issue64Gui]::Start($setup,"/NS /D=$testDir",$testRoot,$deskName)
+  [void][Issue64Gui]::CloseHandle($gui.thread)
+  $report.wizard=[ordered]@{pid=$gui.pid;image=[Issue64Gui]::Image($gui.process);firstAction=$null;warningSeen=$false;exitCode=$null}
   for ($i=0; $i -lt 360; $i++) {
     if ([Issue64Gui]::WaitForSingleObject($gui.process,0) -eq 0) {break}
     if ([Issue64Gui]::Contains($desk,$gui.pid,'is running')) {
@@ -181,8 +227,9 @@ try {
   Assert-Alive $owned; Assert-Clean
   Write-Output 'PASS actual interactive installer: canary started after wizard was ready; visible warning; exit 42; canary alive; destination and uninstall key absent'
 } finally {
+  if ($locked) {$locked.Dispose()}
   if ($owned) {Assert-Alive $owned; $owned.Kill(); $owned.WaitForExit()}
-  [void][Issue64Gui]::CloseHandle($gui.process)
+  if ($gui) {[void][Issue64Gui]::CloseHandle($gui.process)}
   [void][Issue64Gui]::CloseDesktop($desk)
 }
 }
@@ -227,15 +274,31 @@ if (!$PreviousInstaller) {
     if ((Get-FileHash $note).Hash -ne $noteHash -or (Get-FileHash $attachment).Hash -ne $attachmentHash) {throw 'Synthetic user data changed'}
   }
 }
+if ($PublisherCertificateSha256) {
+  Case 'installedExecutableSignature' {
+    $installed = Join-Path $testDir 'zicode-studio-desktop.exe'
+    $signature = Verify-CandidateSignature $installed 'application'
+    if ($signature.sha256 -ceq $report.signatures.installer.sha256) {
+      throw 'Installer and application are byte-identical.'
+    }
+    $report.signatures.application = $signature
+  }
+}
 if ($checkStartup) {
   Case 'installedStartup' {
     $installed = Join-Path $testDir 'zicode-studio-desktop.exe'
     $checkFrontend = [version]($Version.Split('-')[0]) -ge [version]'0.8.3'
-    $frontend = & "$PSScriptRoot/verify-windows-installed-startup.ps1" -Executable $installed -ProfileDirectory (Join-Path $testRoot 'startup-profile') -CheckFrontend:$checkFrontend
-    $report.startup = @{executableSha256=(Get-FileHash -LiteralPath $installed).Hash; mode='tools-only'; visibleEnabledEntry='Mail'}
-    if ($frontend) {
-      $report.startup.frontendAssetHashes = $frontend.assetHashes
-      $report.startup.visitedRoutes = $frontend.visited
+    $locked = $null
+    try {
+      if ($PublisherCertificateSha256) {$locked = Open-VerifiedCandidate $installed $report.signatures.application.sha256}
+      $frontend = & "$PSScriptRoot/verify-windows-installed-startup.ps1" -Executable $installed -ProfileDirectory (Join-Path $testRoot 'startup-profile') -CheckFrontend:$checkFrontend
+      $report.startup = @{executableSha256=(Get-FileHash -LiteralPath $installed).Hash; mode='tools-only'; visibleEnabledEntry='Mail'}
+      if ($frontend) {
+        $report.startup.frontendAssetHashes = $frontend.assetHashes
+        $report.startup.visitedRoutes = $frontend.visited
+      }
+    } finally {
+      if ($locked) {$locked.Dispose()}
     }
   }
 }
