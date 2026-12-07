@@ -31,6 +31,15 @@ test("checks the selected product inputs without consulting the tag workflow", t
   assert.equal(check("macos-intel", true).status, 0);
   assert.equal(check("windows", false).status, 0);
 
+  const notesPath = join(root, "docs/releases/v1.2.3.md");
+  for (const heading of ["已完成 Issue", "完成的 Issue", "已知问题"]) {
+    writeFileSync(notesPath, "Product changes.\r\n\r\n## " + heading + "\r\n");
+    const publishing = check("windows", true);
+    assert.notEqual(publishing.status, 0);
+    assert.match(publishing.stderr, /Duplicate issue section/);
+  }
+  writeFileSync(notesPath, "Version notes");
+
   const plan = { milestones: ["v1.2.3"], extraCompleted: [], known: [], exclude: {} };
   const planFile = join(root, "docs/releases/v1.2.3.issues.json");
   const setBaseline = (version, sha256) =>

@@ -34,7 +34,12 @@ function repo(testCommand) {
   git("config", "user.email", "fixture@example.invalid");
   git("remote", "add", "origin", remote);
   const put = (name, data) => writeFileSync(join(source, name), data);
-  for (const file of ["release.sh", "check-release-version.js", "check-release-notes-inputs.mjs"])
+  for (const file of [
+    "release.sh",
+    "check-release-version.js",
+    "check-release-notes-inputs.mjs",
+    "render-release-issues.mjs",
+  ])
     copyFileSync(fileURLToPath(new URL(file, import.meta.url)), join(scripts, file));
   // Repository identity is the only substituted gate. All git operations are real and file-only.
   put(

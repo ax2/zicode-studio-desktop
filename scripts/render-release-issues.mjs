@@ -9,11 +9,17 @@ function isLaterMilestone(milestone, tag) {
   return Boolean(next && current && next.localeCompare(current, "en", { numeric: true }) > 0);
 }
 
+export function assertBaseNotes(notes) {
+  if (/^##[ \t]+(?:已完成 Issue|完成的 Issue|已知问题)(?:[ \t]+#+)?[ \t]*\r?$/m.test(notes)) {
+    throw Error("Duplicate issue section. The release workflow generates the completed issues and known issues sections.");
+  }
+}
+
 export function render(notes, plan, issues, tag) {
+  assertBaseNotes(notes);
   if (!Array.isArray(plan.milestones) || !plan.milestones.length || !Array.isArray(plan.known)
       || !Array.isArray(plan.extraCompleted) || !plan.exclude || Array.isArray(plan.exclude))
     throw Error("Incomplete release issue plan");
-  if (/^## (已完成 Issue|已知问题)\s*$/m.test(notes)) throw Error("Duplicate issue section");
   const byId = new Map(issues.filter(i => !i.pull_request).map(i => [i.number,i]));
   const done = i => i?.state === "closed" && i.state_reason === "completed";
   for (const id of plan.extraCompleted) if (!done(byId.get(id))) throw Error("Not completed: "+id);
