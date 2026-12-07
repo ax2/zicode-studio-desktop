@@ -4,7 +4,7 @@ import { CreationSource } from "./CreationSource";
 import { basicCapabilities, type ImageCapabilities } from "./generation-types";
 import { OutfitWorkspace } from "./OutfitWorkspace";
 import type { ImageSettings, OutfitInput, OutfitPlan } from "./outfit-types";
-import type { ImageSpecifications } from "./OutputSpecifications";
+import { type ImageSpecifications, OutputSpecifications } from "./OutputSpecifications";
 import { type Invoke, VisualAssetsApp } from "./VisualAssetsApp";
 
 vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
@@ -323,6 +323,7 @@ it.each([
   }
   const mismatch = specimen.name === "mismatched";
   expect(Boolean(screen.queryByText("Actual dimensions differ from the requested size."))).toBe(mismatch);
+  expect(Boolean(screen.queryByText("Actual format differs from the requested format."))).toBe(mismatch);
   expect(Boolean(screen.queryByText("Actual transparency differs from the requested background."))).toBe(mismatch);
   expect(h.actions.some(({ kind }) => kind === "approve")).toBe(false);
   fireEvent.click(approve);
@@ -330,6 +331,12 @@ it.each([
   expect(h.actions.filter(({ kind }) => kind === "approve")).toEqual([
     { kind: "approve", id: submitted.id, sha256: "result" },
   ]);
+});
+
+it("does not warn about the output format when the provider default was requested", () => {
+  render(<OutputSpecifications original={{ format: "jpeg", width: 512, height: 384, hasTransparency: false }} requested={{}} />);
+  expect(screen.getByText("JPEG")).toBeTruthy();
+  expect(screen.queryByText("Actual format differs from the requested format.")).toBeNull();
 });
 
 it("requires a selected image in edit mode and clears that selection when modes change", async () => {
