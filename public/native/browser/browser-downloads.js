@@ -116,10 +116,13 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
       else row.progress.removeAttribute("value");
       row.path.textContent = record.partialPath && !transferring ? `${t("Partial file")}: ${record.partialPath}` : record.path ?? "";
       row.path.hidden = !row.path.textContent; row.path.title = row.path.textContent;
+      const allBytesReceived = record.total > 0 && record.received >= record.total;
       const guidance = record.state === "waiting" && record.received > 0
         ? t("Confirm where to save this download, or cancel it.")
         : record.state === "downloading" && record.stalled
-        ? t("No recent progress. Cancel to try again.")
+        ? t(allBytesReceived
+          ? "Waiting for the browser to finish saving. You can cancel and try again."
+          : "No recent progress. Cancel to try again.")
         : "";
       const lostOperation = record.state === "interrupted" && record.error === "Studio closed before this download finished";
       let feedback = record.error ? t(record.error) : guidance;
