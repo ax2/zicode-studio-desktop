@@ -12,12 +12,15 @@ const settings = { baseUrl: "https://fixtures.invalid/v1", model: "fixture", req
 function mount({
   listingLibrary = "library",
   historyReceipt,
+  lostApprovalReceipt,
 }: {
   listingLibrary?: string;
   historyReceipt?: unknown;
+  lostApprovalReceipt?: "matches" | "empty" | "wrong-digest" | "unavailable";
 } = {}) {
   const calls: Record<string, unknown>[] = [];
   let nextAsset = 8;
+  let savedApproval: { jobId: unknown; assetId: number; plan: OutfitPlan; sha256: string } | undefined;
   let plan: OutfitPlan = {
     libraryId: "library", digest: "digest", prompt: "Stored game asset", workflow: "text-to-image", settings,
     input: { person: null, clothing: null, description: "Stored game asset", generation: { mode: "text", options: {} } },
@@ -47,10 +50,19 @@ function mount({
     }
     if (action.kind === "submit") return {};
     if (action.kind === "history") return { entries: [{ id: "history", plan }], next: null };
-    if (action.kind === "status") return { job: { id: action.id, state: "ready", plan, created: 1 }, active: false,
-      archived: action.id === "history" ? historyReceipt : null };
+    if (action.kind === "status") {
+      if (savedApproval && lostApprovalReceipt === "unavailable") throw Error("Receipt read unavailable");
+      return { job: { id: action.id, state: "ready", plan, created: 1 }, active: false,
+        archived: action.id === "history" ? historyReceipt : savedApproval };
+    }
     if (action.kind === "preview") return { mimeType: "image/png", base64: image, sha256: "digest" };
-    if (action.kind === "approve") return { jobId: action.id, assetId: nextAsset++, plan, sha256: "digest" };
+    if (action.kind === "approve") {
+      const receipt = { jobId: action.id, assetId: nextAsset++, plan, sha256: "digest" };
+      if (!lostApprovalReceipt) return receipt;
+      savedApproval = { ...receipt, sha256: lostApprovalReceipt === "wrong-digest" ? "other" : receipt.sha256 };
+      if (lostApprovalReceipt === "empty") return null;
+      throw Error("Lost approval receipt");
+    }
     throw Error("Unexpected creation action");
   });
   render(<VisualAssetsApp invoke={invoke} workspaceId="workspace" sceneId="scene" />);
@@ -62,7 +74,7 @@ async function openGame() {
   await screen.findByText("Image model settings");
 }
 
-async function approveGameImage() {
+async function requestGameApproval() {
   await openGame();
   fireEvent.change(screen.getByLabelText("Game asset template"), { target: { value: "icon" } });
   fireEvent.click(screen.getByRole("button", { name: "Review image generation" }));
@@ -70,8 +82,39 @@ async function approveGameImage() {
   expect(screen.queryByRole("button", { name: "Use as sprite atlas" })).toBeNull();
   fireEvent.load(await screen.findByRole("img", { name: "Generated image" }));
   fireEvent.click(screen.getByRole("button", { name: "Approve and save generated image" }));
+}
+
+async function approveGameImage() {
+  await requestGameApproval();
   return screen.findByRole("button", { name: "Use as sprite atlas" });
 }
+
+it.each(["matches", "empty"] as const)("recovers a committed approval and opens that image in the atlas (%s)", async outcome => {
+  const { calls } = mount({ lostApprovalReceipt: outcome });
+  await requestGameApproval();
+  await screen.findByText("Generated image saved to the library.");
+  fireEvent.click(screen.getByRole("button", { name: "Use as sprite atlas" }));
+  expect((await screen.findByRole<HTMLSelectElement>("combobox", { name: "Atlas image" })).value).toBe("8");
+  const actions = calls.filter(request => request.kind === "creation")
+    .map(request => request.action as Record<string, unknown>);
+  const approval = actions.findIndex(action => action.kind === "approve");
+  expect(actions.filter(action => action.kind === "approve")).toHaveLength(1);
+  expect(actions[approval + 1]).toEqual({ kind: "status", id: actions[approval].id });
+});
+
+it.each(["wrong-digest", "unavailable"] as const)("does not open an atlas after an unverified approval (%s)", async outcome => {
+  const { calls } = mount({ lostApprovalReceipt: outcome });
+  await requestGameApproval();
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Use as sprite atlas" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve and save generated image" })).toBeNull();
+  expect(screen.queryByText("Generated image saved to the library.")).toBeNull();
+  const actions = calls.filter(request => request.kind === "creation")
+    .map(request => request.action as Record<string, unknown>);
+  const approval = actions.findIndex(action => action.kind === "approve");
+  expect(actions.filter(action => action.kind === "approve")).toHaveLength(1);
+  expect(actions[approval + 1]).toEqual({ kind: "status", id: actions[approval].id });
+});
 
 it("uses the approved revision from outside the library page to cut and export frames", async () => {
   const { calls } = mount();
