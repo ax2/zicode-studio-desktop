@@ -133,8 +133,9 @@ jobs:
         env:
           RUST_PROFILE_TRIAL: ${{ inputs.rust_profile }}
           PACKAGE_ELAPSED_MS: ${{ steps.package.outputs.elapsed_ms }}
+          CANDIDATE_WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
-          git diff --exit-code HEAD -- bun.lock src-tauri/Cargo.lock shell/Cargo.lock src-tauri/tauri.conf.json
+          git diff --exit-code HEAD -- bun.lock package.json src-tauri/Cargo.lock shell/Cargo.lock src-tauri/tauri.conf.json src-tauri/tauri.shell.windows.conf.json scripts/pi-version.json scripts/portable-git-version.json scripts/webview2-version.json scripts/bun-runtime-version.json scripts/build-desktop.js scripts/windows-candidate-provenance.mjs .github/workflows/windows-candidate.yml
           if ($LASTEXITCODE -ne 0) { throw 'Candidate build changed locked inputs or the app version' }
 
           $nsis = 'target/release/bundle/nsis'
@@ -173,6 +174,10 @@ jobs:
             } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'studio-windows-rust-profile.json') -Encoding utf8
           }
           $receipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $nsis 'receipt.json') -Encoding utf8
+          if ($env:RUST_PROFILE_TRIAL -eq 'standard') {
+            node scripts/windows-candidate-provenance.mjs (Join-Path $nsis 'receipt.json')
+            if ($LASTEXITCODE -ne 0) { throw 'Could not record candidate provenance' }
+          }
           "installer=$nsis/$($installer.Name)" >> $env:GITHUB_OUTPUT
 
       - name: Upload the candidate and receipt
