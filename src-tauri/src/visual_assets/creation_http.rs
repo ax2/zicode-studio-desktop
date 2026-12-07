@@ -11,13 +11,20 @@ pub(super) struct Output {
     pub bytes: Vec<u8>,
     pub usage: Value,
 }
+
+pub(super) struct Response {
+    pub result: std::result::Result<Output, String>,
+    pub provider_request_id: Option<String>,
+}
+
 pub(super) async fn create(
     plan: &Plan,
     request_id: Uuid,
     images: Vec<Vec<u8>>,
     key: Option<String>,
     cancel: CancellationToken,
-) -> Result<Output> {
+) -> Response {
+    let mut provider_request_id = None;
     let request = async {
         if plan.settings.requires_key && key.as_ref().is_none_or(|value| value.trim().is_empty()) {
             return Err("visual_assets_creation_credential_required".into());
@@ -90,9 +97,10 @@ pub(super) async fn create(
         };
         let mut request = request.header("x-client-request-id", request_id.to_string());
         if plan.settings.requires_key {
-            request = request.bearer_auth(key.unwrap_or_default());
+            request = request.bearer_auth(key.as_deref().unwrap_or_default());
         }
         let response = request.send().await?;
+        provider_request_id = response_request_id(response.headers(), key.as_deref());
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let mut body = Vec::new();
@@ -118,10 +126,34 @@ pub(super) async fn create(
         plan.result_extension(&output.bytes)?;
         Ok(output)
     };
-    tokio::select! { biased;
+    let result: Result<Output> = tokio::select! { biased;
         _ = cancel.cancelled() => Err("visual_assets_creation_cancelled".into()),
         result = request => result,
+    };
+    Response {
+        result: result.map_err(|error| error.to_string()),
+        provider_request_id,
     }
+}
+
+fn response_request_id(
+    headers: &reqwest::header::HeaderMap,
+    credential: Option<&str>,
+) -> Option<String> {
+    let all = headers.get_all("x-request-id");
+    let mut ids = all.iter();
+    let id = ids.next()?.to_str().ok()?;
+    if ids.next().is_some()
+        || id.is_empty()
+        || id.len() > 128
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
+        || credential.is_some_and(|key| !key.trim().is_empty() && id.contains(key.trim()))
+    {
+        return None;
+    }
+    Some(id.to_owned())
 }
 
 fn decode(body: &[u8]) -> Result<Output> {
@@ -160,6 +192,35 @@ fn decode(body: &[u8]) -> Result<Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_only_one_bounded_request_id_without_the_credential() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+
+        let mut headers = HeaderMap::new();
+        assert_eq!(response_request_id(&headers, None), None);
+        for invalid in [
+            "",
+            "two ids",
+            "https://example.invalid/id",
+            "req_fixture-key",
+        ] {
+            headers.insert("x-request-id", HeaderValue::from_static(invalid));
+            assert_eq!(response_request_id(&headers, Some("fixture-key")), None);
+        }
+        headers.insert(
+            "x-request-id",
+            HeaderValue::from_str(&"a".repeat(129)).unwrap(),
+        );
+        assert_eq!(response_request_id(&headers, None), None);
+        headers.insert("x-request-id", HeaderValue::from_static("req_fixture-123"));
+        assert_eq!(
+            response_request_id(&headers, None).as_deref(),
+            Some("req_fixture-123")
+        );
+        headers.append("x-request-id", HeaderValue::from_static("req_second"));
+        assert_eq!(response_request_id(&headers, None), None);
+    }
 
     #[test]
     fn missing_and_invalid_usage_details_are_unknown_not_zero() {

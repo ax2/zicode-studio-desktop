@@ -131,6 +131,7 @@ async fn image_model_profile_selection_routes_the_reviewed_request_to_its_saved_
         CancellationToken::new(),
     )
     .await
+    .result
     .unwrap();
     worker.join().unwrap();
     assert_eq!(output.bytes, f.bytes);
