@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 2,
+  "id": "com.zicode.devtools.image-crop",
+  "name": "ZiDevTools Image Crop",
+  "displayName": "图片裁剪 / Crop image",
+  "description": "按像素裁剪一张已确认的图片，生成无损 PNG。Crop one approved image by pixel coordinates and produce a lossless PNG.",
+  "version": "0.1.0",
+  "publisher": "zicode",
+  "license": "MIT",
+  "engines": {
+    "zicode": ">=0.7.2 <1.0.0",
+    "pluginApi": "^1.0.0"
+  },
+  "requiredProfiles": {
+    "resource.wasi.image.crop.v1": "=1.0.0-preview.1",
+    "output.schema.v1": "=1.0.0-rc.1",
+    "tool.directory.v1": "=1.0.0-preview.1",
+    "resource.input.types.v1": "=1.0.0-preview.1",
+    "resource.output.types.v1": "=1.0.0-preview.1"
+  },
+  "activationEvents": [
+    "onCapability:devtools.image.crop"
+  ],
+  "runtime": {
+    "wasi": "runtime/tools.wasm",
+    "resourceInputProfile": "resource.wasi.input.draft2",
+    "resourceOutputProfile": "resource.wasi.output.draft1"
+  },
+  "contributes": {
+    "activities": [],
+    "views": [],
+    "commands": [],
+    "piTools": [],
+    "capabilities": [
+      {
+        "id": "devtools.image.crop",
+        "title": "图片裁剪 / Crop image",
+        "description": "按像素裁剪一张已确认的图片，生成无损 PNG。Crop one approved image by pixel coordinates and produce a lossless PNG.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "integer",
+              "title": "左侧 / Left (px)",
+              "minimum": 0,
+              "maximum": 4095,
+              "default": 0
+            },
+            "y": {
+              "type": "integer",
+              "title": "顶部 / Top (px)",
+              "minimum": 0,
+              "maximum": 4095,
+              "default": 0
+            },
+            "width": {
+              "type": "integer",
+              "title": "宽度 / Width (px)",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "title": "高度 / Height (px)",
+              "minimum": 1,
+              "maximum": 4096
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "const": true
+            },
+            "width": {
+              "type": "integer",
+              "title": "Width",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "title": "Height",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "sourceWidth": {
+              "type": "integer",
+              "title": "Source width",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "sourceHeight": {
+              "type": "integer",
+              "title": "Source height",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "mimeType": {
+              "type": "string",
+              "const": "image/png"
+            },
+            "byteLength": {
+              "type": "integer",
+              "title": "PNG bytes",
+              "minimum": 1,
+              "maximum": 33554432
+            }
+          },
+          "required": [
+            "ok",
+            "width",
+            "height",
+            "sourceWidth",
+            "sourceHeight",
+            "mimeType",
+            "byteLength"
+          ],
+          "additionalProperties": false
+        },
+        "maxResultBytes": 1024,
+        "executionProfile": "resource.wasi.image.crop.v1",
+        "resourceInputMimeTypes": [
+          "image/png",
+          "image/jpeg",
+          "image/webp"
+        ],
+        "directory": {
+          "categoryId": "media",
+          "aliases": [
+            "裁剪图片",
+            "PNG crop",
+            "image clipping"
+          ],
+          "description": "按像素裁剪一张已确认的图片，生成无损 PNG。Crop one approved image by pixel coordinates and produce a lossless PNG."
+        }
+      }
+    ]
+  },
+  "permissions": {
+    "required": [
+      {
+        "name": "resource.read",
+        "reason": "Read only the image selected and approved for this run."
+      }
+    ],
+    "optional": []
+  }
+}
