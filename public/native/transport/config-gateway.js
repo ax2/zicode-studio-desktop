@@ -9,9 +9,8 @@
 // `ctx.ui.notify(JSON)`, which arrives here as a `notify` extension-UI event.
 // We correlate requests and responses by a per-call id.
 //
-// `consumeNotify(request)` must be called for every incoming `notify` event; it
-// returns true when the notification was a config response (and should NOT be
-// rendered as a chat message), false otherwise.
+// `consumeRuntimeEvent(frame)` handles replies from foreground and background
+// sessions and returns true for config notifications that should not be rendered.
 
 import { randomId } from "../utils/random-id.js";
 
@@ -31,11 +30,18 @@ export class ConfigGateway {
   // the scene where the user started them, even if the visible scene changes.
   // Resolves with the handler payload
   // `{ ok: boolean, data?, error? }`. Rejects only on transport/timeout errors.
-  call(op, params = {}, { timeoutMs = DEFAULT_TIMEOUT_MS, target: fixedTarget } = {}) {
-    const target = fixedTarget ?? this.#getTarget();
+  call(
+    op,
+    params = {},
+    { timeoutMs = DEFAULT_TIMEOUT_MS, target: fixedTarget, allowBackground = false } = {},
+  ) {
+    const selected = fixedTarget ?? this.#getTarget();
+    const target = selected ? { ...selected } : null;
     if (!target) return Promise.reject(new Error("No active session for configuration request"));
     if (target.runtimeMode === "tools") {
-      return Promise.reject(new Error("TOOL_SESSION_AI_UNAVAILABLE: Open an AI session to change AI configuration"));
+      return Promise.reject(
+        new Error("TOOL_SESSION_AI_UNAVAILABLE: Open an AI session to change AI configuration"),
+      );
     }
     const id = `cfg-${randomId()}`;
     const message = `/picot-config ${JSON.stringify({ id, op, params })}`;
@@ -44,7 +50,7 @@ export class ConfigGateway {
         this.#pending.delete(id);
         reject(new Error(`Configuration request "${op}" timed out`));
       }, timeoutMs);
-      this.#pending.set(id, { resolve, reject, timer });
+      this.#pending.set(id, { resolve, reject, timer, target, allowBackground });
       this.#runtime
         .request({ type: "prompt", message }, target, { idempotencyKey: id })
         .catch((error) => {
@@ -57,8 +63,37 @@ export class ConfigGateway {
     });
   }
 
-  // Returns true if the notification was a config response (consumed).
-  consumeNotify(request) {
+  // Runtime events carry their source from the Host, including background sessions.
+  // Rebind only the Host-announced transition of this exact temporary instance.
+  consumeRuntimeEvent(frame, foreground = frame?.target) {
+    const source = frame?.target;
+    if (frame?.type !== "runtime_event" || !source) return false;
+    if (
+      frame.event?.type === "session_bound" &&
+      source.sessionId?.startsWith("temporary-") &&
+      typeof frame.event.sessionId === "string" &&
+      frame.event.sessionId &&
+      !frame.event.sessionId.startsWith("temporary-")
+    ) {
+      for (const pending of this.#pending.values()) {
+        if (sameTarget(pending.target, source)) {
+          pending.target = { ...pending.target, sessionId: frame.event.sessionId };
+          if (pending.early && sameTarget(pending.target, pending.early.source)) {
+            const foreground = sameTarget(pending.early.foreground, source)
+              ? pending.target
+              : pending.early.foreground;
+            this.consumeNotify(pending.early.request, pending.early.source, foreground);
+          }
+        }
+      }
+      return false;
+    }
+    if (frame.event?.type !== "extension_ui_request" || frame.event.method !== "notify")
+      return false;
+    return this.consumeNotify(frame.event, source, foreground);
+  }
+
+  consumeNotify(request, source, foreground = source) {
     const message = request?.message;
     if (typeof message !== "string" || !message.includes("__picotConfig")) return false;
     let payload;
@@ -70,11 +105,54 @@ export class ConfigGateway {
     const id = payload?.__picotConfig;
     if (typeof id !== "string") return false;
     const pending = this.#pending.get(id);
-    if (!pending) return true; // ours, but already settled/timed out — still swallow it
+    if (!pending) return true;
+    const foregroundBinding =
+      sameTarget(pending.target, foreground) &&
+      foreground.sessionId.startsWith("temporary-") &&
+      source?.sessionId &&
+      !source.sessionId.startsWith("temporary-") &&
+      sameOwner(foreground, source);
+    if (!sameTarget(source, foreground) && !foregroundBinding && !pending.allowBackground)
+      return true;
+    if (!sameTarget(pending.target, source)) {
+      // The Host sequences binding before subsequent events, but the two
+      // producers may deliver the formal reply first. Wait for the actual
+      // binding event; never accept an unannounced session change.
+      if (
+        pending.target.sessionId?.startsWith("temporary-") &&
+        source?.sessionId &&
+        !source.sessionId.startsWith("temporary-") &&
+        sameOwner(pending.target, source) &&
+        message.length <= 1024 * 1024
+      ) {
+        pending.early = {
+          request: { message },
+          source: { ...source },
+          foreground: { ...foreground },
+        };
+      }
+      return true;
+    }
     clearTimeout(pending.timer);
     this.#pending.delete(id);
     const { __picotConfig, ...result } = payload;
     pending.resolve(result);
     return true;
   }
+}
+
+function sameTarget(a, b) {
+  return sameOwner(a, b) && Boolean(a.sessionId && a.sessionId === b.sessionId);
+}
+
+function sameOwner(a, b) {
+  return Boolean(
+    a &&
+      b &&
+      a.workspaceId &&
+      a.instanceId &&
+      a.workspaceId === b.workspaceId &&
+      a.instanceId === b.instanceId &&
+      (a.sceneId ?? "programming") === (b.sceneId ?? "programming"),
+  );
 }

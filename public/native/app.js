@@ -494,9 +494,6 @@ const extensionUi = new ExtensionUiHost({
     showInlineExtensionPrompt(request, { container: messagesElement, ...opts }),
   hooks: {
     notify: (request) => {
-      // Configuration data-plane responses arrive as notify events; swallow
-      // them so they don't render as chat messages.
-      if (config.consumeNotify(request)) return;
       // rpiv-todo's /todos command emits a centered notify transcript. ZiCode Studio Desktop
       // already mirrors the same state natively, so expand the panel instead
       // of rendering a duplicate system message.
@@ -558,6 +555,7 @@ const hydrateFromSnapshot = async (snapshot) => {
 
 runtime.subscribe((frame) => {
   if (frame.type !== "runtime_event") return;
+  const configConsumed = config.consumeRuntimeEvent(frame, target);
   mobileExperience?.handleRuntimeEvent(frame.event, frame.target, frame.sequence);
   if (
     frame.target.instanceId !== target.instanceId ||
@@ -573,7 +571,7 @@ runtime.subscribe((frame) => {
     return;
   }
   if (previous.queue !== store.queue) composer?.setQueue(store.queue);
-  handleRuntimeEvent(frame.event).catch(showError);
+  if (!configConsumed) handleRuntimeEvent(frame.event).catch(showError);
 });
 setupConfigGatewayConnectionListener({
   adapter,
