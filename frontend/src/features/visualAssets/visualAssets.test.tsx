@@ -1,12 +1,15 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { type Invoke, AssetLibrary as VisualAssetsApp } from "./AssetLibrary";
+import { AssetTags } from "./AssetTags";
 
 vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
 afterEach(cleanup);
 
 it("saves comma-separated tags and filters by a saved tag together with the filename", async () => {
   let tags: string[] = [];
+  let finishReload!: () => void;
+  const reload = new Promise<void>((resolve) => { finishReload = resolve; });
   const invoke = vi.fn<Invoke>(async (_command, args) => {
     const request = args.request as { kind: string; tags?: string[] };
     if (request.kind === "backupStatus") return { job: null };
@@ -14,20 +17,27 @@ it("saves comma-separated tags and filters by a saved tag together with the file
       tags = request.tags ?? [];
       return { tags };
     }
-    if (request.kind === "list")
+    if (request.kind === "list") {
+      if (tags.length > 0) await reload;
       return {
         libraryId: "library",
         page: { assets: [{ id: 1, name: "月光.png", digest: "a", tags }], next: null },
       };
+    }
     throw new Error("missing preview");
   });
   render(<VisualAssetsApp invoke={invoke} workspaceId="workspace" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Edit tags for 月光.png" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Tags separated by commas" }), {
-    target: { value: " 主角，夜景 " },
-  });
+  const edit = await screen.findByRole("button", { name: "Edit tags for 月光.png" });
+  edit.focus();
+  fireEvent.click(edit);
+  const field = screen.getByRole("textbox", { name: "Tags separated by commas" });
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: " 主角，夜景 " } });
   fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+  await waitFor(() => expect(edit.isConnected).toBe(false));
+  finishReload();
   await screen.findByRole("button", { name: "主角" });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit tags for 月光.png" }));
   expect(invoke).toHaveBeenCalledWith("visual_assets_control", {
     workspaceId: "workspace",
     request: {
@@ -49,6 +59,35 @@ it("saves comma-separated tags and filters by a saved tag together with the file
       request: { kind: "list", after: 0, query: "月", tag: "主角" },
     }),
   );
+});
+
+it("returns focus to the same image after cancel but preserves an intentional focus change during save", async () => {
+  let finish!: () => void;
+  const onSave = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+  const onSaved = vi.fn();
+  render(<>
+    <button type="button">Outside action</button>
+    <AssetTags assetId={1} name="fixture.png" tags={[]} disabled={false} onSave={onSave} onSaved={onSaved} onFilter={vi.fn()} />
+  </>);
+  const edit = () => screen.getByRole("button", { name: "Edit tags for fixture.png" });
+  edit().focus();
+  fireEvent.click(edit());
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  cancel.focus();
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(edit());
+  expect(onSave).not.toHaveBeenCalled();
+
+  fireEvent.click(edit());
+  const save = screen.getByRole("button", { name: "Save tags" });
+  save.focus();
+  fireEvent.click(save);
+  const outside = screen.getByRole("button", { name: "Outside action" });
+  outside.focus();
+  finish();
+  await screen.findByRole("button", { name: "Edit tags for fixture.png" });
+  expect(onSaved).toHaveBeenCalledWith(false);
+  expect(document.activeElement).toBe(outside);
 });
 
 it("resets the cursor for a filename search and keeps restore disabled on an empty result", async () => {

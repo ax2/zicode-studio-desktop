@@ -578,9 +578,11 @@ impl NativeBrowserEngine {
         self.popups.cancel_source(tab);
         self.downloads.cancel_tab(tab);
         self.documents.remove(tab);
-        self.views
+        let view = self.views
             .remove(tab)
             .ok_or_else(|| "Browser tab is no longer available".to_string())?;
+        drop(view);
+        self.downloads.finish_tab_close(tab);
         Ok(())
     }
 }

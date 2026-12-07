@@ -175,6 +175,23 @@ it("keeps an unconfirmed cancellation actionable until the original operation st
   expect(row("replacement").textContent).toContain(t("Download complete"));
 });
 
+it("shows a closed tab download as interrupted and preserves the separately completed download", async () => {
+  const warning = "The tab was closed before the browser confirmed that the download stopped.";
+  const partialPath = "C:/fixture/old.partial";
+  const closed = { ...item("closed", "interrupted", 25), canResume: false, error: warning, partialPath };
+  const completed = { ...item("completed", "completed", 100), path: "C:/fixture/finished.txt" };
+  const dialog = showBrowserDownloads({ invoke: async () => page([closed, completed]) });
+  await tick();
+  const row = dialog.querySelector('[data-download-id="closed"]');
+  expect(row.textContent).toContain(t("Download interrupted"));
+  expect(row.textContent).toContain(t(warning));
+  expect(row.textContent).toContain(partialPath);
+  expect(row.querySelectorAll("button:not([hidden])")).toHaveLength(1);
+  expect(getByRole(row, "button", { name: t("Remove from list") })).toBeTruthy();
+  expect(getByRole(dialog.querySelector('[data-download-id="completed"]'), "button",
+    { name: t("Show in File Explorer") })).toBeTruthy();
+});
+
 it("explains how to start a new download after restart while keeping approval on the new request", async () => {
   const guidance = "This download can’t be resumed after Studio closes. Return to the page that started it, download again, and choose where to save when prompted.";
   const previous = { ...item("lost", "interrupted", null), error: "Studio closed before this download finished" };

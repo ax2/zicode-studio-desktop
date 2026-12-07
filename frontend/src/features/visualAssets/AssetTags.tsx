@@ -1,18 +1,48 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 
 interface Props {
+  assetId: number;
   name: string;
   tags: string[];
   disabled: boolean;
   onSave: (previous: string[], tags: string[]) => Promise<void>;
+  onSaved: (restoreEditFocus: boolean) => void;
   onFilter: (tag: string) => void;
 }
 
-export function AssetTags({ name, tags, disabled, onSave, onFilter }: Props) {
+export function AssetTags({ assetId, name, tags, disabled, onSave, onSaved, onFilter }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const editing = draft !== null;
+
+  useLayoutEffect(() => {
+    if (editing) input.current?.focus();
+  }, [editing]);
+
+  useLayoutEffect(() => {
+    if (editing || disabled || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    const button = editButton.current;
+    if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+  }, [editing, disabled]);
+
+  function editorOwnsFocus() {
+    const form = input.current?.form;
+    if (!form) return false;
+    const active = form.ownerDocument.activeElement;
+    return form.contains(active) || active === form.ownerDocument.body;
+  }
+
+  function cancelEdit() {
+    restoreFocus.current = editorOwnsFocus();
+    setDraft(null);
+  }
+
   async function save(value: string) {
     setSaving(true);
     setError("");
@@ -24,7 +54,9 @@ export function AssetTags({ name, tags, disabled, onSave, onFilter }: Props) {
           .map((part) => part.trim())
           .filter(Boolean),
       );
+      const restoreEditFocus = editorOwnsFocus();
       setDraft(null);
+      onSaved(restoreEditFocus);
     } catch (reason) {
       const code = String(reason);
       setError(
@@ -56,6 +88,8 @@ export function AssetTags({ name, tags, disabled, onSave, onFilter }: Props) {
           </button>
         ))}
         <button
+          ref={editButton}
+          data-edit-asset-tags={assetId}
           type="button"
           className="ui-button ui-button--sm"
           disabled={disabled}
@@ -79,6 +113,7 @@ export function AssetTags({ name, tags, disabled, onSave, onFilter }: Props) {
       }}
     >
       <input
+        ref={input}
         className="ui-input"
         aria-label={t("Tags separated by commas")}
         placeholder={t("Tags separated by commas")}
@@ -94,7 +129,7 @@ export function AssetTags({ name, tags, disabled, onSave, onFilter }: Props) {
         type="button"
         className="ui-button ui-button--sm"
         disabled={saving}
-        onClick={() => setDraft(null)}
+        onClick={cancelEdit}
       >
         {t("Cancel")}
       </button>
