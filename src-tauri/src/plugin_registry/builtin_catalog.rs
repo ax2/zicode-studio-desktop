@@ -419,8 +419,11 @@ pub(super) fn builtin_manifests() -> Vec<(Value, bool, bool)> {
                     ]
                 },
                 "permissions": {
-                    "required": [{ "name": "network.fetch", "reason": "Fetch watched public pages" }],
-                    "optional": [{ "name": "pi.tools.register", "reason": "Expose web watch to Pi" }]
+                    "required": [{ "name": "storage.plugin", "reason": "Store local watch subscriptions and check history" }],
+                    "optional": [
+                        { "name": "network.fetch", "reason": "Fetch watched public pages" },
+                        { "name": "pi.tools.register", "reason": "Expose web watch to Pi" }
+                    ]
                 }
             }),
             false,

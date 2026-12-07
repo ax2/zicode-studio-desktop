@@ -431,10 +431,19 @@ impl PluginRegistry {
         &self.diagnostics
     }
 
+    fn plugin_tools_enabled(&self, scene_id: &str, plugin: &InstalledPlugin) -> bool {
+        // Both Web Watch tools read or validate public URLs. Network permission
+        // can be off while the built-in view still lists local check history.
+        self.plugin_enabled(scene_id, plugin)
+            && (plugin.manifest.id != "com.zicode.watch"
+                || (self.plugin_permission_granted(scene_id, plugin, "storage.plugin")
+                    && self.plugin_permission_granted(scene_id, plugin, "network.fetch")))
+    }
+
     pub fn capabilities(&self, scene_id: &str) -> Vec<PluginCapabilityDescriptor> {
         self.plugins
             .values()
-            .filter(|plugin| self.plugin_enabled(scene_id, plugin))
+            .filter(|plugin| self.plugin_tools_enabled(scene_id, plugin))
             .flat_map(|plugin| {
                 let plugin_id = plugin.manifest.id.clone();
                 plugin
@@ -491,7 +500,7 @@ impl PluginRegistry {
         self.plugins
             .values()
             .filter(|plugin| {
-                self.plugin_enabled(scene_id, plugin)
+                self.plugin_tools_enabled(scene_id, plugin)
                     && self.plugin_permission_granted(scene_id, plugin, "pi.tools.register")
             })
             .flat_map(|plugin| {
