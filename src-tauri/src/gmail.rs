@@ -122,6 +122,12 @@ pub(crate) enum Request {
     Connect {
         send: bool,
     },
+    #[serde(rename_all = "camelCase")]
+    ConfigureClient {
+        client_id: String,
+        client_secret: String,
+    },
+    ClearClient,
     Cancel,
     Disconnect {
         #[serde(default, rename = "clearCache")]
@@ -300,7 +306,7 @@ pub(crate) async fn mail_gmail(
         let mut g = gate.state.lock().map_err(|_| "gmail_unavailable")?;
         if matches!(
             request,
-            Request::Connect { .. } | Request::Disconnect { .. }
+            Request::Connect { .. } | Request::Disconnect { .. } | Request::ConfigureClient { .. } | Request::ClearClient
         ) {
             g.invalidate()
         }
@@ -321,7 +327,11 @@ pub(crate) async fn mail_gmail(
     };
     if matches!(request, Request::Status) {
         let saved = read_secret(&key)?;
-        let config = Config::load().ok();
+        let config = match Config::load(&key) {
+            Ok(config) => Some(config),
+            Err("gmail_client_not_configured") => None,
+            Err(error) => return Err(error.into()),
+        };
         return Ok(saved_grant_status(
             saved.as_ref(),
             config.as_ref().map(|config| config.id.as_str()),
@@ -334,6 +344,22 @@ pub(crate) async fn mail_gmail(
         lock = gate.network.lock() => lock,
     };
     drop(current()?);
+    if let Request::ConfigureClient { client_id, client_secret } = request {
+        let _g = current()?;
+        let saved = read_secret(&key)?;
+        Config::save(&key, client_id.clone(), client_secret)?;
+        return Ok(saved_grant_status(saved.as_ref(), Some(&client_id)));
+    }
+    if matches!(request, Request::ClearClient) {
+        let _g = current()?;
+        let saved = read_secret(&key)?;
+        let fallback = Config::load_environment().ok();
+        Config::clear(&key)?;
+        return Ok(saved_grant_status(
+            saved.as_ref(),
+            fallback.as_ref().map(|config| config.id.as_str()),
+        ));
+    }
     let client = oauth::client()?;
     if let Request::Disconnect { clear_cache } = request {
         let previous = {
@@ -366,7 +392,7 @@ pub(crate) async fn mail_gmail(
         };
         return Ok(json!({"connected":false,"revoked":revoked}));
     }
-    let cfg = Config::load()?;
+    let cfg = Config::load(&key)?;
     if let Request::Connect { send } = request {
         let login = oauth::Login::bind().await?;
         let url = login.url(&cfg.id, &address, send)?;
