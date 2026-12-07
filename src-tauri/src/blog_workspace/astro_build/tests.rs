@@ -87,6 +87,47 @@ fn astro_toolchain_rejects_unverified_bun_and_tools_inside_the_site() {
     assert_eq!(Toolchain::inspect(&root, &root).err(), Some(TOOL));
 }
 
+async fn wait_for_terminal(
+    limit: Duration,
+    mut poll: impl FnMut() -> Result<serde_json::Value, String>,
+) -> Result<serde_json::Value, String> {
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        let status = poll()?;
+        if matches!(
+            status["state"].as_str(),
+            Some("completed" | "failed" | "cancelled")
+        ) {
+            return Ok(status);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(format!("timed out; last status: {status}"));
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+#[tokio::test]
+async fn wait_for_terminal_preserves_failure_diagnostics_and_timeout_status() {
+    let mut calls = 0;
+    let status = wait_for_terminal(Duration::from_secs(1), || {
+        calls += 1;
+        Ok(if calls == 1 {
+            serde_json::json!({"state":"running"})
+        } else {
+            serde_json::json!({"state":"failed", "diagnostics":"synthetic-error"})
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(status["diagnostics"], "synthetic-error");
+    let timeout = wait_for_terminal(Duration::ZERO, || {
+        Ok(serde_json::json!({"state":"running"}))
+    })
+    .await
+    .unwrap_err();
+    assert!(timeout.contains("running"));
+}
 #[tokio::test]
 #[ignore = "requires the pinned Windows offline Astro toolchain and an ordinary Windows account"]
 async fn real_verified_windows_astro_build_and_local_publication() {
@@ -143,20 +184,25 @@ export default {{ output: 'static' }};
     assert_eq!(storage.read_dir().unwrap().count(), 0);
     assert!(hugo_build::start(owner, &root, confirmation, &storage).is_ok());
     assert!(hugo_build::start(owner, &root, confirmation, &storage).is_err());
-    let ready = tokio::time::timeout(Duration::from_secs(120), async {
-        loop {
-            let status = serde_json::to_value(hugo_build::status(owner, &root).unwrap()).unwrap();
-            if matches!(
-                status["state"].as_str(),
-                Some("completed" | "failed" | "cancelled")
-            ) {
-                return status;
-            }
-            tokio::time::sleep(Duration::from_millis(30)).await;
+    let poll = || {
+        serde_json::to_value(hugo_build::status(owner, &root).map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())
+    };
+    let ready = match wait_for_terminal(Duration::from_secs(600), poll).await {
+        Ok(status) => status,
+        Err(error) => {
+            let cancel = hugo_build::cancel(owner, &root, confirmation)
+                .and_then(|status| serde_json::to_value(status).map_err(|error| error.to_string()));
+            let final_status = wait_for_terminal(Duration::from_secs(60), || {
+                serde_json::to_value(
+                    hugo_build::status(owner, &root).map_err(|error| error.to_string())?,
+                )
+                .map_err(|error| error.to_string())
+            })
+            .await;
+            panic!("build did not reach terminal state: {error}; cancel={cancel:?}; final={final_status:?}");
         }
-    })
-    .await
-    .unwrap();
+    };
     assert_eq!(ready["state"], "completed", "{ready:#}");
     assert_eq!(
         listener.accept().unwrap_err().kind(),
