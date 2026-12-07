@@ -6,7 +6,7 @@ ZiCode Studio Desktop 是一款以 Windows 为首要交付平台的本地优先�
 
 在 [GitHub Releases](https://github.com/ax2/zicode-studio-desktop/releases/latest) 下载 Windows 10/11 x64 的 NSIS `.exe` 安装包。默认只构建和发布 Windows；只有明确要求时才构建其它平台。历史 macOS/Linux 包可从 [全部 Releases](https://github.com/ax2/zicode-studio-desktop/releases) 查找，不代表具备当前源码的全部功能。
 
-Windows 安装包内置 Pi、Bun、PortableGit（Git 与 Bash）和 WebView2 离线安装器。无需另行安装 Pi。下文说明以当前源码为准，已发布功能及限制请查看所安装版本的发布说明；日常安装请使用公开 Release。日常测试候选在本机构建，使用独立资料目录验收。
+Windows 安装包内置 Pi、Bun、PortableGit（Git 与 Bash）和 WebView2 离线安装器。无需另行安装 Pi。已发布功能及限制见所安装版本的发布说明，日常安装使用公开版。Windows 测试候选可按批在线构建，下载后核对回执并使用独立资料目录验收。[候选构建与回执核对](docs/windows-packaging.md#候选构建与回执核对)
 
 Windows x64 用户可在「设置 → 软件更新」检查稳定版、查看发行说明并下载完整安装包。校验通过后，保存工作并点击「安装并退出」覆盖升级，继续使用原资料目录。v0.5.3 等旧版可从 [GitHub Releases](https://github.com/ax2/zicode-studio-desktop/releases/latest) 手动安装一次。详见[升级说明](docs/AUTO_UPDATER.md)。
 

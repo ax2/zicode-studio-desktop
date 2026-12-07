@@ -1,11 +1,14 @@
 #Requires -Version 7.4
 # The extracted payloads verify data compatibility. The Release workflow verifies installed upgrades.
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='NotesReplay')]
 param(
   [Parameter(Mandatory)][string]$InstallerReceipt,
   [Parameter(Mandatory)][string]$SourceCommit,
-  [Parameter(Mandatory)][string]$Receipt,
-  [ValidateSet('0.8.0','0.7.10')][string]$BaselineVersion = '0.8.0'
+  [Parameter(Mandatory, ParameterSetName='NotesReplay')][string]$Receipt,
+  [Parameter(ParameterSetName='NotesReplay')][ValidateSet('0.8.0','0.7.10')][string]$BaselineVersion = '0.8.0',
+  [Parameter(Mandatory, ParameterSetName='InstallerOnly')][switch]$VerifyInstaller,
+  [Parameter(Mandatory, ParameterSetName='InstallerOnly')][string]$Installer,
+  [Parameter(Mandatory, ParameterSetName='InstallerOnly')][string]$Version
 )
 
 Set-StrictMode -Version Latest
@@ -19,7 +22,7 @@ function Get-OrdinaryNotesPackageFile([string]$Path) {
   return $file
 }
 
-function Read-NotesCandidateInstaller([string]$ReceiptPath, [string]$ExpectedCommit) {
+function Read-NotesCandidateInstaller([string]$ReceiptPath, [string]$ExpectedCommit, [string]$InstallerPath, [string]$ExpectedVersion) {
   if ($ExpectedCommit -cnotmatch '^[a-f0-9]{40}$') { throw 'Expected the dispatched commit SHA' }
   $receiptFile = Get-OrdinaryNotesPackageFile $ReceiptPath
   $recorded = Get-Content -LiteralPath $receiptFile.FullName -Raw | ConvertFrom-Json -AsHashtable
@@ -27,18 +30,30 @@ function Read-NotesCandidateInstaller([string]$ReceiptPath, [string]$ExpectedCom
       $recorded['version'] -cnotmatch '^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$') {
     throw 'Candidate receipt does not match the dispatched Windows x64 build'
   }
+  if ($ExpectedVersion -and $recorded['version'] -cne $ExpectedVersion) {
+    throw 'Candidate installer version differs from the expected version'
+  }
   $name = $recorded['file']
   if ($name -isnot [string] -or $name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or
       !$name.EndsWith("_$($recorded['version'])_x64-setup.exe", [StringComparison]::Ordinal)) {
     throw 'Invalid Windows installer name in the candidate receipt'
   }
-  $installer = Get-OrdinaryNotesPackageFile (Join-Path $receiptFile.DirectoryName $name)
+  if (!$InstallerPath) { $InstallerPath = Join-Path $receiptFile.DirectoryName $name }
+  $installer = Get-OrdinaryNotesPackageFile $InstallerPath
+  if ($installer.Name -cne $name) { throw 'Candidate installer name differs from the same-job receipt' }
   $digest = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($installer.Length -le 0 -or $installer.Length -ne $recorded['bytes'] -or $digest -cne $recorded['sha256']) {
     throw 'Candidate NSIS bytes differ from the same-job receipt'
   }
   return @{ installer=$installer; receiptSha256=(Get-FileHash -LiteralPath $receiptFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant();
     installerSha256=$digest; version=$recorded['version'] }
+}
+
+if ($PSCmdlet.ParameterSetName -eq 'InstallerOnly') {
+  $candidate = Read-NotesCandidateInstaller $InstallerReceipt $SourceCommit $Installer $Version
+  [ordered]@{ sourceCommit=$SourceCommit; version=$candidate.version; platform='windows-x64';
+    file=$candidate.installer.Name; bytes=$candidate.installer.Length; sha256=$candidate.installerSha256 } | ConvertTo-Json
+  return
 }
 
 function Expand-NotesCandidate([string]$ArchiveTool, [string]$Installer, [string]$Destination) {

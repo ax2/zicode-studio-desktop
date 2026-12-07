@@ -320,3 +320,32 @@ catch { @{error=$_.Exception.Message} | ConvertTo-Json -Compress }
     await rm(directory, { recursive: true, force: true });
   }
 }, 12_000);
+
+it.skipIf(process.platform !== "win32")("checks a separately downloaded candidate receipt without running the package", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "studio-local-candidate-"));
+  const receipts = join(directory, "receipts");
+  const installer = join(directory, "ZiCode Studio Desktop_0.8.1_x64-setup.exe");
+  const receipt = join(receipts, "receipt.json");
+  const commit = "a".repeat(40);
+  const content = "non-executable candidate fixture";
+  const sha256 = createHash("sha256").update(content).digest("hex");
+  const verifier = fileURLToPath(new URL("./verify-windows-candidate-notes.ps1", import.meta.url));
+  const verify = (version = "0.8.1", source = commit) => launch("pwsh", [
+    "-NoProfile", "-File", verifier, "-VerifyInstaller", "-InstallerReceipt", receipt,
+    "-SourceCommit", source, "-Version", version, "-Installer", installer,
+  ], { windowsHide: true, timeout: 6_000 });
+  try {
+    await mkdir(receipts);
+    await writeFile(installer, content);
+    await writeFile(receipt, JSON.stringify({ sourceCommit: commit, version: "0.8.1", platform: "windows-x64",
+      file: "ZiCode Studio Desktop_0.8.1_x64-setup.exe", bytes: content.length, sha256 }));
+    const { stdout } = await verify();
+    expect(JSON.parse(stdout)).toMatchObject({ sourceCommit: commit, version: "0.8.1", sha256, bytes: content.length });
+    await expect(verify("0.8.2")).rejects.toThrow(/expected version/i);
+    await expect(verify("0.8.1", "b".repeat(40))).rejects.toThrow(/dispatched Windows x64 build/i);
+    await writeFile(installer, content.replace("fixture", "content"));
+    await expect(verify()).rejects.toThrow(/NSIS bytes differ/i);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 30_000);
