@@ -33,5 +33,5 @@ Node 22.20.0（libuv 1.51.0）与 Node 26.13.1（libuv 1.52.1）在 AppContainer
 
 1. `prepareAstroBuild` 使用本机原生选择器选定离线工具链目录，目录包含 `bun.exe`、经验证的 `bun.lock` 和实际 `node_modules`。Host 校验 Bun、官方 Astro CLI 与原生 esbuild 文件摘要，拒绝重解析点，记录全部所选依赖的逐文件内容摘要。确认展示依赖目录、文件数、树摘要和锁文件摘要。树摘要绑定用户审核的本机副本，发行方完整性证明目前覆盖固定锁和三项固定入口。
 2. Host 支持 `astro.config.mjs` 的静态模式，以及 `site`、`base`、`trailingSlash`。快照只复制核对过的配置、`src` 和 `public`。TypeScript 配置限 Astro 自带模板，也可使用默认严格模板。原站点的缓存、依赖、凭据环境文件和 Git 元数据留在快照外。站点 JavaScript 在沙箱中执行，未支持的集成、服务端适配器和自定义路径会结束本次构建。[Astro CLI](https://docs.astro.build/en/reference/cli-reference/#astro-build)
-3. 构建和发布分别确认。构建运行在无网络能力的独立 AppContainer 和 Job 中，依赖和运行时只读，取消时结束 Job。Astro CLI 从快照的固定站点根读取相对路径 `.studio-astro.config.mjs`，在同一快照中生成 `dist`，因此 Bun 复制静态资源时无需访问沙箱外的父目录。Job 退出后，由 Host 核对并收存产物，再走现有本地发布确认。普通 AppContainer 仍能读取系统显式授权给所有应用包的文件。更严格的 LPAC 需单独验证 Bun、Astro 和 esbuild。
+3. 构建和发布分别确认。构建运行在无网络能力的独立 AppContainer 和 Job 中，依赖和运行时只读，取消时结束 Job。Astro CLI 从快照的固定站点根读取相对路径 `.studio-astro.config.mjs`。已审核的静态资源与输出放在同一任务目录下，资源只读，Bun 无需访问任务目录外的父目录。Job 退出后，由 Host 核对并收存产物，再走现有本地发布确认。普通 AppContainer 仍能读取系统显式授权给所有应用包的文件。更严格的 LPAC 需单独验证 Bun、Astro 和 esbuild。
 4. Windows 候选需要运行 `real_verified_windows_astro_build_and_local_publication`，验证生产 Host 的真实执行、文件和网络限制、输出与再次确认发布。累计实证目前包含独立探针及生产发布模块的样站回读。正常 Studio 界面、真实站点配置和远端发布仍待验收。

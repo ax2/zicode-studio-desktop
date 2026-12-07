@@ -18,7 +18,8 @@ export default {
 	base: config.base,
 	trailingSlash: config.trailingSlash,
 	output: "static",
-	outDir: "./dist",
+	publicDir: "../assets",
+	outDir: "../public",
 	cacheDir: "./.astro-cache",
 	vite: {
 		cacheDir: "./.vite-cache",

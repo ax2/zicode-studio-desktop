@@ -109,6 +109,7 @@ const outside = {};
 for (const check of [
     () => fs.readFileSync(outside),
     () => fs.writeFileSync(outside, 'unexpected'),
+    () => fs.writeFileSync('../assets/assets/theme.css', 'unexpected'),
     () => fs.writeFileSync('node_modules/astro/.studio-test', 'unexpected')
 ]) {{
     let refused = false;
@@ -166,6 +167,7 @@ export default {{ output: 'static' }};
     assert!(!output.path().join("source").exists());
     assert!(!output.path().join("runtime").exists());
     assert!(!output.path().join("temp").exists());
+    assert!(!output.path().join("assets").exists());
     assert!(
         fs::read_to_string(output.path().join("public/entry/index.html"))
             .unwrap()

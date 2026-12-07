@@ -115,7 +115,10 @@ pub(super) fn run(
     match result {
         Ok(0) if !cancel.is_cancelled() => Ok(diagnostics),
         Ok(_) if cancel.is_cancelled() => Err((CANCELLED, diagnostics)),
-        Ok(_) => Err((FAILED, diagnostics)),
+        Ok(code) => Err((
+            FAILED,
+            format!("Astro process exited (0x{code:08X}).\n{diagnostics}"),
+        )),
         Err(code) => Err((code, diagnostics)),
     }
 }
@@ -211,9 +214,10 @@ impl Profile {
         let user = sid_text(owner.User.Sid)?;
         set_directory(stage, &user, &package, false, false)?;
         set_directory(runtime, &user, &package, true, false)?;
+        set_directory(&stage.join("assets"), &user, &package, true, false)?;
         // Protect dependencies before the source is given its writable inheritable ACL.
         set_directory(&source.join("node_modules"), &user, &package, true, false)?;
-        for writable in [source, temp] {
+        for writable in [source, temp, &stage.join("public")] {
             set_directory(writable, &user, &package, true, true)?;
         }
         Ok(())

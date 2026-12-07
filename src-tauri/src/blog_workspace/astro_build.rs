@@ -290,21 +290,26 @@ fn run_blocking(
     let source = stage.path().join("source");
     let runtime = stage.path().join("runtime");
     let temp = stage.path().join("temp");
-    // Bun's publicDir copy walks destination parents. Keep it inside the source snapshot.
-    let generated = source.join("dist");
+    let assets = stage.path().join("assets");
+    let output = stage.path().join("public");
     let modules = source.join("node_modules");
-    for directory in [&source, &runtime, &temp, &modules] {
+    for directory in [&source, &runtime, &temp, &output, &modules] {
         fs::create_dir(directory).map_err(|_| problem(DISK))?;
         pinned_stage
             .push(crate::windows_directory::open(directory, false).map_err(|_| problem(DISK))?);
     }
-    fs::create_dir(&generated).map_err(|_| problem(DISK))?;
-    let pinned_output =
-        crate::windows_directory::open(&generated, false).map_err(|_| problem(DISK))?;
     inputs
         .files
         .copy_snapshot(site, &source, checkpoint)
         .map_err(problem)?;
+    // Bun's publicDir copy stays within a common parent without probing the storage root.
+    let public_dir = source.join("public");
+    if public_dir.exists() {
+        crate::windows_directory::publish(&public_dir, &assets).map_err(|_| problem(DISK))?;
+    } else {
+        fs::create_dir(&assets).map_err(|_| problem(DISK))?;
+    }
+    pinned_stage.push(crate::windows_directory::open(&assets, false).map_err(|_| problem(DISK))?);
     if !inputs.files.contains_path("tsconfig.json") {
         put_new(&source.join("tsconfig.json"), &inputs.tsconfig).map_err(problem)?;
     }
@@ -348,22 +353,19 @@ fn run_blocking(
     .map_err(problem)?;
     let diagnostics = windows::run(&stage_path, &stage_path.join("runtime/bun.exe"), cancel)?;
     checkpoint().map_err(problem)?;
-    if !open_regular(&generated.join("index.html"))
+    if !open_regular(&output.join("index.html"))
         .and_then(|file| file.metadata())
         .is_ok_and(|metadata| metadata.len() > 0)
     {
         return Err(("blog_build_no_homepage", diagnostics));
     }
-    let files = Manifest::read_generated(&generated)
+    let files = Manifest::read_generated(&output)
         .map_err(|error| (error, diagnostics.clone()))?
         .names()
         .count();
-    // Keep only validated generated files for the separate publication review.
-    drop(pinned_output);
-    crate::windows_directory::publish(&generated, &stage.path().join("public"))
-        .map_err(|_| (DISK, diagnostics.clone()))?;
     drop((bun, lock, cli, esbuild, pinned_stage));
-    for directory in [&source, &runtime, &temp] {
+    // Keep only validated generated files for the separate publication review.
+    for directory in [&source, &runtime, &temp, &assets] {
         fs::remove_dir_all(directory).map_err(|_| (DISK, diagnostics.clone()))?;
     }
     Ok(Output {
