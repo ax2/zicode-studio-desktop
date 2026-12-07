@@ -1,3 +1,4 @@
+import { webcrypto } from "node:crypto";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, beforeAll, afterEach, expect, it, vi } from "vitest";
@@ -104,12 +105,12 @@ it("keeps the full tool directory available when a tray view arrives without his
   expect(container.textContent).not.toContain("This list belongs to the current workspace");
 });
 
-async function dropFile(container: HTMLElement, file: File, isDirectory = false) {
-  const dropzone = [...container.querySelectorAll("button")].find(button => button.textContent === "Choose or drop one file");
+async function dropFiles(container: HTMLElement, files: File[], isDirectory = false) {
+  const dropzone = [...container.querySelectorAll("button")].find(button => button.textContent === "Choose or drop up to four files");
   expect(dropzone).toBeTruthy();
   const event = new Event("drop", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "dataTransfer", {
-    value: { types: ["Files"], files: [file], items: [{ webkitGetAsEntry: () => ({ isDirectory }) }] },
+    value: { types: ["Files"], files, items: [{ webkitGetAsEntry: () => ({ isDirectory }) }] },
   });
   await act(async () => dropzone?.dispatchEvent(event));
   await act(async () => { await vi.advanceTimersByTimeAsync(201); });
@@ -129,7 +130,7 @@ it("uses only name and size to discover receivers, then discards unconfirmed fil
   const file = new File(["abc"], "文件.txt", { type: "text/plain" });
   const read = vi.fn();
   Object.defineProperty(file, "arrayBuffer", { value: read });
-  await dropFile(container, file);
+  await dropFiles(container, [file]);
   expect(container.textContent).toContain("Selected: 文件.txt · 3 bytes");
   expect(gateway.searchTools.mock.lastCall?.[1]).toEqual({ query: "", offset: 0, revision: null, resourceOnly: true, fileName: file.name });
   expect(gateway.loadTool).not.toHaveBeenCalled();
@@ -145,18 +146,101 @@ it("uses only name and size to discover receivers, then discards unconfirmed fil
   expect(gateway.invokeResource).not.toHaveBeenCalled();
 });
 
+it("hands off picked files in order and shares them only after separate confirmation", async () => {
+  const receiver = { ...tool(0), runtime: "wasi", fileInputMatch: "declared" as const };
+  const gateway = {
+    ...api(),
+    prepareResource: vi.fn()
+      .mockResolvedValueOnce({ resourceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" })
+      .mockResolvedValueOnce({ resourceId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }),
+    appendResource: vi.fn().mockResolvedValueOnce({ uploadedBytes: 1 }).mockResolvedValueOnce({ uploadedBytes: 2 }),
+    commitResource: vi.fn(async reference => ({
+      ...reference,
+      confirmed: true,
+      byteLength: reference.resourceId.startsWith("a") ? 1 : 2,
+    })),
+    revokeResource: vi.fn(async () => ({})),
+    invokeResource: vi.fn(), readResource: vi.fn(), cancelResource: vi.fn(),
+  };
+  gateway.searchTools.mockResolvedValue({ items: [receiver], total: 1, revision: "revision", nextOffset: null });
+  gateway.loadTool.mockImplementation(async (_scene, selected) => ({
+    pluginId: receiver.pluginId, version: receiver.version, revision: selected.revision, enabled: true,
+    resourceInputProfile: "resource.wasi.input.draft2",
+    capability: { id: receiver.capabilityId, inputSchema: { type: "object", properties: {} }, resourceInputMin: 2, resourceInputMax: 2, resourceInputLabels: ["Left", "Right"] },
+    permissions: [{ name: "resource.read", granted: true, required: true, reason: "Fixture" }],
+  }));
+  vi.stubGlobal("crypto", webcrypto);
+  try {
+    const container = await mount(gateway, undefined, undefined, undefined, () => ({ ...scope, instanceId: "instance", sessionId: "session" }));
+    expect(container.querySelector<HTMLInputElement>('input[type="file"]')?.multiple).toBe(true);
+    const first = new File(["a"], "z-first.json");
+    const second = new File(["bc"], "a-second.json");
+    const reads = [vi.fn(async () => Uint8Array.of(97).buffer), vi.fn(async () => Uint8Array.of(98, 99).buffer)];
+    Object.defineProperty(first, "arrayBuffer", { value: reads[0] });
+    Object.defineProperty(second, "arrayBuffer", { value: reads[1] });
+    await dropFiles(container, [first, second]);
+    expect(container.textContent).toContain("Selected files: z-first.json, a-second.json. Their contents have not been shared.");
+    expect(gateway.searchTools.mock.lastCall?.[1]).toEqual({ query: "", offset: 0, revision: null, resourceOnly: true, selectedFileCount: 2, fileNames: [first.name, second.name] });
+    await click(container, "Open tool");
+    const items = [...container.querySelectorAll(".plugin-resource-file-list li")].map(item => item.textContent);
+    expect(items[0]).toContain("z-first.json");
+    expect(items[1]).toContain("a-second.json");
+    for (const read of reads) expect(read).not.toHaveBeenCalled();
+    expect(gateway.prepareResource).not.toHaveBeenCalled();
+    const run = [...container.querySelectorAll("button")].find(button => button.textContent === "Execute tool");
+    expect(run?.disabled).toBe(true);
+    await click(container, "Confirm file sharing");
+    await act(async () => { await vi.waitFor(() => expect(run?.disabled).toBe(false)); });
+    expect(gateway.prepareResource.mock.calls.map(([request]) => request.byteLength)).toEqual([1, 2]);
+    expect(gateway.commitResource).toHaveBeenCalledTimes(2);
+    expect(gateway.invokeResource).not.toHaveBeenCalled();
+    await click(container, "Cancel file sharing");
+    expect(run?.disabled).toBe(true);
+    expect(gateway.revokeResource).toHaveBeenCalledTimes(2);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("preserves same-name file selections and checks the receiving tool's current limits", async () => {
+  const receiver = { ...tool(0), runtime: "wasi" };
+  const gateway = api();
+  gateway.searchTools.mockResolvedValue({ items: [receiver], total: 1, revision: "revision", nextOffset: null });
+  gateway.loadTool.mockImplementation(async (_scene, selected) => ({
+    pluginId: receiver.pluginId, version: receiver.version, revision: selected.revision, enabled: true,
+    resourceInputProfile: "resource.wasi.input.draft2",
+    capability: { id: receiver.capabilityId, inputSchema: {}, resourceInputMax: 1 },
+    permissions: [{ name: "resource.read", granted: true, required: true, reason: "Fixture" }],
+  }));
+  const container = await mount(gateway);
+  await dropFiles(container, [new File(["one"], "data.json"), new File(["two"], "data.json")]);
+  expect(gateway.searchTools.mock.lastCall?.[1]).toMatchObject({ resourceOnly: true, selectedFileCount: 2 });
+  expect(gateway.searchTools.mock.lastCall?.[1].fileNames).toBeUndefined();
+  await click(container, "Open tool");
+  expect(container.textContent).toContain("This tool cannot accept the selected number of files.");
+  expect(container.textContent).toContain("Selected files: data.json, data.json.");
+  expect(gateway.invoke).not.toHaveBeenCalled();
+});
+
 it("rejects dropped directories, preserves an unmatched source until cleared, and never prepares it", async () => {
   const gateway = api();
   gateway.searchTools.mockImplementation(async (_scene, options) => options.fileName
     ? { items: [], total: 0, revision: "revision", nextOffset: null }
     : { items: [tool(0)], total: 1, revision: "revision", nextOffset: null });
   const container = await mount(gateway);
-  await dropFile(container, new File([], "fake-folder"), true);
-  expect(container.textContent).toContain("Choose one file up to 32 MiB.");
+  await dropFiles(container, [new File([], "fake-folder")], true);
+  expect(container.textContent).toContain("Choose up to four files totaling at most 32 MiB.");
   expect(gateway.searchTools.mock.lastCall?.[1].fileName).toBeUndefined();
-  await dropFile(container, new File(["abc"], "unknown.ext"));
+  await dropFiles(container, [new File(["abc"], "unknown.ext")]);
   expect(container.textContent).toContain("No matching tools");
   expect(container.textContent).toContain("Selected: unknown.ext · 3 bytes");
+  const oversized = new File([], "oversized.txt");
+  Object.defineProperty(oversized, "size", { value: 32 * 1024 * 1024 });
+  await dropFiles(container, [oversized, new File(["a"], "extra.txt")]);
+  expect(container.textContent).toContain("Choose up to four files totaling at most 32 MiB.");
+  expect(container.textContent).toContain("Selected: unknown.ext · 3 bytes");
+  await dropFiles(container, Array.from({ length: 5 }, (_, index) => new File(["a"], `${index}.txt`)));
+  expect(container.textContent).toContain("Choose up to four files totaling at most 32 MiB.");
+  expect(gateway.searchTools.mock.lastCall?.[1].fileName).toBe("unknown.ext");
+  expect(gateway.loadTool).not.toHaveBeenCalled();
   await click(container, "Clear selected file");
   await act(async () => { await vi.advanceTimersByTimeAsync(201); });
   expect(gateway.searchTools.mock.lastCall?.[1].resourceOnly).toBeUndefined();

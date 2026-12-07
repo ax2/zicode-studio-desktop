@@ -40,12 +40,12 @@ export function ResourceToolRunner({ tool, detail, api, getTarget, scope, access
         if (active) callbacks.current.onRecentChange?.();
       },
     });
-    if (fileOffer?.file && tool.enabled && detail.enabled && detail.revision &&
+    if (fileOffer?.files && tool.enabled && detail.enabled && detail.revision &&
       detail.pluginId === tool.pluginId && detail.version === tool.version && detail.capability.id === tool.capabilityId &&
       detail.permissions.some(permission => permission.name === "resource.read" && permission.granted)) {
-      const file = fileOffer.file;
-      fileOffer.file = null;
-      const discard = runner.offerLocalFile?.(file);
+      const files = fileOffer.files;
+      fileOffer.files = null;
+      const discard = runner.offerLocalFiles?.(files);
       fileOffer.discard = () => {
         fileOffer.discard = undefined;
         discard?.();

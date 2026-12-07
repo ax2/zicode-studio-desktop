@@ -300,7 +300,7 @@ export function createMultiResourceSelection({ container, plugin, target, gatewa
     cancel.textContent = t("Cancel file sharing");
   }
   window.addEventListener("zicode:locale-changed", handleLocaleChange);
-  return { offerLocalFile: file => minResources <= 1 ? selectLocalFiles([file]) : undefined, getDisplayNames() {
+  return { offerLocalFiles: selectLocalFiles, getDisplayNames() {
     return active && granted.length === selected.length && granted.length > 0
       ? selected.map(file => typeof file.name === "string" ? file.name : "") : [];
   }, getOriginalFiles() { return [...originalFiles]; }, destroy() { active = false; entryRequest++; reset();

@@ -20,9 +20,9 @@ export type DirectoryItem = ManualTool | ViewOperation;
 export type ToolDirectoryView = "all" | "favorites" | "recent";
 export interface ToolOpenRequest { tool: ManualTool; revision: string }
 
-// An in-memory browser file can be offered once, before the normal sharing confirmation.
+// Ordered browser files can be offered once, before the normal sharing confirmation.
 export interface ToolFileOffer {
-  file: File | null;
+  files: File[] | null;
   discard?: () => void;
 }
 export interface ToolSource { pluginId: string; title: string; count: number; enabled: boolean }
