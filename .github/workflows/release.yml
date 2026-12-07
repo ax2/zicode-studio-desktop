@@ -55,7 +55,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
       - name: Preserve fixed matrix tool
         shell: bash
-        run: cp scripts/release-build-matrix.mjs scripts/check-release-notes-inputs.mjs "$RUNNER_TEMP/"
+        run: cp scripts/release-build-matrix.mjs scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs "$RUNNER_TEMP/"
       - name: Checkout release tag
         uses: actions/checkout@v6
         with:
