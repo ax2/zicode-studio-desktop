@@ -21,7 +21,7 @@ export interface FinanceWorkbenchOptions {
     call(
       method: string,
       params?: Record<string, unknown>,
-      options?: { timeoutMs?: number },
+      options?: { timeoutMs?: number; allowBackground?: boolean },
     ): Promise<FinanceResponse>;
   };
   getTarget?(): {
@@ -97,7 +97,7 @@ export function setupFinanceWorkbench({
   const call = (
     method: string,
     params?: Record<string, unknown>,
-    options?: { timeoutMs?: number },
+    options?: { timeoutMs?: number; allowBackground?: boolean },
   ): Promise<FinanceResponse> =>
     configGateway
       .call(method, params, options)
@@ -186,7 +186,11 @@ export function setupFinanceWorkbench({
     const epoch = scopeEpoch;
     const key = scopeKey();
     const request = ++paperRequest;
-    const result = await call("finance_paper_accounts", { action: "list" });
+    const result = await call(
+      "finance_paper_accounts",
+      { action: "list" },
+      { allowBackground: true },
+    );
     if (epoch !== scopeEpoch || key !== scopeKey() || request !== paperRequest) return;
     setResult("paperAccounts", result);
   }
