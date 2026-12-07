@@ -18,7 +18,7 @@ type Job = {
   providerRequestId?: string | null;
   usage?: ImageUsage;
 };
-type ArchiveReceipt = { assetId: number; jobId?: string; plan?: Pick<OutfitPlan, "libraryId"> };
+type ArchiveReceipt = { assetId: number; jobId?: string; plan?: Pick<OutfitPlan, "libraryId">; sha256?: string };
 type Status = { job: Job | null; active: boolean; archived: ArchiveReceipt | null };
 type Preview = { base64: string; sha256: string; specifications?: ImageSpecifications | null };
 const statusBusyDelays = [250, 500, 1000];
@@ -120,10 +120,22 @@ export function OutfitTask({
     setBusy(true);
     setError("");
     try {
-      const result = (await request({ kind: "approve", id, sha256: preview.sha256 })) as ArchiveReceipt;
+      const result = (await request({ kind: "approve", id, sha256: preview.sha256 })) as ArchiveReceipt | null;
+      if (!result || !Number.isSafeInteger(result.assetId) || result.assetId <= 0)
+        throw new Error("Invalid image approval receipt");
       setSaved(result);
     } catch (reason) {
-      setError(t(outfitError(reason)));
+      // The catalog write may have completed before the approval receipt was lost.
+      const current = await request({ kind: "status", id }).catch(() => null) as Status | null;
+      const receipt = current?.archived;
+      if (receipt?.jobId === id && receipt.plan?.libraryId === libraryId && receipt.sha256 === preview.sha256 &&
+        Number.isSafeInteger(receipt.assetId) && receipt.assetId > 0) {
+        setSaved(receipt);
+      } else {
+        setPreview(undefined);
+        setLoadedDigest("");
+        setError(t(outfitError(reason)));
+      }
     } finally {
       saving.current = false;
       setBusy(false);
