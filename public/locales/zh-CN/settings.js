@@ -6,6 +6,7 @@ export default {
   "Could not load update preferences.": "无法读取更新设置。",
   "Could not save update preferences.": "无法保存更新设置。",
   "Resolve sync conflicts": "处理同步冲突",
+  "Saving conflict choices…": "正在保存冲突处理选择…",
   "Compare each version and choose explicitly. Keep both saves the other version in a separate conflict notebook with its attachments, preserving the current notes.": "逐项比较并选择版本。选择“保留双方”后，另一版本及其附件会存入单独的冲突笔记本，当前笔记保留。",
   "These versions were captured by this sync conflict. Reviewing and saving choices do not connect to the cloud; the next manual sync checks any newer cloud changes again.": "这里显示发生冲突时的版本。比较和保存均在本机完成；下次手动同步时会再次检查云端变化。",
   "Save or discard unsaved cloud sync settings before reviewing conflicts.": "请先保存或放弃尚未保存的云同步设置。",
