@@ -286,8 +286,8 @@ pub fn list(&self) -> Vec<Record> {
         for id in ids { self.update(&id); }
         self.entries.borrow().values().map(|entry| {
             let mut record = entry.record.clone();
+            // Receiving every byte does not confirm that WebView2 finished saving.
             record.stalled = record.state == "downloading"
-                && record.total.is_none_or(|total| record.received < total)
                 && entry.last_progress.is_some_and(|progress| progress.elapsed() >= PROGRESS_NOTICE_DELAY);
             record
         }).collect()

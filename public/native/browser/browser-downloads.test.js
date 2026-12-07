@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { getByRole } from "@testing-library/dom";
+import { getByRole, queryByRole } from "@testing-library/dom";
 import { t } from "../../i18n.js";
 import { showBrowserDownloads } from "./browser-downloads.js";
 const descriptors = ["showModal", "close"].map(name => [name, Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)]);
@@ -116,6 +116,26 @@ it.each([0, 25])("shows stalled progress (%i bytes) and keeps retry approval sep
   expect(row("resumed").textContent).not.toContain(t(needsSave));
   expect(getByRole(row("deliberate"), "button", { name: t("Save to Downloads") })).toBeTruthy();
 });
+it("shows pending save confirmation when a stalled download has received every byte", async () => {
+  const guidance = "Waiting for the browser to finish saving. You can cancel and try again.";
+  let record = { ...item("one", "downloading", 100), stalled: true, path: "C:/fixture/complete.txt" };
+  const invoke = vi.fn(async () => page([record]));
+  const dialog = showBrowserDownloads({ invoke });
+  await tick();
+  const row = getByRole(dialog, "listitem");
+  expect(row.textContent).toContain(t(guidance));
+  expect(row.textContent).not.toContain(t("Download complete"));
+  expect(getByRole(row, "progressbar").value).toBe(100);
+  expect(getByRole(row, "button", { name: t("Cancel download") })).toBeTruthy();
+  expect(queryByRole(row, "button", { name: t("Show in File Explorer") })).toBeNull();
+
+  record = { ...record, state: "completed", stalled: false };
+  await vi.advanceTimersByTimeAsync(500);
+  expect(row.textContent).not.toContain(t(guidance));
+  expect(getByRole(row, "button", { name: t("Show in File Explorer") })).toBeTruthy();
+  expect(invoke.mock.calls.map(([, { request }]) => request.kind)).toEqual(["downloads", "downloads"]);
+});
+
 it("keeps an unconfirmed cancellation actionable until the original operation stops", async () => {
   const warning = "The browser has not confirmed that the download stopped. You can try cancelling again.";
   let original = { ...item("original", "downloading", 25), partialPath: "C:/fixture/old.partial" };
