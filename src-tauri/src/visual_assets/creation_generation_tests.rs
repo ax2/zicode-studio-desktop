@@ -342,7 +342,8 @@ async fn quota_and_wrong_format_remain_rejected_or_unknown_without_an_output_to_
         let plan = plan(&f, Mode::Text, Some("png"));
         let id = Uuid::new_v4();
         f.store.begin(id, &plan).unwrap();
-        let response = creation_http::create(&plan, id, vec![], None, CancellationToken::new()).await;
+        let response =
+            creation_http::create(&plan, id, vec![], None, CancellationToken::new()).await;
         let request_id = response.provider_request_id.unwrap();
         assert_eq!(request_id, "fixture-provider-request");
         assert!(f.store.get(&plan.library_id, id).unwrap().unwrap()["providerRequestId"].is_null());
@@ -355,10 +356,22 @@ async fn quota_and_wrong_format_remain_rejected_or_unknown_without_an_output_to_
         } else {
             assert_eq!(error, "visual_assets_creation_result_format_mismatch");
             f.store.note_format_mismatch(id).unwrap();
-            assert_eq!(f.store.get(&plan.library_id, id).unwrap().unwrap()["error"], error);
+            assert_eq!(
+                f.store.get(&plan.library_id, id).unwrap().unwrap()["error"],
+                error
+            );
             assert!(f.store.begin(Uuid::new_v4(), &plan).is_err());
-            assert!(plan.result_extension(&encoded_image(image::ImageFormat::Jpeg)).is_err());
-            assert_eq!(Store::open(&f.root.join("jobs"), "workspace", "scene").unwrap().get(&plan.library_id, id).unwrap().unwrap()["error"], error);
+            assert!(plan
+                .result_extension(&encoded_image(image::ImageFormat::Jpeg))
+                .is_err());
+            assert_eq!(
+                Store::open(&f.root.join("jobs"), "workspace", "scene")
+                    .unwrap()
+                    .get(&plan.library_id, id)
+                    .unwrap()
+                    .unwrap()["error"],
+                error
+            );
         }
         assert!(f.store.output(&plan.library_id, id).is_err());
         assert_eq!(
