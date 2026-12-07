@@ -128,7 +128,7 @@ export function createEditorNavigation({
       sourceOnly?: boolean;
     } = {}) {
       const ticket = await guard.prepare();
-      if (!ticket) return;
+      if (!ticket?.unchanged()) return;
       set({
         selectedNotebookId: null,
         selectedTag: tag,
