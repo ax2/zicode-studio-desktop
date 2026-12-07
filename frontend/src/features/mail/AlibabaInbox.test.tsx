@@ -779,6 +779,63 @@ it("keeps an expired online cursor on the existing explicit refresh path", async
   expect(a.pagesSince(start)).toEqual([]);
 });
 
+it.each(["mail_connect", "mail_client_password_or_admin_policy"])("continues the exact offline IMAP page after %s", async failure => {
+  const a = setup();
+  const initial = a.remote.getMockImplementation();
+  if (!initial) throw Error("Missing transport fixture");
+  const older = { ...summary, uid: 10, subject: "Older cached Archive mail" };
+  const oldest = { ...summary, uid: 5, subject: "Oldest cached Archive mail" };
+  const olderCursor = { ...archivedCursor, before: older.uid };
+  const synced = { ...summary, uid: 9, subject: "Older server Archive mail" };
+  let networkOlderAttempts = 0;
+  a.remote.mockImplementation(async request => {
+    if (request.folder !== "Archive") return initial(request);
+    if (request.kind === "sync" && request.cursor) {
+      if (++networkOlderAttempts === 1) throw Error(failure);
+      return { uidValidity: 7, messages: [synced], next: null };
+    }
+    if (request.kind === "cachedPage" && request.cursor) {
+      return (request.cursor as typeof archivedCursor).before === olderCursor.before
+        ? { uidValidity: 7, messages: [oldest], next: null }
+        : { uidValidity: 7, messages: [older], next: olderCursor };
+    }
+    if (request.kind === "sync" || request.kind === "cachedPage") {
+      return { uidValidity: 7, messages: [activeArchive], next: archivedCursor };
+    }
+    if (request.kind === "cachedBody") return { summary: activeArchive, text: "Currently reading in Archive" };
+    throw Error("Unexpected Archive operation");
+  });
+  await screen.findByText("Inbox fixture");
+  fireEvent.change(screen.getByLabelText("IMAP folder"), { target: { value: "Archive" } });
+  await screen.findByText(activeArchive.subject);
+  fireEvent.click(button("Refresh from server"));
+  await screen.findByText("Showing messages retrieved from the server.");
+  fireEvent.click(screen.getByRole("button", { name: /Archived generation seven/ }));
+  await screen.findByText("Currently reading in Archive");
+  const start = a.remote.mock.calls.length;
+  fireEvent.click(button("Load older messages"));
+  const offline = await screen.findByRole("button", { name: "Load older saved messages" });
+  expect(screen.getByText("Currently reading in Archive")).toBeTruthy();
+  expect(a.kinds().slice(start)).toEqual(["sync"]);
+  fireEvent.click(offline);
+  await screen.findByRole("button", { name: /Older cached Archive mail/ });
+  fireEvent.click(button("Load older saved messages"));
+  await screen.findByRole("button", { name: /Oldest cached Archive mail/ });
+  expect(screen.getByText("Currently reading in Archive")).toBeTruthy();
+  expect(screen.getByLabelText("IMAP folder")).toHaveProperty("value", "Archive");
+  const request = { accountId: "a", folder: "Archive", cursor: archivedCursor, limit: 20 };
+  expect(a.remote.mock.calls.slice(start).map(([r]) => r)).toEqual([
+    { kind: "sync", ...request }, { kind: "cachedPage", ...request },
+    { kind: "cachedPage", ...request, cursor: olderCursor },
+  ]);
+  fireEvent.click(button("Refresh from server"));
+  await screen.findByText("Showing messages retrieved from the server.");
+  fireEvent.click(button("Load older messages"));
+  await screen.findByRole("button", { name: /Older server Archive mail/ });
+  expect(a.remote).toHaveBeenLastCalledWith({ kind: "sync", ...request });
+  expect(a.kinds()).not.toContain("read");
+});
+
 it.each(["account", "folder"])("drops an expired-cursor recovery after changing the %s", async change => {
   setLocale("en");
   let stale = false, finish!: (value: unknown) => void;

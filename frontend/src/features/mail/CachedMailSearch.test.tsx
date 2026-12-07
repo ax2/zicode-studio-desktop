@@ -294,7 +294,7 @@ it("keeps a late read confirmation from enabling downloads in another cached mes
   fireEvent.click(await screen.findByRole("button", { name: /Second fixture/ }));
   const pendingDownload = await screen.findByRole("button", { name: "Download attachment b.pdf" });
   expect(pendingDownload.getAttribute("aria-disabled")).toBe("true");
-  expect(gmail).toHaveBeenCalledWith({ kind: "status", accountId: "b" });
+  await waitFor(() => expect(gmail).toHaveBeenCalledWith({ kind: "status", accountId: "b" }));
   fireEvent.click(screen.getByRole("button", { name: /First fixture/ }));
   const otherDownload = await screen.findByRole("button", { name: "Download attachment a.pdf" });
   await act(async () => confirmRead({ connected: true, read: true }));
