@@ -409,7 +409,7 @@ mod tests {
         const LEGACY_ID: &str = "51a5d397dfb149f38e1570c62250bdf4";
         let package_digest = std::env::var("ZICODE_TEST_HABITS_DIGEST").unwrap();
         const CANONICAL_DIGEST: &str =
-            "1910790a98e5abdfe2282481ce672c2114cfff569830cdeca52cf2b3961e6067";
+            "bac1d4699a0a857cf9c9d7e94fdae0399e2936792a93838bcb67ed61dc1080b4";
         assert_eq!(package_digest, CANONICAL_DIGEST);
         const LEGACY_DIGEST: &str =
             "72c9f0fb4c38f848becc17704c6215bcb796a96e1366da68299f40ffd8533be2";

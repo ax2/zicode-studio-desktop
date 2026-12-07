@@ -12,7 +12,7 @@ pub(super) fn handles_host_operation(plugin: &str, capability: &str) -> bool {
 }
 // Habits 1.0.0 built from packages/habits-view.
 const TRUSTED_HABITS_PACKAGE_DIGESTS: &[&str] = &[
-    "1910790a98e5abdfe2282481ce672c2114cfff569830cdeca52cf2b3961e6067",
+    "bac1d4699a0a857cf9c9d7e94fdae0399e2936792a93838bcb67ed61dc1080b4",
 ];
 
 /// Derive a read-only entry selection from current Host state, never from the View.
