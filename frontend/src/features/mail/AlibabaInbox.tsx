@@ -102,8 +102,8 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   },[id,invoke,applyCredentialStatus,applySavedFolders]);
   async function run<T>(
     work:(isCurrent:()=>boolean)=>Promise<T>, apply:(value:T)=>void,
-    { reportError, scopeCurrent, activity = "blocking" }: {
-      reportError?:(message:string)=>void; scopeCurrent?:()=>boolean; activity?: NonNullable<AlibabaActivity>;
+    { reportError, scopeCurrent, activity = "blocking", readError = false }: {
+      reportError?:(message:string)=>void; scopeCurrent?:()=>boolean; activity?: NonNullable<AlibabaActivity>; readError?: boolean;
     } = {},
   ) {
     if(lock.current)return false;lock.current=true;setActivity(activity);
@@ -116,7 +116,10 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       apply(value);
       return true;
     } catch (error) {
-      if (isCurrent()) (reportError ?? setError)(mailError(error));
+      if (isCurrent()) {
+        if (readError && mailErrorCode(error) === "mail_client_password_or_admin_policy") onReadRejection?.(true);
+        (reportError ?? setError)(mailError(error));
+      }
       return false;
     }
     finally{if(live.current&&epoch===generation.current){lock.current=false;setActivity(null)}}
@@ -136,24 +139,25 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       }
     }
     void run(async isCurrent => {
-      if (!network && !cursor) return {page:await cachedFirstPage(),append:false,interrupted:false};
+      if (!network && !cursor) return {page:await cachedFirstPage(),append:false,interrupted:false,rejected:false};
       let page: Page;
       try {
         page = await req<Page>(network?"sync":"cachedPage",{cursor,...args});
       } catch (error) {
         if (network || !cursor || mailErrorCode(error) !== "mail_inbox_changed" || !isCurrent()) throw error;
-        return {page:await cachedFirstPage(),append:false,interrupted:false};
+        return {page:await cachedFirstPage(),append:false,interrupted:false,rejected:false};
       }
       let pending=network&&!cursor&&page.pending;
       try {
         while(pending&&isCurrent())pending=await req<boolean>("catchUp",args);
       } catch (error) {
-        if (!interruptedCatchUpErrors.has(mailErrorCode(error))) throw error;
+        const rejected = mailErrorCode(error) === "mail_client_password_or_admin_policy";
+        if (!rejected && !interruptedCatchUpErrors.has(mailErrorCode(error))) throw error;
         // The initial sync page is already committed. The older-mail gap is saved for the next refresh.
-        return {page,append:false,interrupted:true};
+        return {page,append:false,interrupted:true,rejected};
       }
-      return {page,append:Boolean(cursor),interrupted:false};
-    }, ({page:p,append,interrupted}) => {
+      return {page,append:Boolean(cursor),interrupted:false,rejected:false};
+    }, ({page:p,append,interrupted,rejected}) => {
       if (target !== folder) setFolder(target);
       if (!append) setCatchUpInterrupted(interrupted);
       const keepReading = (network || !cursor) && target === folder && selected && p &&
@@ -172,11 +176,11 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       }
       setPage(old=>append&&old&&old.uidValidity===p.uidValidity?{...p,messages:[...old.messages,...p.messages.filter(n=>!old.messages.some(m=>m.uid===n.uid))]}:p);
       if (network) {
-        onReadRejection?.(false);
+        onReadRejection?.(rejected);
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated",{detail:id}));
       }
       setOnline(network);
-    }, { scopeCurrent: () => activeFolder.current === folder });
+    }, { scopeCurrent: () => activeFolder.current === folder, readError: network });
   }
   function retrySavedFolders() {
     void run(() => req<Folder[]>("cachedFolders"), applySavedFolders, { reportError: () => setSavedFoldersState("failed") });
@@ -201,7 +205,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       } catch (error) {
         if (String(error).replace(/^Error:\s*/, "") !== "mail_cache_empty") throw error;
       }
-    }, () => {});
+    }, () => {}, { readError: true });
   }
   function pick(m: Summary) {
     // Opening the same cached body would bring back the rejected attachment metadata.
@@ -225,14 +229,14 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         if (isCurrent()) setLocalBodyFailed(true);
         return null;
       }
-    }, setBody, { activity: allowServer ? "blocking" : "offline-body" });
+    }, setBody, { activity: allowServer ? "blocking" : "offline-body", readError: allowServer });
   }
   function refreshMessageAttachments(ref: MessageRef) {
     if (!canReadFromServer || attachmentRefresh !== ref) return;
     void run(() => req<Body>("read", ref), fresh => {
       setBody(fresh);
       setAttachmentRefresh(null);
-    }, { scopeCurrent: () => activeMessage.current === ref });
+    }, { scopeCurrent: () => activeMessage.current === ref, readError: true });
   }
   const chosen=selected && (selected.folder ?? "INBOX") === folder && selected.uidValidity === page?.uidValidity
     ? page.messages.find(m=>m.uid===selected.uid) : undefined;
@@ -288,7 +292,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           <p role="alert">{t("Could not access local mail data.")}</p>
           <button className="ui-button" type="button" onClick={()=>readCached(selected,false)}>{t("Try again")}</button>
         </>:!busy&&<p role="status">{t("This message is not available offline. Download it explicitly to read it.")}</p>}
-        {!body&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!canReadFromServer} onClick={()=>void run(()=>req<Body>("read",selected),setBody)}>{t("Download message body")}</button>}
+        {!body&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!canReadFromServer} onClick={()=>void run(()=>req<Body>("read",selected),setBody,{readError:true})}>{t("Download message body")}</button>}
         <button className="ui-button" type="button" disabled={headerLimited||!chosen.replyTo||draftBusy} onClick={()=>{void run(async()=>await discard()?await req<Draft>("replyDraft",selected):null,d=>{if(d)onReply(d)})}}>{t("Create reply draft")}</button>
       </article>}
     </fieldset>{error&&<p role="alert">{error}</p>}
