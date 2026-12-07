@@ -99,6 +99,7 @@ fn public_v6(ip: Ipv6Addr) -> bool {
     (segments[0] & 0xe000) == 0x2000
         && !(segments[0] == 0x2001 && (segments[1] <= 0x1ff || segments[1] == 0xdb8))
         && segments[0] != 0x2002
+        && !(segments[0] == 0x3fff && segments[1] & 0xf000 == 0) // RFC 9637
 }
 
 #[cfg(test)]
@@ -150,6 +151,21 @@ mod tests {
             assert!(!policy.permits(url), "{url}");
         }
     }
+    #[test]
+    fn excludes_ipv6_documentation_from_navigation_resources_and_downloads() {
+        let policy = BrowserPolicy::public_web();
+        for url in [
+            "https://[2001:db8::1]/",
+            "https://[3fff::]/",
+            "https://[3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff]/",
+        ] {
+            assert!(!policy.permits(url), "navigation: {url}");
+            assert!(!policy.permits_resource(url), "resource: {url}");
+            assert!(!policy.permits_download(&format!("blob:{url}")), "download: {url}");
+        }
+        assert!(public_v6("3fff:1000::".parse().unwrap()));
+    }
+
     #[test]
     fn blob_downloads_require_public_http_origins_without_granting_navigation() {
         let policy = BrowserPolicy::public_web();
