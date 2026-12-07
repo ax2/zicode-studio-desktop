@@ -354,6 +354,7 @@ async fn multipart_edit_is_sent_only_after_durable_job_and_archive_restores_offl
     f.store.begin(id, &f.plan).unwrap();
     let result = creation_http::create(&f.plan, id, images, None, CancellationToken::new())
         .await
+        .result
         .unwrap();
     worker.join().unwrap();
     assert_eq!(result.bytes, f.bytes);
@@ -460,6 +461,7 @@ async fn cancellation_does_not_send_and_connection_loss_remains_unknown() {
     assert!(
         creation_http::create(&f.plan, id, vec![f.bytes.clone()], None, cancel)
             .await
+            .result
             .is_err()
     );
     assert!(listener.accept().is_err());
@@ -472,6 +474,7 @@ async fn cancellation_does_not_send_and_connection_loss_remains_unknown() {
         CancellationToken::new()
     )
     .await
+    .result
     .is_err());
     assert_eq!(
         f.store.get(&f.plan.library_id, id).unwrap().unwrap()["state"],

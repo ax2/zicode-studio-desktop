@@ -209,7 +209,7 @@ fn server_with_progress(
                 }
             }
         }
-        write!(stream, "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        write!(stream, "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nx-request-id: fixture-provider-request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         received
     });
     (format!("http://{address}/v1"), worker)
@@ -266,6 +266,7 @@ async fn generation_and_edit_wire_requests_and_existing_blob_archives_preserve_t
                 CancellationToken::new(),
             )
             .await
+            .result
             .unwrap();
             let received = worker.join().unwrap();
             assert_client_request_id(&received, id);
@@ -341,11 +342,12 @@ async fn quota_and_wrong_format_remain_rejected_or_unknown_without_an_output_to_
         let plan = plan(&f, Mode::Text, Some("png"));
         let id = Uuid::new_v4();
         f.store.begin(id, &plan).unwrap();
-        let error = creation_http::create(&plan, id, vec![], None, CancellationToken::new())
-            .await
-            .err()
-            .unwrap()
-            .to_string();
+        let response = creation_http::create(&plan, id, vec![], None, CancellationToken::new()).await;
+        let request_id = response.provider_request_id.unwrap();
+        assert_eq!(request_id, "fixture-provider-request");
+        assert!(f.store.get(&plan.library_id, id).unwrap().unwrap()["providerRequestId"].is_null());
+        f.store.record_provider_request(id, &request_id).unwrap();
+        let error = response.result.err().unwrap().to_string();
         assert_client_request_id(&worker.join().unwrap(), id);
         if quota {
             assert_eq!(error, "visual_assets_creation_quota_exhausted");
@@ -358,6 +360,13 @@ async fn quota_and_wrong_format_remain_rejected_or_unknown_without_an_output_to_
             f.store.get(&plan.library_id, id).unwrap().unwrap()["state"],
             if quota { "rejected" } else { "unknown" }
         );
+        let reopened = Store::open(&f.root.join("jobs"), "workspace", "scene").unwrap();
+        assert_eq!(
+            reopened.get(&plan.library_id, id).unwrap().unwrap()["providerRequestId"],
+            request_id
+        );
+        let other = Store::open(&f.root.join("jobs"), "other-workspace", "scene").unwrap();
+        assert!(other.get(&plan.library_id, id).unwrap().is_none());
         f.clean();
     }
 }

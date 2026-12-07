@@ -217,18 +217,37 @@ fn dispatch(work: Dispatch) {
             work.cancellation.clone(),
         );
         tokio::pin!(network);
-        let (output, rejected) = loop {
+        let response = loop {
             if !resource_export_picker::context(&work.window, &work.owner.workspace)
                 .is_ok_and(|owner| owner == work.owner)
             {
                 work.cancellation.cancel();
-                break (None, None);
+                break None;
             }
-            tokio::select! { result=&mut network => {
-                let rejected=result.as_ref().err().map(|error|error.to_string()).filter(|code| super::creation_errors::rejected(code));
-                break (result.ok(),rejected);
-            }, _=tokio::time::sleep(std::time::Duration::from_millis(250))=>{} }
+            tokio::select! {
+                result = &mut network => break Some(result),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
+            }
         };
+        let (output, rejected, provider_request_id) = if let Some(response) = response {
+            let rejected = response
+                .result
+                .as_ref()
+                .err()
+                .map(|error| error.to_string())
+                .filter(|code| super::creation_errors::rejected(code));
+            (response.result.ok(), rejected, response.provider_request_id)
+        } else {
+            (None, None, None)
+        };
+        if let Some(request_id) = provider_request_id {
+            let store = work.store.clone();
+            let id = work.id;
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                store.record_provider_request(id, &request_id).is_ok()
+            })
+            .await;
+        }
         if let Some(reason) = rejected {
             let store = work.store.clone();
             let id = work.id;
