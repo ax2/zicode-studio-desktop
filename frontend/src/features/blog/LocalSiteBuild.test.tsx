@@ -1,0 +1,130 @@
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { setLocale, t } from "../../shared/i18n";
+import { Blog, type Invoke, type Site } from "./index";
+import { LocalSiteBuild } from "./LocalSiteBuild";
+import { messageForError } from "./messages";
+
+afterEach(cleanup);
+
+it("leaves a cancelled picker unopened, discards an unconfirmed Astro review and cancels the confirmed job", async () => {
+  setLocale("zh-CN");
+  const site = "C:/offline/studio-site";
+  const prepareName = "选择 Astro 工具链并核对构建范围";
+  let choices = 0;
+  let state = "idle";
+  let id: string | undefined;
+  const currentStatus = () => ({
+    id,
+    state,
+    error: null,
+    diagnostics: "",
+    buildId: null,
+    files: null,
+  });
+  const invoke = vi.fn(async (request) => {
+    switch (request.action) {
+      case "astroBuildStatus":
+        return currentStatus();
+      case "prepareAstroBuild":
+        choices += 1;
+        if (choices === 1) return null;
+        return {
+          id: `review-${choices}`,
+          engine: "Astro 5.16.6 / Bun 1.4.3 (Windows x64)",
+          executable: "C:/tools/bun.exe",
+          source: site,
+          configName: "astro.config.mjs",
+          files: ["astro.config.mjs", "src/pages/index.astro"],
+        };
+      case "discardAstroBuild":
+        return null;
+      case "startAstroBuild":
+        id = request.confirmationId;
+        state = "running";
+        return currentStatus();
+      case "cancelAstroBuild":
+        state = "cancelled";
+        return currentStatus();
+      default:
+        throw new Error("unexpected action");
+    }
+  });
+
+  const onBuild = vi.fn();
+  const run = async (action: () => Promise<void>) => action();
+  const props = {
+    site,
+    framework: "astro" as const,
+    disabled: false,
+    invoke: invoke as Invoke,
+    run,
+    onBuild,
+  };
+  const view = render(<LocalSiteBuild {...props} dirty={false} />);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith({ action: "astroBuildStatus", site }));
+  fireEvent.click(view.getByRole("button", { name: prepareName }));
+  await waitFor(() => expect(choices).toBe(1));
+  expect(view.queryByRole("button", { name: "确认本地构建" })).toBeNull();
+
+  fireEvent.click(view.getByRole("button", { name: prepareName }));
+  const confirm = (await view.findByRole("button", { name: "确认本地构建" })) as HTMLButtonElement;
+  view.rerender(<LocalSiteBuild {...props} dirty={true} />);
+  expect(confirm.disabled).toBe(true);
+  fireEvent.click(confirm);
+  expect(invoke.mock.calls.some(([request]) => request.action === "startAstroBuild")).toBe(false);
+  fireEvent.click(view.getByRole("button", { name: "取消本次构建核对" }));
+  expect(invoke).toHaveBeenCalledWith({
+    action: "discardAstroBuild",
+    site,
+    confirmationId: "review-2",
+  });
+  expect((view.getByRole("button", { name: prepareName }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+
+  view.rerender(<LocalSiteBuild {...props} dirty={false} />);
+  fireEvent.click(view.getByRole("button", { name: prepareName }));
+  fireEvent.click(await view.findByRole("button", { name: "确认本地构建" }));
+  const cancelBuild = await view.findByRole("button", { name: "取消本地构建" });
+  expect(onBuild).toHaveBeenLastCalledWith(null, true);
+  expect(view.queryByRole("button", { name: prepareName })).toBeNull();
+  fireEvent.click(cancelBuild);
+  expect(invoke).toHaveBeenCalledWith({
+    action: "cancelAstroBuild",
+    site,
+    confirmationId: "review-3",
+  });
+  expect((await view.findByRole("status")).textContent).toBe("站点构建已取消");
+  expect(onBuild).toHaveBeenLastCalledWith(null, false);
+});
+
+it("explains rejected Astro configurations in the blog with the current locale", async () => {
+  setLocale("zh-CN");
+  const site: Site = {
+    root: "C:/offline/site-with-integration",
+    paths: [],
+    framework: "astro",
+    homepagePicks: false,
+    changedPaths: [],
+    pendingPush: false,
+    localPublishing: true,
+    defaultHomepage: { path: "dist/index.html", status: "missing" },
+  };
+  const invoke = vi.fn(async ({ action }) => {
+    if (action === "list") return site;
+    if (action === "astroBuildStatus") return { state: "idle", buildId: null };
+    if (action === "prepareAstroBuild") throw new Error("blog_build_unsupported_config");
+    throw new Error("unexpected action");
+  });
+  const view = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await view.findByText("站点详情"));
+  fireEvent.click(view.getByText("选择 Astro 工具链并核对构建范围"));
+  const notice = await view.findByText(/使用集成、服务端适配器或自定义路径的站点请在外部构建/);
+  expect(notice.getAttribute("role")).toBe("status");
+  expect(invoke.mock.calls.some(([request]) => request.action === "startAstroBuild")).toBe(false);
+  expect(t(messageForError("blog_build_dependency_unverified", "astro"))).toContain(
+    "无法核验 Astro 工具链依赖",
+  );
+  expect(t(messageForError("blog_build_engine_unverified", "hugo"))).toContain("Hugo 0.170.1");
+});
