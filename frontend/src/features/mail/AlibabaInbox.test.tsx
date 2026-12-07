@@ -235,7 +235,8 @@ it("automatically finishes pending refresh pages without waiting for manual pagi
   await screen.findByText("Showing messages retrieved from the server.");
   expect(a.kinds().filter(kind=>kind==="catchUp")).toHaveLength(2);
 });
-it("keeps the committed first page visible after a catch-up connection failure", async () => {
+it.each(["mail_connect", "mail_tls", "mail_protocol", "mail_inbox_unavailable", "mail_list_failed"])(
+  "keeps the committed first page visible after a catch-up %s error", async failure => {
   setLocale("en");
   const newer = { ...summary, uid: 52, subject: "Newly synced message" };
   const interrupted = "Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.";
@@ -248,7 +249,7 @@ it("keeps the committed first page visible after a catch-up connection failure",
       case "cachedBody": return { summary: newer, text: "Newly synced body" };
       case "sync": return { uidValidity: 7, messages: [newer], next: null, pending: true };
       case "catchUp": {
-        if (++catchUpCalls === 1) throw Error("mail_connect");
+        if (++catchUpCalls === 1) throw Error(failure);
         return false;
       }
       default: throw Error("unexpected operation");
@@ -270,6 +271,26 @@ it("keeps the committed first page visible after a catch-up connection failure",
   expect(catchUpCalls).toBe(2);
   expect(remote.mock.calls.filter(([request]) => request.kind === "catchUp").map(([request]) => request))
     .toEqual(Array(2).fill({ kind: "catchUp", accountId: "a", limit: 20 }));
+});
+it("does not show a committed page as current if the mailbox changed during catch-up", async () => {
+  setLocale("en");
+  const newer = { ...summary, uid: 52, subject: "Stale mailbox page" };
+  const remote = vi.fn(async (request: Record<string, unknown>) => {
+    switch (request.kind) {
+      case "credentialStatus": return { configured: true, enabled: true };
+      case "cachedFolders": return [];
+      case "cachedPage": return { uidValidity: 7, messages: [summary], next: null };
+      case "sync": return { uidValidity: 7, messages: [newer], next: null, pending: true };
+      case "catchUp": throw Error("mail_inbox_changed");
+      default: throw Error("unexpected operation");
+    }
+  });
+  render(<AlibabaInbox id="a" folder="INBOX" setFolder={vi.fn()} invoke={remote as Invoke}
+    discard={() => true} onReply={vi.fn()} onConfigured={vi.fn()} onBusy={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh from server" }));
+  await screen.findByText("The inbox changed. Refresh it before continuing.");
+  expect(screen.queryByRole("button", { name: /Stale mailbox page/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /Inbox fixture/ })).toBeTruthy();
 });
 it("keeps the open message through a same-folder refresh and catch-up retry", async () => {
   setLocale("en");

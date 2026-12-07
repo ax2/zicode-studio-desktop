@@ -15,6 +15,13 @@ type CredentialStatus = { configured: boolean; enabled: boolean };
 export type AlibabaActivity = "blocking" | "offline-body" | null;
 
 const mailErrorCode = (error: unknown) => String(error).replace(/^Error:\s*/, "");
+const interruptedCatchUpErrors = new Set([
+  "mail_connect",
+  "mail_tls",
+  "mail_protocol",
+  "mail_inbox_unavailable",
+  "mail_list_failed",
+]);
 export function mailError(error:unknown) {
   const code=mailErrorCode(error);
   const messages:Record<string,string>={
@@ -141,7 +148,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       try {
         while(pending&&isCurrent())pending=await req<boolean>("catchUp",args);
       } catch (error) {
-        if (mailErrorCode(error) !== "mail_connect") throw error;
+        if (!interruptedCatchUpErrors.has(mailErrorCode(error))) throw error;
         // The initial sync page is already committed. The older-mail gap is saved for the next refresh.
         return {page,append:false,interrupted:true};
       }
