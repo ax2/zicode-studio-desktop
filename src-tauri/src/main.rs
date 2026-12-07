@@ -45,6 +45,11 @@ use desktop_plugin_packages::{
     rollback_signed_plugin_package, select_developer_plugin_package, select_signed_plugin_package,
 };
 mod desktop_window_controls;
+mod desktop_workspace_storage;
+use desktop_workspace_storage::{
+    create_workspace_backup, delete_workspace_backup, inspect_project_storage, list_workspace_backups,
+    restore_workspace_backup, workspace_restore_outcome,
+};
 mod desktop_workspace_trash;
 use desktop_workspace_trash::{
     delete_workspace, delete_workspace_trash_entry, empty_workspace_trash, list_workspace_trash,
@@ -175,7 +180,7 @@ use scene_profiles::{delete_scene_profile, list_scene_profiles, save_scene_profi
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tauri::image::Image;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 mod alibaba_mail;
@@ -486,96 +491,6 @@ fn require_workspace_window(window: &WebviewWindow) -> Result<reqwest::Url, Stri
         return Err("Automation worker controls require the desktop host origin".into());
     }
     Ok(current)
-}
-
-/// Read-only logical sizes for common generated directories in a registered workspace.
-static PROJECT_STORAGE_SCAN_LIMIT: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
-
-#[tauri::command]
-async fn inspect_project_storage(
-    app: AppHandle,
-    workspace_id: String,
-    directory: String,
-    deep: Option<bool>,
-) -> Result<project_storage::StorageReport, String> {
-    let root = resolve_workspace_root(&app, &workspace_id)?;
-    let gate = PROJECT_STORAGE_SCAN_LIMIT
-        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(1)))
-        .clone();
-    let permit = gate
-        .try_acquire_owned()
-        .map_err(|_| "project_storage_busy".to_string())?;
-    let worker = tauri::async_runtime::spawn_blocking(move || {
-        let _permit = permit;
-        project_storage::inspect(&root, &directory, deep.unwrap_or(false))
-    });
-    let timeout = if deep.unwrap_or(false) { 190 } else { 8 };
-    match tokio::time::timeout(std::time::Duration::from_secs(timeout), worker).await {
-        Ok(Ok(result)) => result,
-        Ok(Err(_)) => Err("project_storage_unavailable".into()),
-        Err(_) => Err("project_storage_timeout".into()),
-    }
-}
-
-/// Snapshot the workspace's `.zicode` app data into `~/.zicode/backups`.
-#[tauri::command]
-fn create_workspace_backup(
-    app: AppHandle,
-    workspace_id: String,
-) -> Result<crate::backup_store::WorkspaceBackup, String> {
-    let workspace_root = resolve_workspace_root(&app, &workspace_id)?;
-    crate::backup_store::create_workspace_backup(&workspace_id, &workspace_root)
-}
-
-fn resolve_workspace_root(app: &AppHandle, workspace_id: &str) -> Result<PathBuf, String> {
-    let launcher = app
-        .try_state::<WorkspaceLauncher>()
-        .ok_or_else(|| "Workspace launcher is not ready".to_string())?;
-    let metadata = launcher
-        .metadata
-        .lock()
-        .map_err(|_| "ZiCode Studio Desktop metadata store is unavailable".to_string())?;
-    let workspace_root = metadata
-        .list_workspaces()?
-        .into_iter()
-        .find(|(id, _)| id == workspace_id)
-        .map(|(_, path)| path)
-        .ok_or_else(|| "Workspace is not registered".to_string())?;
-    Ok(PathBuf::from(workspace_root))
-}
-
-/// List available workspace snapshots, newest first.
-#[tauri::command]
-fn list_workspace_backups(
-    workspace_id: String,
-) -> Result<Vec<crate::backup_store::WorkspaceBackup>, String> {
-    crate::backup_store::list_workspace_backups(&workspace_id)
-}
-
-/// Permanently remove one workspace snapshot.
-#[tauri::command]
-fn delete_workspace_backup(workspace_id: String, backup_id: String) -> Result<(), String> {
-    crate::backup_store::delete_workspace_backup(&workspace_id, &backup_id)
-}
-
-/// Queue a confirmed restore for the next startup, before workspace writers open.
-#[tauri::command]
-fn restore_workspace_backup(
-    app: AppHandle,
-    workspace_id: String,
-    backup_id: String,
-) -> Result<crate::backup_store::RestoreRequest, String> {
-    resolve_workspace_root(&app, &workspace_id)?;
-    crate::backup_store::enqueue_workspace_restore(&workspace_id, &backup_id)
-}
-
-#[tauri::command]
-fn workspace_restore_outcome(
-    app: AppHandle,
-    workspace_id: String,
-) -> Result<Option<crate::backup_store::WorkspaceRestoreStatus>, String> {
-    resolve_workspace_root(&app, &workspace_id)?;
-    crate::backup_store::workspace_restore_outcome(&workspace_id)
 }
 
 /// Switch the focused ZiCode Studio Desktop window to `projectPath` and resume the given saved
