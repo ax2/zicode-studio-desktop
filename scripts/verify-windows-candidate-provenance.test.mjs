@@ -85,7 +85,9 @@ test('signed reuse requires exactly the build and the completed signing job', ()
     ].map((name) => ({ name, status: 'completed', conclusion: 'success' })),
   };
   signed.jobs.unshift(signingJob);
-  assert.equal(verifyCandidateMetadata(signed, policy, receipt), true);
+  const signedReceipt = { ...receipt, shellSha256: '5'.repeat(64) };
+  assert.equal(verifyCandidateMetadata(signed, policy, signedReceipt), true);
+  assert.throws(() => verifyCandidateMetadata(signed, policy, receipt), /Explorer bridge digest/);
   assert.throws(() => verifyCandidateMetadata(metadata, policy, receipt), /jobs mismatch/);
   for (const mutate of [
     (r) => { r.jobs[0].name = 'Other job'; },
@@ -97,7 +99,7 @@ test('signed reuse requires exactly the build and the completed signing job', ()
     (r) => { r.jobs[0].steps[3].conclusion = 'skipped'; },
   ]) {
     const changed = clone(signed); mutate(changed);
-    assert.throws(() => verifyCandidateMetadata(changed, policy, receipt));
+    assert.throws(() => verifyCandidateMetadata(changed, policy, signedReceipt));
   }
 });
 

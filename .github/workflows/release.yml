@@ -24,6 +24,9 @@ on:
           - windows
           - all
           - macos-intel
+      windows_candidate:
+        description: Approved JSON identity of an attested Windows candidate, or empty for a fresh tagged build
+        type: string
       notes_replay:
         description: Verify Notes migration using this Windows release installer
         type: boolean
@@ -43,6 +46,7 @@ jobs:
   prepare-release:
     runs-on: ubuntu-22.04
     outputs:
+      windows_candidate: ${{ steps.candidate-approval.outputs.approval }}
       release_sha: ${{ steps.release-source.outputs.sha }}
       app_version: ${{ steps.release-source.outputs.version }}
       build_matrix: ${{ steps.build-matrix.outputs.matrix }}
@@ -53,21 +57,32 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ github.workflow_sha }}
+      - name: Validate explicit signed candidate approval
+        id: candidate-approval
+        env:
+          WINDOWS_CANDIDATE_APPROVAL: ${{ inputs.windows_candidate }}
+          RELEASE_PLATFORM: ${{ inputs.platform || 'windows' }}
+        run: node scripts/windows-candidate-release-input.mjs
+
       - name: Preserve fixed matrix tool
         shell: bash
         run: cp scripts/release-build-matrix.mjs scripts/check-release-notes-inputs.mjs "$RUNNER_TEMP/"
       - name: Checkout release tag
         uses: actions/checkout@v6
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ steps.candidate-approval.outputs.source || format('refs/tags/{0}', env.RELEASE_TAG) }}
+          persist-credentials: false
 
       - name: Record release source commit
         id: release-source
         shell: bash
+        env:
+          CANDIDATE_SOURCE: ${{ steps.candidate-approval.outputs.source }}
         run: |
           set -euo pipefail
           SHA="$(git rev-parse --verify HEAD)"
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid release commit SHA"; exit 1; }
+          [[ -z "$CANDIDATE_SOURCE" || "$SHA" == "$CANDIDATE_SOURCE" ]] || { echo "::error::Unexpected release checkout"; exit 1; }
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
 
@@ -116,10 +131,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare-release.outputs.build_matrix) }}
-    name: Build ${{ matrix.name }}
+    name: Validate ${{ matrix.name }} release
     runs-on: ${{ matrix.os }}
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
     env:
       PI_TARGET_PLATFORM: ${{ matrix.pi_target }}
+      CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
 
     steps:
       # Verification infrastructure is pinned independently of the immutable
@@ -134,6 +154,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ github.workflow_sha }}
+          persist-credentials: ${{ needs.prepare-release.outputs.windows_candidate == '' }}
 
       - name: Preserve pinned release verification tools
         shell: bash
@@ -146,12 +167,75 @@ jobs:
             scripts/verify-windows-candidate-notes.ps1 scripts/verify-windows-notes-restart.ps1 scripts/verify-windows-notes-restart.mjs \
             scripts/windows-notes-restart-platform.ps1 scripts/windows-notes-restart-sequence.ps1 scripts/windows-notes-restart-probe.mjs scripts/windows-notes-candidate-process.cs \
             "$RUNNER_TEMP/studio-release-verifier/"
+          cp scripts/read-windows-candidate-actions.mjs scripts/windows-candidate-provenance.mjs \
+            scripts/verify-windows-candidate-provenance.mjs scripts/verify-windows-candidate-frozen-source.mjs \
+            scripts/verify-windows-candidate-attestations.mjs "$RUNNER_TEMP/studio-release-verifier/"
           echo "Verification workflow source: ${{ github.workflow_sha }}"
 
       - name: Checkout pinned release commit
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare-release.outputs.release_sha }}
+          persist-credentials: ${{ needs.prepare-release.outputs.windows_candidate == '' }}
+
+      - name: Read and verify the approved candidate run metadata
+        if: needs.prepare-release.outputs.windows_candidate != ''
+        shell: pwsh
+        env:
+          CANDIDATE_APPROVAL: ${{ needs.prepare-release.outputs.windows_candidate }}
+          APP_VERSION: ${{ needs.prepare-release.outputs.app_version }}
+          RELEASE_SHA: ${{ needs.prepare-release.outputs.release_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $approved = $env:CANDIDATE_APPROVAL | ConvertFrom-Json -AsHashtable
+          if ($approved.sourceCommit -cne $env:RELEASE_SHA) { throw 'Candidate approval differs from the pinned release source' }
+          $approved.version = $env:APP_VERSION
+          $approved | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$env:RUNNER_TEMP/approved-candidate.json" -Encoding utf8NoBOM
+          node "$env:RUNNER_TEMP/studio-release-verifier/read-windows-candidate-actions.mjs" $approved.runId $approved.runAttempt $approved.candidateId $approved.receiptId |
+            Set-Content -LiteralPath "$env:RUNNER_TEMP/approved-candidate-actions.json" -Encoding utf8NoBOM
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Download the exact approved candidate bundle
+        if: needs.prepare-release.outputs.windows_candidate != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ fromJSON(needs.prepare-release.outputs.windows_candidate).candidateId }}
+          run-id: ${{ fromJSON(needs.prepare-release.outputs.windows_candidate).runId }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/approved-candidate/package
+
+      - name: Download the independently approved build receipt
+        if: needs.prepare-release.outputs.windows_candidate != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ fromJSON(needs.prepare-release.outputs.windows_candidate).receiptId }}
+          run-id: ${{ fromJSON(needs.prepare-release.outputs.windows_candidate).runId }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/approved-candidate/receipt
+
+      - name: Verify attested candidate bytes before reuse
+        if: needs.prepare-release.outputs.windows_candidate != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = "$env:RUNNER_TEMP/approved-candidate/package"
+          $independent = "$env:RUNNER_TEMP/approved-candidate/receipt"
+          $installers = @(Get-ChildItem -LiteralPath $package -File -Filter '*_x64-setup.exe')
+          if ($installers.Count -ne 1 -or @(Get-ChildItem -LiteralPath $package -Force).Count -ne 2 -or
+              @(Get-ChildItem -LiteralPath $independent -Force).Count -ne 1) { throw 'Unexpected candidate artifact inventory' }
+          $arguments = @(
+            "$env:RUNNER_TEMP/studio-release-verifier/verify-windows-candidate-provenance.mjs",
+            "$env:RUNNER_TEMP/approved-candidate-actions.json", "$env:RUNNER_TEMP/approved-candidate.json",
+            "$independent/receipt.json", $installers[0].FullName, "$package/receipt.json"
+          )
+          $check = node @arguments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $check | Set-Content -LiteralPath "$env:RUNNER_TEMP/verified-candidate-reuse.json" -Encoding utf8NoBOM
 
       - name: Use crates.io on the Windows runner
         if: runner.os == 'Windows'
@@ -316,7 +400,7 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --bin zicode-studio-desktop host_server::plugin_broker_tests::embedded_pi_invokes_the_real_host_plugin_broker -- --ignored --exact
 
       - name: Prepare Windows Explorer selection bridge
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && needs.prepare-release.outputs.windows_candidate == ''
         env:
           CARGO_HTTP_MULTIPLEXING: "false"
           CARGO_NET_RETRY: "10"
@@ -332,6 +416,7 @@ jobs:
           echo "args=--config \"$RUNNER_TEMP/studio-release-verifier/macos-bundle.json\"" >> "$GITHUB_OUTPUT"
 
       - name: Build local platform bundles
+        if: needs.prepare-release.outputs.windows_candidate == ''
         shell: bash
         env:
           CARGO_HTTP_MULTIPLEXING: "false"
@@ -339,6 +424,18 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: bun run tauri build --bundles ${{ matrix.bundles }} ${{ runner.os == 'Windows' && '--config src-tauri/tauri.shell.windows.conf.json' || '' }} ${{ steps.macos-bundle-config.outputs.args }}
+
+      - name: Stage the already verified Windows installer
+        if: needs.prepare-release.outputs.windows_candidate != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $verified = Get-Content -LiteralPath "$env:RUNNER_TEMP/verified-candidate-reuse.json" -Raw | ConvertFrom-Json
+          $installer = Get-Item -LiteralPath (Join-Path "$env:RUNNER_TEMP/approved-candidate/package" $verified.file)
+          $nsis = 'target/release/bundle/nsis'
+          New-Item -ItemType Directory -Force -Path $nsis | Out-Null
+          if (@(Get-ChildItem -LiteralPath $nsis -Force).Count) { throw 'Expected unused Windows bundle output directory' }
+          Move-Item -LiteralPath $installer.FullName -Destination $nsis
 
       - name: Verify Notes migration using this Windows release installer
         id: release-notes-replay
@@ -374,9 +471,14 @@ jobs:
           & "$env:RUNNER_TEMP/studio-release-verifier/verify-windows-candidate-notes.ps1" `
             -InstallerReceipt $receiptPath -SourceCommit $env:RELEASE_SHA -Receipt $reportPath
           $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
-          $builtExe = 'target/release/zicode-studio-desktop.exe'
-          $builtDigest = (Get-FileHash -LiteralPath $builtExe -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($report.status -cne 'passed' -or $report.candidate.executableSha256 -cne $builtDigest -or
+          $reuse = "$env:RUNNER_TEMP/verified-candidate-reuse.json"
+          if ($env:CANDIDATE_REUSE -ceq 'true') {
+            $same = (Get-Content -LiteralPath $reuse -Raw | ConvertFrom-Json).sha256 -ceq $digest
+          } else {
+            $builtDigest = (Get-FileHash -LiteralPath 'target/release/zicode-studio-desktop.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+            $same = $report.candidate.executableSha256 -ceq $builtDigest
+          }
+          if ($report.status -cne 'passed' -or !$same -or
               (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest) {
             throw 'Notes replay candidate differs from the release installer or built executable'
           }
@@ -404,6 +506,14 @@ jobs:
         run: |
           $files = @(Get-ChildItem -LiteralPath target/release/bundle/nsis -Filter '*_x64-setup.exe' -File)
           if ($files.Count -ne 1) { throw 'Expected exactly one candidate installer' }
+          $reuse = "$env:RUNNER_TEMP/verified-candidate-reuse.json"
+          if ($env:CANDIDATE_REUSE -ceq 'true') {
+            $checked = Get-Content -LiteralPath $reuse -Raw | ConvertFrom-Json
+            if ($checked.file -cne $files[0].Name -or $checked.bytes -ne $files[0].Length -or
+                $checked.sha256 -cne (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()) {
+              throw 'Installer differs from the attested candidate before installation'
+            }
+          }
           $candidate = [version]($env:RELEASE_TAG.Substring(1).Split('-')[0])
           $previous = $env:WINDOWS_BASELINE_VERSION
           $useHistoricalBaseline = $candidate -gt [version]'0.6.2' -and $candidate -lt [version]'0.8.1'
@@ -456,6 +566,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Retain reuse digest and source before publication
+        if: needs.prepare-release.outputs.windows_candidate != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-candidate-reuse-${{ env.RELEASE_TAG }}
+          path: ${{ runner.temp }}/verified-candidate-reuse.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Keep failed Windows installer for diagnosis
         if: failure() && runner.os == 'Windows' && steps.installer-acceptance.outcome == 'failure'
         uses: actions/upload-artifact@v4
@@ -469,7 +588,13 @@ jobs:
       - name: Extract Windows candidate for local acceptance
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/export-windows-candidate.ps1
+        run: |
+          if ($env:CANDIDATE_REUSE -ceq 'true') {
+            $verified = Get-Content -LiteralPath "$env:RUNNER_TEMP/verified-candidate-reuse.json" -Raw | ConvertFrom-Json
+            ./scripts/export-windows-candidate.ps1 -AttestedShellSha256 $verified.shellSha256
+          } else {
+            ./scripts/export-windows-candidate.ps1
+          }
 
       - name: Retain Windows acceptance candidate
         if: runner.os == 'Windows'
@@ -549,15 +674,27 @@ jobs:
         with:
           pattern: verified-bundles-*
           path: ${{ runner.temp }}/bundles
+      - name: Download the candidate reuse evidence
+        if: needs.prepare-release.outputs.windows_candidate != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-candidate-reuse-${{ env.RELEASE_TAG }}
+          path: ${{ runner.temp }}/verified-candidate
+          digest-mismatch: error
       - name: Publish verified installers and issue notes
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_CREATE_CANDIDATE_TAG: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
         run: |
           set -euo pipefail
           node scripts/release-candidate-files.mjs "$RUNNER_TEMP/bundles" "$RUNNER_TEMP/publish" > "$RUNNER_TEMP/verified-inventory.json"
-          git fetch --no-tags origin "refs/tags/$RELEASE_TAG"
-          [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$RELEASE_SHA" ]] || { echo "::error::Release tag moved"; exit 1; }
+          if [[ "$RELEASE_CREATE_CANDIDATE_TAG" == true ]]; then
+            git fetch --no-tags origin "$RELEASE_SHA"
+          else
+            git fetch --no-tags origin "refs/tags/$RELEASE_TAG"
+          fi
+          [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$RELEASE_SHA" ]] || { echo "::error::Release source moved"; exit 1; }
           base="$RELEASE_SHA:docs/releases/$RELEASE_TAG.md"
           git show "$base" > "$RUNNER_TEMP/base-notes.md"
           # Use the issue snapshot from the exact application commit, even on manual dispatch.
@@ -567,4 +704,4 @@ jobs:
           mkdir -p docs/releases
           git show "$RELEASE_SHA:$snapshot" > "$snapshot"
           node scripts/render-release-issues.mjs "$RELEASE_TAG" "$RUNNER_TEMP/base-notes.md" "$RUNNER_TEMP/release-notes.md"
-          node scripts/publish-verified-release.mjs "$RUNNER_TEMP/publish" "$RUNNER_TEMP/verified-inventory.json" "$RUNNER_TEMP/release-notes.md"
+          node scripts/publish-verified-release.mjs "$RUNNER_TEMP/publish" "$RUNNER_TEMP/verified-inventory.json" "$RUNNER_TEMP/release-notes.md" "$RUNNER_TEMP/verified-candidate/verified-candidate-reuse.json"

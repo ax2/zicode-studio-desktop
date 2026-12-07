@@ -62,3 +62,11 @@ gh attestation verify <file> --repo ax2/zicode-studio-desktop
 正式接力入口需要独立冻结的版本、源码和签署工作流身份，以及明确的第一次运行编号。启用 `requireAttestations` 后，校验器要求本次构建作业和独立签署作业均成功，独立回执与包内回执逐字节一致，重算锁定的 Git 对象和安装包摘要，再核对两份来源证明。历史元数据检查仍可用于读取旧样本。发行复用入口必须显式启用签署校验。
 
 正式工作流接线应先完成候选验证、清洁安装和启动，然后由发布作业使用仓库 `GITHUB_TOKEN` 创建指向同一源码的新标签，再核对标签与发行附件。通过工作流令牌触发的标签事件不会再开启按标签打包的工作流。现有标签只有在已指向同一已验证提交时可复用；冲突时退出，保持原指向。普通标签发布继续采用现有打包路径。[GitHub 工作流触发规则](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+
+## 正式发行复用入口草稿
+
+在仓库的 `main` 手动运行 `Desktop release`，选择 Windows，提供 `windows_candidate` 审批 JSON。它包含候选首次运行的数字 `runId`、`candidateId`、`receiptId`，以及分别核准的 `sourceCommit`、`sourceRef`、`workflowSha`。留空使用现有的按标签构建入口。
+
+正式作业先从指定运行读取来源与工件信息，复核两份回执、签名证明和冻结输入，再把验证通过的同一安装包放入正式 Windows 验收流程。原有的源代码检查、干净安装、启动、显式指定的资料检查和发行清单规则继续执行。Explorer 桥接 DLL 的签署回执摘要用于校验从实际安装包解出的 DLL。当前验签保留 GitHub 来源证明和 Windows 发布者验证各自的边界。
+
+发行作业核对实际上传清单与已签署候选的摘要和字节数一致后，创建缺失的新标签并发布。选择仅验收时保留同一份安装器和回执。待真实 Windows 候选通过一次完整接力后，再启用例行复用。[GitHub 工件下载摘要校验](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/action.yml)

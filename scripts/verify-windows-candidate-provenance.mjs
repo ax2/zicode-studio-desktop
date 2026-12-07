@@ -76,6 +76,7 @@ export function verifyCandidateMetadata({ run, jobs, workflowSha }, expected, re
   const trial = build.steps.filter((step) => step.name === 'Verify fresh installation of the Windows profile trial');
   if (trial.length !== 1 || trial[0].status !== 'completed' || trial[0].conclusion !== 'skipped') fail('Candidate standard steps mismatch');
   if (requireAttestations) {
+    if (!sha256.test(receipt.shellSha256 ?? '')) fail('Missing attested Windows Explorer bridge digest');
     successfulSteps(successfulJob('Attest the Windows installer and build receipt'), [
       'Download the installer and embedded receipt from this run', 'Download the independent build receipt from this run',
       'Check candidate bytes before requesting a signing identity', 'Attest the exact installer', 'Attest the independent build receipt',
@@ -114,7 +115,8 @@ function verifySignedHandoff(metadata, expected, receiptPath, installer, embedde
   if (proofs.installerSha256 !== checked.sha256 || proofs.receiptSha256 !== createHash('sha256').update(independent).digest('hex')) {
     throw new Error('Candidate attestations do not match the verified installation inputs');
   }
-  return { ...checked, receiptSha256: proofs.receiptSha256, runId: approved.runId, runAttempt: approved.runAttempt };
+  return { ...checked, shellSha256: receipt.shellSha256, receiptSha256: proofs.receiptSha256,
+    runId: approved.runId, runAttempt: approved.runAttempt };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

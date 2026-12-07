@@ -1,6 +1,7 @@
 # Export acceptance files from the actual installer using the runner's existing 7-Zip.
 # Large unchanged runtimes stay in the installer; local QA must verify every byte
 # against this manifest before reusing installed runtime resources.
+param([ValidatePattern('^[a-f0-9]{64}$')][string]$AttestedShellSha256)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_OS -ne 'Windows') { throw 'Windows runner required' }
 $archiveTool = (Get-Command 7z.exe -ErrorAction Stop).Source
@@ -20,12 +21,16 @@ if (-not (Test-Path (Join-Path $runtime 'public/native/react/visual-assets.js'))
 $shellName = 'zicode_studio_shell.dll'
 $shell = Get-Item -LiteralPath (Join-Path $runtime $shellName)
 $stagedShell = Join-Path $PSScriptRoot '../src-tauri/resources/shell/zicode_studio_shell.dll'
-if ($shell.PSIsContainer -or -not (Test-Path -LiteralPath $stagedShell -PathType Leaf)) {
-    throw 'Windows Explorer selection bridge is missing from the installer or build'
+if ($shell.PSIsContainer -or ($shell.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Invalid Windows Explorer selection bridge in the installer'
 }
-if ((Get-FileHash -LiteralPath $shell.FullName -Algorithm SHA256).Hash -ne
-    (Get-FileHash -LiteralPath $stagedShell -Algorithm SHA256).Hash) {
-    throw 'Installer Explorer selection bridge differs from the staged build'
+$expectedShell = $AttestedShellSha256
+if (!$expectedShell) {
+    if (!(Test-Path -LiteralPath $stagedShell -PathType Leaf)) { throw 'Windows Explorer selection bridge is missing from the build' }
+    $expectedShell = (Get-FileHash -LiteralPath $stagedShell -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+if ((Get-FileHash -LiteralPath $shell.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expectedShell) {
+    throw 'Installer Explorer selection bridge differs from the verified build digest'
 }
 New-Item -ItemType Directory -Path $candidate | Out-Null
 $files = @($entries[0], $shell)

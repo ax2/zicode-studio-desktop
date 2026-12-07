@@ -160,6 +160,13 @@ jobs:
             bytes = $installer.Length
             sha256 = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           }
+          if ($env:RUST_PROFILE_TRIAL -eq 'standard') {
+            $shell = Get-Item -LiteralPath 'src-tauri/resources/shell/zicode_studio_shell.dll'
+            if ($shell.PSIsContainer -or $shell.Length -le 0 -or ($shell.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+              throw 'Invalid compiled Windows Explorer selection bridge'
+            }
+            $receipt.shellSha256 = (Get-FileHash -LiteralPath $shell.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
           if ($env:RUST_PROFILE_TRIAL -ne 'standard') {
             $receipt.rustProfileTrial = $env:RUST_PROFILE_TRIAL
             $elapsedMs = [long]$env:PACKAGE_ELAPSED_MS
@@ -385,7 +392,8 @@ jobs:
           }
           if (typeof receipt.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(receipt.version) ||
               typeof receipt.file !== 'string' || !/^ZiCode[. ]Studio[. ]Desktop_[0-9A-Za-z.-]+_x64-setup\.exe$/.test(receipt.file) ||
-              !receipt.file.endsWith('_' + receipt.version + '_x64-setup.exe') || !/^[a-f0-9]{64}$/.test(receipt.sha256)) {
+              !receipt.file.endsWith('_' + receipt.version + '_x64-setup.exe') ||
+              !/^[a-f0-9]{64}$/.test(receipt.sha256) || !/^[a-f0-9]{64}$/.test(receipt.shellSha256)) {
             throw Error('Invalid Windows installer identity');
           }
           if (readdirSync(receiptDir).length !== 1 || readdirSync(packageDir).length !== 2) throw Error('Unexpected candidate artifact inventory');
