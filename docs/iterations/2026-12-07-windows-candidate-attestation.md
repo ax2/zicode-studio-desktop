@@ -1,6 +1,6 @@
 # Windows 候选产物的工作流身份验证方案
 
-Issue: #989。此文件描述后续方案，不启用证明生成，不改变发行门禁。
+#989 跟踪 Windows 候选来源证明及正式发行复用。生成工作目前为手动选择，正式发行继续使用现有路径。
 
 ## 已核对的边界
 
@@ -9,9 +9,9 @@ Issue: #989。此文件描述后续方案，不启用证明生成，不改变发
 - [GitHub CLI 校验说明](https://cli.github.com/manual/gh_attestation_verify)区分证明中的签名证书和可由工作流影响的 predicate。策略使用经过密码学验证的证书身份和验证时间戳，不把任意输入 JSON 或 predicate 自述当成独立权威。Sigstore 的[验证结果示例](https://github.com/sigstore/sigstore-go/blob/main/docs/verification.md)展示证书字段，包括 `buildSignerDigest`、`sourceRepositoryDigest` 和 `runInvocationURI`。
 - 已查看的历史 run `47784442997` REST 数据有工作流 ID/path 与 `head_sha`，没有能独立证明实际执行 `workflow_sha` 的字段。当前候选工作流也未生成这些产物证明，因此历史候选不能通过拟议的新门禁。
 
-## 拟议生成
+## 候选来源证明
 
-标准候选在安装器和独立 `receipt.json` 最终定稿之后，对**两个实际文件**生成独立的 GitHub 构建来源证明。生成需要 [GitHub 文档指定的权限](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)，包括 `id-token: write` 和 `attestations: write`。本方案不在当前工作流中授予这些权限。更新 receipt 后不得沿用修改前的证明。
+标准候选在安装器和独立 `receipt.json` 最终定稿之后，对**两个实际文件**生成独立的 GitHub 构建来源证明。生成需要 [GitHub 文档指定的权限](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)，包括 `id-token: write` 和 `attestations: write`。选择 `attest_candidate` 后，独立作业从同一次标准构建下载候选和独立回执，核对两份回执字节、运行编号、尝试次数、工作流、安装包大小和摘要，再分别为安装包和独立回执生成证明。权限只授予独立作业。该作业使用固定的 GitHub 官方 Actions，无需检出或执行候选源码。更新回执后需重新生成证明。
 
 生成前先审查：候选工作流的执行来源和权限、工作流内可能受调用者控制的代码、固定依赖以及授权的标准 profile。签名本身只能证明某个身份对某些字节作出声明，不能单独证明构建脚本无恶意或确实执行了全部预期检查。必要时将构建与证明固定到受控的可复用工作流，并分别校验调用方和签署方身份。
 

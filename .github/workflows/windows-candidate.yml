@@ -3,6 +3,10 @@ name: Windows candidate
 on:
   workflow_dispatch:
     inputs:
+      attest_candidate:
+        description: Attest the standard candidate for later verified release reuse
+        type: boolean
+        default: false
       notes_replay:
         description: Verify Notes data compatibility with extracted Windows candidates
         type: boolean
@@ -325,3 +329,79 @@ jobs:
             target/cargo-timings/cargo-timing.html
           if-no-files-found: error
           retention-days: 7
+
+  attest-standard:
+    name: Attest the Windows installer and build receipt
+    needs: build
+    if: github.repository == 'ax2/zicode-studio-desktop' && inputs.rust_profile == 'standard' && inputs.attest_candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+    steps:
+      - name: Download the installer and embedded receipt from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: studio-windows-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/windows-candidate/package
+      - name: Download the independent build receipt from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: studio-windows-receipt-${{ github.sha }}
+          path: ${{ runner.temp }}/windows-candidate/receipt
+      - name: Check candidate bytes before requesting a signing identity
+        id: subjects
+        shell: bash
+        env:
+          CANDIDATE_WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, createReadStream, lstatSync, readFileSync, readdirSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const env = process.env;
+          const packageDir = join(env.RUNNER_TEMP, 'windows-candidate/package');
+          const receiptDir = join(env.RUNNER_TEMP, 'windows-candidate/receipt');
+          const receiptPath = join(receiptDir, 'receipt.json');
+          const embeddedPath = join(packageDir, 'receipt.json');
+          for (const file of [receiptPath, embeddedPath]) {
+            const stat = lstatSync(file);
+            if (!stat.isFile() || stat.size === 0 || stat.size > 64 * 1024) throw Error('Invalid candidate receipt file');
+          }
+          const bytes = readFileSync(receiptPath);
+          if (!bytes.equals(readFileSync(embeddedPath))) throw Error('Independent candidate receipts differ');
+          const receipt = JSON.parse(bytes);
+          const provenance = receipt.provenance;
+          if (receipt.schemaVersion !== 2 || receipt.platform !== 'windows-x64' || receipt.sourceCommit !== env.GITHUB_SHA ||
+              provenance?.repository !== env.GITHUB_REPOSITORY || provenance.repositoryId !== env.GITHUB_REPOSITORY_ID ||
+              provenance.runId !== env.GITHUB_RUN_ID || provenance.runAttempt !== env.GITHUB_RUN_ATTEMPT ||
+              provenance.event !== 'workflow_dispatch' || provenance.rustProfile !== 'standard' ||
+              provenance.workflowRef !== env.GITHUB_WORKFLOW_REF || provenance.workflowSha !== env.CANDIDATE_WORKFLOW_SHA) {
+            throw Error('Candidate receipt does not identify this standard build and attempt');
+          }
+          if (typeof receipt.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(receipt.version) ||
+              typeof receipt.file !== 'string' || !/^ZiCode[. ]Studio[. ]Desktop_[0-9A-Za-z.-]+_x64-setup\.exe$/.test(receipt.file) ||
+              !receipt.file.endsWith('_' + receipt.version + '_x64-setup.exe') || !/^[a-f0-9]{64}$/.test(receipt.sha256)) {
+            throw Error('Invalid Windows installer identity');
+          }
+          if (readdirSync(receiptDir).length !== 1 || readdirSync(packageDir).length !== 2) throw Error('Unexpected candidate artifact inventory');
+          const installer = join(packageDir, receipt.file);
+          const stat = lstatSync(installer);
+          if (!stat.isFile() || stat.size <= 0 || stat.size !== receipt.bytes) throw Error('Installer length differs from the build receipt');
+          const hash = createHash('sha256');
+          for await (const chunk of createReadStream(installer)) hash.update(chunk);
+          if (hash.digest('hex') !== receipt.sha256) throw Error('Installer digest differs from the build receipt');
+          appendFileSync(env.GITHUB_OUTPUT, 'installer=' + installer + '\nreceipt=' + receiptPath + '\n');
+          NODE
+      - name: Attest the exact installer
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.subjects.outputs.installer }}
+      - name: Attest the independent build receipt
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.subjects.outputs.receipt }}
