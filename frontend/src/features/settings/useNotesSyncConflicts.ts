@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getLocale } from "../../shared/i18n";
+import { notifyNotesSyncLocalChange } from "../../shared/notes-sync-refresh";
 import { type ConflictApplied, type ConflictChoice, type ConflictInvoke, type ConflictPage, type ConflictRow, type ConflictScope,
   conflictFailure, parseConflictApplied, parseConflictDetail, parseConflictPage } from "./notes-sync-conflict-state";
 
@@ -24,6 +25,8 @@ export function useNotesSyncConflicts(identity: ConflictScope, enabled: boolean,
     try {
       const value = parse(await invoke("notes_sync_conflicts", { request: { ...scope, ...fields } }));
       if (generation.current === epoch && active.current()) accept(value);
+      // The validated write changes local Notes even when its review card has unmounted.
+      if (fields.kind === "apply") notifyNotesSyncLocalChange(scope.workspaceId);
     } catch (error) {
       if (generation.current === epoch) setFailure(conflictFailure(error, fields.kind === "apply" ? "apply" : "read"));
     } finally {

@@ -40,6 +40,49 @@ it("cancels the restored run by exact identity and does not cancel on settings u
   view.unmount(); expect(invoke).toHaveBeenCalledTimes(2);
 });
 
+it.each(["same workspace", "another workspace"] as const)(
+  "reconciles a local conflict save after settings remount (%s)",
+  async (destination) => {
+    const fixture = JSON.parse(readFileSync(resolve("tests/fixtures/notes-sync-conflicts/contract.json"), "utf8"));
+    const { workspaceId, revision, runId } = fixture.requests.apply;
+    const scope = { ...base, workspaceId, revision };
+    const conflicted = { ...idle, runId, state: "conflicts", conflictCount: 1, conflictsAvailable: true };
+    const pending = deferred();
+    let saved = false;
+    const invoke = vi.fn(async (command: string, { request }: Args) => {
+      if (command === "notes_sync_conflicts" && request.kind === "list") return fixture.responses.list;
+      if (command === "notes_sync_conflicts" && request.kind === "apply") return pending.promise;
+      if (command !== "notes_sync_task" || request.kind !== "status") throw Error("Unexpected sync action");
+      if (request.workspaceId !== workspaceId) return idle;
+      return saved ? { ...idle, runId, state: "resolvedLocally" } : conflicted;
+    });
+    const view = render(<NotesSyncRunControl {...scope} invoke={invoke} />);
+    fireEvent.click(await view.findByRole("button", { name: "Resolve sync conflicts" }));
+    fireEvent.change(await view.findByRole("combobox"), { target: { value: "both" } });
+    fireEvent.click(view.getByRole("button", { name: "Review choices" }));
+    fireEvent.click(view.getByRole("button", { name: "Confirm and save locally" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("notes_sync_conflicts", { request: fixture.requests.apply }));
+    view.unmount();
+
+    const sameWorkspace = destination === "same workspace";
+    const reopened = render(<NotesSyncRunControl {...scope} workspaceId={sameWorkspace ? workspaceId : "different-workspace"} invoke={invoke} />);
+    if (sameWorkspace) await reopened.findByRole("button", { name: "Resolve sync conflicts" });
+    else await reopened.findByText(notesSyncMessages.idle);
+    const beforeReceipt = invoke.mock.calls.length;
+    await act(async () => { saved = true; pending.resolve(fixture.responses.apply); });
+    if (sameWorkspace) {
+      await reopened.findByText(notesSyncMessages.resolvedLocally);
+      expect(reopened.queryByRole("button", { name: "Resolve sync conflicts" })).toBeNull();
+      expect(invoke).toHaveBeenCalledTimes(beforeReceipt + 1);
+    } else {
+      expect(reopened.getByText(notesSyncMessages.idle)).toBeTruthy();
+      expect(invoke).toHaveBeenCalledTimes(beforeReceipt);
+    }
+    expect(invoke.mock.calls.filter(([, { request }]) => request.kind === "apply")).toHaveLength(1);
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
 it("invalidates confirmation when saved revision, destination, readiness or current scene changes", async () => {
   let scene = "programming";
   const props = { ...base, getSceneId: () => scene, invoke: vi.fn(async (_command: string, _args: Args) => idle) };
