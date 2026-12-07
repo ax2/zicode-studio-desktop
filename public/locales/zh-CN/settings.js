@@ -77,6 +77,7 @@ export default {
   "Workspace or scene changed. Refresh cloud sync settings.": "当前工作区或会话环境已变化，请刷新云同步设置。",
   "Could not read sync status. Refresh sync status to try again.": "无法读取同步状态，请刷新同步状态后重试。",
   "Could not start or cancel sync. Refresh settings and check Notes permissions.": "无法启动或取消同步，请刷新设置并检查笔记权限。",
+  "Could not confirm the sync action. Check the current status before trying again.": "无法确认同步操作是否生效。请查看当前状态后再试。",
   "Sync status is unavailable.": "同步状态暂不可用。",
   "Server requested a wait of {seconds} seconds. Retry manually after the wait.": "服务器要求等待 {seconds} 秒，请等待后手动重试。",
   "Conflicting records: {count}": "冲突记录：{count}",

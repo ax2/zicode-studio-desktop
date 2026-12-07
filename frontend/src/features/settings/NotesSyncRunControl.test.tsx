@@ -40,6 +40,51 @@ it("cancels the restored run by exact identity and does not cancel on settings u
   view.unmount(); expect(invoke).toHaveBeenCalledTimes(2);
 });
 
+it("reads the host after a lost start receipt without starting sync again", async () => {
+  const invoke = vi.fn().mockResolvedValueOnce(idle).mockRejectedValueOnce(Error("lost receipt")).mockResolvedValueOnce(running);
+  const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
+  await view.findByText(notesSyncMessages.idle);
+  fireEvent.click(view.getByRole("button", { name: "Sync now" }));
+  fireEvent.click(view.getByRole("button", { name: "Confirm and sync" }));
+  await view.findByText(notesSyncMessages.running);
+  expect(view.queryByRole("alert")).toBeNull();
+  expect(invoke.mock.calls.map(([, { request }]) => request)).toEqual([
+    { kind: "status", workspaceId: base.workspaceId, sceneId: "programming" },
+    { kind: "start", workspaceId: base.workspaceId, sceneId: "programming", revision: base.revision, confirmed: true },
+    { kind: "status", workspaceId: base.workspaceId, sceneId: "programming" },
+  ]);
+});
+
+it("continues to observe the same run after a lost cancellation receipt", async () => {
+  vi.useFakeTimers();
+  const cancelled = { ...idle, runId: running.runId, state: "cancelled" };
+  const invoke = vi.fn().mockResolvedValueOnce(running).mockRejectedValueOnce(Error("lost receipt"))
+    .mockResolvedValueOnce(running).mockResolvedValueOnce(cancelled);
+  const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
+  await act(async () => {});
+  fireEvent.click(view.getByRole("button", { name: "Cancel sync" }));
+  await act(async () => {});
+  expect(view.getByText(notesSyncMessages.running)).toBeTruthy();
+  expect(view.getByRole("alert")).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(750); });
+  expect(view.getByText(notesSyncMessages.cancelled)).toBeTruthy();
+  expect(view.queryByRole("alert")).toBeNull();
+  expect(invoke.mock.calls.map(([, { request }]) => request.kind)).toEqual(["status", "cancel", "status", "status"]);
+});
+
+it("blocks mutation after both the action receipt and its status read fail", async () => {
+  const invoke = vi.fn().mockResolvedValueOnce(running).mockRejectedValueOnce(Error("lost receipt"))
+    .mockRejectedValueOnce(Error("unavailable")).mockResolvedValueOnce(running);
+  const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
+  fireEvent.click(await view.findByRole("button", { name: "Cancel sync" }));
+  await view.findByRole("alert");
+  expect((view.getByRole("button", { name: "Cancel sync" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(view.getByRole("button", { name: "Refresh sync status" }));
+  await view.findByText(notesSyncMessages.running);
+  expect((view.getByRole("button", { name: "Cancel sync" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(invoke.mock.calls.map(([, { request }]) => request.kind)).toEqual(["status", "cancel", "status", "status"]);
+});
+
 it.each(["same workspace", "another workspace"] as const)(
   "reconciles a local conflict save after settings remount (%s)",
   async (destination) => {

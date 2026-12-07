@@ -20,6 +20,7 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [busy, setBusy] = useState<"status" | "start" | "cancel" | null>(null);
   const [error, setError] = useState("");
+  const [unconfirmed, setUnconfirmed] = useState<NotesSyncRunStatus | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false), [localProof, setLocalProof] = useState<ConflictApplied | null>(null);
   const generation = useRef(0), requestVersion = useRef(0);
   const current = useCallback(() => Boolean(workspaceId && (getWorkspaceId ? getWorkspaceId() : workspaceId) === workspaceId
@@ -43,7 +44,7 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
 
   useEffect(() => {
     generation.current++; requestVersion.current++;
-    setStatus(null); setConfirmation(null); setError(""); setBusy(null); setReviewOpen(false); setLocalProof(null);
+    setStatus(null); setConfirmation(null); setError(""); setUnconfirmed(null); setBusy(null); setReviewOpen(false); setLocalProof(null);
     void readStatus();
     return () => { generation.current++; requestVersion.current++; };
   }, [readStatus]);
@@ -62,6 +63,9 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
     && confirmation.revision === revision && confirmation.endpoint === connection.endpoint
     && confirmation.username === connection.username && confirmation.vaultId === connection.vaultId;
   const startAllowed = ready && native && revision && status && !status.running && !busy && !error && current();
+  const cancelAllowed = status?.running && status.runId && !error && current()
+    && busy !== "start" && busy !== "cancel";
+  const unconfirmedAction = unconfirmed && status?.runId === unconfirmed.runId && status.running === unconfirmed.running;
 
   async function action(kind: "start" | "cancel") {
     if (!native || !workspaceId || !current()) {
@@ -69,16 +73,26 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
     }
     if (busy === "start" || busy === "cancel") return;
     if (kind === "start" && (!startAllowed || !matchesConfirmation())) return;
-    if (kind === "cancel" && (!status?.running || !status.runId)) return;
+    if (kind === "cancel" && !cancelAllowed) return;
     const epoch = generation.current, version = ++requestVersion.current;
-    setBusy(kind); setError(""); setConfirmation(null); setReviewOpen(false); setLocalProof(null);
+    const isCurrent = () => generation.current === epoch && version === requestVersion.current && current();
+    setBusy(kind); setError(""); setUnconfirmed(null); setConfirmation(null); setReviewOpen(false); setLocalProof(null);
     try {
       const value = parseNotesSyncRunStatus(await native("notes_sync_task", { request: {
         kind, workspaceId, sceneId, ...(kind === "start" ? { revision, confirmed: true } : { runId: status?.runId }),
       } }));
-      if (generation.current === epoch && version === requestVersion.current && current()) { setStatus(value); if (value.running) setConfirmation(null); }
+      if (isCurrent()) setStatus(value);
     } catch {
-      if (generation.current === epoch && version === requestVersion.current) setError(t("Could not start or cancel sync. Refresh settings and check Notes permissions."));
+      if (!isCurrent()) return;
+      // The Host may have accepted the action before the receipt was lost.
+      try {
+        const value = parseNotesSyncRunStatus(await native("notes_sync_task", { request: { kind: "status", workspaceId, sceneId } }));
+        if (!isCurrent()) return;
+        setStatus(value);
+        if (value.runId === status?.runId && value.running === status?.running) setUnconfirmed(value);
+      } catch {
+        if (isCurrent()) setError(t("Could not start or cancel sync. Refresh settings and check Notes permissions."));
+      }
     } finally {
       if (generation.current === epoch && version === requestVersion.current) setBusy(null);
     }
@@ -86,6 +100,7 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
 
   async function refresh() {
     if (busy) return;
+    setUnconfirmed(null);
     if (!current() && onRefreshSettings) { try { await onRefreshSettings(); } catch { setError(t("Could not read sync status. Refresh sync status to try again.")); } return; }
     await readStatus();
   }
@@ -95,10 +110,10 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
     <p role="status">{error ? t("Sync status is unavailable.") : status ? t(status.state === "conflicts" && status.conflictsAvailable ? "Conflicting changes are kept. Review each version to choose what to save." : notesSyncMessage(status.state)) : t("Loading...")}</p>
     {status?.state === "rateLimited" && status.retryAfterSeconds !== null && <p>{t("Server requested a wait of {seconds} seconds. Retry manually after the wait.").replace("{seconds}", String(status.retryAfterSeconds))}</p>}
     {status?.state === "conflicts" && <p>{t("Conflicting records: {count}").replace("{count}", String(status.conflictCount))}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error ? <p role="alert">{error}</p> : unconfirmedAction && <p role="alert">{t("Could not confirm the sync action. Check the current status before trying again.")}</p>}
     <p className="ui-muted">{t("Only saved notebooks, notes, attachments and deletion records are synced. Drafts and Studio credentials stay local. Saving settings never starts sync.")}</p>
     <p className="ui-muted">{t("Leaving settings does not cancel sync. Exiting Studio stops the current run; resuming requires another explicit sync.")}</p>
-    {status?.running ? <button type="button" className="ui-button ui-button--secondary" disabled={busy === "start" || busy === "cancel"} onClick={() => void action("cancel")}>{t("Cancel sync")}</button> :
+    {status?.running ? <button type="button" className="ui-button ui-button--secondary" disabled={!cancelAllowed} onClick={() => void action("cancel")}>{t("Cancel sync")}</button> :
       <button type="button" className="ui-button ui-button--primary" disabled={!startAllowed} onClick={() => {
         if (startAllowed && workspaceId && revision) setConfirmation({ workspaceId, sceneId, revision, ...connection });
       }}>{t("Sync now")}</button>}
