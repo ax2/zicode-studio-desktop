@@ -11,3 +11,17 @@ export function summarizePlanningFields(issues, items, repository) {
     .map(({number, html_url: url}) => ({number, url}));
   return { missingFields, issuesWithoutType };
 }
+
+export function summarizeOpenMilestones(milestones, issues) {
+  const byTitle = new Map(milestones.filter(milestone => milestone.state === "open").map(milestone => [
+    milestone.title,
+    { title: milestone.title, url: milestone.html_url, dueOn: milestone.due_on, openIssues: 0, closedIssues: 0 },
+  ]));
+  for (const issue of issues) {
+    const milestone = byTitle.get(issue.milestone?.title);
+    if (!milestone) continue;
+    if (issue.state === "open") milestone.openIssues++;
+    else if (issue.state === "closed") milestone.closedIssues++;
+  }
+  return [...byTitle.values()];
+}
