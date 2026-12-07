@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::fs;
@@ -9,7 +7,9 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingScope {
+    #[allow(dead_code)] // The store explicitly rejects session writes, which go through Pi RPC.
     CurrentSession,
+    #[allow(dead_code)] // The current desktop caller only writes global preferences.
     Project,
     Global,
 }
@@ -76,6 +76,7 @@ impl SettingsStore {
         atomic_write_object(path, &settings)
     }
 
+    #[cfg(test)]
     pub fn remove_override(&self, scope: SettingScope, key: &str) -> Result<(), String> {
         let path = self.path_for_write(scope)?;
         let mut settings = read_object(path)?;
