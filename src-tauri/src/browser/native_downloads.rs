@@ -34,7 +34,7 @@ struct Entry {
     pending: Option<(ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral)>,
     staging: Option<PathBuf>,
     cancelling: bool,
-    last_progress: Instant,
+    last_progress: Option<Instant>,
 }
 pub struct Downloads {
     entries: RefCell<HashMap<String, Entry>>,
@@ -87,7 +87,7 @@ impl Downloads {
                     if let Some(downloads) = changed.upgrade() { downloads.update(&callback_id); }
                     Ok(())
                 })), &mut token) { pending.1.Complete()?; return Err(error); }
-                downloads.entries.borrow_mut().insert(id, Entry { record: record.clone(), operation, pending: Some(pending), staging: None, cancelling: false, last_progress: Instant::now() });
+                downloads.entries.borrow_mut().insert(id, Entry { record: record.clone(), operation, pending: Some(pending), staging: None, cancelling: false, last_progress: None });
                 downloads.emit(record);
                 Ok(())
                 })();
@@ -114,7 +114,7 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
             entry.record.name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
             entry.record.partial_path = Some(staging.to_string_lossy().into_owned());
             entry.staging = Some(staging.clone());
-            entry.last_progress = Instant::now();
+            entry.last_progress = (entry.record.received > 0).then(Instant::now);
             (args, deferral, entry.record.clone())
         };
         self.emit(record);
@@ -171,37 +171,39 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
         let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
         let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
         if unsafe { operation.State(&mut state) }.is_err() { return; }
-        if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED && unsafe { operation.InterruptReason(&mut reason) }.is_err() { return; }
-        let user_paused = state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED
-            && reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED;
+        let interrupted = state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED;
+        if interrupted && unsafe { operation.InterruptReason(&mut reason) }.is_err() { return; }
         let mut resumable = BOOL::default();
-        if user_paused {
-            let _ = unsafe { operation.CanResume(&mut resumable) };
-        }
+        let can_resume = interrupted && reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED
+            && unsafe { operation.CanResume(&mut resumable) }.is_ok() && resumable.as_bool();
         let notification = {
             let mut entries = self.entries.borrow_mut(); let Some(entry) = entries.get_mut(id) else { return; };
             if entry.pending.is_some() || entry.cancelling || !active(&entry.record.state) { return; }
             if entry.record.received != received {
                 entry.record.received = received;
-                entry.last_progress = Instant::now();
+                // WebView2 can reset the counter during a retry of a partial download.
+                if received > 0 || entry.last_progress.is_some() {
+                    entry.last_progress = Some(Instant::now());
+                }
             }
-            let can_resume = resumable.as_bool();
-            if user_paused {
-                if entry.record.state == "paused" && entry.record.can_resume == can_resume { return; }
-                entry.record.state = "paused".into();
-                entry.record.error = None;
-            } else if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+            if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
                 let result = entry.staging.as_deref().zip(entry.record.path.as_deref()).ok_or("Missing download destination".to_owned())
                     .and_then(|(staging, target)| files::finish(staging, Path::new(target)));
                 match result { Ok(()) => { entry.record.state = "completed".into(); entry.staging = None; entry.record.partial_path = None; entry.record.error = None; },
                     Err(error) => { entry.record.state = "failed".into(); entry.record.error = Some(format!("Could not finish saving download: {error}")); } }
-            } else if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
-                entry.record.state = if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED { "cancelled" } else { "failed" }.into();
-                entry.record.error = (entry.record.state == "failed").then(|| format!("Download interrupted (code {})", reason.0));
+            } else if interrupted {
+                let (next_state, error) = interrupted_status(reason, can_resume);
+                if entry.record.state == next_state && entry.record.can_resume == can_resume
+                    && entry.record.error == error
+                {
+                    return;
+                }
+                entry.record.state = next_state.into();
+                entry.record.error = error;
             } else if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS && entry.record.state == "paused" {
                 entry.record.state = "downloading".into();
                 entry.record.error = None;
-                entry.last_progress = Instant::now();
+                entry.last_progress = entry.last_progress.map(|_| Instant::now());
             } else { return; }
             entry.record.can_resume = can_resume;
             Some(entry.record.clone())
@@ -260,9 +262,9 @@ pub fn list(&self) -> Vec<Record> {
         for id in ids { self.update(&id); }
         self.entries.borrow().values().map(|entry| {
             let mut record = entry.record.clone();
-            record.stalled = record.state == "downloading" && record.received > 0
+            record.stalled = record.state == "downloading"
                 && record.total.is_none_or(|total| record.received < total)
-                && entry.last_progress.elapsed() >= PROGRESS_NOTICE_DELAY;
+                && entry.last_progress.is_some_and(|progress| progress.elapsed() >= PROGRESS_NOTICE_DELAY);
             record
         }).collect()
     }
@@ -277,3 +279,43 @@ impl Drop for Downloads {
     }
 }
 pub fn active(state: &str) -> bool { matches!(state, "waiting" | "downloading" | "paused") }
+
+fn interrupted_status(
+    reason: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON,
+    can_resume: bool,
+) -> (&'static str, Option<String>) {
+    match reason {
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED => ("cancelled", None),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED => ("paused", None),
+        _ if can_resume => (
+            "paused",
+            Some("Download interrupted. You can continue it.".into()),
+        ),
+        _ => (
+            "failed",
+            Some(format!("Download interrupted (code {})", reason.0)),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_operation_stays_active_only_if_paused_or_resumable() {
+        let dropped = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED;
+        let (recoverable, notice) = interrupted_status(dropped, true);
+        assert!(active(recoverable));
+        assert_eq!(notice.as_deref(), Some("Download interrupted. You can continue it."));
+
+        let (failed, notice) = interrupted_status(dropped, false);
+        assert!(!active(failed));
+        assert_eq!(notice, Some(format!("Download interrupted (code {})", dropped.0)));
+
+        let paused = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED;
+        assert_eq!(interrupted_status(paused, false), ("paused", None));
+        let cancelled = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED;
+        assert_eq!(interrupted_status(cancelled, false), ("cancelled", None));
+    }
+}
