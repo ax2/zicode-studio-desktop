@@ -247,7 +247,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
         if (isCurrent() && server && cursor) {
           const code = String(error).replace(/^Error:\s*/, "");
           if (code === "gmail_page_expired") setPageRecovery({ cursor, next: "refresh" });
-          else if (code === "gmail_network") setPageRecovery({ cursor, next: "cache" });
+          else if (code === "gmail_network" || code === "gmail_api_failed") setPageRecovery({ cursor, next: "cache" });
         }
         throw error;
       });

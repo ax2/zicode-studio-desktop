@@ -909,6 +909,42 @@ it.each(["disconnect", "reauthorize"])("continues the selected Gmail label from 
   ]);
 });
 
+it("continues a Gmail label from saved pages after a server error", async () => {
+  const older = { ...entry, id: "older", subject: "Older saved invoice" };
+  const localCursor = "offline:Label_42:10:abc";
+  const view = fixture(async request => {
+    switch (request.kind) {
+      case "status": return { connected: true, read: true };
+      case "cachedLabels": return [{ id: "Label_42", name: "Invoices" }];
+      case "cachedPage":
+        if (request.label !== "Label_42") return null;
+        return request.cursor === localCursor
+          ? { items: [older], nextCursor: null }
+          : { items: [entry], nextCursor: localCursor };
+      case "cachedBody": return { ...entry, plainText: "Preserved invoice body" };
+      case "list":
+        if (request.cursor) throw Error("gmail_api_failed");
+        return { items: [entry], nextCursor: "remote-page" };
+      default: throw Error(`Unexpected request ${request.kind}`);
+    }
+  });
+  const label = await screen.findByLabelText<HTMLSelectElement>("Gmail label");
+  await waitFor(() => expect(label.disabled).toBe(false));
+  fireEvent.change(label, { target: { value: "Label_42" } });
+  await waitFor(() => expect(label.value).toBe("Label_42"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh from server" }));
+  await screen.findByText("Showing messages retrieved from the server.");
+  fireEvent.click(screen.getByRole("button", { name: /Inbox fixture/ }));
+  await screen.findByText("Preserved invoice body");
+  fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Load older saved messages" }));
+  await screen.findByRole("button", { name: /Older saved invoice/ });
+  expect(screen.getByText("Preserved invoice body")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /Inbox fixture/ })).toHaveLength(1);
+  expect(label.value).toBe("Label_42");
+  expect(view.calls.mock.calls.filter(([request]) => request.kind === "list" && request.cursor === "remote-page")).toHaveLength(1);
+});
+
 it("keeps the messages and dismisses unavailable pagination in a legacy offline Inbox", async () => {
   const v = fixture(async request => {
     if (request.kind === "status") return { connected: false };
