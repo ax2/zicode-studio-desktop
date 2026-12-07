@@ -197,3 +197,90 @@ export default {{ output: 'static' }};
     assert!(!root.join("dist").exists());
     hugo_build::detach(owner);
 }
+
+#[test]
+fn generated_transfer_reaches_review_without_touching_original_site() {
+    let root = tempfile::tempdir().unwrap();
+    let site = owned_site(root.path());
+    let original = fs::read(site.join("src/content/blog/entry.md")).unwrap();
+    let stage = tempfile::tempdir_in(root.path().canonicalize().unwrap()).unwrap();
+    let stage_root = stage.path().canonicalize().unwrap();
+    let generated = stage_root.join("generated");
+    let target = stage_root.join("public");
+    fs::create_dir(&generated).unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(generated.join("index.html"), "generated homepage").unwrap();
+    fs::create_dir(generated.join("assets")).unwrap();
+    fs::write(generated.join("assets/theme.css"), "body{} ").unwrap();
+    assert_eq!(
+        transfer_generated(&generated, &target, || Ok(())).unwrap(),
+        2
+    );
+    let destination = root.path().join("destination");
+    fs::create_dir(&destination).unwrap();
+    let review =
+        local_publish::prepare_generated("test-owner", &site, Some(&destination), Arc::new(stage))
+            .unwrap()
+            .unwrap();
+    let json = serde_json::to_value(review).unwrap();
+    assert!(json["confirmationId"].is_string());
+    assert_eq!(
+        fs::read(site.join("src/content/blog/entry.md")).unwrap(),
+        original
+    );
+    assert!(fs::read_dir(destination).unwrap().next().is_none());
+    local_publish::cancel(
+        "test-owner",
+        &site,
+        json["confirmationId"].as_str().unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn generated_transfer_rejects_links_collisions_and_stale_content() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let generated = base.join("generated");
+    let target = base.join("public");
+    fs::create_dir(&generated).unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(generated.join("index.html"), "original").unwrap();
+    fs::write(target.join("index.html"), "untouched").unwrap();
+    assert!(transfer_generated(&generated, &target, || Ok(())).is_err());
+    assert_eq!(fs::read(target.join("index.html")).unwrap(), b"untouched");
+    fs::remove_file(target.join("index.html")).unwrap();
+    let other = base.join("outside");
+    fs::write(&other, "outside").unwrap();
+    fs::hard_link(&other, generated.join("hardlink.txt")).unwrap();
+    assert!(transfer_generated(&generated, &target, || Ok(())).is_err());
+    fs::remove_file(generated.join("hardlink.txt")).unwrap();
+    let calls = std::cell::Cell::new(0);
+    assert!(transfer_generated(&generated, &target, || {
+        if calls.replace(calls.get() + 1) == 1 {
+            fs::write(generated.join("index.html"), "mutated-longer").unwrap();
+        }
+        Ok(())
+    })
+    .is_err());
+    assert_eq!(calls.get(), 2);
+    assert_eq!(fs::read(&other).unwrap(), b"outside");
+    if target.join("index.html").exists() {
+        fs::remove_file(target.join("index.html")).unwrap();
+    }
+    fs::write(generated.join("index.html"), "original").unwrap();
+    let calls = std::cell::Cell::new(0);
+    assert!(transfer_generated(&generated, &target, || {
+        if calls.replace(calls.get() + 1) == 1 {
+            fs::write(generated.join("index.html"), "mutated!").unwrap();
+        }
+        Ok(())
+    })
+    .is_err());
+    assert_eq!(calls.get(), 2);
+    if target.join("index.html").exists() {
+        fs::remove_file(target.join("index.html")).unwrap();
+    }
+    assert!(transfer_generated(&generated, &target, || Err("blog_build_cancelled")).is_err());
+    assert_eq!(fs::read(other).unwrap(), b"outside");
+}

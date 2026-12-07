@@ -255,6 +255,26 @@ pub(super) async fn run(
         .map_err(|_| (DISK, String::new()))?
 }
 
+fn transfer_generated(
+    generated: &Path,
+    output: &Path,
+    checkpoint: impl Fn() -> Result<(), &'static str>,
+) -> Result<usize, &'static str> {
+    checkpoint()?;
+    let _generated = pinned(generated).map_err(|_| "blog_publish_output_invalid")?;
+    let _output = pinned(output).map_err(|_| "blog_publish_output_invalid")?;
+    let manifest = Manifest::read_generated(generated)?;
+    if Manifest::read_generated(output)?.names().next().is_some() {
+        return Err("blog_publish_output_invalid");
+    }
+    let files = manifest.names().count();
+    manifest.copy_snapshot(generated, output, &checkpoint)?;
+    checkpoint()?;
+    if Manifest::read_generated(output)? != manifest {
+        return Err("blog_publish_output_invalid");
+    }
+    Ok(files)
+}
 fn run_blocking(
     storage: &Path,
     site: &Path,
@@ -351,18 +371,21 @@ fn run_blocking(
         br#"{"private":true,"type":"module","dependencies":{"astro":"5.16.6"}}"#,
     )
     .map_err(problem)?;
+    let generated = source.join(".studio-output");
+    if generated.exists() {
+        return Err(problem(CHANGED));
+    }
     let diagnostics = windows::run(&stage_path, &stage_path.join("runtime/bun.exe"), cancel)?;
     checkpoint().map_err(problem)?;
+    let files = transfer_generated(&generated, &output, checkpoint)
+        .map_err(|error| (error, diagnostics.clone()))?;
     if !open_regular(&output.join("index.html"))
         .and_then(|file| file.metadata())
         .is_ok_and(|metadata| metadata.len() > 0)
     {
         return Err(("blog_build_no_homepage", diagnostics));
     }
-    let files = Manifest::read_generated(&output)
-        .map_err(|error| (error, diagnostics.clone()))?
-        .names()
-        .count();
+
     drop((bun, lock, cli, esbuild, pinned_stage));
     // Keep only validated generated files for the separate publication review.
     for directory in [&source, &runtime, &temp, &assets] {
