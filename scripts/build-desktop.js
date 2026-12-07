@@ -11,10 +11,12 @@ const local = args.includes("--local");
 const shellOnly = args.includes("--shell-only");
 const rustTimings = args.includes("--rust-timings");
 const thinLtoTrial = args.includes("--thin-lto-trial");
-if (args.some((arg) => !["--local", "--shell-only", "--rust-timings", "--thin-lto-trial"].includes(arg)) ||
+const skipBundle = args.includes("--no-bundle");
+if (args.some((arg) => !["--local", "--shell-only", "--rust-timings", "--thin-lto-trial", "--no-bundle"].includes(arg)) ||
     (shellOnly && (local || rustTimings)) ||
+    (skipBundle && (!rustTimings || local || process.platform !== "win32")) ||
     (thinLtoTrial && (!rustTimings || local || process.platform !== "win32"))) {
-  console.error("Usage: build-desktop.js [--local] [--rust-timings] | build-desktop.js --shell-only | build-desktop.js --rust-timings --thin-lto-trial");
+  console.error("Usage: build-desktop.js [--local] [--rust-timings] | build-desktop.js --shell-only | build-desktop.js --rust-timings [--thin-lto-trial] [--no-bundle]");
   process.exit(1);
 }
 if (shellOnly && process.platform !== "win32") {
@@ -59,10 +61,12 @@ if (shellOnly) process.exit(0);
 console.log(
   local
     ? "[build-desktop] Building reusable local debug output"
+    : skipBundle ? "[build-desktop] Rebuilding Windows release output without an installer"
     : `[build-desktop] Building ${process.platform} bundles: ${bundles}`,
 );
-const buildArgs = local ? ["--debug", "--no-bundle"] : ["--bundles", bundles];
+const buildArgs = local || skipBundle ? ["--no-bundle"] : ["--bundles", bundles];
 if (local) {
+  buildArgs.unshift("--debug");
   // The offline WebView2 installer is only consumed by the NSIS install hook.
   // Keep all runtime/UI preparation while allowing an installed Windows runtime
   // to run a local build without downloading a separate installer.

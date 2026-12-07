@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
@@ -122,6 +122,67 @@ it("only enables release Notes replay by explicit Windows dispatch and retains i
   expect(steps[replay].if).toContain("inputs.notes_replay");
   expect(steps[evidence].if).toContain("always()");
   expect(steps[evidence].with.path).toContain("studio-release-notes-replay.json");
+});
+
+it.skipIf(process.platform !== "win32")("uses the warm target and restores the source without replacing the installer", async () => {
+  const root = await mkdtemp(join(tmpdir(), "windows-profile-rebuild-"));
+  try {
+    const definition = parse(read("../.github/workflows/windows-candidate.yml"));
+    expect(definition.on.workflow_dispatch.inputs.warm_rebuild).toMatchObject({ type: "boolean", default: false });
+    const steps = definition.jobs.build.steps;
+    const rebuild = steps.find(step => step.name === "Measure a warm Windows Rust rebuild");
+    expect(rebuild.if).toBe("inputs.warm_rebuild && inputs.rust_profile != 'standard'");
+    expect(steps.indexOf(rebuild)).toBeGreaterThan(steps.findIndex(step => step.id === "notes-replay"));
+
+    const paths = {
+      source: "src-tauri/src/main.rs",
+      bundle: "target/release/bundle/nsis/fixture.exe",
+      exe: "target/release/zicode-studio-desktop.exe",
+      timings: "target/cargo-timings/cargo-timing.html",
+    };
+    await Promise.all(Object.values(paths).map(async file => {
+      await mkdir(dirname(join(root, file)), { recursive: true });
+      await writeFile(join(root, file), file);
+    }));
+    const sha = value => createHash("sha256").update(value).digest("hex");
+    const script = join(root, "run.ps1");
+    await writeFile(script, `
+function bun {
+  if ((Get-Content -Raw -LiteralPath '${paths.source}') -notmatch 'Windows warm rebuild measurement') {
+    throw 'The build only sees the original source'
+  }
+  if (($args -join ' ') -ne 'run scripts/build-desktop.js --rust-timings --no-bundle --thin-lto-trial') {
+    throw 'Unexpected rebuild arguments'
+  }
+  if ($env:TEST_WARM_FAILURE -eq '1') { $global:LASTEXITCODE=1; return }
+  Set-Content -LiteralPath '${paths.exe}' -Value 'rebuilt exe'
+  Set-Content -LiteralPath '${paths.timings}' -Value 'fresh cargo timing'
+  $global:LASTEXITCODE=0
+}
+${rebuild.run}`);
+    const env = { ...process.env, RUNNER_TEMP: root, GITHUB_SHA: "b".repeat(40), RUST_PROFILE_TRIAL: "thin-lto" };
+    await writeFile(join(root, "studio-windows-rust-profile.json"), JSON.stringify({
+      candidate: { sourceCommit: env.GITHUB_SHA, rustProfileTrial: env.RUST_PROFILE_TRIAL, file: "fixture.exe", sha256: sha(paths.bundle) },
+      rustc: "synthetic rustc",
+    }));
+    const run = failure => launch("pwsh", ["-NoProfile", "-File", script], {
+      cwd: root, windowsHide: true, timeout: 12_000, env: { ...env, TEST_WARM_FAILURE: failure },
+    });
+    await run("0");
+    const report = JSON.parse(await readFile(join(root, "studio-windows-rust-rebuild.json"), "utf8"));
+    expect(report).toMatchObject({
+      sourceCommit: env.GITHUB_SHA,
+      rustProfileTrial: env.RUST_PROFILE_TRIAL,
+      coldInstallerSha256: sha(paths.bundle),
+      cargoTimingSha256: sha(await readFile(join(root, paths.timings))),
+    });
+    expect(await readFile(join(root, paths.source), "utf8")).toBe(paths.source);
+    await expect(run("1")).rejects.toThrow(/Warm Rust rebuild failed/);
+    expect(await readFile(join(root, paths.source), "utf8")).toBe(paths.source);
+    expect(await readFile(join(root, paths.bundle), "utf8")).toBe(paths.bundle);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it.skipIf(process.platform !== "win32")("binds the release replay to its frozen commit, installer and built EXE", async () => {

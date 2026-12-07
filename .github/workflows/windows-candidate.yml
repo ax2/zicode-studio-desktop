@@ -15,6 +15,10 @@ on:
           - standard
           - baseline
           - thin-lto
+      warm_rebuild:
+        description: Recompile one changed Rust source file after the profile trial
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,6 +53,9 @@ jobs:
           if ((git rev-parse --verify HEAD) -cne $env:GITHUB_SHA -or $LASTEXITCODE -ne 0) {
             throw 'Candidate checkout does not match the dispatched commit'
           }
+          if ($env:WARM_REBUILD -eq 'true' -and $env:RUST_PROFILE_TRIAL -eq 'standard') {
+            throw 'A warm rebuild requires the baseline or thin-lto profile trial'
+          }
           # Exclude the development mirror while keeping the checked-out commit intact.
           git sparse-checkout set --no-cone '/*' '!/.cargo/config.toml'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -58,6 +65,9 @@ jobs:
           if ($config.bundle.createUpdaterArtifacts -isnot [bool] -or $config.bundle.createUpdaterArtifacts) {
             throw 'Candidate packaging requires updater artifacts to be disabled'
           }
+        env:
+          WARM_REBUILD: ${{ inputs.warm_rebuild }}
+          RUST_PROFILE_TRIAL: ${{ inputs.rust_profile }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -249,5 +259,64 @@ jobs:
           path: |
             ${{ runner.temp }}/studio-windows-notes-outcome.json
             ${{ runner.temp }}/studio-windows-notes-replay.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Measure a warm Windows Rust rebuild
+        if: inputs.warm_rebuild && inputs.rust_profile != 'standard'
+        shell: pwsh
+        env:
+          RUST_PROFILE_TRIAL: ${{ inputs.rust_profile }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = (Get-Item -LiteralPath 'src-tauri/src/main.rs').FullName
+          $exe = 'target/release/zicode-studio-desktop.exe'
+          $timing = 'target/cargo-timings/cargo-timing.html'
+          $cold = Get-Content -Raw -LiteralPath (Join-Path $env:RUNNER_TEMP 'studio-windows-rust-profile.json') | ConvertFrom-Json
+          if ($cold.candidate.sourceCommit -cne $env:GITHUB_SHA -or $cold.candidate.rustProfileTrial -cne $env:RUST_PROFILE_TRIAL) {
+            throw 'Warm rebuild input does not match the cold build receipt'
+          }
+          $beforeExe = (Get-Item -LiteralPath $exe).LastWriteTimeUtc
+          $beforeTiming = (Get-Item -LiteralPath $timing).LastWriteTimeUtc
+          $original = [IO.File]::ReadAllBytes($source)
+          $buildArgs = @('--rust-timings', '--no-bundle')
+          if ($env:RUST_PROFILE_TRIAL -eq 'thin-lto') { $buildArgs += '--thin-lto-trial' }
+          try {
+            [IO.File]::AppendAllText($source, "`n// Windows warm rebuild measurement.`n")
+            $changedSourceSha = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            bun run scripts/build-desktop.js @buildArgs
+            if ($LASTEXITCODE -ne 0) { throw 'Warm Rust rebuild failed' }
+            $timer.Stop()
+          } finally {
+            [IO.File]::WriteAllBytes($source, $original)
+          }
+          if ((Get-Item -LiteralPath $exe).LastWriteTimeUtc -le $beforeExe -or
+              (Get-Item -LiteralPath $timing).LastWriteTimeUtc -le $beforeTiming) {
+            throw 'Expected a rebuilt release EXE and fresh Cargo timings'
+          }
+          $coldInstaller = Join-Path 'target/release/bundle/nsis' $cold.candidate.file
+          if ((Get-FileHash -LiteralPath $coldInstaller -Algorithm SHA256).Hash.ToLowerInvariant() -cne $cold.candidate.sha256) {
+            throw 'Warm rebuild changed the cold installer'
+          }
+          [ordered]@{
+            sourceCommit = $env:GITHUB_SHA
+            rustProfileTrial = $env:RUST_PROFILE_TRIAL
+            rustc = $cold.rustc
+            changedSourceSha256 = $changedSourceSha
+            rebuildElapsedMs = $timer.ElapsedMilliseconds
+            cargoTimingSha256 = (Get-FileHash -LiteralPath $timing -Algorithm SHA256).Hash.ToLowerInvariant()
+            executableBytes = (Get-Item -LiteralPath $exe).Length
+            coldInstallerSha256 = $cold.candidate.sha256
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'studio-windows-rust-rebuild.json') -Encoding utf8
+
+      - name: Retain warm Windows Rust rebuild evidence
+        if: inputs.warm_rebuild && inputs.rust_profile != 'standard'
+        uses: actions/upload-artifact@v7
+        with:
+          name: studio-windows-rust-rebuild-${{ github.sha }}-${{ inputs.rust_profile }}
+          path: |
+            ${{ runner.temp }}/studio-windows-rust-rebuild.json
+            target/cargo-timings/cargo-timing.html
           if-no-files-found: error
           retention-days: 7

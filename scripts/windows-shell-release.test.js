@@ -176,6 +176,19 @@ it("rejects application timings in the bridge-only entry point before spawning a
   expect(result.spawn).not.toHaveBeenCalled();
 });
 
+it.each([false, true])("rebuilds the Windows release executable without another package (Thin LTO: %s)", async thinLto => {
+  const profileArgs = thinLto ? ["--thin-lto-trial"] : [];
+  const timedPackage = await invoke(["--rust-timings", ...profileArgs]);
+  const rebuild = await invoke(["--rust-timings", "--no-bundle", ...profileArgs]);
+  expect(rebuild.exit).toBe(0);
+  expect(rebuild.spawn.mock.calls[0]).toEqual(timedPackage.spawn.mock.calls[0]);
+  const [command, args, options] = timedPackage.spawn.mock.calls[1];
+  expect(rebuild.spawn.mock.calls[1]).toEqual([
+    command, [...args.slice(0, 3), "--no-bundle", ...args.slice(5)], options,
+  ]);
+  expect((await invoke(["--no-bundle"])).spawn).not.toHaveBeenCalled();
+});
+
 it("does not stage or package after a failed bridge build and requires Windows for shell-only", async () => {
   const failed = await invoke(["--shell-only"], { shellStatus: 1 });
   expect(failed.exit).toBe(1);
