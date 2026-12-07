@@ -48,8 +48,8 @@ export function showStartupBackup({ request, onRestore, onClose }) {
     try {
       const result = await request({ kind: "apply", reviewId: value.reviewId, confirmed: true });
       let refreshed = true;
-      if (result?.changed) { try { await onRestore(); } catch { refreshed = false; } }
-      if (dialog.open) status.textContent = t(!refreshed ? "Startup setting restored. Reopen the menu to refresh." : result?.changed ? "Startup setting restored" : "Startup setting already matches");
+      try { await onRestore(); } catch { refreshed = false; }
+      if (dialog.open) status.textContent = t(!refreshed ? "Startup setting confirmed. Reopen the menu to refresh." : result?.changed ? "Startup setting restored" : "Startup setting already matches");
     } finally { clear(value); }
   });
   close.onclick = () => dialog.close();

@@ -323,7 +323,7 @@ export default {
   "Export startup setting…": "导出启动界面…",
   "Startup setting backup saved": "启动界面备份已保存",
   "Startup setting restored": "启动界面已恢复",
-  "Startup setting restored. Reopen the menu to refresh.": "启动界面已恢复，重新打开菜单即可刷新。",
+  "Startup setting confirmed. Reopen the menu to refresh.": "启动界面已确认，重新打开菜单即可刷新。",
   "Startup setting already matches": "启动界面无需更改",
   "Start with workspace": "进入工作台",
   "Start with browser": "进入浏览器",

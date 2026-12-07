@@ -88,6 +88,20 @@ it("reports a successful restore even if refreshing the menu fails", async () =>
   fireEvent.click(view.getByRole("button", { name: "Choose backup file…" }));
   await view.findByText("After restore: Start with workspace");
   fireEvent.click(view.getByRole("button", { name: "Restore settings" }));
-  await view.findByText("Startup setting restored. Reopen the menu to refresh.");
+  await view.findByText("Startup setting confirmed. Reopen the menu to refresh.");
   expect(view.getByRole("alert").textContent).toBe("");
+});
+
+it("refreshes the menu after an already-matching restore", async () => {
+  const request = vi.fn(async ({ kind }) => kind === "preview" ?
+    { reviewId: "owned-review", preview: { current: "workspace", replacement: "workspace" } } :
+    kind === "apply" ? { changed: false } : null);
+  const refreshed = vi.fn();
+  const dialog = showStartupBackup({ request, onRestore: refreshed, onClose() {} });
+  const view = within(dialog);
+  fireEvent.click(view.getByRole("button", { name: "Choose backup file…" }));
+  await view.findByText("After restore: Start with workspace");
+  fireEvent.click(view.getByRole("button", { name: "Restore settings" }));
+  await view.findByText("Startup setting already matches");
+  expect(refreshed).toHaveBeenCalledOnce();
 });
