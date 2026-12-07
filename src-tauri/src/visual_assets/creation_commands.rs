@@ -246,7 +246,16 @@ fn dispatch(work: Dispatch) {
         } else {
             (None, None, None)
         };
-        if let Some(request_id) = provider_request_id {
+        if let Some(reason) = rejected {
+            let store = work.store.clone();
+            let id = work.id;
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                store
+                    .reject(id, &reason, provider_request_id.as_deref())
+                    .is_ok()
+            })
+            .await;
+        } else if let Some(request_id) = provider_request_id {
             let store = work.store.clone();
             let id = work.id;
             let _ = tauri::async_runtime::spawn_blocking(move || {
@@ -261,12 +270,6 @@ fn dispatch(work: Dispatch) {
                 store.note_format_mismatch(id).is_ok()
             })
             .await;
-        }
-        if let Some(reason) = rejected {
-            let store = work.store.clone();
-            let id = work.id;
-            let _ = tauri::async_runtime::spawn_blocking(move || store.reject(id, &reason).is_ok())
-                .await;
         }
         if let Some(mut output) = output {
             output.usage["elapsedMs"] =

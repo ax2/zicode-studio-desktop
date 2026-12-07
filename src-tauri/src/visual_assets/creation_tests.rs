@@ -37,9 +37,13 @@ fn quota_rejection_survives_restart_and_only_a_new_confirmed_job_can_begin() {
     let f = Fixture::new("https://images.example.com/v1");
     let id = Uuid::new_v4();
     f.store.begin(id, &f.plan).unwrap();
-    assert!(f.store.reject(id, "untrusted provider text").is_err());
+    assert!(f.store.reject(id, "untrusted provider text", None).is_err());
+    assert!(f
+        .store
+        .reject(id, "visual_assets_creation_cancelled", None)
+        .is_err());
     f.store
-        .reject(id, "visual_assets_creation_quota_exhausted")
+        .reject(id, "visual_assets_creation_quota_exhausted", None)
         .unwrap();
     let reopened = Store::open(&f.root.join("jobs"), "workspace", "scene").unwrap();
     let job = reopened.get(&f.plan.library_id, id).unwrap().unwrap();
@@ -194,7 +198,7 @@ fn unknown_jobs_survive_reopen_prevent_replay_and_are_scoped() {
         .unwrap()
         .is_none());
     reopened
-        .reject(id, "visual_assets_creation_provider_rejected")
+        .reject(id, "visual_assets_creation_provider_rejected", None)
         .unwrap();
     reopened.begin(Uuid::new_v4(), &f.plan).unwrap();
     assert_eq!(
@@ -215,7 +219,7 @@ fn history_pages_are_stable_and_output_and_source_tampering_are_rejected() {
         let id = Uuid::new_v4();
         f.store.begin(id, &f.plan).unwrap();
         f.store
-            .reject(id, "visual_assets_creation_provider_rejected")
+            .reject(id, "visual_assets_creation_provider_rejected", None)
             .unwrap();
         ids.push(id.to_string());
     }

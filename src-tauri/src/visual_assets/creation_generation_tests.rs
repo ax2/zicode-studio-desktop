@@ -347,13 +347,13 @@ async fn quota_and_wrong_format_remain_rejected_or_unknown_without_an_output_to_
         let request_id = response.provider_request_id.unwrap();
         assert_eq!(request_id, "fixture-provider-request");
         assert!(f.store.get(&plan.library_id, id).unwrap().unwrap()["providerRequestId"].is_null());
-        f.store.record_provider_request(id, &request_id).unwrap();
         let error = response.result.err().unwrap();
         assert_client_request_id(&worker.join().unwrap(), id);
         if quota {
             assert_eq!(error, "visual_assets_creation_quota_exhausted");
-            f.store.reject(id, &error).unwrap();
+            f.store.reject(id, &error, Some(&request_id)).unwrap();
         } else {
+            f.store.record_provider_request(id, &request_id).unwrap();
             assert_eq!(error, "visual_assets_creation_result_format_mismatch");
             f.store.note_format_mismatch(id).unwrap();
             assert_eq!(
@@ -385,6 +385,57 @@ async fn quota_and_wrong_format_remain_rejected_or_unknown_without_an_output_to_
         );
         let other = Store::open(&f.root.join("jobs"), "other-workspace", "scene").unwrap();
         assert!(other.get(&plan.library_id, id).unwrap().is_none());
+        f.clean();
+    }
+}
+
+#[tokio::test]
+async fn provider_refusal_receipt_survives_a_temporary_job_database_lock() {
+    for (provider_code, error) in [
+        (
+            "insufficient_quota",
+            "visual_assets_creation_quota_exhausted",
+        ),
+        ("rate_limit_exceeded", "visual_assets_creation_rate_limited"),
+    ] {
+        let (base, worker) = server(429, json!({"error":{"code":provider_code}}).to_string());
+        let f = Fixture::new(&base);
+        let plan = plan(&f, Mode::Text, Some("png"));
+        let id = Uuid::new_v4();
+        f.store.begin(id, &plan).unwrap();
+        let response =
+            creation_http::create(&plan, id, vec![], None, CancellationToken::new()).await;
+        assert_eq!(response.result.err().as_deref(), Some(error));
+        assert_client_request_id(&worker.join().unwrap(), id);
+
+        let competing = f.store.clone();
+        let (locked, ready) = std::sync::mpsc::sync_channel(0);
+        let writer = thread::spawn(move || {
+            let mut connection = competing.db().unwrap();
+            let transaction = connection
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .unwrap();
+            locked.send(()).unwrap();
+            thread::sleep(Duration::from_millis(850));
+            transaction.commit().unwrap();
+        });
+        ready.recv().unwrap();
+        let saved = f
+            .store
+            .reject(id, error, response.provider_request_id.as_deref());
+        writer.join().unwrap();
+        saved.expect("a confirmed refusal should survive transient local contention");
+
+        let reopened = Store::open(&f.root.join("jobs"), "workspace", "scene").unwrap();
+        let history = reopened.history(&plan.library_id, None).unwrap();
+        assert_eq!(history["entries"][0]["state"], "rejected");
+        assert_eq!(history["entries"][0]["error"], error);
+        assert_eq!(
+            history["entries"][0]["providerRequestId"],
+            "fixture-provider-request"
+        );
+        assert!(reopened.output(&plan.library_id, id).is_err());
+        assert!(reopened.begin(id, &plan).is_err());
         f.clean();
     }
 }
