@@ -22,6 +22,7 @@ import { browserPinLimit, groupBrowserTabs, moveBrowserTab, setBrowserTabGroup, 
 import { showBrowserTabGroup } from "./browser-tab-group-dialog.js";
 import { showBrowserProfiles } from "./browser-profiles.js";
 import { showBrowserProfileBackup } from "./browser-profile-backup.js";
+import { showStartupBackup } from "./browser-startup-backup.js";
 import { showBrowserDownloads } from "./browser-downloads.js";
 import { showBrowserHistory } from "./browser-history.js";
 import { browserPermissionKind, blockedPermissionText, showSiteSettings, SITE_SETTINGS_CHANGED } from "./browser-site-settings.js";
@@ -1190,6 +1191,18 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
           if (!surfaceUnavailable()) returnFocus.focus({ preventScroll: true });
           void run(syncSurface);
         } });
+      }),
+      startupBackup: returnFocus => act(async () => {
+        if (tabSearch || surfaceUnavailable() || root.hasAttribute("data-private-browser")) return;
+        await startupWrites;
+        const available = () => !tabSearch && !surfaceUnavailable();
+        await hide(true, available);
+        if (available()) tabSearch = showStartupBackup({ request: request => control({ kind: "startupSettings", request }),
+          onRestore: async () => {
+            const state = await invoke("browser_get_state");
+            savedStartupMode = state.startupMode === "workspace" ? "workspace" : "browser";
+            startup.value = savedStartupMode;
+          }, onClose: () => { tabSearch = null; if (!surfaceUnavailable()) returnFocus.focus({ preventScroll: true }); void run(syncSurface); } });
       }),
       print: () => queuePrint(active),
       developerTools: { state: developerToolsState, open: openDeveloperTools },
