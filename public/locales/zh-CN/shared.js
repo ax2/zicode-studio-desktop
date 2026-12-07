@@ -1305,6 +1305,11 @@ export default {
     "通过内容哈希检测公开网页的变化。",
   "Detect when public web pages change.": "检测公开网页何时发生变化。",
   "Open Web Watch": "打开网页监控",
+  "Enable Web Watch and allow local storage to view saved checks.":
+    "请启用网页监控并允许访问本地存储，以查看检查记录。",
+  "Saved checks are available. Allow network access to check pages again.":
+    "可查看已保存的记录。允许联网后，即可继续检查网页。",
+  "Refresh permissions": "刷新权限",
   "Watch name": "监控名称",
   "Add watcher": "添加监控",
   "Check all": "全部检查",

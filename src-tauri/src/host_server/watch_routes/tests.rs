@@ -45,6 +45,7 @@ async fn watch_history_remains_accessible_after_network_revocation() {
         "lastHash": "saved-hash", "lastCheckedAt": "2026-12-04T00:00:00Z",
         "changeCount": 3, "createdAt": "2026-12-03T00:00:00Z"
     }]});
+    let history = |allowed: bool| json!({"items": legacy["items"], "networkAllowed": allowed});
     let original = serde_json::to_vec(&legacy).unwrap();
     fs::write(&storage, &original).unwrap();
 
@@ -115,15 +116,21 @@ async fn watch_history_remains_accessible_after_network_revocation() {
     let disabled = response_json(list(WORKSPACE), StatusCode::FORBIDDEN).await;
     assert_eq!(disabled["error"]["code"], "plugin_not_enabled");
     response_json(enable(true), StatusCode::OK).await;
-    assert_eq!(response_json(list(WORKSPACE), StatusCode::OK).await, legacy);
+    assert_eq!(
+        response_json(list(WORKSPACE), StatusCode::OK).await,
+        history(true)
+    );
     assert_eq!(pi_tools(), ["watch_add", "watch_check"]);
 
     response_json(permission("network.fetch", false), StatusCode::OK).await;
-    assert_eq!(response_json(list(WORKSPACE), StatusCode::OK).await, legacy);
+    assert_eq!(
+        response_json(list(WORKSPACE), StatusCode::OK).await,
+        history(false)
+    );
     assert!(pi_tools().is_empty());
     assert_eq!(
         response_json(list(OTHER), StatusCode::OK).await,
-        json!({"items": []})
+        json!({"items": [], "networkAllowed": false})
     );
     let denied = response_json(check(), StatusCode::FORBIDDEN).await;
     assert_eq!(denied["error"]["code"], "permission_denied");
@@ -155,6 +162,10 @@ async fn watch_history_remains_accessible_after_network_revocation() {
     assert_eq!(fs::read(&storage).unwrap(), original);
 
     response_json(permission("network.fetch", true), StatusCode::OK).await;
+    assert_eq!(
+        response_json(list(WORKSPACE), StatusCode::OK).await,
+        history(true)
+    );
     assert_eq!(pi_tools(), ["watch_add", "watch_check"]);
     let blocked = response_json(check(), StatusCode::BAD_REQUEST).await;
     assert_eq!(blocked["error"]["code"], "check_failed");
@@ -177,11 +188,14 @@ async fn watch_history_remains_accessible_after_network_revocation() {
 
     response_json(permission("network.fetch", false), StatusCode::OK).await;
     response_json(enable(true), StatusCode::OK).await;
-    assert_eq!(response_json(list(WORKSPACE), StatusCode::OK).await, legacy);
+    assert_eq!(
+        response_json(list(WORKSPACE), StatusCode::OK).await,
+        history(false)
+    );
     let removed = response_json(post("/v2/watch/remove", watch_id), StatusCode::OK).await;
     assert_eq!(removed["removed"], true);
     assert_eq!(
         response_json(list(WORKSPACE), StatusCode::OK).await,
-        json!({"items": []})
+        json!({"items": [], "networkAllowed": false})
     );
 }
