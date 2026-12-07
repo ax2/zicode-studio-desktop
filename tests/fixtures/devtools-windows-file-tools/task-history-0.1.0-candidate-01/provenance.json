@@ -1,0 +1,238 @@
+{
+  "sourceRevision": "1b427378d1c8bdbc0673cff2d0b8f8397946eba7",
+  "dirty": false,
+  "signature": "unsigned",
+  "builtAt": "2026-12-07T22:36:14.181627+00:00",
+  "wasmTarget": "wasm32-wasip1",
+  "wasmProfile": "plugin",
+  "moduleSha256": "1e90aa21ff2462c9bc9e0e4edc0c10853ef38cb5679afe79d58a3373dadc1887",
+  "workerVerification": {
+    "workerSha256": "4b89da1c27e9c146fb0cd77afa15be54698d1fb41a374fec29ed240d5a8a3f17",
+    "wasmSha256": "1e90aa21ff2462c9bc9e0e4edc0c10853ef38cb5679afe79d58a3373dadc1887",
+    "moduleBytes": 885094,
+    "workerProfile": "resource.wasi.input.draft2",
+    "cases": [
+      {
+        "case": "mixed",
+        "inputBytes": 12288,
+        "inputSha256": "d52ec68558a8acaf14634bbc3c3fb03a852c2d9f0287f96f873b036c3e11aeff",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": {
+            "cancelled": 1,
+            "done": 1,
+            "failed": 1,
+            "longestElapsedMs": "40",
+            "recordCount": 3,
+            "schemaVersion": 1,
+            "text": "ZiDevTools 任务历史 v1 · 3 条\n完成 1 · 失败 1 · 取消 1\n累计耗时 79 ms · 单次最长 40 ms",
+            "totalElapsedMs": "79"
+          },
+          "error": null,
+          "ok": true
+        }
+      },
+      {
+        "case": "empty",
+        "inputBytes": 12288,
+        "inputSha256": "82ac0989b14b683dc347626c760a5c0b8734302bba3b4a86a430e05061623dd7",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": {
+            "cancelled": 0,
+            "done": 0,
+            "failed": 0,
+            "longestElapsedMs": "0",
+            "recordCount": 0,
+            "schemaVersion": 1,
+            "text": "ZiDevTools 任务历史 v1 · 0 条\n完成 0 · 失败 0 · 取消 0\n累计耗时 0 ms · 单次最长 0 ms",
+            "totalElapsedMs": "0"
+          },
+          "error": null,
+          "ok": true
+        }
+      },
+      {
+        "case": "retention-limit",
+        "inputBytes": 81920,
+        "inputSha256": "16361559810195e6aa9c5863c4d2fa5f2be8554e6404eb7624370a33278120f4",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": {
+            "cancelled": 0,
+            "done": 1000,
+            "failed": 0,
+            "longestElapsedMs": "8",
+            "recordCount": 1000,
+            "schemaVersion": 1,
+            "text": "ZiDevTools 任务历史 v1 · 1000 条\n完成 1000 · 失败 0 · 取消 0\n累计耗时 8000 ms · 单次最长 8 ms",
+            "totalElapsedMs": "8000"
+          },
+          "error": null,
+          "ok": true
+        }
+      },
+      {
+        "case": "retention-exceeded",
+        "inputBytes": 81920,
+        "inputSha256": "c14e8248c98cf3d3534345008a261d0999b4bfb29ff6b7313a98dc470a5532b4",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": null,
+          "error": {
+            "code": "HISTORY_LIMIT",
+            "message": "任务历史超过 1000 条。"
+          },
+          "ok": false
+        }
+      },
+      {
+        "case": "exact-total",
+        "inputBytes": 12288,
+        "inputSha256": "76f0ddcdca1d09361eb0dfe278590e080eeaceae41a8cd00f3f8fe4051c2611f",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": {
+            "cancelled": 0,
+            "done": 1,
+            "failed": 1,
+            "longestElapsedMs": "9223372036854775807",
+            "recordCount": 2,
+            "schemaVersion": 1,
+            "text": "ZiDevTools 任务历史 v1 · 2 条\n完成 1 · 失败 1 · 取消 0\n累计耗时 18446744073709551614 ms · 单次最长 9223372036854775807 ms",
+            "totalElapsedMs": "18446744073709551614"
+          },
+          "error": null,
+          "ok": true
+        }
+      },
+      {
+        "case": "bad-phase",
+        "inputBytes": 12288,
+        "inputSha256": "c81b1a8f8f166483a7628020da5f657ad1974bf54b7206477c61cfbe8cd9e4b9",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": null,
+          "error": {
+            "code": "INVALID_HISTORY_ROW",
+            "message": "任务历史包含无效的结束状态或耗时。"
+          },
+          "ok": false
+        }
+      },
+      {
+        "case": "negative-time",
+        "inputBytes": 12288,
+        "inputSha256": "9f4a897443e026b9a704cee36b78849fee2c8fc17d54ab943b408a113ecf1f4f",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": null,
+          "error": {
+            "code": "INVALID_HISTORY_ROW",
+            "message": "任务历史包含无效的结束状态或耗时。"
+          },
+          "ok": false
+        }
+      },
+      {
+        "case": "wrong-schema",
+        "inputBytes": 12288,
+        "inputSha256": "071beba80e9703e46678d48ad3997f9f131d41a50e207911b532c8f05fb4dca9",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": null,
+          "error": {
+            "code": "INVALID_HISTORY",
+            "message": "请选择 ZiDevTools v1 任务历史静态文件。"
+          },
+          "ok": false
+        }
+      },
+      {
+        "case": "wrong-version",
+        "inputBytes": 12288,
+        "inputSha256": "ff10243d0a3b450ee99938c98b72be61ae1d680ef735f99b1ba25c1d78a51a7f",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": null,
+          "error": {
+            "code": "INVALID_HISTORY",
+            "message": "请选择 ZiDevTools v1 任务历史静态文件。"
+          },
+          "ok": false
+        }
+      },
+      {
+        "case": "wal",
+        "inputBytes": 12288,
+        "inputSha256": "7a9a6989054d3e406a6180b764d146c6eeaef84a82f8dbe9d79da445908b428e",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": null,
+          "error": {
+            "code": "WAL_SNAPSHOT",
+            "message": "请选择完整的 SQLite 独立副本。当前文件依赖 WAL 或其他辅助文件。"
+          },
+          "ok": false
+        }
+      },
+      {
+        "case": "bad-format",
+        "inputBytes": 24,
+        "inputSha256": "1fd8d329836401a5612dcfe865c62e06dcf1761076562dc927911aa980391cf0",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": null,
+          "error": {
+            "code": "INVALID_DATABASE",
+            "message": "无法以只读方式读取此 SQLite 文件。"
+          },
+          "ok": false
+        }
+      },
+      {
+        "case": "file-limit",
+        "inputBytes": 147456,
+        "inputSha256": "2ce8f2d1d64cf83b939dd5002b542acdec775b8e09391ebb3c262bcf13516ee6",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": null,
+          "error": {
+            "code": "INPUT_TOO_LARGE",
+            "message": "任务历史文件最多 128 KiB。"
+          },
+          "ok": false
+        }
+      },
+      {
+        "case": "foreign-identity",
+        "inputBytes": 12288,
+        "inputSha256": "d52ec68558a8acaf14634bbc3c3fb03a852c2d9f0287f96f873b036c3e11aeff",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": null,
+          "error": {
+            "code": "INVALID_REQUEST",
+            "message": "任务历史检查请求无效。"
+          },
+          "ok": false
+        }
+      },
+      {
+        "case": "unexpected-input",
+        "inputBytes": 12288,
+        "inputSha256": "d52ec68558a8acaf14634bbc3c3fb03a852c2d9f0287f96f873b036c3e11aeff",
+        "result": {
+          "contractVersion": "1.0.0-rc.1",
+          "data": null,
+          "error": {
+            "code": "INVALID_REQUEST",
+            "message": "任务历史检查请求无效。"
+          },
+          "ok": false
+        }
+      }
+    ],
+    "nativeParity": false
+  }
+}
