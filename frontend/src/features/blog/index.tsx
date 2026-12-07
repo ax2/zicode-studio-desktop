@@ -10,7 +10,7 @@ import {
   type Framework,
 } from "./article";
 import { BlogDraftPreview } from "./BlogDraftPreview";
-import { HugoBuild } from "./HugoBuild";
+import { LocalSiteBuild } from "./LocalSiteBuild";
 import { LocalSitePublish } from "./LocalSitePublish";
 import { messageForError } from "./messages";
 import { type DefaultHomepage, SiteDetails } from "./SiteDetails";
@@ -93,7 +93,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   const [builtSite, setBuiltSite] = useState<{ root: string; id: string | null; active: boolean } | null>(null);
   const lock = useRef(false);
 
-  const run = useCallback(async (work: () => Promise<void>) => {
+  const run = useCallback(async (work: () => Promise<void>, buildFramework?: Framework) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -101,7 +101,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     try {
       await work();
     } catch (error) {
-      setStatus(t(messageForError(error)));
+      setStatus(t(messageForError(error, buildFramework)));
     } finally {
       lock.current = false;
       setBusy(false);
@@ -265,13 +265,10 @@ export function Blog({ invoke }: { invoke: Invoke }) {
               >
                 {site.localPublishing ? (
                   <>
-                    {site.framework === "astro" && (
-                      <p>
-                        {t("Build Astro externally and publish its existing static files here.")}
-                      </p>
-                    )}
-                    {site.framework === "hugo" && (
-                      <HugoBuild
+                    {site.framework && (
+                      <LocalSiteBuild
+                        key={site.framework}
+                        framework={site.framework}
                         site={root}
                         disabled={busy}
                         dirty={dirty}
