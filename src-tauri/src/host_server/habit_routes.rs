@@ -309,6 +309,21 @@ mod tests {
         // A damaged existing file must not be mistaken for a new empty store.
         let damaged = br#"{"habits":["#;
         fs::write(&storage, damaged).unwrap();
+        response_json(permission(false), StatusCode::OK).await;
+        let denied = response_json(list(WORKSPACE), StatusCode::FORBIDDEN).await;
+        assert_eq!(denied["error"]["code"], "plugin_not_enabled");
+        let denied = response_json(new_habit(), StatusCode::FORBIDDEN).await;
+        assert_eq!(denied["error"]["code"], "plugin_not_enabled");
+        assert_eq!(fs::read(&storage).unwrap(), damaged);
+        response_json(permission(true), StatusCode::OK).await;
+        response_json(
+            post(
+                "/v2/plugins/enablement",
+                json!({"sceneId": SCENE, "pluginId": PLUGIN, "enabled": true}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
         let failure = response_json(list(WORKSPACE), StatusCode::INTERNAL_SERVER_ERROR).await;
         assert_eq!(failure["error"]["code"], "habits_unavailable");
         response_json(new_habit(), StatusCode::BAD_REQUEST).await;
