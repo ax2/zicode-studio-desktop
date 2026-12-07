@@ -50,3 +50,9 @@ gh attestation verify <file> --repo ax2/zicode-studio-desktop
 3. 增加独立验证器，自己调用 `gh` 并检查退出状态；不得接受调用方递交的任意“已验证”JSON。针对错误 issuer、仓库 ID、签署／源码 commit、事件、runner、run／attempt、文件字节、缺失字段及不同证明拼接做失败测试。
 4. 用同一次真实标准候选的安装器和 receipt 验证，并检查历史未证明候选、不同 run、试验 profile 和重跑失配均被拒绝。最终确认与本版安装回执的 SHA-256 一致。
 5. 最后另行设计并审查正式 release 的接线、权限和失败回退。未完成以前保持当前按标签构建路径。
+
+## 消费端草稿
+
+调用方传入独立批准的来源和签署 commit/ref、run/attempt，以及各自的安装器、回执与官方证明包。普通 windows-candidate.yml 由同一 ref 手动触发。签署 commit 和源码 commit 分别核对。校验器直接调用 GitHub CLI，使用默认信任根。剩余发布接线要复核两项签署摘要分别与本轮验证的安装器、独立回执、Windows 安装回执和最终发行附件一致。
+
+当前 REST 查询可能返回独立的官方 bundle_url 和空 bundle。调用方负责确认取得的证明包来自本仓库和受控路径，限制重定向、大小和时限，并保护临时访问地址。CLI 使用正常信任根、精确信任身份和运行条件来验证。以 GitHub CLI 源码中的真实构建签名样本核对了字段格式和 1 个已验证时间戳。Studio 实际双文件的来源证明仍在等待验证。[GitHub REST 变更](https://docs.github.com/en/rest/about-the-rest-api/breaking-changes?apiVersion=2026-03-10) · [公开夹具验证回执](https://github.com/ax2/zicode-studio-desktop/issues/989#issuecomment-7488242559)
