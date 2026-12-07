@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,6 +36,72 @@ it("keeps the manual Windows package path and adds only opt-in JSON replay evide
     "${{ runner.temp }}/studio-windows-notes-outcome.json", "${{ runner.temp }}/studio-windows-notes-replay.json",
   ]);
 });
+
+it("only enables release Notes replay by explicit Windows dispatch and retains its evidence", () => {
+  const definition = parse(read("../.github/workflows/release.yml"));
+  expect(definition.on.workflow_dispatch.inputs.notes_replay).toMatchObject({ type: "boolean", default: false });
+  const prepare = definition.jobs["prepare-release"].steps.find(step => step.name === "Validate Notes replay scope");
+  expect(prepare.if).toContain("inputs.platform != 'windows'");
+  const steps = definition.jobs.build.steps;
+  const build = steps.findIndex(step => step.name === "Build local platform bundles");
+  const replay = steps.findIndex(step => step.id === "release-notes-replay");
+  const evidence = steps.findIndex(step => step.name === "Retain Windows Notes replay evidence");
+  const installer = steps.findIndex(step => step.id === "installer-acceptance");
+  expect(build).toBeGreaterThanOrEqual(0);
+  expect(replay).toBeGreaterThan(build);
+  expect(evidence).toBeGreaterThan(replay);
+  expect(installer).toBeGreaterThan(evidence);
+  expect(steps[replay].if).toContain("github.event_name == 'workflow_dispatch'");
+  expect(steps[replay].if).toContain("inputs.platform == 'windows'");
+  expect(steps[replay].if).toContain("inputs.notes_replay");
+  expect(steps[evidence].if).toContain("always()");
+  expect(steps[evidence].with.path).toContain("studio-release-notes-replay.json");
+});
+
+it.skipIf(process.platform !== "win32")("binds the release replay to its frozen commit, installer and built EXE", async () => {
+  const root = await mkdtemp(join(tmpdir(), "release-notes-binding-"));
+  try {
+    const nsis = join(root, "target", "release", "bundle", "nsis");
+    const verifierDir = join(root, "studio-release-verifier");
+    await mkdir(nsis, { recursive: true });
+    await mkdir(verifierDir);
+    const installer = join(nsis, "ZiCode Studio Desktop_0.8.1_x64-setup.exe");
+    const exe = join(root, "target", "release", "zicode-studio-desktop.exe");
+    await writeFile(installer, "synthetic installer");
+    await writeFile(exe, "synthetic executable");
+    const workflow = parse(read("../.github/workflows/release.yml"));
+    const step = workflow.jobs.build.steps.find(item => item.id === "release-notes-replay");
+    const script = join(root, "run.ps1");
+    await writeFile(script, `function git { $global:LASTEXITCODE=0; return $env:RELEASE_SHA }\n${step.run}`);
+    await writeFile(join(verifierDir, "verify-windows-candidate-notes.ps1"), `
+param($InstallerReceipt,$SourceCommit,$Receipt)
+$inputReceipt=Get-Content -Raw -LiteralPath $InstallerReceipt | ConvertFrom-Json
+if ($inputReceipt.sourceCommit -cne $SourceCommit -or $inputReceipt.sha256 -cne
+    (Get-FileHash -LiteralPath (Join-Path (Split-Path $InstallerReceipt) $inputReceipt.file)).Hash.ToLowerInvariant()) {
+  throw 'Frozen installer receipt mismatch'
+}
+$exeHash=(Get-FileHash -LiteralPath 'target/release/zicode-studio-desktop.exe').Hash.ToLowerInvariant()
+if ($env:TEST_NOTE_MISMATCH -eq 'exe') { $exeHash='0'*64 }
+if ($env:TEST_NOTE_MISMATCH -eq 'installer') { Add-Content -LiteralPath (Join-Path (Split-Path $InstallerReceipt) $inputReceipt.file) -Value 'changed' }
+@{status='passed';candidate=@{executableSha256=$exeHash}} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $Receipt
+`);
+    const env = { ...process.env, RUNNER_TEMP: root, RELEASE_SHA: "a".repeat(40), APP_VERSION: "0.8.1" };
+    const run = mismatch => launch("pwsh", ["-NoProfile", "-File", script], {
+      cwd: root, windowsHide: true, timeout: 12_000, env: { ...env, TEST_NOTE_MISMATCH: mismatch },
+    });
+    await run("");
+    const receipt = JSON.parse(await readFile(join(nsis, "notes-candidate-receipt.json"), "utf8"));
+    expect(receipt).toMatchObject({
+      sourceCommit: env.RELEASE_SHA, version: "0.8.1", platform: "windows-x64",
+      file: "ZiCode Studio Desktop_0.8.1_x64-setup.exe", bytes: 19,
+      sha256: createHash("sha256").update("synthetic installer").digest("hex"),
+    });
+    await expect(run("exe")).rejects.toThrow(/candidate differs/);
+    await expect(run("installer")).rejects.toThrow(/candidate differs/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20_000);
 
 it("defaults to the verified v0.8.0 installer while retaining the v0.7.10 baseline", () => {
   const script = read("./verify-windows-candidate-notes.ps1");
