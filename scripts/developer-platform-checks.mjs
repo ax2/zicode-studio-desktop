@@ -160,6 +160,13 @@ export const CHECKS = [
   },
   { id: "rust-tests", command: "cargo", args: ["test", "--manifest-path", MANIFEST, "--locked"] },
   {
+    id: "workspace-clipboard-http",
+    command: "cargo",
+    args: ["test", "--manifest-path", MANIFEST, "--locked", "--bin", "zicode-studio-desktop",
+      "host_server::clipboard_routes::tests::clipboard_routes_enforce_scene_grants_and_workspace_isolation",
+      "--", "--ignored", "--exact", "--nocapture"],
+  },
+  {
     id: "worker-debug-binary",
     command: "cargo",
     args: ["build", "--manifest-path", MANIFEST, "--locked", "--bin", "zicode-studio-desktop"],
