@@ -80,6 +80,7 @@ export default {
   "No message body is saved on this device.": "此设备上没有已保存的邮件正文。",
   "This message is not available offline. Download it explicitly to read it.": "此邮件尚无离线正文。点击下载后即可阅读。",
   "Connect this mail account to download the message body.": "请连接此邮箱账号以下载邮件正文。",
+  "Retry saved mail connection": "重试读取本机邮箱连接",
   "This message exceeds the 4 MiB reading limit.": "这封邮件超过 4 MiB 阅读上限。",
   "This message header is too large to display.": "此邮件的头部过大，无法显示。",
   "Only part of the message header could be read. Reply is unavailable.": "只读取了部分邮件头，暂无法回复。",
