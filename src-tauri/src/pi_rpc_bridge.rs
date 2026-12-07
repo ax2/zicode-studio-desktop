@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -23,6 +21,7 @@ pub enum BridgeError {
     Transport(String),
 }
 
+#[cfg(test)]
 impl BridgeError {
     pub fn is_process_closed(&self) -> bool {
         matches!(self, Self::ProcessClosed)
@@ -43,6 +42,7 @@ pub struct PiRpcBridge {
     inner: Arc<BridgeInner>,
 }
 
+#[cfg(test)]
 pub struct InMemoryPiProcess {
     outbound: mpsc::Receiver<Value>,
     incoming: Option<mpsc::Sender<Vec<u8>>>,
@@ -228,6 +228,8 @@ impl PiRpcProcess {
             .map_err(|error| format!("Cannot stop Pi RPC process: {error}"))
     }
 
+    // Keep the existing bounded stderr accessor available for Pi diagnostics.
+    #[allow(dead_code)]
     pub fn take_diagnostic(&self) -> Option<String> {
         self.diagnostics.try_recv().ok()
     }
