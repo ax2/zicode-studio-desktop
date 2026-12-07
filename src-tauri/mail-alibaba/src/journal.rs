@@ -325,9 +325,25 @@ impl<'a> Mailbox<'a> {
         })
     }
     pub fn cached_body(&self, epoch: u32, uid: u32) -> Result<Letter> {
-        let (meta,body,html):(String,Option<String>,Option<String>)=self.db.query_row("SELECT meta,body,html FROM alibaba_inbox LEFT JOIN alibaba_html USING(scope,account,folder,epoch,uid) WHERE scope=? AND account=? AND folder=? AND epoch=? AND uid=?",params![self.scope,self.account.id,self.folder,epoch,uid],
-          |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(db_err)?.ok_or("mail_cache_empty")?;
-        let items: Option<String> = self.db.query_row("SELECT items FROM alibaba_attachments WHERE scope=? AND account=? AND folder=? AND epoch=? AND uid=?",params![self.scope,self.account.id,self.folder,epoch,uid],|r|r.get(0)).optional().map_err(db_err)?;
+        // Read all fields in one snapshot while another window may be refreshing this message.
+        let (meta, body, html, items) = self.db.query_row(
+            "SELECT meta,body,html,items FROM alibaba_inbox
+             LEFT JOIN alibaba_html USING(scope,account,folder,epoch,uid)
+             LEFT JOIN alibaba_attachments USING(scope,account,folder,epoch,uid)
+             WHERE scope=? AND account=? AND folder=? AND epoch=? AND uid=?",
+            params![self.scope, self.account.id, self.folder, epoch, uid],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(db_err)?
+        .ok_or("mail_cache_empty")?;
         let (body_limited, attachments) = items.map(|json| serde_json::from_str(&json)).transpose().map_err(|_| "mail_storage")?.unwrap_or_default();
         Ok(Letter {
             attachments, body_limited,
