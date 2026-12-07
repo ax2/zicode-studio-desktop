@@ -64,6 +64,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[notice,setNotice]=useState("");
   const [pageRecovery, setPageRecovery] = useState<{ cursor: string; next: "refresh" | "cache" } | null>(null);
   const epoch=useRef(0),operation=useRef("init"),grantCallback=useRef(onGrant);
+  const signInAttempt = useRef<string | null>(null);
   grantCallback.current=onGrant;
   const primaryAuthorization = useRef<HTMLButtonElement>(null);
   const cancelOperation = useRef<HTMLButtonElement>(null);
@@ -126,7 +127,12 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       if(p.status==="fulfilled")setPage(p.value);else if(s.status==="fulfilled")setNotice(gmailError(p.reason));
       operation.current="";setBusy("");
     });
-    return()=>{epoch.current++;if(operation.current==="connect")void invoke({kind:"cancel",accountId:id}).catch(()=>{})};
+    return () => {
+      epoch.current++;
+      const attemptId = signInAttempt.current;
+      signInAttempt.current = null;
+      if (attemptId) void invoke({ kind: "cancelConnect", accountId: id, attemptId }).catch(() => {});
+    };
   },[id,invoke,saveGrant,setLabel]);
   async function run<T>(
     kind: string,
@@ -179,7 +185,19 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     }, origin);
   }
   function connect(send: boolean, origin: HTMLButtonElement) {
-    void run("connect", () => invoke<Grant>({ kind: "connect", send, accountId: id }), g => {
+    void run("connect", async isCurrent => {
+      const { attemptId } = await invoke<{ attemptId: string }>({ kind: "prepareConnect", accountId: id });
+      if (!isCurrent()) {
+        void invoke({ kind: "cancelConnect", accountId: id, attemptId }).catch(() => {});
+        throw Error("gmail_cancelled");
+      }
+      signInAttempt.current = attemptId;
+      try {
+        return await invoke<Grant>({ kind: "connect", send, accountId: id, attemptId });
+      } finally {
+        if (signInAttempt.current === attemptId) signInAttempt.current = null;
+      }
+    }, g => {
       saveGrant(g,g.connected);
       if (send && !g.send) setNotice(t("Google did not grant sending permission."));
     }, origin);
@@ -187,11 +205,13 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   async function cancel() {
     const kind = operation.current;
     if (kind !== "connect" && kind !== "refresh") return;
+    const attemptId = signInAttempt.current;
     const gen = ++epoch.current;
     operation.current = "cancel";
     setBusy("cancel");
     try {
-      await invoke({ kind: "cancel", accountId: id });
+      if (kind === "refresh") await invoke({ kind: "cancel", accountId: id });
+      else if (attemptId) await invoke({ kind: "cancelConnect", accountId: id, attemptId });
       if (epoch.current !== gen) return;
       setNotice(t(kind === "connect" ? "Sign-in canceled." : "Gmail refresh canceled."));
       if (kind !== "connect") return;

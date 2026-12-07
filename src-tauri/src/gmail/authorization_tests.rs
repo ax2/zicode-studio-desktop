@@ -1,4 +1,4 @@
-use super::{api, oauth, AccountGate};
+use super::{api, oauth, AccountGate, Request};
 use axum::{
     extract::State,
     http::{header::AUTHORIZATION, HeaderMap},
@@ -15,6 +15,25 @@ use std::{
 use tokio::{net::TcpListener, sync::Notify, time::timeout};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
+
+#[test]
+fn sign_in_requests_require_the_same_attempt_id_shape() {
+    let id = uuid::Uuid::new_v4();
+    assert!(matches!(
+        serde_json::from_value::<Request>(json!({ "kind": "prepareConnect" })),
+        Ok(Request::PrepareConnect)
+    ));
+    assert!(matches!(
+        serde_json::from_value::<Request>(json!({ "kind": "connect", "attemptId": id, "send": false })),
+        Ok(Request::Connect { attempt_id, send: false }) if attempt_id == id
+    ));
+    assert!(matches!(
+        serde_json::from_value::<Request>(json!({ "kind": "cancelConnect", "attemptId": id })),
+        Ok(Request::CancelConnect { attempt_id }) if attempt_id == id
+    ));
+    assert!(serde_json::from_value::<Request>(json!({ "kind": "connect", "send": false })).is_err());
+    assert!(serde_json::from_value::<Request>(json!({ "kind": "cancelConnect" })).is_err());
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Stage {
@@ -103,7 +122,12 @@ async fn cancelling_each_authorization_request_releases_the_same_account_for_ret
             secret: Zeroizing::new("local-only".into()),
         };
         let gate = AccountGate::default();
-        let previous_stop = gate.state.lock().unwrap().stop.clone();
+        let (previous_id, previous_stop) = {
+            let mut state = gate.state.lock().unwrap();
+            let id = state.sign_ins.prepare("window").unwrap();
+            state.start_sign_in("window", id).unwrap();
+            (id, state.stop.clone())
+        };
         let previous = async {
             let _network = gate.network.lock().await;
             exchange_and_identify(&client, &base, &config, "previous", &previous_stop).await
@@ -112,8 +136,13 @@ async fn cancelling_each_authorization_request_releases_the_same_account_for_ret
             fixture.entered.notified().await;
             let fresh_stop = {
                 let mut state = gate.state.lock().unwrap();
-                state.invalidate();
-                assert_eq!(state.generation, 1);
+                state.cancel_sign_in("window", previous_id);
+                assert!(previous_stop.is_cancelled());
+                let fresh_id = state.sign_ins.prepare("window").unwrap();
+                state.start_sign_in("window", fresh_id).unwrap();
+                // A duplicate cancellation for the previous browser completes late.
+                state.cancel_sign_in("window", previous_id);
+                assert!(!state.stop.is_cancelled());
                 state.stop.clone()
             };
             let _network = gate.network.lock().await;
