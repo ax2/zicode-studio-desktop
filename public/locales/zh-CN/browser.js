@@ -91,6 +91,7 @@ export default {
   Downloading: "正在下载",
   "Download complete": "下载完成",
   "Download interrupted": "下载中断",
+  "Download interrupted. You can continue it.": "下载已中断，可以继续下载。",
   "No downloads yet": "暂无下载",
   "Download progress": "下载进度",
   "Save to Downloads": "保存到下载文件夹",

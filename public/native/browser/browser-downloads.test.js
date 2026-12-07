@@ -53,6 +53,34 @@ it("pauses and continues the same live download without replacing its row or pro
   expect(calls).toContainEqual({ kind: "downloadResume", id: "one" });
   expect(getByRole(row, "button", { name: t("Pause download") })).toBe(pause);
 });
+it("continues a resumable interruption only on explicit action for the original operation", async () => {
+  const interruption = "Download interrupted. You can continue it.";
+  const original = { ...item("original", "paused", 25), canResume: true, error: interruption };
+  const replacement = item("replacement", "waiting", 15);
+  const failed = { ...item("failed", "failed", 10), canResume: false };
+  let resumed = false;
+  const invoke = vi.fn(async (_, { request }) => {
+    if (request.kind === "downloadResume") {
+      resumed = true;
+      return null;
+    }
+    return page([resumed ? item("original", "downloading", 25) : original, replacement, failed]);
+  });
+  const dialog = showBrowserDownloads({ invoke });
+  await tick();
+  const row = id => dialog.querySelector(`[data-download-id="${id}"]`);
+  const actions = () => invoke.mock.calls.map(([, { request }]) => request)
+    .filter(request => request.kind !== "downloads");
+  expect(row("original").textContent).toContain(t(interruption));
+  expect(getByRole(row("original"), "progressbar").value).toBe(25);
+  expect(row("failed").querySelectorAll("button:not([hidden])")).toHaveLength(1);
+  expect(actions()).toEqual([]);
+  getByRole(row("original"), "button", { name: t("Continue download") }).click();
+  await tick();
+  expect(actions()).toEqual([{ kind: "downloadResume", id: "original" }]);
+  expect(row("original").textContent).not.toContain(t(interruption));
+  expect(getByRole(row("replacement"), "button", { name: t("Save to Downloads") })).toBeTruthy();
+});
 it("shows each operation's own progress and keeps retry approval separate", async () => {
   const stale = "No recent progress. Cancel to try again.";
   const needsSave = "Confirm where to save this download, or cancel it.";
