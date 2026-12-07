@@ -54,7 +54,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const readingOwner = readingRequest.current;
   const readingAccess = reading && searchBodyAccess(reading.hit, gmail, alibaba);
   const [verifiedReadAccess, setVerifiedReadAccess] = useState<ReadingRequest | null>(null);
-  const [failedReadAccess, setFailedReadAccess] = useState<ReadingRequest | null>(null);
+  const [failedReadAccess, setFailedReadAccess] = useState<{ owner: ReadingRequest; attempt: number } | null>(null);
   const [readAccessAttempt, setReadAccessAttempt] = useState(0);
   const needsRemoteAccess = reading?.status === "missing" || Boolean(reading?.status === "ready" && reading.body.attachments?.length) || Boolean(replyError?.refresh);
   const unknownSource = Boolean(readingOwner && readingOwner.hit.account !== current &&
@@ -68,9 +68,9 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       if (allowed) {
         setFailedReadAccess(null);
         setVerifiedReadAccess(readingOwner);
-      } else setFailedReadAccess(readingOwner);
+      } else setFailedReadAccess({ owner: readingOwner, attempt: readAccessAttempt });
     }).catch(() => {
-      if (active && readingRequest.current === readingOwner) setFailedReadAccess(readingOwner);
+      if (active && readingRequest.current === readingOwner) setFailedReadAccess({ owner: readingOwner, attempt: readAccessAttempt });
     });
     return () => { active = false; };
   }, [unknownSource, needsRemoteAccess, readingOwner, verifiedReadAccess, gmail, alibaba, readAccessAttempt]);
@@ -414,7 +414,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
         if (readingRequest.current?.hit === reading.hit) void open(reading.hit);
       }}>{t("Try again")}</button>}
       {needsConnection && <p id={connectionHint}>{t("Connect this mail account to download the message body.")}</p>}
-      {unknownSource && readingOwner && failedReadAccess === readingOwner && <button className="ui-button" type="button" onClick={() => {
+      {unknownSource && readingOwner && failedReadAccess?.owner === readingOwner && failedReadAccess.attempt === readAccessAttempt && <button className="ui-button" type="button" onClick={() => {
         setFailedReadAccess(null);
         setReadAccessAttempt(attempt => attempt + 1);
       }}>{t("Retry saved mail connection")}</button>}
