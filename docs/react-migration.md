@@ -65,7 +65,7 @@ bun run test          # vitest（public/** + frontend/src/**）
 - 每个 feature 外部化 `react/react-dom/react-dom/client/react/jsx-runtime`，
   由 import map 解析到共享 vendor。
 - i18n 覆盖测试会扫描 `frontend/src`，新增 `t()` key 必须进 zhCN 字典。
-- `public/native/react` 是构建产物：biome 已排除；不要手改。
+- `public/native/react` 是构建产物：biome 已排除；不要手改。前端生成成功后会移除该目录顶层不再属于当前构建的 `.js` 和 `.css` 常规文件，避免旧工作树的产物被打包；子目录、其他文件及符号链接不由此步骤移除。
 
 ## 路线图
 

@@ -7,9 +7,10 @@
 //   2. each migrated feature (frontend/src/features/<name>/index.ts) bundles to
 //      public/native/react/<name>.js with React externalized to the vendor copy.
 const { build } = require("esbuild");
-const { mkdirSync, rmSync } = require("node:fs");
+const { mkdirSync } = require("node:fs");
 const path = require("node:path");
 const { writeBuildOutput } = require("./write-build-output.cjs");
+const { pruneReactOutputs } = require("./prune-react-outputs.cjs");
 
 const featureEntries = require("./react-feature-entries.cjs");
 
@@ -27,11 +28,12 @@ const sharedExternal = [
 async function bundle(options) {
   const { outputFiles } = await build({ ...options, write: false });
   for (const file of outputFiles) writeBuildOutput(file.path, file.contents);
+  return outputFiles.map((file) => file.path);
 }
 
 async function run() {
   mkdirSync(outdir, { recursive: true });
-  await bundle({
+  const vendorOutputs = await bundle({
     entryPoints: { vendor: path.join(root, "frontend/src/vendor.ts") },
     outdir,
     bundle: true,
@@ -41,7 +43,7 @@ async function run() {
     minify: true,
     logLevel: "info",
   });
-  await bundle({
+  const featureOutputs = await bundle({
     entryPoints: Object.fromEntries(Object.entries(featureEntries).map(([name, entry]) =>
       [name, path.join(root, "frontend/src/features", entry)])),
     outdir,
@@ -75,7 +77,7 @@ async function run() {
     minify: true,
     logLevel: "info",
   });
-  rmSync(path.join(outdir, "startup-failure.js"), { force: true });
+  pruneReactOutputs(outdir, [...vendorOutputs, ...featureOutputs]);
 }
 
 run().catch((error) => {
