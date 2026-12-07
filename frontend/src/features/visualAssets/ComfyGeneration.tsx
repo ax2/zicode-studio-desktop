@@ -3,6 +3,7 @@ import { t } from "../../shared/i18n";
 import type { ArchivedOutput } from "./ComfyOutputReview";
 import { ComfyOutputs, useComfyOutputReview } from "./ComfyOutputReview";
 import { useAnimationReview } from "./useAnimationReview";
+import type { ConfirmationStatus } from "./GenerationRecipes";
 import type { CharacterRequest } from "./useCharacterRecords";
 
 interface Selection {
@@ -10,7 +11,7 @@ interface Selection {
   recipeId: string;
   version: number;
 }
-type Props = Selection & { disabled: boolean; request: CharacterRequest; confirmationUncertain?: boolean; onConfirmationUncertainChange?: (value: boolean) => void };
+type Props = Selection & { disabled: boolean; request: CharacterRequest; confirmationStatus?: ConfirmationStatus; onConfirmationStatusChange?: (value: ConfirmationStatus) => void };
 
 interface Plan {
   port: number;
@@ -67,9 +68,9 @@ function readPlan(response: unknown) {
 
 export function ComfyGeneration(props: Props) {
   const [open, setOpen] = useState(false);
-  const [localUncertain, setLocalUncertain] = useState(false);
-  const confirmationUncertain = props.confirmationUncertain ?? localUncertain;
-  const setConfirmationUncertain = props.onConfirmationUncertainChange ?? setLocalUncertain;
+  const [localStatus, setLocalStatus] = useState<ConfirmationStatus>(null);
+  const confirmationStatus = props.onConfirmationStatusChange ? props.confirmationStatus ?? null : localStatus;
+  const setConfirmationStatus = props.onConfirmationStatusChange ?? setLocalStatus;
   return (
     <section className="ui-card" aria-label={t("Local ComfyUI generation")}>
       <button
@@ -80,14 +81,14 @@ export function ComfyGeneration(props: Props) {
       >
         {t("Local ComfyUI generation")}
       </button>
-      {open && <GenerationControls {...props} confirmationUncertain={confirmationUncertain} setConfirmationUncertain={setConfirmationUncertain} />}
+      {open && <GenerationControls {...props} confirmationStatus={confirmationStatus} setConfirmationStatus={setConfirmationStatus} />}
     </section>
   );
 }
 
-function GenerationControls({ characterId, recipeId, version, disabled, request, confirmationUncertain, setConfirmationUncertain }: Props & {
-  confirmationUncertain: boolean;
-  setConfirmationUncertain: (value: boolean) => void;
+function GenerationControls({ characterId, recipeId, version, disabled, request, confirmationStatus, setConfirmationStatus }: Props & {
+  confirmationStatus: ConfirmationStatus;
+  setConfirmationStatus: (value: ConfirmationStatus) => void;
 }) {
   const selection = useMemo(
     () => ({ characterId, recipeId, version }),
@@ -95,6 +96,8 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
   );
   const [port, setPort] = useState("8188");
   const [attempts, setAttempts] = useState<Attempt[] | null>(null);
+  const [readStatus, setReadStatus] = useState<"ordinary" | "uncertain">();
+  const readScope = confirmationStatus === "uncertain" ? "uncertain" : "ordinary";
   const [checking, setChecking] = useState(false);
   const [statusError, setStatusError] = useState(false);
   const [reload, setReload] = useState(0);
@@ -110,8 +113,10 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
   const review = useAnimationReview(
     {
       confirm: async (token) => {
+        setConfirmationStatus("pending");
         try {
           const { attempt } = (await request({ kind: "confirm", token })) as { attempt: Attempt };
+          setConfirmationStatus(null);
           setAttempts((entries) => [
             attempt,
             ...(entries ?? []).filter((entry) => entry.id !== attempt.id),
@@ -119,9 +124,8 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
         } catch (reason) {
           // A lost receipt may still mean a task was created. Do not plan again
           // until the saved attempt list has been read successfully.
-          setConfirmationUncertain(true);
+          setConfirmationStatus("uncertain");
           setAttempts(null);
-          setReload((value) => value + 1);
           throw reason;
         }
       },
@@ -138,7 +142,10 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
     setStatusError(false);
     void request({ kind: "list", selection }).then(
       (result) => {
-        if (current) setAttempts((result as { attempts: Attempt[] }).attempts);
+        if (current) {
+          setAttempts((result as { attempts: Attempt[] }).attempts);
+          setReadStatus(readScope);
+        }
       },
       () => {
         if (current) setStatusError(true);
@@ -147,7 +154,7 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
     return () => {
       current = false;
     };
-  }, [request, selection, reload]);
+  }, [request, selection, reload, readScope]);
 
   async function refresh(id: string) {
     setChecking(true);
@@ -162,7 +169,8 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
     }
   }
 
-  const active = attempts?.some((entry) => pending.has(entry.state));
+  const currentAttempts = readStatus === readScope ? attempts : null;
+  const active = currentAttempts?.some((entry) => pending.has(entry.state));
   const validPort = Number.isInteger(Number(port)) && Number(port) >= 1 && Number(port) <= 65535;
   return (
     <>
@@ -200,7 +208,7 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
           <button
             type="button"
             className="ui-button"
-            disabled={disabled || review.busy || !validPort || active || !attempts || confirmationUncertain}
+            disabled={disabled || review.busy || !validPort || active || !currentAttempts || !!confirmationStatus}
             onClick={() =>
               void review.plan(() => request({ kind: "plan", selection, port: Number(port) }))
             }
@@ -209,7 +217,7 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
           </button>
         </div>
       )}
-      {review.busy && <p role="status">{t("Checking the generation request…")}</p>}
+      {(review.busy || confirmationStatus === "pending") && <p role="status">{t("Checking the generation request…")}</p>}
       {review.error && <p role="alert">{review.error}</p>}
       {outputReview.busy && <p role="status">{t("Checking generated image…")}</p>}
       {outputReview.error && <p role="alert">{outputReview.error}</p>}
@@ -218,15 +226,15 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
           {t("Reload generation attempts")}
         </button>
       )}
-      {confirmationUncertain && attempts && !active && (
+      {confirmationStatus === "uncertain" && currentAttempts && !active && (
         <div>
           <p role="status">{t("The previous confirmation outcome is unknown. Check saved attempts before starting another plan.")}</p>
-          <button type="button" className="ui-button" disabled={disabled || review.busy} onClick={() => setConfirmationUncertain(false)}>
+          <button type="button" className="ui-button" disabled={disabled || review.busy} onClick={() => { setReadStatus("ordinary"); setConfirmationStatus(null); }}>
             {t("Start another plan after checking")}
           </button>
         </div>
       )}
-      {attempts?.map((attempt) => (
+      {currentAttempts?.map((attempt) => (
         <div className="ui-card" key={attempt.id}>
           <p>
             {t(

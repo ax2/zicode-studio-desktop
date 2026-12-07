@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { CharacterReferences } from "./CharacterReferences";
 import { CharacterRevisions } from "./CharacterRevisions";
-import { GenerationRecipes, type Uncertainty } from "./GenerationRecipes";
+import { GenerationRecipes, type ConfirmationStatus, type Uncertainty } from "./GenerationRecipes";
 import { NovelDraftPanel } from "./NovelDraftPanel";
 import {
   type CharacterAsset,
@@ -46,10 +46,10 @@ export function CharacterPanel({
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [uncertain, setUncertain] = useState(() => new Set<string>());
-  const markUncertain = (key: string, value: boolean) => setUncertain((previous) => {
-    const next = new Set(previous);
-    if (value) next.add(key); else next.delete(key);
+  const [uncertain, setUncertain] = useState(() => new Map<string, ConfirmationStatus>());
+  const markUncertain = (key: string, value: ConfirmationStatus) => setUncertain((previous) => {
+    const next = new Map(previous);
+    if (value) next.set(key, value); else next.delete(key);
     return next;
   });
   const queue = useRef(Promise.resolve());

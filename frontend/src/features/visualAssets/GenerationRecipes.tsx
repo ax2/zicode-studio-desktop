@@ -26,11 +26,10 @@ type Review = {
 
 export function GenerationRecipes(props: Props) {
   const [open, setOpen] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [localUncertain, setUncertain] = useState(() => new Set<string>());
-  const markUncertain = (key: string, value: boolean) => setUncertain((previous) => {
-    const next = new Set(previous);
-    if (value) next.add(key); else next.delete(key);
+  const [localUncertain, setUncertain] = useState(() => new Map<string, ConfirmationStatus>());
+  const markUncertain = (key: string, value: ConfirmationStatus) => setUncertain((previous) => {
+    const next = new Map(previous);
+    if (value) next.set(key, value); else next.delete(key);
     return next;
   });
   const { uncertain, markUncertain: mark } = props.confirmationState ?? { uncertain: localUncertain, markUncertain };
@@ -40,16 +39,17 @@ export function GenerationRecipes(props: Props) {
         type="button"
         className="ui-button"
         aria-expanded={open}
-        onClick={() => { setLoaded(true); setOpen(!open); }}
+        onClick={() => setOpen(!open)}
       >
         {t("Generation recipes")}
       </button>
-      <div hidden={!open}>{loaded && <RecipeLibrary {...props} uncertain={uncertain} markUncertain={mark} />}</div>
+      {open && <RecipeLibrary {...props} uncertain={uncertain} markUncertain={mark} />}
     </section>
   );
 }
 
-export type Uncertainty = { uncertain: Set<string>; markUncertain(key: string, value: boolean): void };
+export type ConfirmationStatus = "pending" | "uncertain" | null;
+export type Uncertainty = { uncertain: Map<string, ConfirmationStatus>; markUncertain(key: string, value: ConfirmationStatus): void };
 
 function RecipeLibrary({ id, disabled, request, generation, referenceSetsRevision, uncertain, markUncertain }: Props & Uncertainty) {
   const read = useCallback(
@@ -233,8 +233,8 @@ function RecipeVersions({
           version={review.recipe.version}
           disabled={disabled}
           request={generation}
-          confirmationUncertain={uncertain.has(JSON.stringify([id, recipeId, review.recipe.version]))}
-          onConfirmationUncertainChange={(value) => markUncertain(JSON.stringify([id, recipeId, review.recipe.version]), value)}
+          confirmationStatus={uncertain.get(JSON.stringify([id, recipeId, review.recipe.version])) ?? null}
+          onConfirmationStatusChange={(value) => markUncertain(JSON.stringify([id, recipeId, review.recipe.version]), value)}
         />
       )}
     </>
