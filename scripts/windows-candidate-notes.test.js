@@ -37,13 +37,49 @@ it("keeps the manual Windows package path and adds only opt-in JSON replay evide
   ]);
 });
 
-it("pins the public v0.7.10 Windows asset and its two packaged resources", () => {
+it("defaults to the verified v0.8.0 installer while retaining the v0.7.10 baseline", () => {
   const script = read("./verify-windows-candidate-notes.ps1");
+  expect(script).toContain("[ValidateSet('0.8.0','0.7.10')][string]$BaselineVersion = '0.8.0'");
+  expect(script).toContain("https://github.com/ax2/zicode-studio-desktop/releases/download/v0.8.0/ZiCode.Studio.Desktop_0.8.0_x64-setup.exe");
+  expect(script).toContain("ee36724c8be3787023d38bf8b438ba5368063b13aea158c6acf487a44538bba6");
+  expect(script).toContain("f818354e3387623f68a20dc89c01418a8473e4d645bf9ea62399468719c6c151");
   expect(script).toContain("https://github.com/ax2/zicode-studio-desktop/releases/download/v0.7.10/ZiCode.Studio.Desktop_0.7.10_x64-setup.exe");
   expect(script).toContain("81b6a923556d1542d92de2ca02e41a12245c3b3cde2e43a751a2ec18fc63773b");
   expect(script).toContain("5b9b4e6e4a024db3b4ac129681fe2d986d8af50ddddc303a9f437b055bc3eeca");
   expect(script).toContain("9055a71228faed02af0b1ce145380c18dd7893f982f2fb32b60d6ece21114745");
   expect(script).toContain("verify-windows-notes-restart.ps1");
+});
+
+it.skipIf(process.platform !== "win32")("selects pinned public baseline metadata and rejects unknown versions", async () => {
+  const verifier = fileURLToPath(new URL("./verify-windows-candidate-notes.ps1", import.meta.url));
+  const source = `
+$ErrorActionPreference = 'Stop'
+$tokens=$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile('${verifier.replaceAll("'", "''")}',[ref]$tokens,[ref]$errors)
+if ($errors.Count) { throw 'Invalid Windows candidate verifier' }
+$definition=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-NotesBaseline'},$false)
+. ([scriptblock]::Create($definition.Extent.Text))
+$unsupported=$false
+try { Get-NotesBaseline '0.7.9' } catch { $unsupported=$true }
+@{ current=(Get-NotesBaseline '0.8.0'); historical=(Get-NotesBaseline '0.7.10'); unsupported=$unsupported } | ConvertTo-Json -Compress
+`;
+  const encoded = Buffer.from(source, "utf16le").toString("base64");
+  const { stdout } = await launch("pwsh", ["-NoProfile", "-EncodedCommand", encoded], {
+    windowsHide: true, timeout: 6_000,
+  });
+  const result = JSON.parse(stdout);
+  expect(result.current).toMatchObject({
+    version: "0.8.0", bytes: 370703139,
+    sha256: "ee36724c8be3787023d38bf8b438ba5368063b13aea158c6acf487a44538bba6",
+    executableSha256: "f818354e3387623f68a20dc89c01418a8473e4d645bf9ea62399468719c6c151",
+    notesSha256: null,
+  });
+  expect(result.historical).toMatchObject({
+    version: "0.7.10", bytes: 370683834,
+    sha256: "81b6a923556d1542d92de2ca02e41a12245c3b3cde2e43a751a2ec18fc63773b",
+    notesSha256: "9055a71228faed02af0b1ce145380c18dd7893f982f2fb32b60d6ece21114745",
+  });
+  expect(result.unsupported).toBe(true);
 });
 
 it.skipIf(process.platform !== "win32")("binds the same-job NSIS to its commit, filename, size and bytes before any payload can run", async () => {
