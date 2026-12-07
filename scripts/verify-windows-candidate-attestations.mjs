@@ -61,11 +61,11 @@ function regularFile(path, maxBytes = Infinity) {
   return resolved;
 }
 
-function verifyFile(path, bundle, expected) {
+function verifyFile(path, expected, bundle) {
   const identity = expectedCertificate(expected);
+  const proofInput = bundle === undefined ? [] : ['--bundle', regularFile(bundle, 2 * 1024 * 1024)];
   const result = spawnSync('gh', [
-    'attestation', 'verify', regularFile(path),
-    '--bundle', regularFile(bundle, 2 * 1024 * 1024),
+    'attestation', 'verify', regularFile(path), ...proofInput,
     '--repo', repository, '--cert-identity', identity.buildSignerURI,
     '--signer-digest', identity.buildSignerDigest, '--source-digest', identity.sourceRepositoryDigest,
     '--source-ref', identity.sourceRepositoryRef, '--cert-oidc-issuer', issuer,
@@ -76,11 +76,14 @@ function verifyFile(path, bundle, expected) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  const [expectedPath, installer, installerBundle, receipt, receiptBundle] = process.argv.slice(2);
-  if (process.argv.length !== 7) throw new Error('Expected approved identity, installer, installer proof, receipt and receipt proof');
-  const expected = JSON.parse(readFileSync(regularFile(expectedPath, 64 * 1024), 'utf8'));
-  const installerSha256 = verifyFile(installer, installerBundle, expected);
-  const receiptSha256 = verifyFile(receipt, receiptBundle, expected);
+  const args = process.argv.slice(2);
+  if (args.length !== 3 && args.length !== 5) {
+    throw new Error('Expected approved identity, installer and receipt, or both files with their proof bundles');
+  }
+  const expected = JSON.parse(readFileSync(regularFile(args[0], 64 * 1024), 'utf8'));
+  const [installerSha256, receiptSha256] = args.length === 3
+    ? [verifyFile(args[1], expected), verifyFile(args[2], expected)]
+    : [verifyFile(args[1], expected, args[2]), verifyFile(args[3], expected, args[4])];
   if (installerSha256 === receiptSha256) throw new Error('Expected two independently attested files');
   process.stdout.write(JSON.stringify({ installerSha256, receiptSha256 }) + '\n');
 }

@@ -55,4 +55,4 @@ gh attestation verify <file> --repo ax2/zicode-studio-desktop
 
 调用方传入独立批准的来源和签署 commit/ref、run/attempt，以及各自的安装器、回执与官方证明包。普通 windows-candidate.yml 由同一 ref 手动触发。签署 commit 和源码 commit 分别核对。校验器直接调用 GitHub CLI，使用默认信任根。剩余发布接线要复核两项签署摘要分别与本轮验证的安装器、独立回执、Windows 安装回执和最终发行附件一致。
 
-当前 REST 查询可能返回独立的官方 bundle_url 和空 bundle。调用方负责确认取得的证明包来自本仓库和受控路径，限制重定向、大小和时限，并保护临时访问地址。CLI 使用正常信任根、精确信任身份和运行条件来验证。以 GitHub CLI 源码中的真实构建签名样本核对了字段格式和 1 个已验证时间戳。Studio 实际双文件的来源证明仍在等待验证。[GitHub REST 变更](https://docs.github.com/en/rest/about-the-rest-api/breaking-changes?apiVersion=2026-03-10) · [公开夹具验证回执](https://github.com/ax2/zicode-studio-desktop/issues/989#issuecomment-7488242559)
+默认使用 GitHub CLI 的在线查询。新版 REST 返回单独的链接证明包时，CLI 已负责读取并解码 Snappy。直接验证官方发行样本也通过了这一路径。保留显式传入官方证明包的离线入口，使用同样的受信根和精确身份校验。真实公开构建夹具已确认签名证书字段和时间戳。Studio 的生产工作流仍须生成、验证自己的安装器和回执证明。[GitHub REST 变更](https://docs.github.com/en/rest/about-the-rest-api/breaking-changes?apiVersion=2026-03-10) · [CLI 实现](https://github.com/cli/cli/blob/v2.103.0/pkg/cmd/attestation/api/client.go) · [公开夹具验证回执](https://github.com/ax2/zicode-studio-desktop/issues/989#issuecomment-7488242559)
