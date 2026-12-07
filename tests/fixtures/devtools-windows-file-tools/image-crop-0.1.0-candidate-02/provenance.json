@@ -1,0 +1,165 @@
+{
+  "sourceRevision": "466ecdfdf0aa3108250673e657af8b66d4e0fb2f",
+  "dirty": false,
+  "signature": "unsigned",
+  "builtAt": "2026-12-07T23:19:12.610154+00:00",
+  "wasmTarget": "wasm32-wasip1",
+  "wasmProfile": "plugin with zi-image-wasi/crop",
+  "moduleSha256": "47387e5df6267a877e10b843328294be5e2a7cd1da86072da9667404df9f9622",
+  "workerVerification": {
+    "wasmSha256": "47387e5df6267a877e10b843328294be5e2a7cd1da86072da9667404df9f9622",
+    "windowsWorkerSha256": "4b89da1c27e9c146fb0cd77afa15be54698d1fb41a374fec29ed240d5a8a3f17",
+    "workerProfile": "resource.wasi.image.resize.v1",
+    "cases": [
+      {
+        "case": "png-alpha",
+        "inputSha256": "c45d7a4d3bedd971fcfb2fc806b8756415b21543a7a90b3d905f433e18c9c452",
+        "inputMimeType": "image/png",
+        "rectangle": {
+          "x": 0,
+          "y": 0,
+          "width": 3,
+          "height": 2
+        },
+        "outputSha256": "ae4c2595078acc5fea12b19055a54baa9a69f0b98ffbd614443db6add61780b6",
+        "outputBytes": 94
+      },
+      {
+        "case": "jpeg-pixels",
+        "inputSha256": "70d910c87f210ee3417550204cee742347bc28843f70afdcea90f402cd393e33",
+        "inputMimeType": "image/jpeg",
+        "rectangle": {
+          "x": 2,
+          "y": 1,
+          "width": 3,
+          "height": 4
+        },
+        "outputSha256": "9c3c9c6efc8db78058699e62331658f2f6ac475c41e7e3252eaeb1735baca226",
+        "outputBytes": 108
+      },
+      {
+        "case": "webp-edge",
+        "inputSha256": "d71f1e7e9c17f27578d4fc059d7ad460e7035240737973213da542603de5703c",
+        "inputMimeType": "image/webp",
+        "rectangle": {
+          "x": 3,
+          "y": 2,
+          "width": 1,
+          "height": 1
+        },
+        "outputSha256": "ba3d1b4c1f375c620f746fb4fa34a4aff18cd58bd5e8a1c7e5d239865fc831a0",
+        "outputBytes": 73
+      },
+      {
+        "case": "png-edge-4096",
+        "inputSha256": "f106284cfd91e3d45b4c70e074af75cd3d5fbd69358921f437f8800765f89b7c",
+        "inputMimeType": "image/png",
+        "rectangle": {
+          "x": 4095,
+          "y": 0,
+          "width": 1,
+          "height": 1
+        },
+        "outputSha256": "26fc1029d6cf835688ffd623acc1e37cfdd90690eefae1dfc8bab339aef0ec82",
+        "outputBytes": 73
+      },
+      {
+        "case": "png-viewport",
+        "inputSha256": "cec5656df4a722897a13ddb17e3a829d12534d4282fb1dfdab80d208a72cbb19",
+        "inputMimeType": "image/png",
+        "rectangle": {
+          "x": 10,
+          "y": 11,
+          "width": 960,
+          "height": 600
+        },
+        "outputSha256": "ca49ee1f6a7a1327ea6cc5888299150b2af0806d45ea0c45a2a3d24185d8b2f9",
+        "outputBytes": 12572
+      },
+      {
+        "case": "invalid-rectangle",
+        "inputSha256": "c45d7a4d3bedd971fcfb2fc806b8756415b21543a7a90b3d905f433e18c9c452",
+        "inputMimeType": "image/png",
+        "rectangle": {
+          "x": 3,
+          "y": 0,
+          "width": 2,
+          "height": 1
+        },
+        "error": "INVALID_PARAMETERS"
+      },
+      {
+        "case": "zero-width",
+        "inputSha256": "c45d7a4d3bedd971fcfb2fc806b8756415b21543a7a90b3d905f433e18c9c452",
+        "inputMimeType": "image/png",
+        "rectangle": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 1
+        },
+        "error": "INVALID_PARAMETERS"
+      },
+      {
+        "case": "too-wide",
+        "inputSha256": "6c10fdc610a7d22d5d49973d73eb95275829aeedf21e6decf94a2c19f4218b4c",
+        "inputMimeType": "image/png",
+        "rectangle": {
+          "x": 0,
+          "y": 0,
+          "width": 1,
+          "height": 1
+        },
+        "error": "IMAGE_DIMENSION_LIMIT"
+      },
+      {
+        "case": "invalid-image",
+        "inputSha256": "97a633658ba5a476b05de0b3de492392cec2c2b835f6e9e14698cb39f7ae06cc",
+        "inputMimeType": "image/png",
+        "rectangle": {
+          "x": 0,
+          "y": 0,
+          "width": 1,
+          "height": 1
+        },
+        "error": "INVALID_IMAGE"
+      },
+      {
+        "case": "mismatched-mime",
+        "inputSha256": "c45d7a4d3bedd971fcfb2fc806b8756415b21543a7a90b3d905f433e18c9c452",
+        "inputMimeType": "image/jpeg",
+        "rectangle": {
+          "x": 0,
+          "y": 0,
+          "width": 1,
+          "height": 1
+        },
+        "error": "IMAGE_OPERATION_FAILED"
+      },
+      {
+        "case": "animated-png",
+        "inputSha256": "2c16b7698ecd702a673bdc46397b2db50c9d66ce4ad481dbdc4cacf1ce96b728",
+        "inputMimeType": "image/png",
+        "rectangle": {
+          "x": 0,
+          "y": 0,
+          "width": 1,
+          "height": 1
+        },
+        "error": "INVALID_IMAGE"
+      },
+      {
+        "case": "animated-webp",
+        "inputSha256": "e9d79393bf60b973248d16b3139d1aea51b85ed137a4e068848d886d2a081a06",
+        "inputMimeType": "image/webp",
+        "rectangle": {
+          "x": 0,
+          "y": 0,
+          "width": 1,
+          "height": 1
+        },
+        "error": "INVALID_IMAGE"
+      }
+    ]
+  }
+}

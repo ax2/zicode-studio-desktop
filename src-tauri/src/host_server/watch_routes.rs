@@ -44,7 +44,7 @@ fn ensure_watch_authorized(
     state: &HostState,
     scene_id: &str,
     access: WatchAccess,
-) -> Result<(), (StatusCode, Json<Value>)> {
+) -> Result<bool, (StatusCode, Json<Value>)> {
     let registry = state.plugins.lock().map_err(|_| {
         plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
     })?;
@@ -65,16 +65,15 @@ fn ensure_watch_authorized(
             "Web Watch storage permission is not granted",
         ));
     }
-    if matches!(access, WatchAccess::Network)
-        && plugin.permission_grants.get("network.fetch") != Some(&true)
-    {
+    let network_allowed = plugin.permission_grants.get("network.fetch") == Some(&true);
+    if matches!(access, WatchAccess::Network) && !network_allowed {
         return Err(plugin_api_error(
             StatusCode::FORBIDDEN,
             "permission_denied",
             "Web Watch network permission is not granted",
         ));
     }
-    Ok(())
+    Ok(network_allowed)
 }
 
 fn watch_workspace_root(
@@ -97,10 +96,12 @@ pub(super) async fn list_watch_http(
     State(state): State<Arc<HostState>>,
     Query(query): Query<WatchQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_watch_authorized(&state, &query.scene_id, WatchAccess::Local)?;
+    let network_allowed = ensure_watch_authorized(&state, &query.scene_id, WatchAccess::Local)?;
     let workspace_root = watch_workspace_root(&state, &query.workspace_id)?;
     let items = crate::web_watch::list(&workspace_root);
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(
+        json!({ "items": items, "networkAllowed": network_allowed }),
+    ))
 }
 
 pub(super) async fn add_watch_http(

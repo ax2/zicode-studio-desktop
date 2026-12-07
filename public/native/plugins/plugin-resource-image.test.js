@@ -6,6 +6,26 @@ function png(width = 10, height = 20) {
   view.setUint32(16,width); view.setUint32(20,height); bytes.set(new TextEncoder().encode("IDAT"),37); bytes.set(new TextEncoder().encode("IEND"),49);
   return bytes;
 }
+
+function webp({ flags, chunks = [] } = {}) {
+  const encoded = new Uint8Array([47, 9, 192, 4, 0]);
+  const canvas = flags === undefined ? [] : [["VP8X", [flags, 0, 0, 0, 9, 0, 0, 19, 0, 0]]];
+  const sections = [...canvas, ["VP8L", encoded], ...chunks];
+  const bytes = new Uint8Array(12 + sections.reduce((total, [, data]) => total + 8 + data.length + data.length % 2, 0));
+  const view = new DataView(bytes.buffer);
+  const text = new TextEncoder();
+  bytes.set(text.encode("RIFF"));
+  view.setUint32(4, bytes.length - 8, true);
+  bytes.set(text.encode("WEBP"), 8);
+  let cursor = 12;
+  for (const [type, data] of sections) {
+    bytes.set(text.encode(type), cursor);
+    view.setUint32(cursor + 4, data.length, true);
+    bytes.set(data, cursor + 8);
+    cursor += 8 + data.length + data.length % 2;
+  }
+  return bytes;
+}
 describe("predecode raster dimension bounds", () => {
   it("reads bounded PNG dimensions and rejects overflow, truncation and duplicate headers", () => {
     expect(imageDimensions(png(),"image/png")).toEqual({width:10,height:20});
@@ -37,5 +57,20 @@ describe("predecode raster dimension bounds", () => {
     expect(imageDimensions(bytes,"image/webp")).toEqual({width:10,height:20});
     bytes.set(new TextEncoder().encode("ANIM"),12);expect(()=>imageDimensions(bytes,"image/webp")).toThrow();
     view.setUint32(4,30,true);expect(()=>imageDimensions(bytes,"image/webp")).toThrow();
+  });
+  it("allows static WebP in source coordinates with no possible orientation metadata", () => {
+    const dimensions = { width: 10, height: 20 };
+    expect(imageDimensions(webp(), "image/webp", true)).toEqual(dimensions);
+    expect(imageDimensions(webp({ flags: 0x10 }), "image/webp", true)).toEqual(dimensions);
+    for (const file of [
+      webp({ flags: 0x08, chunks: [["EXIF", [1]]] }),
+      webp({ flags: 0x04 }),
+      webp({ chunks: [["EXIF", [1]]] }),
+      webp({ chunks: [["XMP ", [1]]] }),
+    ]) {
+      expect(imageDimensions(file, "image/webp")).toEqual(dimensions);
+      expect(() => imageDimensions(file, "image/webp", true)).toThrow("preview_image_invalid");
+    }
+    expect(() => imageDimensions(webp({ flags: 0x02 }), "image/webp", true)).toThrow("preview_image_invalid");
   });
 });

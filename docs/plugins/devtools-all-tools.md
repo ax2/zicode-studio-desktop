@@ -216,6 +216,8 @@ Inspect 0.1.4 双向转换拒绝重复键和无法精确写出的数字。已在
 
 审核并启用独立 Image Crop 0.1.0 候选后，在工具中心按像素裁剪一张本机静态 PNG、JPEG 或 WebP。确认提供文件并手动执行后，可预览无损 PNG，或按现有确认流程另存新文件。原件和同名目标保留。见[资源边界和 Windows 验收](../iterations/2026-11-25-image-crop.md)。确认本机静态 PNG 后也可预览原图、拖动并明确应用选区，复核像素数值后手动执行。超出预览范围和其他图片格式继续使用数值输入。标注等余项见 [#29](https://github.com/ax2/zicode-studio-desktop/issues/29)。
 
+静态 WebP 同样可预览原图并应用选区。带 Exif 或 XMP 元数据的 WebP 继续使用原图像素数值。见[WebP 可视选区](../iterations/2026-11-25-image-crop.md)。
+
 ## 2026-11-24 开发补充：JSON Schema 离线校验
 
 在插件管理中审核并启用独立 JSON Schema 0.1.0 候选 01 后，可在工具中心搜索「JSON Schema 校验」。分别粘贴或导入 UTF-8 JSON 实例和根 Schema（各 8 KiB），点击「执行工具」。通过 Schema 的 `$schema` 声明选择 Draft 4、6、7，未声明时按 Draft 7。可用当前文档内部引用。数据不符合规则时，报告会给出脱敏错误和 JSON Pointer 路径，最多 100 项，长路径提前截断。

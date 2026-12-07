@@ -26,3 +26,14 @@
 使用上述已核验冻结包、正式工具中心资源及生产 Windows Worker。在本机后台 Chromium 的 1180 像素英文浅色及 420 像素中文深色中，分别正向和反向拖动，核对授权撤销时四个字段不变。实际执行从 4×3 合成 PNG 裁出约定 2×2 像素，逐一核对 4 个 RGBA 值、原件和未执行前状态。
 
 遮挡、标注、批量、原生 Windows 文件与保存窗口以及日常配置分发继续由 [#29](https://github.com/ax2/zicode-studio-desktop/issues/29) 跟踪。当前清点沿用原日期的安装状态。
+
+## 接续 · 静态 WebP 可视选区
+
+确认共享静态 WebP 后，可预览原图、拖动选区并明确应用像素坐标。执行和另存各有独立按钮，原文件保持原样。原图预览沿用 8 MiB、4096 单边和 4 Mi 像素上限。
+
+带 Exif 或 XMP 元数据的 WebP 继续提供手动坐标输入，避免预览方向与实际裁剪坐标不同。动画 WebP 由裁剪工具拒绝。 [WebP 容器格式 RFC 9649](https://www.rfc-editor.org/rfc/rfc9649.html#section-2.7)
+
+- 用同一提供方源码 `466ecdfdf0aa3108250673e657af8b66d4e0fb2f` 重建候选 02。WASM 的 SHA-256 与候选 01 完全一致，新的目录索引为 `4b90aa6d83c9a76b9d91109dc815ae34eada535f8a766a343d9b8e7c9811f2e8`，共 8 件、853,782 字节。在 Windows v0.8.5 的真实 Worker 上，原有 12 项固定样例全部通过。 [冻结包](../../tests/fixtures/devtools-windows-file-tools/image-crop-0.1.0-candidate-02) · [逐件收据](../../tests/fixtures/devtools-windows-file-tools/image-crop-0.1.0-candidate-02-verification.json)
+- 在独立 Windows 桌面使用 v0.8.5 Host 和本次前端模块，通过正常工具中心确认分享合成 WebP。40×30 原图选区产生 12×10 PNG。取消保存后再次明确确认，磁盘仅产生一份 245 字节 PNG，120 个 RGBA 像素逐一匹配。三个合成原件摘要保持，撤权清空原图预览和派生预览。Exif 旋转文件回退到手填，动画由真实 Worker 拒绝。桌面回执 SHA-256 为 `9712a9421bd9b05ab24ef9cbc19d31d903d4c585cc93082738735bc2575e1cab`。
+
+本次使用 WebView 文件输入及已有 Studio 保存确认，Windows 系统文件对话框继续由 [#28](https://github.com/ax2/zicode-studio-desktop/issues/28) 跟踪。

@@ -1,0 +1,15 @@
+{
+  "contract": "zicode.devtools-plugin/1.0.0-rc.1",
+  "packageId": "com.zicode.devtools.image-crop",
+  "packageVersion": "0.1.0",
+  "deliveryStatus": "unsigned_provider_candidate_not_host_accepted",
+  "tools": [
+    {
+      "sourceToolId": "image-crop-annotate",
+      "capabilityId": "devtools.image.crop",
+      "title": "图片裁剪 / Crop image",
+      "status": "candidate",
+      "scope": "按像素裁剪一张已确认的图片，生成无损 PNG。Crop one approved image by pixel coordinates and produce a lossless PNG."
+    }
+  ]
+}

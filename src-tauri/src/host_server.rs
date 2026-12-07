@@ -6281,6 +6281,29 @@ mod tests {
         let note_id = created["note"]["id"].as_str().unwrap();
         let version = created["note"]["version"].as_str().unwrap();
 
+        let changes_request = || {
+            client
+                .get(format!("{}/v2/notes/changes", host.origin()))
+                .header("x-zicode-desktop-token", host.desktop_token())
+                .query(&[("workspaceId", workspace_id), ("sceneId", "programming")])
+        };
+        let created_change: Value = changes_request()
+            .query(&[("limit", "1")])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(created_change["snapshot"]["resetRequired"], false);
+        let changes = created_change["snapshot"]["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0]["operation"], "created");
+        assert_eq!(changes[0]["noteId"], note_id);
+        let cursor = created_change["snapshot"]["nextCursor"].as_str().unwrap();
+
         let searched: serde_json::Value = client
             .get(format!(
                 "{}/v2/notes?workspaceId={workspace_id}&sceneId=programming&query=capability%20broker",
@@ -6436,6 +6459,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(deleted.status(), reqwest::StatusCode::OK);
+
+        let subsequent: Value = changes_request()
+            .query(&[("cursor", cursor)])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(subsequent["snapshot"]["resetRequired"], false);
+        let changes: Vec<_> = subsequent["snapshot"]["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|change| change["notebookId"] == notebook_id && change["noteId"] == note_id)
+            .collect();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0]["operation"], "updated");
+        assert_eq!(changes[0]["version"], saved["note"]["version"]);
+        assert_eq!(changes[1]["operation"], "deleted");
+        assert!(changes[1]["version"].is_null());
 
         let trash: serde_json::Value = client
             .get(format!(
