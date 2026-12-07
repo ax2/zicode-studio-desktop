@@ -3,7 +3,7 @@
 import { readGitHubJson as gh, readRepositoryIssues, readRepositoryReleases } from "./project-api.mjs";
 import { openIssuesInPublishedMilestones, summarizeHierarchy, summarizeVersionReserve } from "./project-hierarchy.mjs";
 
-import { summarizePlanningFields } from "./project-planning.mjs";
+import { summarizeOpenMilestones, summarizePlanningFields } from "./project-planning.mjs";
 
 async function graphql(query, variables) {
   const operationName = /^query (\w+)/.exec(query)?.[1];
@@ -67,7 +67,7 @@ try {
     allPages(`repos/${repo}/milestones?state=all`),
   ]);
   const openPublishedMilestoneIssues = openIssuesInPublishedMilestones(repositoryIssues, releases);
-  const milestones = repositoryMilestones.filter(m => m.state === "open").map(m => ({ title: m.title, url: m.html_url, dueOn: m.due_on, openIssues: m.open_issues, closedIssues: m.closed_issues }));
+  const milestones = summarizeOpenMilestones(repositoryMilestones, repositoryIssues);
   function issueSummary({ number, title, state, html_url }) {
     return { number, title, state, url: html_url };
   }

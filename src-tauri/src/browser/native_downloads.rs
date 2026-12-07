@@ -30,11 +30,32 @@ pub struct Record {
 }
 struct Entry {
     record: Record,
-    operation: ICoreWebView2DownloadOperation,
+    operation: Option<ICoreWebView2DownloadOperation>,
     pending: Option<(ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral)>,
     staging: Option<PathBuf>,
     cancelling: bool,
     last_progress: Option<Instant>,
+}
+impl Entry {
+    fn mark_cancelled(&mut self) {
+        self.pending = None;
+        self.record.state = "cancelled".into();
+        self.record.can_resume = false;
+        self.record.error = None;
+        if let Some(path) = &self.staging {
+            match std::fs::remove_file(path) {
+                Ok(()) => {
+                    self.staging = None;
+                    self.record.partial_path = None;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    self.staging = None;
+                    self.record.partial_path = None;
+                }
+                Err(_) => self.record.error = Some("Download stopped; its partial file remains at the displayed location".into()),
+            }
+        }
+    }
 }
 pub struct Downloads {
     entries: RefCell<HashMap<String, Entry>>,
@@ -87,7 +108,7 @@ impl Downloads {
                     if let Some(downloads) = changed.upgrade() { downloads.update(&callback_id); }
                     Ok(())
                 })), &mut token) { pending.1.Complete()?; return Err(error); }
-                downloads.entries.borrow_mut().insert(id, Entry { record: record.clone(), operation, pending: Some(pending), staging: None, cancelling: false, last_progress: None });
+                downloads.entries.borrow_mut().insert(id, Entry { record: record.clone(), operation: Some(operation), pending: Some(pending), staging: None, cancelling: false, last_progress: None });
                 downloads.emit(record);
                 Ok(())
                 })();
@@ -137,13 +158,14 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
         let operation = {
             let entries = self.entries.borrow();
             let entry = entries.get(id).ok_or("Download is no longer available")?;
-            match (paused, entry.record.state.as_str()) {
+            let operation = match (paused, entry.record.state.as_str()) {
                 (true, "paused") | (false, "downloading") => return Ok(()),
-                (true, "downloading") => entry.operation.clone(),
-                (false, "paused") if entry.record.can_resume => entry.operation.clone(),
+                (true, "downloading") => entry.operation.as_ref(),
+                (false, "paused") if entry.record.can_resume => entry.operation.as_ref(),
                 (false, "paused") => return Err("This download cannot continue".into()),
                 _ => return Err("Download is not ready to pause or continue".into()),
-            }
+            };
+            operation.cloned().ok_or("Download is no longer available")?
         };
         // Native state-change events may run synchronously inside these calls.
         let result = unsafe { if paused { operation.Pause() } else { operation.Resume() } };
@@ -153,7 +175,7 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
     fn update(&self, id: &str) {
         let operation = self.entries.borrow().get(id)
             .filter(|entry| !entry.cancelling && active(&entry.record.state))
-            .map(|entry| (entry.operation.clone(), entry.pending.is_some()));
+            .and_then(|entry| entry.operation.clone().map(|operation| (operation, entry.pending.is_some())));
         let Some((operation, waiting)) = operation else { return; };
         let mut received = 0;
         if unsafe { operation.BytesReceived(&mut received) }.is_err() { return; }
@@ -198,8 +220,12 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
                 {
                     return;
                 }
-                entry.record.state = next_state.into();
-                entry.record.error = error;
+                if next_state == "cancelled" {
+                    entry.mark_cancelled();
+                } else {
+                    entry.record.state = next_state.into();
+                    entry.record.error = error;
+                }
             } else if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS && entry.record.state == "paused" {
                 entry.record.state = "downloading".into();
                 entry.record.error = None;
@@ -215,39 +241,39 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
         let (pending, operation) = {
             let mut entries = self.entries.borrow_mut(); let entry = entries.get_mut(id).ok_or("Download is no longer available")?;
             if !active(&entry.record.state) || entry.cancelling { return Ok(()); }
+            let operation = entry.operation.clone().ok_or("Download is no longer available")?;
             entry.cancelling = true;
-            (entry.pending.clone(), entry.operation.clone())
+            (entry.pending.clone(), operation)
         };
         let was_pending = pending.is_some();
         let result = unsafe { if let Some((args, deferral)) = pending {
             let result = args.SetCancel(true); let completion = deferral.Complete(); result.and(completion)
         } else { operation.Cancel() } };
+        self.entries.borrow_mut().get_mut(id).ok_or("Download is no longer available")?.cancelling = false;
         if !was_pending {
-            let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
-            if unsafe { operation.State(&mut state) }.is_ok() && state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-                if let Some(entry) = self.entries.borrow_mut().get_mut(id) { entry.cancelling = false; }
-                self.update(id); return Ok(());
-            }
+            // Even S_OK can leave the original operation active after WebView2
+            // creates a separate operation for an HTTP retry. Only a native
+            // terminal state may finalize the record or remove its partial file.
+            self.update(id);
         }
-        let record = {
+        let notification = {
             let mut entries = self.entries.borrow_mut(); let entry = entries.get_mut(id).ok_or("Download is no longer available")?;
-            entry.cancelling = false;
-            match &result {
-                Ok(()) => {
-                    entry.pending = None; entry.record.state = "cancelled".into(); entry.record.can_resume = false; entry.record.error = None;
-                    if let Some(path) = &entry.staging {
-                        match std::fs::remove_file(path) {
-                            Ok(()) => { entry.staging = None; entry.record.partial_path = None; },
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => { entry.staging = None; entry.record.partial_path = None; },
-                            Err(_) => entry.record.error = Some("Download stopped; its partial file remains at the displayed location".into()),
-                        }
-                    }
-                },
-                Err(error) => entry.record.error = Some(format!("Could not cancel download: {error}")),
+            if entry.record.state == "completed" {
+                return Ok(());
             }
-            entry.record.clone()
+            if active(&entry.record.state) {
+                match &result {
+                    Ok(()) if was_pending => entry.mark_cancelled(),
+                    Ok(()) => entry.record.error = Some("The browser has not confirmed that the download stopped. You can try cancelling again.".into()),
+                    Err(error) => entry.record.error = Some(format!("Could not cancel download: {error}")),
+                }
+                Some(entry.record.clone())
+            } else {
+                None
+            }
         };
-        self.emit(record); result.map_err(|e| e.to_string())
+        if let Some(record) = notification { self.emit(record); }
+        result.map_err(|e| e.to_string())
     }
     pub(super) fn active_for(&self, tab: &str) -> bool {
         self.entries.borrow().values().any(|entry| entry.record.tab == tab && active(&entry.record.state))
@@ -256,14 +282,36 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
         let ids: Vec<_> = self.entries.borrow().values().filter(|e| e.record.tab == tab && active(&e.record.state)).map(|e| e.record.id.clone()).collect();
         for id in ids { let _ = self.cancel(&id); }
     }
+    pub(super) fn finish_tab_close(&self, tab: &str) {
+        let ids: Vec<_> = self.entries.borrow().values()
+            .filter(|entry| entry.record.tab == tab && active(&entry.record.state))
+            .map(|entry| entry.record.id.clone())
+            .collect();
+        for id in ids {
+            self.update(&id);
+            let (record, operation, pending) = {
+                let mut entries = self.entries.borrow_mut();
+                let Some(entry) = entries.get_mut(&id).filter(|entry| active(&entry.record.state)) else { continue; };
+                // A closed controller can leave WebView2's operation in progress
+                // indefinitely, even after Cancel succeeds. Keep the staged file.
+                entry.record.state = "interrupted".into();
+                entry.record.can_resume = false;
+                entry.record.error = Some("The tab was closed before the browser confirmed that the download stopped.".into());
+                (entry.record.clone(), entry.operation.take(), entry.pending.take())
+            };
+            // Release these COM references outside the entries borrow.
+            drop((operation, pending));
+            self.emit(record);
+        }
+    }
     #[allow(dead_code)] // The standalone engine probe has no trusted save/list chrome.
 pub fn list(&self) -> Vec<Record> {
         let ids: Vec<_> = self.entries.borrow().keys().cloned().collect();
         for id in ids { self.update(&id); }
         self.entries.borrow().values().map(|entry| {
             let mut record = entry.record.clone();
+            // Receiving every byte does not confirm that WebView2 finished saving.
             record.stalled = record.state == "downloading"
-                && record.total.is_none_or(|total| record.received < total)
                 && entry.last_progress.is_some_and(|progress| progress.elapsed() >= PROGRESS_NOTICE_DELAY);
             record
         }).collect()

@@ -1,5 +1,7 @@
 //! Blog sites are selected through a native directory picker and remain local to the profile.
 mod assets;
+#[cfg(windows)]
+mod astro_build;
 mod catalog;
 mod git;
 mod homepage;
@@ -78,7 +80,10 @@ pub(crate) async fn blog_workspace(
     crate::require_workspace_window(&window)?;
     let config = crate::app_paths::data_root()?.join("blog-workspace.json");
     tauri::async_runtime::spawn_blocking(move || {
-        let picked = if action == "choose" || (cfg!(windows) && action == "prepareLocalPublish") {
+        let picked = if action == "choose"
+            || (cfg!(windows)
+                && matches!(action.as_str(), "prepareLocalPublish" | "prepareAstroBuild"))
+        {
             window
                 .app_handle()
                 .dialog()
@@ -86,18 +91,31 @@ pub(crate) async fn blog_workspace(
                 .set_parent(&window)
                 .blocking_pick_folder()
         } else if cfg!(windows) && action == "prepareHugoBuild" {
-            window.app_handle().dialog().file().set_parent(&window)
-                .add_filter("Hugo executable", &["exe"]).blocking_pick_file()
+            window
+                .app_handle()
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .add_filter("Hugo executable", &["exe"])
+                .blocking_pick_file()
         } else {
             None
         };
         #[cfg(windows)]
-        if matches!(action.as_str(), "hugoBuildStatus" | "cancelHugoBuild") {
+        if matches!(
+            action.as_str(),
+            "hugoBuildStatus" | "cancelHugoBuild" | "astroBuildStatus" | "cancelAstroBuild"
+        ) {
             crate::require_workspace_window(&window)?;
             let original_site = Path::new(site.as_deref().ok_or("blog_build_review_changed")?);
-            let status = if action == "cancelHugoBuild" {
-                hugo_build::cancel(window.label(), original_site,
-                    confirmation_id.as_deref().ok_or("blog_build_review_changed")?)?
+            let status = if matches!(action.as_str(), "cancelHugoBuild" | "cancelAstroBuild") {
+                hugo_build::cancel(
+                    window.label(),
+                    original_site,
+                    confirmation_id
+                        .as_deref()
+                        .ok_or("blog_build_review_changed")?,
+                )?
             } else {
                 hugo_build::status(window.label(), original_site)?
             };
@@ -131,17 +149,44 @@ pub(crate) async fn blog_workspace(
         match action.as_str() {
             #[cfg(windows)]
             "prepareHugoBuild" => {
-                let engine = picked.map(|file| file.into_path().map_err(|_| "blog_build_engine_unverified")).transpose()?;
+                let engine = picked
+                    .map(|file| file.into_path().map_err(|_| "blog_build_engine_unverified"))
+                    .transpose()?;
                 Ok(json!(hugo_build::prepare(window.label(), &root, engine)?))
             }
             #[cfg(windows)]
-            "discardHugoBuild" => {
-                hugo_build::discard(window.label(), &root, confirmation_id.as_deref().ok_or("blog_build_review_changed")?)?;
+            "prepareAstroBuild" => {
+                let tools = picked
+                    .map(|entry| {
+                        entry
+                            .into_path()
+                            .map_err(|_| "blog_build_engine_unverified")
+                    })
+                    .transpose()?;
+                Ok(json!(hugo_build::prepare_astro(
+                    window.label(),
+                    &root,
+                    tools
+                )?))
+            }
+            #[cfg(windows)]
+            "discardHugoBuild" | "discardAstroBuild" => {
+                hugo_build::discard(
+                    window.label(),
+                    &root,
+                    confirmation_id
+                        .as_deref()
+                        .ok_or("blog_build_review_changed")?,
+                )?;
                 Ok(Value::Null)
             }
             #[cfg(windows)]
-            "startHugoBuild" => Ok(json!(hugo_build::start(window.label(), &root,
-                confirmation_id.as_deref().ok_or("blog_build_review_changed")?,
+            "startHugoBuild" | "startAstroBuild" => Ok(json!(hugo_build::start(
+                window.label(),
+                &root,
+                confirmation_id
+                    .as_deref()
+                    .ok_or("blog_build_review_changed")?,
                 config.parent().ok_or("blog_build_staging_failed")?
             )?)),
             #[cfg(windows)]
@@ -151,21 +196,32 @@ pub(crate) async fn blog_workspace(
                     .transpose()?;
                 if let Some(id) = build_id {
                     let generated = hugo_build::output(window.label(), &root, &id)?;
-                    Ok(json!(local_publish::prepare_generated(window.label(), &root, parent.as_deref(), generated)?))
+                    Ok(json!(local_publish::prepare_generated(
+                        window.label(),
+                        &root,
+                        parent.as_deref(),
+                        generated
+                    )?))
                 } else {
-                    Ok(json!(local_publish::prepare(window.label(), &root, parent.as_deref())?))
+                    Ok(json!(local_publish::prepare(
+                        window.label(),
+                        &root,
+                        parent.as_deref()
+                    )?))
                 }
             }
             #[cfg(windows)]
             "confirmLocalPublish" => Ok(json!(local_publish::confirm(
-                window.label(), &root,
+                window.label(),
+                &root,
                 confirmation_id.as_deref().ok_or("blog_publish_changed")?
             )?)),
             #[cfg(windows)]
             "cancelLocalPublish" => {
                 local_publish::cancel(
-                    window.label(), &root,
-                    confirmation_id.as_deref().ok_or("blog_publish_changed")?
+                    window.label(),
+                    &root,
+                    confirmation_id.as_deref().ok_or("blog_publish_changed")?,
                 )?;
                 Ok(Value::Null)
             }

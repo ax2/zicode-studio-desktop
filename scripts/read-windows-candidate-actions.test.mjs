@@ -64,7 +64,13 @@ test('rejects HTTP failures and honors abort signal without exposing token', asy
     if (count === 4) data.run.run_attempt = 2;
     return fetcher(...input);
   }), /run metadata mismatch/);
-  const timed = readCandidateActions({ ...args, timeoutMs: 10 }, async (_url, options) =>
-    new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })));
+  const timed = readCandidateActions({ ...args, timeoutMs: 10 }, async (_url, options) => new Promise((resolve, reject) => {
+    // A live request keeps the process running. AbortSignal.timeout alone does not.
+    const pendingResponse = setTimeout(() => resolve(new Response('{}')), 1000);
+    options.signal.addEventListener('abort', () => {
+      clearTimeout(pendingResponse);
+      reject(new Error('aborted'));
+    }, { once: true });
+  }));
   await assert.rejects(timed, /aborted/);
 });

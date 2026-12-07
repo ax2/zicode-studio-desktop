@@ -2,7 +2,7 @@ import { t } from "../../i18n.js";
 
 import { decorateBrowserCommands } from "./browser-menu-icons.js";
 
-export function createBrowserOptions(startup, selectAll, { reopen = () => {}, canReopen = () => false, windows, bookmarks, downloads, history, siteSettings, searchTabs, pageControls, find, fullscreen, searchSettings, pin, reader, openLocalPdf, translateSelection, screenshot, savePdf, print, developerTools, userAgentSettings, proxySettings, profileBackup, websiteShortcuts } = {}) {
+export function createBrowserOptions(startup, selectAll, { reopen = () => {}, canReopen = () => false, windows, bookmarks, downloads, history, siteSettings, searchTabs, pageControls, find, fullscreen, searchSettings, pin, reader, openLocalPdf, translateSelection, screenshot, savePdf, print, developerTools, userAgentSettings, proxySettings, profileBackup, startupBackup, websiteShortcuts } = {}) {
   const menu = document.createElement("details"); menu.className = "browser-options";
   const trigger = document.createElement("summary"); trigger.className = "ui-icon-button ui-icon-button--sm ui-icon-button--ghost";
   trigger.title = t("Browser options"); trigger.setAttribute("aria-label", t("Browser options"));
@@ -197,6 +197,13 @@ export function createBrowserOptions(startup, selectAll, { reopen = () => {}, ca
     button.dataset.i18nText = "Browser profile backup";
     button.textContent = t(button.dataset.i18nText);
     button.addEventListener("click", () => { menu.open = false; void profileBackup(trigger); });
+    settings.append(button);
+  }
+  if (startupBackup) {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "ui-button ui-button--secondary browser-regular-option";
+    button.dataset.i18nText = "Startup settings backup"; button.textContent = t(button.dataset.i18nText);
+    button.addEventListener("click", () => { menu.open = false; void startupBackup(trigger); });
     settings.append(button);
   }
   settings.append(label); menu.append(trigger, panel);

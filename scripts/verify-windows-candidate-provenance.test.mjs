@@ -72,6 +72,51 @@ test('fails closed for historical schema and metadata/receipt mismatches', () =>
   }
 });
 
+test('signed reuse requires exactly the build and the completed signing job', () => {
+  const policy = { ...expected, requireAttestations: true };
+  const signed = clone(metadata);
+  const signingJob = {
+    ...clone(metadata.jobs[0]),
+    name: 'Attest the Windows installer and build receipt',
+    steps: [
+      'Download the installer and embedded receipt from this run', 'Download the independent build receipt from this run',
+      'Check candidate bytes before requesting a signing identity', 'Attest the exact installer',
+      'Attest the independent build receipt',
+    ].map((name) => ({ name, status: 'completed', conclusion: 'success' })),
+  };
+  signed.jobs.unshift(signingJob);
+  const signedReceipt = { ...receipt, shellSha256: '5'.repeat(64) };
+  assert.equal(verifyCandidateMetadata(signed, policy, signedReceipt), true);
+  assert.throws(() => verifyCandidateMetadata(signed, policy, receipt), /Explorer bridge digest/);
+  assert.throws(() => verifyCandidateMetadata(metadata, policy, receipt), /jobs mismatch/);
+  for (const mutate of [
+    (r) => { r.jobs[0].name = 'Other job'; },
+    (r) => { r.jobs[0].run_attempt = 2; },
+    (r) => { r.jobs[0].head_sha = 'c'.repeat(40); },
+    (r) => { r.jobs[0].conclusion = 'skipped'; },
+    (r) => { r.jobs[0].steps.pop(); },
+    (r) => { r.jobs[0].steps.push(r.jobs[0].steps[0]); },
+    (r) => { r.jobs[0].steps[3].conclusion = 'skipped'; },
+  ]) {
+    const changed = clone(signed); mutate(changed);
+    assert.throws(() => verifyCandidateMetadata(changed, policy, signedReceipt));
+  }
+});
+
+test('the signed handoff rejects absent or conflicting receipts before any proof or installer use', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-candidate-handoff-'));
+  try {
+    const paths = ['metadata.json', 'expected.json', 'receipt.json', receipt.file, 'embedded.json'].map((name) => join(dir, name));
+    for (const [index, value] of [metadata, { ...expected, requireAttestations: true }, receipt].entries()) {
+      writeFileSync(paths[index], JSON.stringify(value));
+    }
+    writeFileSync(paths[4], JSON.stringify({ ...receipt, bytes: receipt.bytes + 1 }));
+    const run = (files) => spawnSync(process.execPath, ['scripts/verify-windows-candidate-provenance.mjs', ...files], { encoding: 'utf8' });
+    assert.match(run(paths.slice(0, 4)).stderr, /requires the embedded candidate receipt/);
+    assert.match(run(paths).stderr, /Independent candidate receipts differ/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('CLI invokes the existing Windows installer byte verification', () => {
   if (process.platform !== 'win32') return;
   const dir = mkdtempSync(join(tmpdir(), 'studio-candidate-consumer-'));

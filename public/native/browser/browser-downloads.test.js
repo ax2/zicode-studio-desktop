@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { getByRole } from "@testing-library/dom";
+import { getByRole, queryByRole } from "@testing-library/dom";
 import { t } from "../../i18n.js";
 import { showBrowserDownloads } from "./browser-downloads.js";
 const descriptors = ["showModal", "close"].map(name => [name, Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)]);
@@ -116,6 +116,82 @@ it.each([0, 25])("shows stalled progress (%i bytes) and keeps retry approval sep
   expect(row("resumed").textContent).not.toContain(t(needsSave));
   expect(getByRole(row("deliberate"), "button", { name: t("Save to Downloads") })).toBeTruthy();
 });
+it("shows pending save confirmation when a stalled download has received every byte", async () => {
+  const guidance = "Waiting for the browser to finish saving. You can cancel and try again.";
+  let record = { ...item("one", "downloading", 100), stalled: true, path: "C:/fixture/complete.txt" };
+  const invoke = vi.fn(async () => page([record]));
+  const dialog = showBrowserDownloads({ invoke });
+  await tick();
+  const row = getByRole(dialog, "listitem");
+  expect(row.textContent).toContain(t(guidance));
+  expect(row.textContent).not.toContain(t("Download complete"));
+  expect(getByRole(row, "progressbar").value).toBe(100);
+  expect(getByRole(row, "button", { name: t("Cancel download") })).toBeTruthy();
+  expect(queryByRole(row, "button", { name: t("Show in File Explorer") })).toBeNull();
+
+  record = { ...record, state: "completed", stalled: false };
+  await vi.advanceTimersByTimeAsync(500);
+  expect(row.textContent).not.toContain(t(guidance));
+  expect(getByRole(row, "button", { name: t("Show in File Explorer") })).toBeTruthy();
+  expect(invoke.mock.calls.map(([, { request }]) => request.kind)).toEqual(["downloads", "downloads"]);
+});
+
+it("keeps an unconfirmed cancellation actionable until the original operation stops", async () => {
+  const warning = "The browser has not confirmed that the download stopped. You can try cancelling again.";
+  let original = { ...item("original", "downloading", 25), partialPath: "C:/fixture/old.partial" };
+  const replacement = { ...item("replacement", "completed", 100), path: "C:/fixture/new.txt" };
+  const calls = [];
+  const dialog = showBrowserDownloads({ invoke: async (_, { request }) => {
+    if (request.kind === "downloads") return page([original, replacement]);
+    calls.push(request);
+    if (calls.length === 1) throw Error("Could not cancel download");
+    original = { ...original, error: warning };
+    return null;
+  } });
+  await tick();
+  const row = id => dialog.querySelector(`[data-download-id="${id}"]`);
+  const cancel = getByRole(row("original"), "button", { name: t("Cancel download") });
+  cancel.click();
+  await tick();
+  expect(getByRole(dialog, "status").textContent).toContain("Could not cancel download");
+  expect(getByRole(row("original"), "button", { name: t("Cancel download") })).toBe(cancel);
+  cancel.click();
+  await tick();
+  expect(calls).toEqual([
+    { kind: "downloadCancel", id: "original" },
+    { kind: "downloadCancel", id: "original" },
+  ]);
+  expect(getByRole(dialog, "status").textContent).toBe("");
+  expect(row("original").textContent).toContain(t(warning));
+  expect(row("original").querySelectorAll("button:not([hidden])")).toHaveLength(2);
+  expect(getByRole(row("original"), "button", { name: t("Cancel download") })).toBe(cancel);
+  expect(row("replacement").textContent).toContain(t("Download complete"));
+
+  original = item("original", "cancelled", 25);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(row("original").textContent).toContain(t("Download cancelled"));
+  expect(row("original").textContent).not.toContain(t(warning));
+  expect(getByRole(row("original"), "button", { name: t("Remove from list") })).toBeTruthy();
+  expect(row("replacement").textContent).toContain(t("Download complete"));
+});
+
+it("shows a closed tab download as interrupted and preserves the separately completed download", async () => {
+  const warning = "The tab was closed before the browser confirmed that the download stopped.";
+  const partialPath = "C:/fixture/old.partial";
+  const closed = { ...item("closed", "interrupted", 25), canResume: false, error: warning, partialPath };
+  const completed = { ...item("completed", "completed", 100), path: "C:/fixture/finished.txt" };
+  const dialog = showBrowserDownloads({ invoke: async () => page([closed, completed]) });
+  await tick();
+  const row = dialog.querySelector('[data-download-id="closed"]');
+  expect(row.textContent).toContain(t("Download interrupted"));
+  expect(row.textContent).toContain(t(warning));
+  expect(row.textContent).toContain(partialPath);
+  expect(row.querySelectorAll("button:not([hidden])")).toHaveLength(1);
+  expect(getByRole(row, "button", { name: t("Remove from list") })).toBeTruthy();
+  expect(getByRole(dialog.querySelector('[data-download-id="completed"]'), "button",
+    { name: t("Show in File Explorer") })).toBeTruthy();
+});
+
 it("explains how to start a new download after restart while keeping approval on the new request", async () => {
   const guidance = "This download can’t be resumed after Studio closes. Return to the page that started it, download again, and choose where to save when prompted.";
   const previous = { ...item("lost", "interrupted", null), error: "Studio closed before this download finished" };

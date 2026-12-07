@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { SemanticSearch } from "./SemanticSearch";
 import { VisionLabels, type VisionRecord } from "./VisionLabels";
@@ -70,12 +70,25 @@ export function AssetLibrary({
   const [duplicatesOnly, setDuplicatesOnly] = useState(false);
   const [importItems, setImportItems] = useState<ImportItem[] | null>(null);
   const [previews, setPreviews] = useState<Record<number, { url: string; message: string }>>({});
+  const grid = useRef<HTMLDivElement>(null);
+  const editFocus = useRef<{ workspaceId: string; libraryId: string; assetId: number } | null>(null);
   const after = cursors[cursors.length - 1];
   const reloadLibrary = useCallback(() => {
     setCursors([0]);
     setRefresh((value) => value + 1);
   }, []);
   const refreshLibrary = useCallback(() => setRefresh((value) => value + 1), []);
+
+  useLayoutEffect(() => {
+    const target = editFocus.current;
+    if (!target || busy || backupBusy) return;
+    editFocus.current = null;
+    const container = grid.current;
+    if (!container || target.workspaceId !== workspaceId || target.libraryId !== listing?.libraryId) return;
+    if (container.ownerDocument.activeElement === container.ownerDocument.body) {
+      container.querySelector<HTMLButtonElement>(`[data-edit-asset-tags="${target.assetId}"]`)?.focus();
+    }
+  }, [backupBusy, busy, listing, workspaceId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh explicitly reloads the current page after import or retry.
   useEffect(() => {
@@ -409,7 +422,7 @@ export function AssetLibrary({
           )}
         </p>
       )}
-      <div className="visual-assets-grid">
+      <div className="visual-assets-grid" ref={grid}>
         {listing?.page.assets.map((asset) => (
           <figure className="ui-card visual-assets-tile" key={asset.id}>
             <div className="visual-assets-tile-image">
@@ -465,6 +478,7 @@ export function AssetLibrary({
               }}
             />
             <AssetTags
+              assetId={asset.id}
               name={asset.name}
               tags={asset.tags ?? []}
               disabled={busy || backupBusy}
@@ -479,7 +493,12 @@ export function AssetLibrary({
                     tags,
                   },
                 });
-                setRefresh((value) => value + 1);
+              }}
+              onSaved={(restoreEditFocus) => {
+                if (restoreEditFocus) {
+                  editFocus.current = { workspaceId, libraryId: listing.libraryId, assetId: asset.id };
+                }
+                refreshLibrary();
               }}
               onFilter={(selected) => {
                 setTagInput(selected);

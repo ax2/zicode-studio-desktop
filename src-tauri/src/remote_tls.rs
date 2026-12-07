@@ -68,6 +68,23 @@ async fn prepare_lan_listener_with_ca(
     public_url: Option<String>,
     public_enrollment_url: Option<String>,
 ) -> Result<PreparedRemoteTlsListener, String> {
+    prepare_lan_listener_with_binder(
+        ca,
+        addresses,
+        public_url,
+        public_enrollment_url,
+        bind_listener_range,
+    )
+    .await
+}
+
+async fn prepare_lan_listener_with_binder(
+    ca: RemoteCaMaterial,
+    addresses: Vec<IpAddr>,
+    public_url: Option<String>,
+    public_enrollment_url: Option<String>,
+    bind: impl Fn(u16, u16) -> Result<TcpListener, String>,
+) -> Result<PreparedRemoteTlsListener, String> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let dns_names = public_url
         .as_deref()
@@ -75,7 +92,7 @@ async fn prepare_lan_listener_with_ca(
         .into_iter()
         .collect::<Vec<_>>();
     let identity = issue_server_identity_with_dns(&ca, addresses.iter().copied(), dns_names)?;
-    let listener = bind_listener_range(PREFERRED_LAN_PORT_BASE, PREFERRED_LAN_PORT_COUNT)?;
+    let listener = bind(PREFERRED_LAN_PORT_BASE, PREFERRED_LAN_PORT_COUNT)?;
     let port = listener
         .local_addr()
         .map_err(|error| format!("Cannot read the secure mobile listener address: {error}"))?
@@ -86,7 +103,7 @@ async fn prepare_lan_listener_with_ca(
     )
     .await
     .map_err(|error| format!("Cannot configure secure mobile TLS: {error}"))?;
-    let enrollment_listener = bind_listener_range(
+    let enrollment_listener = bind(
         PREFERRED_ENROLLMENT_PORT_BASE,
         PREFERRED_ENROLLMENT_PORT_COUNT,
     )?;
@@ -113,7 +130,7 @@ async fn prepare_lan_listener_with_ca(
         enrollment_urls.insert(0, url);
     }
     let public_listener = if has_public_url {
-        Some(bind_listener_range(
+        Some(bind(
             PREFERRED_PUBLIC_PORT_BASE,
             PREFERRED_PUBLIC_PORT_COUNT,
         )?)
@@ -417,11 +434,20 @@ fn bind_listener_range(port_base: u16, port_count: u16) -> Result<TcpListener, S
 mod tests {
     use super::{
         advertisable_lan_addresses, certificate_fingerprint, generate_ca, issue_server_identity,
-        issue_server_identity_with_dns, prepare_lan_listener_with_ca, private_lan_addresses,
+        issue_server_identity_with_dns, prepare_lan_listener_with_binder, private_lan_addresses,
         reconcile_ca_material, url_hostname, validate_ca_material, write_text_atomic,
     };
     use std::fs;
     use std::net::IpAddr;
+
+    fn bind_test_listener(_: u16, _: u16) -> Result<std::net::TcpListener, String> {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .map_err(|error| error.to_string())?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|error| error.to_string())?;
+        Ok(listener)
+    }
 
     #[test]
     fn issues_a_server_chain_only_for_private_lan_addresses() {
@@ -594,27 +620,44 @@ mod tests {
     #[tokio::test]
     async fn binds_a_public_gateway_listener_only_when_a_public_url_is_configured() {
         let ca = generate_ca().unwrap();
-        let lan = prepare_lan_listener_with_ca(
+        let lan = prepare_lan_listener_with_binder(
             ca.clone(),
             vec!["192.168.1.20".parse().unwrap()],
             None,
             None,
+            bind_test_listener,
         )
         .await
         .unwrap();
         assert!(lan.public_listener.is_none());
+        assert!(lan.listener.local_addr().unwrap().ip().is_loopback());
+        assert!(lan
+            .enrollment_listener
+            .local_addr()
+            .unwrap()
+            .ip()
+            .is_loopback());
         assert!(lan.urls[0].starts_with("https://192.168.1.20:"));
         assert!(!lan.urls[0].contains("www.zicode.com"));
 
-        let public = prepare_lan_listener_with_ca(
+        let public = prepare_lan_listener_with_binder(
             ca,
             vec!["192.168.1.20".parse().unwrap()],
             Some("https://www.zicode.com:39010".to_string()),
             Some("http://www.zicode.com:39011".to_string()),
+            bind_test_listener,
         )
         .await
         .unwrap();
         assert!(public.public_listener.is_some());
+        assert!(public
+            .public_listener
+            .as_ref()
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .ip()
+            .is_loopback());
         assert_eq!(public.urls[0], "https://www.zicode.com:39010");
         assert_eq!(public.enrollment_urls[0], "http://www.zicode.com:39011");
     }
@@ -650,11 +693,12 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let ca = generate_ca().unwrap();
-        let prepared = prepare_lan_listener_with_ca(
+        let prepared = prepare_lan_listener_with_binder(
             ca.clone(),
             vec!["192.168.1.20".parse().unwrap()],
             None,
             None,
+            bind_test_listener,
         )
         .await
         .unwrap();

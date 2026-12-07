@@ -7,6 +7,7 @@ use std::{
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 use crate::{
+    desktop_workspace_storage::resolve_workspace_root,
     explorer_launch_state::{EntryIntent, ExplorerLaunchState},
     HostServer, NativePiManagerState, RuntimeTarget, WorkspaceLauncher,
 };
@@ -172,7 +173,7 @@ pub(crate) fn open_for_project_window(
     }
     let url = window.url().map_err(|error| error.to_string())?;
     let (workspace_id, _) = route_identity(url.path())?;
-    let root = crate::resolve_workspace_root(app, workspace_id)?;
+    let root = resolve_workspace_root(app, workspace_id)?;
     open_at(app, &root, Some("core.tools"))
 }
 

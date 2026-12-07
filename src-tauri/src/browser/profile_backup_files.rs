@@ -85,6 +85,10 @@ fn json_path(path: &Path) -> bool {
 }
 
 pub(super) fn preview_file(store: &Store, profile: String, path: &Path) -> Result<Preview, String> {
+    store.preview_portable_settings(profile, &read_file(path)?)
+}
+
+pub(super) fn read_file(path: &Path) -> Result<String, String> {
     if !json_path(path) {
         return Err("Choose a browser profile settings JSON file".into());
     }
@@ -105,9 +109,7 @@ pub(super) fn preview_file(store: &Store, profile: String, path: &Path) -> Resul
     if bytes.len() > MAX_BACKUP_BYTES {
         return Err("Browser profile settings backup is too large".into());
     }
-    let backup = std::str::from_utf8(&bytes)
-        .map_err(|_| "Choose a UTF-8 browser profile settings JSON file")?;
-    store.preview_portable_settings(profile, backup)
+    String::from_utf8(bytes).map_err(|_| "Choose a UTF-8 browser profile settings JSON file".into())
 }
 
 pub(super) fn write_file(path: &Path, backup: &Value) -> Result<Value, String> {

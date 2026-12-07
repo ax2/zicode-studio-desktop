@@ -41,11 +41,13 @@ fn habits_path(workspace_root: &Path) -> PathBuf {
         .join("habits.json")
 }
 
-fn read_file(workspace_root: &Path) -> HabitsFile {
-    std::fs::read(habits_path(workspace_root))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<HabitsFile>(&bytes).ok())
-        .unwrap_or_default()
+fn read_file(workspace_root: &Path) -> Result<HabitsFile, String> {
+    match std::fs::read(habits_path(workspace_root)) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|_| "Habit data is invalid and was not changed".to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HabitsFile::default()),
+        Err(_) => Err("Habit data could not be read and was not changed".to_string()),
+    }
 }
 
 fn write_file(workspace_root: &Path, file: &HabitsFile) -> Result<(), String> {
@@ -59,9 +61,9 @@ fn write_file(workspace_root: &Path, file: &HabitsFile) -> Result<(), String> {
     std::fs::write(&path, bytes).map_err(|error| format!("Cannot save habits: {error}"))
 }
 
-pub fn list(workspace_root: &Path) -> (Vec<Habit>, Vec<HabitEntry>) {
-    let file = read_file(workspace_root);
-    (file.habits, file.entries)
+pub fn list(workspace_root: &Path) -> Result<(Vec<Habit>, Vec<HabitEntry>), String> {
+    let file = read_file(workspace_root)?;
+    Ok((file.habits, file.entries))
 }
 
 pub fn upsert(
@@ -80,7 +82,7 @@ pub fn upsert(
             "Habit name exceeds the {MAX_NAME_CHARS} character limit"
         ));
     }
-    let mut file = read_file(workspace_root);
+    let mut file = read_file(workspace_root)?;
     let habit = if let Some(existing_id) = id {
         let habit = file
             .habits
@@ -119,7 +121,7 @@ pub fn toggle(
 ) -> Result<Option<HabitEntry>, String> {
     NaiveDate::parse_from_str(date, "%Y-%m-%d")
         .map_err(|_| "Habit date must use YYYY-MM-DD format".to_string())?;
-    let mut file = read_file(workspace_root);
+    let mut file = read_file(workspace_root)?;
     if !file.habits.iter().any(|habit| habit.id == habit_id) {
         return Err("Habit not found".to_string());
     }
@@ -147,7 +149,7 @@ pub fn toggle(
 }
 
 pub fn remove(workspace_root: &Path, habit_id: &str) -> Result<bool, String> {
-    let mut file = read_file(workspace_root);
+    let mut file = read_file(workspace_root)?;
     let before = file.habits.len();
     file.habits.retain(|habit| habit.id != habit_id);
     let removed = file.habits.len() < before;
@@ -169,7 +171,7 @@ mod tests {
         let root = tmp_root();
         let habit = upsert(&root, None, "  Read  ", "📖", "#4f8cff").unwrap();
         assert_eq!(habit.name, "Read");
-        let (habits, _) = list(&root);
+        let (habits, _) = list(&root).unwrap();
         assert_eq!(habits.len(), 1);
         let updated = upsert(&root, Some(&habit.id), "Read 20 pages", "📚", "#2bb673").unwrap();
         assert_eq!(updated.name, "Read 20 pages");
@@ -181,10 +183,10 @@ mod tests {
         let root = tmp_root();
         let habit = upsert(&root, None, "Walk", "🚶", "#2bb673").unwrap();
         assert!(toggle(&root, &habit.id, "2026-08-13").unwrap().is_some());
-        let (_, entries) = list(&root);
+        let (_, entries) = list(&root).unwrap();
         assert_eq!(entries.len(), 1);
         assert!(toggle(&root, &habit.id, "2026-08-13").unwrap().is_none());
-        let (_, entries) = list(&root);
+        let (_, entries) = list(&root).unwrap();
         assert!(entries.is_empty());
         std::fs::remove_dir_all(&root).ok();
     }
@@ -195,10 +197,41 @@ mod tests {
         let habit = upsert(&root, None, "Meditate", "🧘", "#c15f9f").unwrap();
         toggle(&root, &habit.id, "2026-08-13").unwrap();
         assert!(remove(&root, &habit.id).unwrap());
-        let (habits, entries) = list(&root);
+        let (habits, entries) = list(&root).unwrap();
         assert!(habits.is_empty());
         assert!(entries.is_empty());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn invalid_existing_data_is_never_replaced_by_an_empty_store() {
+        let root = tmp_root();
+        let path = habits_path(&root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = br#"{"habits":[{"id":"old"}],"entries":["#;
+        std::fs::write(&path, original).unwrap();
+        assert!(list(&root).is_err());
+        assert!(upsert(&root, None, "New", "✅", "#4f8cff").is_err());
+        assert!(toggle(&root, "old", "2026-08-13").is_err());
+        assert!(remove(&root, "old").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn old_format_round_trips_through_the_same_store() {
+        let root = tmp_root();
+        let path = habits_path(&root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r##"{"habits":[{"id":"old","name":"Read","emoji":"📖","color":"#123456","createdAt":"2026-01-01T00:00:00Z","archived":false}],"entries":[{"habitId":"old","date":"2026-08-12","value":1.0}]}"##).unwrap();
+        let (habits, entries) = list(&root).unwrap();
+        assert_eq!(habits[0].id, "old");
+        assert_eq!(entries[0].date, "2026-08-12");
+        toggle(&root, "old", "2026-08-13").unwrap();
+        let (habits, entries) = list(&root).unwrap();
+        assert_eq!(habits[0].id, "old");
+        assert_eq!(entries.len(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
