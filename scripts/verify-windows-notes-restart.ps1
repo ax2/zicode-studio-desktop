@@ -89,8 +89,8 @@ try {
     if ((Get-FileHash -LiteralPath $candidate.Executable).Hash -ine $candidate.ExecutableSha256) { throw 'Candidate changed before startup' }
     [StudioNotesCandidateProcess]::Start($candidate.Executable, $profile, $candidate.Directory, $desktopName, $launchEnvironment)
   } -WaitForHost {
-    param($run, $candidate)
-    Wait-NotesCandidateEndpoints $run $candidate $desktop $profile $client
+    param($run, $candidate, $record)
+    Wait-NotesCandidateEndpoints $run $candidate $desktop $profile $client $record
   } -Verify {
     param($phase, $candidate, $endpoints)
     Invoke-NotesCandidateProbe $bun $phase $endpoints $profile $candidate.NotesSha256 $launchEnvironment

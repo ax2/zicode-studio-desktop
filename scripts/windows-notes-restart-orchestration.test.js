@@ -37,7 +37,8 @@ try {
     $events.Add("start:$($candidate.ExecutableSha256):$($state.active)")
     @{ Id=$state.active }
   } -WaitForHost {
-    param($process, $candidate)
+    param($process, $candidate, $record)
+    $record.startupObserved = @{ host=$true; window=$true; debugPortFile=$true; debugger=$true }
     $port = if ($state.reserved -and $fault -cne 'wrong-port') { 37116 } else { 37115 }
     @{Host=[uri]"http://127.0.0.1:$port/";Debugger=[uri]'http://127.0.0.1:37110/'}
   } -Verify {
@@ -76,8 +77,67 @@ it.skipIf(process.platform !== "win32")("starts and stops three owned processes,
     "reserve:37115", "start:new-exe:3", "probe:reopen:37116", "stop:3", "release:37115",
   ]);
   expect(result.runs.map(({ ownedProcessesRemaining }) => ownedProcessesRemaining)).toEqual([0, 0, 0]);
+  expect(result.runs.map(({ startupObserved }) => startupObserved)).toEqual(Array(3).fill({
+    host: true, window: true, debugPortFile: true, debugger: true,
+  }));
   expect(result.active).toBe(0);
   expect(result.reserved).toBe(false);
+});
+
+it.skipIf(process.platform !== "win32")("records which owned startup endpoints appeared before readiness fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "studio-notes-readiness-"));
+  try {
+    const result = await run(`
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+Add-Type @'
+public static class Issue64Gui {
+  public static bool ShowWindow;
+  public static uint WaitForSingleObject(System.IntPtr h, uint t) { return 258; }
+  public static string Image(System.IntPtr h) { return "candidate"; }
+  public static System.IntPtr[] Windows(System.IntPtr desktop, uint pid) {
+    return ShowWindow ? new [] { new System.IntPtr(1) } : new System.IntPtr[0];
+  }
+}
+'@
+$tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile(${literal(scriptPath("./windows-notes-restart-platform.ps1"))},[ref]$tokens,[ref]$errors)
+if ($errors.Count) { throw 'Invalid platform script' }
+$fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Wait-NotesCandidateEndpoints'},$false)
+. ([scriptblock]::Create($fn.Extent.Text))
+$client=[Net.Http.HttpClient]::new()
+$run=@{Handle=[IntPtr]::Zero;Id=$PID}
+$candidate=@{Executable='candidate'}
+$results=@()
+foreach ($case in 'host','window') {
+  $profile=Join-Path ${literal(root)} $case
+  if ($case -ceq 'host') {
+    $dir=Join-Path $profile 'data/webview/EBWebView'
+    [void][IO.Directory]::CreateDirectory($dir)
+    [IO.File]::WriteAllText((Join-Path $dir 'DevToolsActivePort'),'12345')
+  }
+  [Issue64Gui]::ShowWindow=($case -ceq 'window')
+  $script:case=$case; $script:count=0
+  function Find-InstalledStartupHost {
+    $script:count++
+    if ($script:count -gt 1) { throw 'stop after sample' }
+    if ($script:case -ceq 'host') { return [uri]'http://127.0.0.1:1234/' }
+  }
+  $record=[ordered]@{}
+  try { Wait-NotesCandidateEndpoints $run $candidate ([IntPtr]::Zero) $profile $client $record }
+  catch { if ($_.Exception.Message -cne 'stop after sample') { throw } }
+  $results += $record.startupObserved
+}
+$client.Dispose()
+@{results=$results} | ConvertTo-Json -Depth 4 -Compress
+`);
+    expect(result.results).toEqual([
+      { host: true, window: false, debugPortFile: true, debugger: false },
+      { host: false, window: true, debugPortFile: false, debugger: false },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it.skipIf(process.platform !== "win32").each([
