@@ -29,7 +29,9 @@ export function createNoteEditorSave({
   notify(message: string): void;
   localize(error: unknown): Error;
 }) {
-  let pending: Promise<void> | null = null;
+  // Writes to the same workspace stay ordered, even if the user leaves and returns.
+  const pending = new Map<string, Promise<void>>();
+  const scopeKey = (scope: NotesOperationScope) => JSON.stringify([scope.sceneId, scope.workspaceId]);
   async function perform(silent: boolean, scope: NotesOperationScope) {
     if (!scope.isCurrent()) return;
     const draft = get();
@@ -87,19 +89,22 @@ export function createNoteEditorSave({
     }
   }
   async function waitForPending() {
-    while (pending) await pending;
+    const scope = capture();
+    const key = scopeKey(scope);
+    while (scope.isCurrent() && pending.has(key)) await pending.get(key);
   }
   async function saveEditor(silent = false) {
     const scope = capture();
-    // Wait for an existing write before taking a new version/content snapshot.
-    while (pending) await pending;
+    const key = scopeKey(scope);
+    // Wait for writes to this workspace, not unrelated workspaces.
+    while (scope.isCurrent() && pending.has(key)) await pending.get(key);
     if (!scope.isCurrent() || get().editorLocked) return;
     const operation = perform(silent, scope);
-    pending = operation;
+    pending.set(key, operation);
     try {
       await operation;
     } finally {
-      if (pending === operation) pending = null;
+      if (pending.get(key) === operation) pending.delete(key);
     }
   }
   return { saveEditor, waitForPending };
