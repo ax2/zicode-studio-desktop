@@ -49,8 +49,10 @@ function New-NotesLoopbackClient {
   return $client
 }
 
-function Wait-NotesCandidateEndpoints($Run, $Candidate, [IntPtr]$Desktop, [string]$Profile, [Net.Http.HttpClient]$Client) {
+function Wait-NotesCandidateEndpoints($Run, $Candidate, [IntPtr]$Desktop, [string]$Profile, [Net.Http.HttpClient]$Client, $Record) {
   $owned = $null
+  $observed = [ordered]@{ host=$false; window=$false; debugPortFile=$false; debugger=$false }
+  $Record.startupObserved = $observed
   try {
     $deadline = [DateTime]::UtcNow.AddSeconds(45)
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -64,8 +66,14 @@ function Wait-NotesCandidateEndpoints($Run, $Candidate, [IntPtr]$Desktop, [strin
         $owned = [Diagnostics.Process]::GetProcessById($Run.Id)
       }
       $origin = Find-InstalledStartupHost $owned $Client
-      if ($origin -and ([Issue64Gui]::Windows($Desktop,$Run.Id)).Count) {
+      $windows = [Issue64Gui]::Windows($Desktop,$Run.Id)
+      $observed.host = $observed.host -or [bool]$origin
+      $observed.window = $observed.window -or [bool]$windows.Count
+      $portFile = Join-Path $Profile 'data/webview/EBWebView/DevToolsActivePort'
+      $observed.debugPortFile = $observed.debugPortFile -or (Test-Path -LiteralPath $portFile -PathType Leaf)
+      if ($origin -and $windows.Count) {
         $debugger = Find-InstalledWebViewDebugger $Profile
+        $observed.debugger = $observed.debugger -or [bool]$debugger
         if ($debugger) {
           $debugListeners = @(Get-NetTCPConnection -State Listen -LocalPort $debugger.Port)
           if (!$debugListeners.Count -or ($debugListeners | Where-Object { !$Run.OwnsProcess([uint32]$_.OwningProcess) })) {

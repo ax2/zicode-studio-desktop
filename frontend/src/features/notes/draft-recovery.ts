@@ -151,6 +151,7 @@ export function createNoteDraftRecovery({
   function forget(draft: NoteDraft) {
     const live = memory.get(draft.id);
     if (live && live.revision !== draft.revision) return Promise.resolve();
+    const hadPendingWrite = pending.get(draft.id)?.revision === draft.revision;
     readSequence += 1;
     pending.delete(draft.id);
     memory.delete(draft.id);
@@ -159,7 +160,21 @@ export function createNoteDraftRecovery({
       recoveryPending: pending.size + queuedWrites > 0,
     });
     return enqueue(async () => {
-      await repository.remove(draft.id, draft.revision);
+      try {
+        // A pending edit has a new revision. Persist it before the conditional
+        // deletion so the previous stored revision cannot reappear.
+        if (hadPendingWrite) await repository.put(draft);
+        await repository.remove(draft.id, draft.revision);
+      } catch {
+        const current = get().recoveryDrafts.find((item) => item.id === draft.id);
+        if (!memory.has(draft.id) && (!current || current.revision === draft.revision)) {
+          memory.set(draft.id, draft);
+          if (hadPendingWrite && !pending.has(draft.id)) pending.set(draft.id, draft);
+          show();
+          if (!disposed) set({ recoveryPending: pending.size + queuedWrites > 0 });
+        }
+        failure();
+      }
     });
   }
   const saveCopy = createDraftCopySaver({ get, set, capture, gateway, notify, forget,
