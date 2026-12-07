@@ -1,0 +1,38 @@
+{
+  "type": "object",
+  "properties": {
+    "x": {
+      "type": "integer",
+      "title": "左侧 / Left (px)",
+      "minimum": 0,
+      "maximum": 4095,
+      "default": 0
+    },
+    "y": {
+      "type": "integer",
+      "title": "顶部 / Top (px)",
+      "minimum": 0,
+      "maximum": 4095,
+      "default": 0
+    },
+    "width": {
+      "type": "integer",
+      "title": "宽度 / Width (px)",
+      "minimum": 1,
+      "maximum": 4096
+    },
+    "height": {
+      "type": "integer",
+      "title": "高度 / Height (px)",
+      "minimum": 1,
+      "maximum": 4096
+    }
+  },
+  "required": [
+    "x",
+    "y",
+    "width",
+    "height"
+  ],
+  "additionalProperties": false
+}

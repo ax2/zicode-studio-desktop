@@ -3,8 +3,8 @@ const MAX_SIDE = 4096;
 const MAX_PIXELS = 4 * 1024 * 1024;
 const fail = () => { throw new Error("preview_image_invalid"); };
 const tag = (bytes, offset, length) => String.fromCharCode(...bytes.subarray(offset, offset + length));
-export function imageDimensions(bytes, mime, unorientedPng) {
-  if (unorientedPng && mime !== "image/png") fail();
+export function imageDimensions(bytes, mime, sourceCoordinates) {
+  if (sourceCoordinates && mime !== "image/png" && mime !== "image/webp") fail();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let width = 0, height = 0;
   if (mime === "image/png") {
@@ -13,7 +13,7 @@ export function imageDimensions(bytes, mime, unorientedPng) {
     while (cursor + 12 <= bytes.length && ++chunks <= 4096) {
       const size = view.getUint32(cursor), type = tag(bytes, cursor + 4, 4);
       if (size > bytes.length - cursor - 12 || ended || ["acTL", "fcTL", "fdAT"].includes(type)) fail();
-      if (unorientedPng && type === "eXIf") fail();
+      if (sourceCoordinates && type === "eXIf") fail();
       if (chunks === 1) {
         if (type !== "IHDR" || size !== 13) fail();
         width = view.getUint32(cursor + 8); height = view.getUint32(cursor + 12);
@@ -48,8 +48,11 @@ export function imageDimensions(bytes, mime, unorientedPng) {
     while (cursor + 8 <= bytes.length && ++chunks <= 4096) {
       const type = tag(bytes, cursor, 4), size = view.getUint32(cursor + 4, true), start = cursor + 8;
       if (size > bytes.length - start || type === "ANIM" || type === "ANMF") fail();
+      // RFC 9649: Exif and XMP may appear out of order or carry orientation.
+      if (sourceCoordinates && (type === "EXIF" || type === "XMP ")) fail();
       if (type === "VP8X") {
         if (size !== 10 || canvas || (bytes[start] & 2)) fail();
+        if (sourceCoordinates && (bytes[start] & 0x0c)) fail();
         const u24 = (offset) => bytes[offset] + bytes[offset + 1] * 256 + bytes[offset + 2] * 65536;
         canvas = [u24(start + 4) + 1, u24(start + 7) + 1];
       } else if (type === "VP8 ") {
@@ -68,13 +71,14 @@ export function imageDimensions(bytes, mime, unorientedPng) {
   return { width, height };
 }
 
-export async function decodeResourceImage(bytes, mime, isCurrent, unorientedPng) {
-  const dimensions = imageDimensions(bytes, mime, unorientedPng);
+export async function decodeResourceImage(bytes, mime, isCurrent, sourceCoordinates) {
+  const dimensions = imageDimensions(bytes, mime, sourceCoordinates);
   const bitmap = await createImageBitmap(new Blob([bytes], { type: mime }));
   let canvas;
   try {
     if (!isCurrent() || !bitmap.width || !bitmap.height || bitmap.width > MAX_SIDE || bitmap.height > MAX_SIDE ||
       bitmap.width * bitmap.height > MAX_PIXELS || bitmap.width * bitmap.height !== dimensions.width * dimensions.height) fail();
+    if (sourceCoordinates && (bitmap.width !== dimensions.width || bitmap.height !== dimensions.height)) fail();
     canvas = document.createElement("canvas");
     canvas.width = bitmap.width; canvas.height = bitmap.height;
     const context = canvas.getContext("2d");

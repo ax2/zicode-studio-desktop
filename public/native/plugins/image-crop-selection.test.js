@@ -42,17 +42,19 @@ function pointer(image, type, clientX, clientY) {
   image.dispatchEvent(event);
 }
 
-it("shows only an approved PNG and explicitly applies its clamped native pixel bounds", async () => {
+it.each(["image/png", "image/webp"])("shows approved %s and explicitly applies its clamped native pixel bounds", async mimeType => {
   const f = setup();
   expect(document.querySelector("section").hidden).toBe(true);
   f.controller.show(f.first, { ...png, mimeType: "image/jpeg" });
   expect(document.querySelector("section").hidden).toBe(true);
   loadResourcePreview.mockResolvedValue(decoded);
-  f.controller.show(f.first, png);
+  f.controller.show(f.first, { ...png, mimeType });
   expect(f.read).not.toHaveBeenCalled();
   const preview = getByRole(document.body, "button", { name: "Preview crop source" });
   fireEvent.click(preview);
   await waitFor(() => expect(getByRole(document.body, "img")).toBeTruthy());
+  expect(loadResourcePreview).toHaveBeenCalledWith(expect.objectContaining({ sourceCoordinates: true,
+    resource: expect.objectContaining({ mimeType }) }));
   const image = getByRole(document.body, "img");
   Object.defineProperty(image, "complete", { value: true });
   Object.defineProperty(image, "naturalWidth", { value: 8 });
@@ -80,6 +82,18 @@ it("ignores a late preview for the file replaced during loading", async () => {
   expect(f.ObjectUrl.createObjectURL).not.toHaveBeenCalled();
   expect(getByRole(document.body, "button", { name: "Preview crop source" }).disabled).toBe(false);
   expect(f.onApply).not.toHaveBeenCalled();
+});
+
+it("leaves WebP available for manual pixel entry when its preview is rejected", async () => {
+  const f = setup();
+  loadResourcePreview.mockRejectedValue(new Error("preview_image_invalid"));
+  f.controller.show(f.first, { ...png, mimeType: "image/webp" });
+  fireEvent.click(getByRole(document.body, "button", { name: "Preview crop source" }));
+  await waitFor(() => expect(getByRole(document.body, "status").textContent)
+    .toBe("Could not preview this image. You can enter crop pixels manually."));
+  expect(document.querySelector(".image-crop-stage").hidden).toBe(true);
+  expect(f.onApply).not.toHaveBeenCalled();
+  expect(f.ObjectUrl.createObjectURL).not.toHaveBeenCalled();
 });
 
 async function selectedArea(f) {

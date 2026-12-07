@@ -1,7 +1,7 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWatchApp, WatchMain } from "./WatchApp";
-import { createWatchStore, type WatchGateway } from "./watchStore";
+import { createWatchStore, type WatchGateway, WatchHttpGateway } from "./watchStore";
 
 function stubGateway(overrides: Partial<WatchGateway> = {}): WatchGateway {
   return {
@@ -118,4 +118,85 @@ describe("watch composer", () => {
 
     await waitFor(() => expect(gateway.add).toHaveBeenCalled());
   });
+});
+
+const saved = {
+  id: "w1",
+  name: "Saved",
+  url: "https://example.com/",
+  lastCheckedAt: "2026-12-08T00:00:00Z",
+  changeCount: 9,
+  createdAt: "",
+};
+function fixture(gateway: WatchGateway) {
+  return createWatchStore({
+    gateway,
+    getTarget: () => ({ sceneId: "programming", workspaceId: "isolated" }),
+    notify: vi.fn(),
+  });
+}
+
+it("shows saved history and local removal offline, rechecking grants without fetching pages", async () => {
+  let allowed = false;
+  const gateway = stubGateway({ list: async () => ({ items: [saved], networkAllowed: allowed }) });
+  const store = fixture(gateway);
+  const { container } = render(<WatchMain store={store} />);
+  await waitFor(() => expect(store.getState().networkAllowed).toBe(false));
+  expect(container.textContent).toContain("Saved");
+  expect(container.textContent).toContain("9");
+  expect(container.querySelector("form, a")).toBeNull();
+  const buttons = container.querySelectorAll("button");
+  expect(buttons).toHaveLength(2);
+  expect(buttons[1].getAttribute("aria-label")).toContain("Saved");
+  await store.getState().checkAll();
+  await store.getState().check(saved.id);
+  allowed = true;
+  fireEvent.click(buttons[0]);
+  await waitFor(() => expect(container.querySelector("form")).not.toBeNull());
+  expect(gateway.check).not.toHaveBeenCalled();
+});
+
+it("rereads local history on denied checks, removes offline and clears revoked storage", async () => {
+  const fetchImpl = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ items: [saved], networkAllowed: true }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ items: [saved], networkAllowed: false }))
+    .mockResolvedValueOnce(Response.json({ removed: true }))
+    .mockResolvedValueOnce(Response.json({ items: [], networkAllowed: false }))
+    .mockResolvedValueOnce(Response.json({ items: [saved], networkAllowed: true }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  const store = fixture(new WatchHttpGateway({ fetchImpl }));
+  const api = store.getState();
+  await api.load();
+  await api.check(saved.id);
+  expect(store.getState()).toMatchObject({ items: [saved], networkAllowed: false });
+  await api.remove(saved.id);
+  expect(fetchImpl.mock.calls[3][0]).toContain("/v2/watch/remove");
+  expect(store.getState().items).toEqual([]);
+  await api.load();
+  api.startEdit(saved);
+  await api.load();
+  expect(store.getState()).toMatchObject({
+    items: [],
+    results: {},
+    editingId: null,
+    draftName: "",
+    accessDenied: true,
+    networkAllowed: false,
+  });
+});
+
+it.each([
+  "check",
+  "checkAll",
+] as const)("ignores late %s after a workspace switch", async (method) => {
+  const gateway = stubGateway({ list: async () => ({ items: [saved] }) });
+  const store = fixture(gateway);
+  await store.getState().load();
+  const pending = store.getState()[method](saved.id);
+  store.getState().resetScope();
+  await pending;
+  expect(gateway.check).toHaveBeenCalledOnce();
+  expect(store.getState()).toMatchObject({ items: [], results: {}, busy: false });
 });

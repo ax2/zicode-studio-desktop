@@ -1,6 +1,8 @@
 import { t } from "../../i18n.js";
 import { loadResourcePreview, resourceImagePreviewLimit } from "./plugin-resource-preview-load.js";
 
+const previewUnavailable = "Could not preview this image. You can enter crop pixels manually.";
+
 export function createImageCropSelection({ container, read, isCurrent, onApply }) {
   const panel = document.createElement("section");
   panel.className = "image-crop-selection";
@@ -66,10 +68,10 @@ export function createImageCropSelection({ container, read, isCurrent, onApply }
   }
   function show(resource, previewSource) {
     clear();
-    source = previewSource?.mimeType === "image/png" ? resource : undefined;
+    source = ["image/png", "image/webp"].includes(previewSource?.mimeType) ? resource : undefined;
     metadata = previewSource;
     panel.hidden = !source;
-    if (source && metadata.byteLength > resourceImagePreviewLimit) status.textContent = t("Could not preview this PNG. You can enter crop pixels manually.");
+    if (source && metadata.byteLength > resourceImagePreviewLimit) status.textContent = t(previewUnavailable);
     controls();
   }
   function unavailable(message) {
@@ -87,7 +89,7 @@ export function createImageCropSelection({ container, read, isCurrent, onApply }
     busy = true;
     controls();
     try {
-      const result = await loadResourcePreview({ resource: { ...resource, ...metadata }, read: readChunk, isCurrent: current, unorientedPng: true });
+      const result = await loadResourcePreview({ resource: { ...resource, ...metadata }, read: readChunk, isCurrent: current, sourceCoordinates: true });
       if (!current()) return;
       objectUrl = URL.createObjectURL(result.blob);
       image.src = objectUrl;
@@ -108,7 +110,7 @@ export function createImageCropSelection({ container, read, isCurrent, onApply }
       }
       timer = setTimeout(verify, 5000);
     } catch {
-      if (current()) unavailable("Could not preview this PNG. You can enter crop pixels manually.");
+      if (current()) unavailable(previewUnavailable);
     } finally {
       if (token === revision) { busy = false; controls(); }
     }
@@ -125,7 +127,7 @@ export function createImageCropSelection({ container, read, isCurrent, onApply }
   }
   function describeArea() {
     if (!selected) {
-      status.textContent = t("Drag across the PNG to select the crop area.");
+      status.textContent = t("Drag across the image to select the crop area.");
       return;
     }
     const text = t("Left {x}, top {y}, width {width}, height {height} pixels. Arrow keys move 1 pixel. Hold Shift to move 10 pixels.");

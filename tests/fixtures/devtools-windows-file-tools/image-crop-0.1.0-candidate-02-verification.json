@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "com.zicode.devtools.image-crop",
+  "packageVersion": "0.1.0",
+  "signatureVerified": false,
+  "directoryIndexSha256": "4b90aa6d83c9a76b9d91109dc815ae34eada535f8a766a343d9b8e7c9811f2e8",
+  "files": [
+    {
+      "path": "catalog.json",
+      "size": 545,
+      "sha256": "99489ff1652aa91a1e7bc4d2c800647892b5401f435ee5c66c25ec3b2ace4b4a"
+    },
+    {
+      "path": "LICENSE",
+      "size": 1097,
+      "sha256": "9c2c89b705d4867136b15febaedc94a0ab4cfc32e98ad05f11abe8d837310732"
+    },
+    {
+      "path": "plugin.json",
+      "size": 4489,
+      "sha256": "69cfecf00444fa0c88b7b7cb8df8ba4865f850dea9f92ce2232b2367fb7c35c8"
+    },
+    {
+      "path": "provenance.json",
+      "size": 4984,
+      "sha256": "28596e9ba205b4ba78624428752438037e5ae4339bf8888f7cd93bb6b806c72c"
+    },
+    {
+      "path": "README.md",
+      "size": 1187,
+      "sha256": "1baf1b24623a4df2cf4f02367f62522d6ea03e155633793ba7d88eb4cd364c65"
+    },
+    {
+      "path": "runtime/tools.wasm",
+      "size": 839842,
+      "sha256": "47387e5df6267a877e10b843328294be5e2a7cd1da86072da9667404df9f9622"
+    },
+    {
+      "path": "schemas/crop-input.schema.json",
+      "size": 682,
+      "sha256": "58cffb1310635572fa3a96b4abfdb0c411fc6e90bfbf7db1ff72467faff93d14"
+    },
+    {
+      "path": "schemas/crop-output.schema.json",
+      "size": 956,
+      "sha256": "92df4a4df969b276a8971d456002cd5d25d87c6ef62cf99ca74889d7316b33d1"
+    }
+  ],
+  "fileCount": 8,
+  "totalBytes": 853782,
+  "directoryIndexEncoding": {
+    "hash": "SHA-256",
+    "encoding": "UTF-8",
+    "content": "files array in listed order",
+    "objectKeyOrder": [
+      "path",
+      "size",
+      "sha256"
+    ],
+    "ensureAscii": false,
+    "separators": [
+      ",",
+      ":"
+    ],
+    "trailingNewline": false
+  }
+}

@@ -632,8 +632,8 @@ export default {
   "Crop source image": "裁剪原图",
   "Crop area": "裁剪选区",
   "Left {x}, top {y}, width {width}, height {height} pixels. Arrow keys move 1 pixel. Hold Shift to move 10 pixels.": "左侧 {x}、顶部 {y}、宽 {width}、高 {height} 像素。方向键移动 1 像素，按住 Shift 移动 10 像素。",
-  "Could not preview this PNG. You can enter crop pixels manually.": "无法预览这张 PNG，仍可手动输入裁剪像素。",
-  "Drag across the PNG to select the crop area.": "拖动图片选取裁剪范围。",
+  "Could not preview this image. You can enter crop pixels manually.": "无法预览这张图片，仍可手动输入裁剪像素。",
+  "Drag across the image to select the crop area.": "拖动图片选取裁剪范围。",
   "Crop area applied. Review the pixel values before running.": "已应用选区。执行前可核对像素数值。",
   "Loading preview…": "正在加载预览…",
   "Tool output preview": "工具输出预览",
@@ -1305,6 +1305,11 @@ export default {
     "通过内容哈希检测公开网页的变化。",
   "Detect when public web pages change.": "检测公开网页何时发生变化。",
   "Open Web Watch": "打开网页监控",
+  "Enable Web Watch and allow local storage to view saved checks.":
+    "请启用网页监控并允许访问本地存储，以查看检查记录。",
+  "Saved checks are available. Allow network access to check pages again.":
+    "可查看已保存的记录。允许联网后，即可继续检查网页。",
+  "Refresh permissions": "刷新权限",
   "Watch name": "监控名称",
   "Add watcher": "添加监控",
   "Check all": "全部检查",
