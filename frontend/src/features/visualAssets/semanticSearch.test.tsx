@@ -5,6 +5,50 @@ import { SemanticSearch } from "./SemanticSearch";
 vi.mock("../../shared/i18n", () => ({ t: (s: string) => s }));
 afterEach(cleanup);
 
+it("retries local ranking without resending an already approved model search", async () => {
+  let attempts = 0;
+  const invoke = vi.fn(async (_command: string, { request }) => {
+    if (request.kind === "queryModel" && request.action.kind === "catalog") {
+      return {
+        models: [{ provider: "fixture", model: "mock", name: "Fixture", endpoint: "https://unused.invalid" }],
+      };
+    }
+    if (request.kind === "queryModel" && request.action.kind === "expand") {
+      return { concepts: [request.action.query === "账单" ? "账单" : "费用"] };
+    }
+    if (request.kind === "searchConcepts") {
+      if (++attempts === 1 || attempts === 3) throw new Error("visual_assets_busy");
+      return { matches: [{ id: 8, name: "费用.png", matched: ["费用"] }] };
+    }
+    throw new Error("Unexpected request");
+  });
+  render(<SemanticSearch invoke={invoke} workspaceId="w" sceneId="s" libraryId="l" />);
+  fireEvent.click(screen.getByText("Semantic search"));
+  fireEvent.click(screen.getByRole("button", { name: "Load search models" }));
+  fireEvent.change(await screen.findByLabelText("Search model"), { target: { value: "0" } });
+  fireEvent.change(screen.getByLabelText("Search phrase"), { target: { value: "开销" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review model search" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Retry local search" }));
+  expect(await screen.findByRole("button", { name: "费用.png" })).toBeTruthy();
+  expect(invoke.mock.calls.filter(([, { request }]) => request.action?.kind === "expand")).toHaveLength(1);
+  expect(invoke.mock.calls.filter(([, { request }]) => request.kind === "searchConcepts").map(([, args]) => args)).toEqual([
+    { workspaceId: "w", request: { kind: "searchConcepts", libraryId: "l", query: "开销", concepts: ["费用"] } },
+    { workspaceId: "w", request: { kind: "searchConcepts", libraryId: "l", query: "开销", concepts: ["费用"] } },
+  ]);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Review model search" }));
+  await screen.findByRole("button", { name: "Retry local search" });
+  fireEvent.change(screen.getByLabelText("Search phrase"), { target: { value: "账单" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Review model search" }));
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("visual_assets_control", {
+    workspaceId: "w",
+    request: { kind: "searchConcepts", libraryId: "l", query: "账单", concepts: ["账单"] },
+  }));
+});
+
 it("keeps the current matches and preview when a repeated review is canceled", async () => {
   let reviews = 0;
   let cancelReview: (() => void) | undefined;

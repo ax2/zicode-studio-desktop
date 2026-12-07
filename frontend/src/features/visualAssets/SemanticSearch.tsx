@@ -6,6 +6,7 @@ import type { Invoke } from "./AssetLibrary";
 
 type Model = { provider: string; model: string; name: string; endpoint: string };
 type Hit = { id: number; name: string; matched: string[] };
+type RankingInput = { query: string; concepts: string[] };
 
 export function SemanticSearch({
   invoke,
@@ -24,6 +25,7 @@ export function SemanticSearch({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ concepts: string[]; matches: Hit[] } | null>(null);
+  const [pendingRanking, setPendingRanking] = useState<RankingInput | null>(null);
 
   const [preview, setPreview] = useState<Hit | null>(null);
   const lifecycle = useRef(0);
@@ -41,6 +43,7 @@ export function SemanticSearch({
     if (busy) return;
     const epoch = lifecycle.current;
     const current = () => lifecycle.current === epoch;
+    let ranking = load ? null : pendingRanking;
     setBusy(true);
     setError("");
     try {
@@ -48,6 +51,7 @@ export function SemanticSearch({
         setSelected("");
         setPreview(null);
         setResult(null);
+        setPendingRanking(null);
         const response = (await request({
           kind: "queryModel",
           sceneId,
@@ -58,30 +62,34 @@ export function SemanticSearch({
         if (!response.models.length) setError(t("No search models are configured for this scene."));
         return;
       }
-      const model = models[Number(selected)];
-      if (!model || !selected || !query.trim()) return;
-      const response = (await request({
-        kind: "queryModel",
-        sceneId,
-        action: {
-          kind: "expand",
-          query: query.trim(),
-          provider: model.provider,
-          model: model.model,
-        },
-      })) as { cancelled?: boolean; concepts: string[] };
-      if (!current() || response.cancelled) return;
+      if (!ranking) {
+        const model = models[Number(selected)];
+        const phrase = query.trim();
+        if (!model || !selected || !phrase) return;
+        const response = (await request({
+          kind: "queryModel",
+          sceneId,
+          action: { kind: "expand", query: phrase, provider: model.provider, model: model.model },
+        })) as { cancelled?: boolean; concepts: string[] };
+        if (!current() || response.cancelled) return;
+        ranking = { query: phrase, concepts: response.concepts };
+      }
       const page = (await request({
         kind: "searchConcepts",
         libraryId,
-        query: query.trim(),
-        concepts: response.concepts,
+        ...ranking,
       })) as { matches: Hit[] };
       if (!current()) return;
+      setPendingRanking(null);
       setPreview(null);
-      setResult({ concepts: response.concepts, matches: page.matches });
+      setResult({ concepts: ranking.concepts, matches: page.matches });
     } catch (e) {
       if (!current()) return;
+      if (ranking) {
+        setPendingRanking(ranking);
+        setError(t("Local search could not finish. Retry using the terms already returned by the model."));
+        return;
+      }
       setError(
         t(
           String(e).includes("model_network_permission_required")
@@ -121,6 +129,8 @@ export function SemanticSearch({
             disabled={busy}
             onChange={(e) => {
               setSelected(e.target.value);
+              setPendingRanking(null);
+              setError("");
               setPreview(null);
               setResult(null);
             }}
@@ -160,6 +170,8 @@ export function SemanticSearch({
           }}
           onChange={(e) => {
             setQuery(e.target.value);
+            setPendingRanking(null);
+            setError("");
             setPreview(null);
             setResult(null);
           }}
@@ -171,7 +183,7 @@ export function SemanticSearch({
           aria-disabled={busy || undefined}
           onClick={reviewSearch}
         >
-          {t("Review model search")}
+          {t(pendingRanking ? "Retry local search" : "Review model search")}
         </button>
       </div>
       {busy && <p role="status">{t("Loading...")}</p>}
