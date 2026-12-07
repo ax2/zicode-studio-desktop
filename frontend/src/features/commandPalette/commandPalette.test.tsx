@@ -217,6 +217,25 @@ describe("command palette (React)", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it.each(["control", "fieldset"])("falls back to compact navigation when the previous %s is disabled", (kind) => {
+    const elements = mount();
+    const fieldset = document.createElement("fieldset");
+    const previous = document.createElement("input");
+    const more = document.createElement("button");
+    more.setAttribute("data-mobile-activity-more", "");
+    fieldset.append(previous);
+    document.body.append(fieldset, more);
+    previous.focus();
+    setupCommandPalette({ ...elements, commands: [{ label: "First" }] });
+    elements.button.click();
+    if (kind === "control") previous.disabled = true;
+    else fieldset.disabled = true;
+    elements.button.hidden = true;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(elements.palette.classList.contains("hidden")).toBe(true);
+    expect(document.activeElement).toBe(more);
+  });
+
   it("keeps the active search and the original return focus when reopened", () => {
     const elements = mount();
     const previous = document.createElement("input");
