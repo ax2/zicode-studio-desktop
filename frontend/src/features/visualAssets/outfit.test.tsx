@@ -194,11 +194,11 @@ it.each([
       name: "Character outfit change · Blue jacket · image-fixture",
     }),
   );
-  await screen.findByText("Request ID · saved-job");
+  const historyId = await screen.findByText("saved-job", { selector: "code" });
   if (outcome === "success") finish({});
   else fail(new Error("lost receipt"));
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
-  expect(screen.getByText("Request ID · saved-job")).toBeTruthy();
+  expect(screen.getByText("saved-job", { selector: "code" })).toBe(historyId);
   expect(actions.some((action) => action.kind === "status" && action.id === submittedId)).toBe(
     false,
   );
