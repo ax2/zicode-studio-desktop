@@ -13,6 +13,19 @@ import { parse } from "yaml";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const launch = promisify(execFile);
 
+it("requires the source checks after installing dependencies and before packaging", () => {
+  const definition = parse(read("../.github/workflows/windows-candidate.yml"));
+  const steps = definition.jobs.build.steps;
+  const install = steps.findIndex(step => step.run === "bun install --frozen-lockfile");
+  const check = steps.findIndex(step => step.run === "bun run check");
+  const packageStep = steps.findIndex(step => step.id === "package");
+  expect(install).toBeGreaterThanOrEqual(0);
+  expect(check).toBeGreaterThan(install);
+  expect(packageStep).toBeGreaterThan(check);
+  expect(steps[check].if).toBeUndefined();
+  expect(steps[check]["continue-on-error"]).toBeUndefined();
+});
+
 it("uploads one Windows installer and makes its receipt independently available before optional replay", () => {
   const definition = parse(read("../.github/workflows/windows-candidate.yml"));
   expect(Object.keys(definition.on)).toEqual(["workflow_dispatch"]);
