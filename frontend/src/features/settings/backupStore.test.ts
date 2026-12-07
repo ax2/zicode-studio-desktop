@@ -21,7 +21,7 @@ describe("workspace backup store", () => {
       if (command === "list_workspace_backups") {
         throw new Error("Cannot read backups: access denied");
       }
-      return [];
+      return null;
     });
     const store = createBackupStore({
       invoke,
@@ -43,7 +43,7 @@ describe("workspace backup store", () => {
   });
 
   it("loads workspace backups through invoke", async () => {
-    const invoke = vi.fn(async () => [
+    const invoke = vi.fn(async (command: string) => command === "workspace_restore_outcome" ? null : [
       {
         id: "b1",
         workspaceId: "ws-1",
@@ -100,7 +100,7 @@ describe("workspace backup store", () => {
           apps: ["notes"],
         };
       }
-      return undefined;
+      return null;
     });
     const store = createBackupStore({
       invoke,
@@ -115,7 +115,7 @@ describe("workspace backup store", () => {
   });
 
   it("deletes a backup through invoke", async () => {
-    const invoke = vi.fn(async () => []);
+    const invoke = vi.fn(async (command: string) => command === "list_workspace_backups" ? [] : null);
     const store = createBackupStore({
       invoke,
       getWorkspaceId: () => "ws-1",
@@ -235,4 +235,56 @@ it("shows a persisted queued restore before an older completion and blocks anoth
   expect(invoke.mock.calls.map(([command]) => command)).not.toContain("delete_workspace_backup");
   expect(invoke.mock.calls.map(([command]) => command)).not.toContain("restore_workspace_backup");
   expect(store.getState().status).toMatch(/Restore queued|恢复请求已排队/);
+});
+
+it.each(["lost response", "invalid receipt"] as const)(
+  "recovers an accepted restore without resubmitting (%s)",
+  async (condition) => {
+    const pending = { workspaceId: "ws-1", backupId: "b1", requestId: "fedcba9876543210fedcba9876543210" };
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "list_workspace_backups") return [];
+      if (command === "workspace_restore_outcome") return { pending };
+      if (command === "restore_workspace_backup") {
+        if (condition === "lost response") throw Error("Restore response lost");
+        return { ...pending, requestId: "" };
+      }
+      throw Error("Unexpected mutation");
+    });
+    const store = createBackupStore({ invoke, getWorkspaceId: () => "ws-1" });
+    await store.getState().restoreBackup(pending.backupId);
+    expect(store.getState()).toMatchObject({ queuedBackupId: pending.backupId, error: "" });
+    await store.getState().restoreBackup("other");
+    await store.getState().deleteBackup(pending.backupId);
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+      "restore_workspace_backup", "list_workspace_backups", "workspace_restore_outcome",
+    ]);
+  },
+);
+
+it("protects the selected snapshot until an unconfirmed restore status can be read", async () => {
+  let status: "offline" | "malformed" | "idle" = "offline";
+  const invoke = vi.fn(async (command: string) => {
+    if (command === "list_workspace_backups") return [];
+    if (command === "restore_workspace_backup") throw Error("Restore response lost");
+    if (command === "workspace_restore_outcome") {
+      if (status === "offline") throw Error("Cannot read restore status");
+      if (status === "malformed") return { pending: {} };
+      return null;
+    }
+    throw Error("Unexpected mutation");
+  });
+  const store = createBackupStore({ invoke, getWorkspaceId: () => "ws-1" });
+  await store.getState().restoreBackup("b1");
+  expect(store.getState().unconfirmedRestoreId).toBe("b1");
+  status = "malformed";
+  await store.getState().load();
+  expect(store.getState().unconfirmedRestoreId).toBe("b1");
+  await store.getState().restoreBackup("other");
+  await store.getState().deleteBackup("b1");
+  expect(invoke.mock.calls.filter(([command]) =>
+    command === "restore_workspace_backup" || command === "delete_workspace_backup",
+  )).toEqual([["restore_workspace_backup", { workspaceId: "ws-1", backupId: "b1" }]]);
+  status = "idle";
+  await store.getState().load();
+  expect(store.getState()).toMatchObject({ unconfirmedRestoreId: null, queuedBackupId: null, error: "" });
 });
