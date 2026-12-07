@@ -226,6 +226,12 @@ export function PluginManagerViewApp({
     ]),
   );
 
+  function reportSettingsRefresh(result: unknown) {
+    if (result && typeof result === "object" && "settingsLoaded" in result && result.settingsLoaded === false) {
+      notify?.(t("The change was saved, but plugin settings could not be refreshed. Reload plugins before making more changes."));
+    }
+  }
+
   const runAction = async (key: string, action: () => Promise<unknown>) => {
     setBusyKey(key, true);
     try {
@@ -390,7 +396,9 @@ export function PluginManagerViewApp({
             ariaPressed={Boolean(plugin.enabled)}
             onClick={() => {
               void runAction(`toggle-${plugin.id}`, async () => {
-                await registry.setEnabled?.(plugin.id, !plugin.enabled);
+                const scope = scopeKey();
+                const result = await registry.setEnabled?.(plugin.id, !plugin.enabled);
+                if (scopeKey() === scope && pageHeading.current?.isConnected) reportSettingsRefresh(result);
               });
             }}
           />
@@ -492,7 +500,9 @@ export function PluginManagerViewApp({
                     onClick={() => {
                       if (pending) return;
                       void runAction(actionKey, async () => {
-                        await registry.setPermission?.(plugin.id, permission.name, !granted);
+                        const scope = scopeKey();
+                        const result = await registry.setPermission?.(plugin.id, permission.name, !granted);
+                        if (scopeKey() === scope && pageHeading.current?.isConnected) reportSettingsRefresh(result);
                       });
                     }}
                   />

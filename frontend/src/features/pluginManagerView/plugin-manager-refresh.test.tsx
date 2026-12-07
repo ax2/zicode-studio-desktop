@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { renderPluginManagerView } from "./index";
 import type { PluginManagerRegistry } from "./PluginManagerViewApp";
 import { t } from "../../shared/i18n";
@@ -103,4 +103,19 @@ it("keeps a pending permission action focused so a rejected write can be retried
   expect(document.activeElement).toBe(button);
   expect(input.value).toBe("tool-44");
   expect(attempts).toBe(2);
+});
+
+it("reports a saved permission change separately from a failed settings refresh", async () => {
+  const container = document.createElement("div"); document.body.append(container);
+  const notify = vi.fn();
+  const setPermission = vi.fn(async () => ({ settingsLoaded: false }));
+  const registry: PluginManagerRegistry = {
+    list: () => [{ id: "fixture", name: "Fixture", description: "Synthetic fixture", origin: "developer", enabled: false,
+      permissions: { "resource.read": false }, permissionDetails: { required: [{ name: "resource.read" }] } }],
+    setPermission,
+  };
+  act(() => renderPluginManagerView({ container, registry, getTarget: () => ({ sceneId: "writing", workspaceId: "fixture" }), notify }));
+  fireEvent.click(screen.getByRole("button", { name: t("Denied") }));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith(t("The change was saved, but plugin settings could not be refreshed. Reload plugins before making more changes.")));
+  expect(setPermission).toHaveBeenCalledOnce();
 });
