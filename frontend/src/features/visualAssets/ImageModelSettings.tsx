@@ -33,6 +33,7 @@ export function ImageModelSettings({
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [manualSaveVersion, setManualSaveVersion] = useState(0);
+  const pendingKey = draft.requiresKey ? key : "";
   async function save() {
     if (busy || disabled) return;
     setBusy(true);
@@ -43,7 +44,7 @@ export function ImageModelSettings({
       const value = (await request({
         kind: "saveSettings",
         settings: draft,
-        apiKey: key || null,
+        apiKey: pendingKey || null,
       })) as {
         settings: ImageSettings;
         credentialConfigured: boolean;
@@ -87,9 +88,10 @@ export function ImageModelSettings({
               type="url"
               maxLength={2048}
               value={draft.baseUrl}
-              onChange={(event) =>
-                setDraft({ ...draft, baseUrl: event.target.value, capabilityProfile: undefined })
-              }
+              onChange={(event) => {
+                setKey("");
+                setDraft({ ...draft, baseUrl: event.target.value, capabilityProfile: undefined });
+              }}
             />
           </label>
           <label>
@@ -115,7 +117,10 @@ export function ImageModelSettings({
             <input
               type="checkbox"
               checked={draft.requiresKey}
-              onChange={(event) => setDraft({ ...draft, requiresKey: event.target.checked })}
+              onChange={(event) => {
+                if (!event.target.checked) setKey("");
+                setDraft({ ...draft, requiresKey: event.target.checked });
+              }}
             />
             {t("Endpoint requires an API key")}
           </label>
@@ -131,13 +136,15 @@ export function ImageModelSettings({
               />
             </label>
           )}
-          <p>
-            {t(
-              configured && draft.baseUrl === settings.baseUrl
-                ? "A key is configured for this endpoint."
-                : "A different endpoint needs its own API key.",
-            )}
-          </p>
+          {draft.requiresKey && (
+            <p>
+              {t(
+                configured && draft.baseUrl === settings.baseUrl
+                  ? "A key is configured for this endpoint."
+                  : "A different endpoint needs its own API key.",
+              )}
+            </p>
+          )}
           {!generation && (
             <>
               <label>
@@ -180,7 +187,7 @@ export function ImageModelSettings({
           </button>
         </fieldset>
       </form>
-      <SavedImageModels key={manualSaveVersion} settings={draft} apiKey={key} request={request} disabled={disabled || busy}
+      <SavedImageModels key={manualSaveVersion} settings={draft} apiKey={pendingKey} request={request} disabled={disabled || busy}
         onEdit={onEdit} onBusyChange={onBusyChange} onSaved={value => {
           setDraft(value.settings); setKey(""); setSaved(true); setError(""); onSaved(value);
         }} />
