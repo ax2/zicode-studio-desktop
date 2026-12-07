@@ -31,6 +31,14 @@ mod restore_startup;
 mod blog_deploy;
 mod clipboard_inbox;
 mod credential_broker;
+mod desktop_automation;
+use desktop_automation::{
+    background_automation_login_start_enabled, background_automation_worker_status,
+    finish_background_automation_worker_update, prepare_background_automation_worker_for_update,
+    release_background_worker_update_lease, reserve_background_worker_for_update,
+    set_background_automation_login_start, start_background_automation_worker,
+    stop_background_automation_worker, BackgroundWorkerUpdateLease,
+};
 mod desktop_plugin_packages;
 use desktop_plugin_packages::{
     install_previewed_developer_plugin, install_signed_plugin_package, revoke_plugin_publisher,
@@ -270,58 +278,6 @@ async fn publish_notes_notebook(
 
 type NativePiManagerState = NativePiManager;
 
-#[derive(Default)]
-struct BackgroundWorkerUpdateLease(
-    tokio::sync::Mutex<Option<(String, automation_worker::UpdateLease)>>,
-);
-
-async fn reserve_background_worker_for_update(
-    app: &AppHandle,
-    window: &WebviewWindow,
-) -> Result<(), String> {
-    require_workspace_window(window)?;
-    let state = app.state::<BackgroundWorkerUpdateLease>();
-    let mut held = state.0.lock().await;
-    if held.is_some() {
-        return Err("An app update is already in progress".into());
-    }
-    let lease = automation_worker::stop_for_update().await?;
-    *held = Some((window.label().to_owned(), lease));
-    Ok(())
-}
-
-async fn release_background_worker_update_lease(
-    app: &AppHandle,
-    window: &WebviewWindow,
-    restart_on_failure: bool,
-) -> Result<(), String> {
-    require_workspace_window(window)?;
-    let state = app.state::<BackgroundWorkerUpdateLease>();
-    let mut held = state.0.lock().await;
-    let lease = if held
-        .as_ref()
-        .is_some_and(|(owner, _)| owner == window.label())
-    {
-        held.take().map(|(_, lease)| lease)
-    } else {
-        None
-    };
-    drop(held);
-    if let Some(lease) = lease {
-        let was_running = lease.was_running();
-        drop(lease);
-        if restart_on_failure && was_running {
-            let public_dir = static_dir_for_resource(app.path().resource_dir().ok());
-            tauri::async_runtime::spawn_blocking(move || {
-                automation_worker::resume_after_update(&public_dir)
-            })
-            .await
-            .map_err(|error| format!("Automation worker restart stopped: {error}"))??;
-        }
-    }
-    Ok(())
-}
-
 const BETA_UPDATE_ENDPOINT: &str =
     "https://github.com/ax2/zicode-studio-desktop/releases/download/beta/latest.json";
 
@@ -527,76 +483,6 @@ fn require_workspace_window(window: &WebviewWindow) -> Result<reqwest::Url, Stri
         return Err("Automation worker controls require the desktop host origin".into());
     }
     Ok(current)
-}
-
-#[tauri::command]
-fn background_automation_worker_status(window: WebviewWindow) -> Result<String, String> {
-    require_workspace_window(&window)?;
-    automation_worker::status().map(str::to_owned)
-}
-
-#[tauri::command]
-async fn start_background_automation_worker(
-    app: AppHandle,
-    window: WebviewWindow,
-) -> Result<String, String> {
-    require_workspace_window(&window)?;
-    let public_dir = static_dir_for_resource(app.path().resource_dir().ok());
-    tauri::async_runtime::spawn_blocking(move || automation_worker::start(&public_dir))
-        .await
-        .map_err(|error| format!("Automation worker launch stopped: {error}"))?
-        .map(str::to_owned)
-}
-
-#[tauri::command]
-async fn background_automation_login_start_enabled(
-    app: AppHandle,
-    window: WebviewWindow,
-) -> Result<bool, String> {
-    require_workspace_window(&window)?;
-    tauri::async_runtime::spawn_blocking(move || automation_login_start::enabled(&app))
-        .await
-        .map_err(|error| format!("Background login start check stopped: {error}"))?
-}
-
-#[tauri::command]
-async fn set_background_automation_login_start(
-    app: AppHandle,
-    window: WebviewWindow,
-    enabled: bool,
-) -> Result<bool, String> {
-    require_workspace_window(&window)?;
-    let public_dir = static_dir_for_resource(app.path().resource_dir().ok());
-    if enabled && !public_dir.join("index.html").is_file() {
-        return Err("Automation worker resources are unavailable".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || automation_login_start::set(&app, enabled))
-        .await
-        .map_err(|error| format!("Background login start update stopped: {error}"))?
-}
-
-#[tauri::command]
-fn stop_background_automation_worker(window: WebviewWindow) -> Result<String, String> {
-    require_workspace_window(&window)?;
-    automation_worker::request_stop_explicit()?;
-    Ok("stopping".into())
-}
-
-#[tauri::command]
-async fn prepare_background_automation_worker_for_update(
-    app: AppHandle,
-    window: WebviewWindow,
-) -> Result<(), String> {
-    reserve_background_worker_for_update(&app, &window).await
-}
-
-#[tauri::command]
-async fn finish_background_automation_worker_update(
-    app: AppHandle,
-    window: WebviewWindow,
-    restart_on_failure: bool,
-) -> Result<(), String> {
-    release_background_worker_update_lease(&app, &window, restart_on_failure).await
 }
 
 /// Read-only logical sizes for common generated directories in a registered workspace.
