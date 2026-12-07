@@ -5,6 +5,41 @@ import { Blog, type Invoke, type Site } from "./index";
 
 afterEach(cleanup);
 
+it("reports a saved Astro article even when the subsequent site refresh fails", async () => {
+  setLocale("en");
+  // Same CRLF Astro metadata fixture used by article.test.ts.
+  const original = "---\r\ntitle: '示例' # 保留注释\r\nslug: test\r\nurlSlug: override\r\npubDate: 2024-01-01\r\ncategory: 分类\r\ncustom:\r\n  keep: true\r\n---\r\n正文\r\n---\r\n";
+  const site: Site = { root:"C:/fixture/astro", paths:["test.mdx"], framework:"astro", homepagePicks:false, changedPaths:[], pendingPush:false };
+  let lists=0;
+  let saved = "";
+  const invoke = vi.fn(async (request) => {
+    if (request.action === "list") {
+      if (++lists > 1) throw Error("blog_read_failed");
+      return { ...site, root:null, paths:[] };
+    }
+    if (request.action === "choose") return site;
+    if (request.action === "read") return original;
+    if (request.action === "save") { saved=String(request.text); return saved; }
+    throw Error("unexpected action");
+  }) as Invoke;
+  const view=render(<Blog invoke={invoke} />);
+  fireEvent.click(await view.findByRole("button", { name:"Choose blog folder" }));
+  fireEvent.click(await view.findByRole("button", { name:"test.mdx" }));
+  fireEvent.change(await view.findByLabelText("Title"), { target:{value:"更新标题"} });
+  fireEvent.change(view.getByLabelText("Tags (comma separated)"), { target:{value:"一, 二"} });
+  fireEvent.click(view.getByRole("button", { name:"Markdown preview" }));
+  expect(view.getByRole("article", { name:"Markdown preview" }).textContent).toContain("更新标题");
+  fireEvent.click(view.getByRole("button", { name:"Markdown preview" }));
+  fireEvent.click(view.getByRole("button", { name:"Save article" }));
+  await waitFor(()=>expect(view.getByRole("status").textContent).toContain("Article saved locally"));
+  expect(view.getByRole("status").textContent).toContain("The article could not be read.");
+  expect(saved).toContain("# 保留注释");
+  expect(saved).toContain("custom:\r\n  keep: true");
+  expect(saved).toContain("正文\r\n---\r\n");
+  expect((view.getByRole("button", { name:"Save article" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ action:"save", site:site.root, path:"test.mdx", expected:original }));
+});
+
 it.each([
   ["astro", "dist"],
   ["hugo", "public"],
