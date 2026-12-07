@@ -34,7 +34,7 @@ export function setupNotesApp(options: NotesStoreOptions): NotesAppHandle | null
       : undefined
   );
   const store = createNotesStore({ ...options, draftRepository });
-  const stopSyncRefresh = watchNotesSyncLocalChanges(() => options.getTarget?.()?.workspaceId, () => store.getState().load({ preserveSelection: true }));
+  const stopSyncRefresh = watchNotesSyncLocalChanges(() => options.getTarget?.()?.workspaceId, () => store.getState().load({ preserveSelection: true, refreshOpenNote: true }));
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
 

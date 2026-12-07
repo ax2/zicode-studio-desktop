@@ -222,7 +222,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   backlinks: NoteBacklink[];
   similarNotes: SimilarNote[];
   saveDisabled: boolean;
-  load(options?: { preserveSelection?: boolean }): Promise<void>;
+  load(options?: { preserveSelection?: boolean; refreshOpenNote?: boolean }): Promise<void>;
   applyFilter(options?: { tag?: string | null; sourceOnly?: boolean }): Promise<void>;
   selectNote(summary: NoteSummary): Promise<Note | undefined>;
   loadBacklinks(note: Note): Promise<void>;
@@ -424,10 +424,13 @@ export function createNotesStore(options: NotesStoreOptions) {
     similarNotes: [],
     saveDisabled: true,
 
-    async load({ preserveSelection = true } = {}) {
+    async load({ preserveSelection = true, refreshOpenNote = false } = {}) {
       const state = get();
       const scope = operationScope.capture();
       const request = ++loadSequence;
+      const selection = noteSelectionSequence;
+      const view = editorViewRevision;
+      const editor = editorFingerprint(state);
       const orderRevision = ordering.revision;
       const orderIdleAtStart = ordering.pending === 0;
       const current = () => scope.isCurrent() && request === loadSequence;
@@ -466,6 +469,32 @@ export function createNotesStore(options: NotesStoreOptions) {
         if (freshOrder && ordering.saved === null && !ordering.triedMigration && ranks.some(id => snapshot.notebooks.some(book => book.id === id))) {
           ordering.triedMigration = true;
           persistOrder(snapshot.notebooks.map(book => book.id));
+        }
+        // A sync can change the open note on disk. Re-read only a clean,
+        // unchanged editor, never saving or replacing an in-progress draft.
+        const canRefreshEditor = () => {
+          const currentState = get();
+          return current() && selection === noteSelectionSequence && view === editorViewRevision &&
+            !currentState.dirty && !currentState.editorLocked && !currentState.transferBusy &&
+            !currentState.attachmentTarget && !currentState.editorConflict &&
+            editorFingerprint(currentState) === editor &&
+            currentState.selectedNote === state.selectedNote &&
+            currentState.selectedNote?.id === state.selectedNote?.id &&
+            currentState.selectedNote?.notebookId === state.selectedNote?.notebookId;
+        };
+        if (refreshOpenNote && state.selectedNote && !state.dirty && canRefreshEditor()) {
+          const note = state.selectedNote;
+          const response = await gateway.get(scope.sceneId, scope.workspaceId, note.notebookId, note.id);
+          if (canRefreshEditor() && response.note.id === note.id && response.note.notebookId === note.notebookId) {
+            set({
+              selectedNote: response.note,
+              draftTitle: response.note.title,
+              draftIcon: response.note.icon || DEFAULT_NOTE_ICON,
+              draftContent: response.note.content,
+              draftTags: [...(response.note.tags || [])],
+              editorConflict: null,
+            });
+          }
         }
       } catch (error) {
         if (current()) set({ error: localizeNotesHostError(error) });
