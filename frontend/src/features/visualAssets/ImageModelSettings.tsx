@@ -139,9 +139,11 @@ export function ImageModelSettings({
           {draft.requiresKey && (
             <p>
               {t(
-                configured && draft.baseUrl === settings.baseUrl
-                  ? "A key is configured for this endpoint."
-                  : "A different endpoint needs its own API key.",
+                draft.baseUrl !== settings.baseUrl
+                  ? "A different endpoint needs its own API key."
+                  : configured
+                    ? "A key is configured for this endpoint."
+                    : "No key is configured for this endpoint.",
               )}
             </p>
           )}

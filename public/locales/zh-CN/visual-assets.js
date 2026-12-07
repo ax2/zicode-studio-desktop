@@ -149,6 +149,7 @@ export default {
   "API key (stored on this computer)": "API 密钥（保存在本机）",
   "A key is configured for this endpoint.": "已为此接口配置密钥。",
   "A different endpoint needs its own API key.": "更换接口后需单独配置对应密钥。",
+  "No key is configured for this endpoint.": "当前接口尚未配置 API 密钥。",
   "Save image model settings": "保存图像模型设置",
   "Image model settings saved.": "图像模型设置已保存。",
   "Choosing a new image stores a local copy. Nothing is uploaded yet.":
