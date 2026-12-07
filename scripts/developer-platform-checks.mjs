@@ -445,7 +445,7 @@ export function runStep(step, { cwd, directory, env, spawn = spawnSync }) {
       shell: false,
       windowsHide: true,
       stdio: ["ignore", fd, fd],
-      timeout: 30 * 60 * 1000,
+      timeout: step.timeoutMs ?? 30 * 60 * 1000,
     });
   } catch (error) {
     result = { error, status: null };
@@ -488,11 +488,11 @@ export function runWindowsReuseBatch({ cwd, directory, env, spawn = spawnSync })
   const runner = join(cwd, "scripts", "developer-platform-rust-runner.mjs");
   const config = `target.x86_64-pc-windows-msvc.runner=${JSON.stringify([process.execPath, runner])}`;
   const step = { id: "rust-reuse-batch", command: "cargo", args: ["test", "--manifest-path", MANIFEST,
-    "--locked", "--bin", "zicode-studio-desktop", "--config", config, "--", "--ignored"] };
+    "--locked", "--bin", "zicode-studio-desktop", "--config", config, "--", "--ignored"], timeoutMs: 90 * 60 * 1000 };
   const batch = runStep(step, { cwd, directory, spawn, env: { ...env, CARGO_TARGET_DIR: target, ZICODE_REUSE_OUTPUT: directory } });
   try {
     const report = JSON.parse(readFileSync(join(directory, "rust-reuse-results.json"), "utf8"));
-    if (report.schemaVersion !== 1 || !Array.isArray(report.results) ||
+    if (report.schemaVersion !== 1 || !/^[a-f0-9]{64}$/.test(report.executableSha256) || !Array.isArray(report.results) ||
         report.results.length !== REUSABLE_TEST_IDS.length ||
         report.results.some((result, index) => result.id !== REUSABLE_TEST_IDS[index]) ||
         report.passed !== report.results.every(result => result.status === "passed") ||
