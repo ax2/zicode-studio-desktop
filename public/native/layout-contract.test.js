@@ -447,7 +447,19 @@ describe("desktop three-region layout contract", () => {
 
   it("keeps mobile connection, install, and startup failure surfaces narrow-screen safe", () => {
     expect(mobileExperienceCss).toMatch(
-      /@media \(max-width: 768px\), \(max-height: 520px\) and \(pointer: coarse\)[\s\S]*?\.mobile-connection-status\s*\{[\s\S]*?width:\s*12px[\s\S]*?height:\s*12px/,
+      /^\.mobile-connection-status\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/m,
+    );
+    expect(mobileExperienceCss).toMatch(
+      /\.session-header\s+\.mobile-connection-status\s*\{[^}]*position:\s*relative;[^}]*inset:\s*auto;/,
+    );
+    expect(mobileExperienceCss).toMatch(
+      /\.mobile-connection-status\[data-state="stalled"\]\s*\{[^}]*width:\s*auto;[^}]*height:\s*auto;/,
+    );
+    expect(mobileExperienceCss).toMatch(
+      /\.mobile-connection-retry\s*\{[^}]*width:\s*var\(--space-11\);[^}]*height:\s*var\(--space-11\);/,
+    );
+    expect(mobileExperienceCss).toMatch(
+      /@media \(max-width: 768px\), \(max-height: 520px\) and \(pointer: coarse\)\s*\{\s*body:has\(#sidebar:not\(\[hidden\]\):not\(\.collapsed\)\)\s+\.mobile-connection-status\s*\{\s*display:\s*none\s*!important;/,
     );
     expect(mobileExperienceCss).toMatch(
       /@media \(max-width: 420px\)[\s\S]*?\.mobile-install-card\s*\{[\s\S]*?flex-direction:\s*column/,
