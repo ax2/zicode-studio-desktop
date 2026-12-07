@@ -10,6 +10,30 @@ const original: ImageSettings = { baseUrl: "https://images.example.org/v1", mode
 const second: ImageSettings = { ...original, baseUrl: "http://127.0.0.1:8188/v1", model: "local-manual", requiresKey: false };
 afterEach(() => { cleanup(); setLocale("zh-CN"); vi.restoreAllMocks(); });
 
+it("does not ask to replace settings when only the post-selection list refresh fails", async () => {
+  setLocale("en");
+  let reads = 0;
+  const request = vi.fn(async (action: Record<string, unknown>) => {
+    if (action.kind === "modelProfiles") {
+      if (++reads === 2) throw new Error("list unavailable");
+      return { profiles: [{ id: "one", name: "Existing", settings: original }, { id: "two", name: "Local", settings: second }], selectedProfileId: reads === 1 ? "one" : "two" };
+    }
+    if (action.kind === "selectModelProfile") return { settings: second, credentialConfigured: false, selectedProfileId: "two" };
+    throw new Error("unexpected request");
+  });
+  const onSaved = vi.fn();
+  render(<SavedImageModels settings={original} apiKey="" request={request} disabled={false} onSaved={onSaved} onEdit={() => {}} onBusyChange={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Load saved models" }));
+  await waitFor(() => expect((screen.getByLabelText("Active image model") as HTMLSelectElement).value).toBe("one"));
+  fireEvent.change(screen.getByLabelText("Active image model"), { target: { value: "two" } });
+  await screen.findByRole("alert");
+  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ settings: second }));
+  expect(screen.queryByRole("button", { name: "Reload image settings" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Load saved models" }));
+  await waitFor(() => expect(reads).toBe(3));
+  expect(request.mock.calls.filter(([a]) => a.kind === "selectModelProfile")).toHaveLength(1);
+});
+
 it("recovers current settings explicitly after an uncertain model selection", async () => {
   setLocale("en");
   let failRead = true;

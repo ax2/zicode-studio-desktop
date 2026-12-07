@@ -25,16 +25,18 @@ export function SavedImageModels({ settings, apiKey, request, disabled, onSaved,
     if (busy || disabled) return;
     setBusy(true); onBusyChange(true); setError("");
     if (action) onEdit();
+    let mutationAcknowledged = false;
     try {
       if (action) {
         const value = await request(action) as Saved;
         if (!value?.settings) throw new Error("visual_assets_model_profiles_unavailable");
         onSaved(value); setSelected(value.selectedProfileId ?? "");
+        mutationAcknowledged = true;
         setNeedsRecovery(false);
         if (action.kind === "saveModelProfile") setName("");
       }
       await read();
-    } catch (reason) { setError(t(outfitError(reason))); if (action) setNeedsRecovery(true); }
+    } catch (reason) { setError(t(outfitError(reason))); if (action && !mutationAcknowledged) setNeedsRecovery(true); }
     finally { setBusy(false); onBusyChange(false); }
   }
   async function recover() {
