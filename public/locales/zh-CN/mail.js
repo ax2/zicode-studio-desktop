@@ -145,6 +145,7 @@ export default {
   "Delivery is unknown. Check Gmail Sent before composing another copy. Studio will not resend this revision.": "投递结果未知。请先检查 Gmail 的“已发送”再决定是否另写一封；Studio 不会重投此版本。",
   "Add attachment": "添加附件",
   "Attachment change saved. Reload the draft attachments to continue.": "附件变更已保存。请重新载入草稿附件后继续。",
+  "Could not confirm the attachment change. Reload the draft attachments to continue.": "无法确认附件变更结果。请重新载入草稿附件后继续。",
   "Remove attachment": "移除附件",
   "Gmail": "Gmail 邮箱",
   "Local drafts only. No mailbox is connected.": "当前仅支持本地草稿，尚未连接邮箱。",
