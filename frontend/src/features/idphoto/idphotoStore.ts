@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { friendlyPluginError } from "../../shared/hostErrors";
 import { t } from "../../shared/i18n";
+import { downscaleImage } from "./idphotoLogic";
 
 export interface IdPhotoLayoutResult {
   ok: boolean;
@@ -94,6 +95,7 @@ export interface IdPhotoState {
   busy: boolean;
   error: string;
   result: IdPhotoLayoutResult | null;
+  readPhoto(file: File): Promise<void>;
   setPhoto(photo: string, name: string): void;
   setTemplate(templateId: string): void;
   setSheet(sheetId: string): void;
@@ -107,6 +109,7 @@ export interface IdPhotoState {
   removeSlot(index: number): void;
   updateSlot(index: number, template: string, count: number): void;
   layout(): Promise<void>;
+  setTarget(): void;
   reset(): void;
   resetAll(): void;
 }
@@ -117,8 +120,21 @@ export interface IdPhotoOptions {
   notify(message: string): void;
 }
 
+function sameTarget(left: ReturnType<IdPhotoOptions["getTarget"]>, right: ReturnType<IdPhotoOptions["getTarget"]>) {
+  return left.sceneId === right.sceneId && left.workspaceId === right.workspaceId;
+}
+
 export function createIdPhotoStore(options: IdPhotoOptions) {
   const { gateway = new IdPhotoHttpGateway(), getTarget, notify } = options;
+  let scope = getTarget();
+  let layoutRevision = 0;
+  let photoRevision = 0;
+
+  function clearLayout() {
+    layoutRevision += 1;
+    return { busy: false, result: null, error: "" };
+  }
+
   return create<IdPhotoState>()((set, get) => ({
     photo: "",
     photoName: "",
@@ -137,53 +153,68 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
     error: "",
     result: null,
 
+    async readPhoto(file) {
+      const revision = ++photoRevision;
+      const target = getTarget();
+      const isCurrent = () => revision === photoRevision && sameTarget(target, getTarget());
+      try {
+        const photo = await downscaleImage(file);
+        if (isCurrent()) get().setPhoto(photo, file.name);
+      } catch (error) {
+        if (isCurrent()) set({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+
     setPhoto(photo, name) {
-      set({ photo, photoName: name, result: null, error: "" });
+      photoRevision += 1;
+      set({ photo, photoName: name, ...clearLayout() });
     },
     setTemplate(templateId) {
-      set({ templateId, result: null, error: "" });
+      set({ templateId, ...clearLayout() });
     },
     setSheet(sheetId) {
-      set({ sheetId, result: null, error: "" });
+      set({ sheetId, ...clearLayout() });
     },
     setBackground(background) {
-      set({ background, result: null, error: "" });
+      set({ background, ...clearLayout() });
     },
     setTolerance(tolerance) {
-      set({ tolerance, result: null, error: "" });
+      set({ tolerance, ...clearLayout() });
     },
     setBorderPx(borderPx) {
-      set({ borderPx, result: null, error: "" });
+      set({ borderPx, ...clearLayout() });
     },
     setGrid(cols, rows, autoGrid) {
-      set({ cols, rows, autoGrid, result: null, error: "" });
+      set({ cols, rows, autoGrid, ...clearLayout() });
     },
     setMixed(mixed) {
-      set({ mixed, result: null, error: "" });
+      set({ mixed, ...clearLayout() });
     },
     setCrop(crop) {
-      set({ crop, result: null, error: "" });
+      set({ crop, ...clearLayout() });
     },
     addSlot() {
       const slots = [...get().slots, { template: "one_inch", count: 2 }];
-      set({ slots, result: null, error: "" });
+      set({ slots, ...clearLayout() });
     },
     removeSlot(index) {
       const slots = get().slots.filter((_, i) => i !== index);
-      set({ slots: slots.length > 0 ? slots : [{ template: "one_inch", count: 2 }], result: null, error: "" });
+      set({ slots: slots.length > 0 ? slots : [{ template: "one_inch", count: 2 }], ...clearLayout() });
     },
     updateSlot(index, template, count) {
       const slots = get().slots.map((slot, i) =>
         i === index ? { template, count: Math.max(1, count) } : slot,
       );
-      set({ slots, result: null, error: "" });
+      set({ slots, ...clearLayout() });
     },
 
     async layout() {
       const state = get();
       if (!state.photo || state.busy) return;
       const target = getTarget();
-      set({ busy: true, error: "", result: null });
+      const revision = ++layoutRevision;
+      const isCurrent = () => revision === layoutRevision && sameTarget(target, getTarget());
+      set({ busy: true, error: "" });
       try {
         const result = await gateway.layout({
           sceneId: target.sceneId,
@@ -201,9 +232,11 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
                 ...(state.autoGrid ? {} : { cols: state.cols || undefined, rows: state.rows || undefined }),
               }),
         });
+        if (!isCurrent()) return;
         set({ result, busy: false });
         notify(t("ID photo layout generated"));
       } catch (error) {
+        if (!isCurrent()) return;
         set({
           busy: false,
           error: friendlyPluginError(error),
@@ -211,17 +244,25 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
       }
     },
 
+    setTarget() {
+      const next = getTarget();
+      if (sameTarget(scope, next)) return;
+      scope = next;
+      get().reset();
+    },
+
     reset() {
+      photoRevision += 1;
       set({
         photo: "",
         photoName: "",
-        result: null,
-        error: "",
-        busy: false,
+        crop: null,
+        ...clearLayout(),
       });
     },
 
     resetAll() {
+      photoRevision += 1;
       set({
         photo: "",
         photoName: "",
@@ -236,9 +277,7 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
         mixed: false,
         slots: [{ template: "one_inch", count: 4 }],
         crop: null,
-        busy: false,
-        error: "",
-        result: null,
+        ...clearLayout(),
       });
     },
   }));

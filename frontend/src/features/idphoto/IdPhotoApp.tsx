@@ -5,7 +5,6 @@ import { t } from "../../shared/i18n";
 import { mountPluginSurface } from "../../shared/reactMount.js";
 import { Select } from "../../shared/Select";
 import {
-  downscaleImage,
   formatResultSize,
   IDPHOTO_BACKGROUNDS,
   IDPHOTO_SHEETS,
@@ -27,6 +26,7 @@ export type IdPhotoAppApi = {
   handlesCommand(commandId: string): boolean;
   executeCommand(): void;
   refresh(): Promise<void>;
+  setTarget(): void;
 };
 
 interface CropRect {
@@ -250,12 +250,7 @@ function IdPhotoMain({ store }: { store: IdPhotoStore }) {
   const sheet = IDPHOTO_SHEETS.find((candidate) => candidate.id === sheetId);
 
   const pickFile = (file: File | null | undefined) => {
-    if (!file) return;
-    void downscaleImage(file)
-      .then((dataUrl) => store.getState().setPhoto(dataUrl, file.name))
-      .catch((error: unknown) => {
-        store.setState({ error: error instanceof Error ? error.message : String(error) });
-      });
+    if (file) void store.getState().readPhoto(file);
   };
 
   const printResult = () => {
@@ -663,6 +658,7 @@ export function createIdPhotoApp(options: IdPhotoOptions): IdPhotoAppApi {
       contentRoot?.unmount();
       navRoot = null;
       contentRoot = null;
+      store.getState().reset();
     },
     handlesCommand(commandId) {
       return commandId === "idphoto.open";
@@ -673,6 +669,9 @@ export function createIdPhotoApp(options: IdPhotoOptions): IdPhotoAppApi {
     },
     refresh() {
       return Promise.resolve();
+    },
+    setTarget() {
+      store.getState().setTarget();
     },
   };
 }

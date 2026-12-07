@@ -1,4 +1,5 @@
 import { appendFileSync, lstatSync, readFileSync } from "node:fs";
+import { assertBaseNotes } from "./render-release-issues.mjs";
 const tag = process.argv[2];
 if (!/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag)) throw Error("Invalid release tag");
 function required(suffix) {
@@ -9,7 +10,7 @@ function required(suffix) {
   if (!content.trim()) throw Error(`Empty release input: ${name}`);
   return content;
 }
-required("md");
+assertBaseNotes(required("md"));
 const plan = JSON.parse(required("issues.json"));
 if (!Array.isArray(plan.milestones) || !plan.milestones.includes(tag))
   throw Error(`Release issue snapshot does not include ${tag}`);

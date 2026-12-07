@@ -508,7 +508,8 @@ impl CapabilityBroker {
 
     fn list_habits(&self, workspace_id: &str) -> Result<Value, CapabilityError> {
         let workspace_root = self.workspace_root(workspace_id)?;
-        let (habits, entries) = crate::habit_tracker::list(&workspace_root);
+        let (habits, entries) = crate::habit_tracker::list(&workspace_root)
+            .map_err(|error| CapabilityError::new("habits_unavailable", error))?;
         Ok(json!({ "habits": habits, "entries": entries }))
     }
 

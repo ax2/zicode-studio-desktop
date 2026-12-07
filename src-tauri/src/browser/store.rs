@@ -67,6 +67,8 @@ mod search_preferences;
 pub use search_preferences::SearchEngine;
 #[path = "profile_settings.rs"]
 pub(crate) mod profile_settings;
+#[path = "startup_portability.rs"]
+pub(crate) mod startup_portability;
 #[path = "profile_preferences.rs"]
 mod profile_preferences;
 pub struct Store(Connection);
@@ -137,6 +139,11 @@ impl Store {
             id INTEGER PRIMARY KEY CHECK(id=1), vertical INTEGER NOT NULL CHECK(vertical IN (0,1))
         );").map_err(|err| err.to_string())?;
         tx.execute_batch("CREATE TABLE IF NOT EXISTS browser_user_agents(profile TEXT PRIMARY KEY, value TEXT NOT NULL);").map_err(|e| e.to_string())?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS browser_startup_generation (id INTEGER PRIMARY KEY CHECK(id=1), generation INTEGER NOT NULL);
+            INSERT OR IGNORE INTO browser_startup_generation VALUES(1,0);
+            CREATE TRIGGER IF NOT EXISTS browser_startup_changed AFTER UPDATE OF startup ON browser_preferences
+            WHEN OLD.startup <> NEW.startup BEGIN UPDATE browser_startup_generation SET generation=generation+1 WHERE id=1; END;")
+            .map_err(|e| e.to_string())?;
         tx.execute_batch("CREATE TABLE IF NOT EXISTS browser_http_proxies(profile TEXT PRIMARY KEY, value TEXT NOT NULL);")
             .map_err(|error| error.to_string())?;
         // A side table preserves HTML sibling order without making bookmarks unreadable on downgrade.

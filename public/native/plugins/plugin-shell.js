@@ -21,6 +21,11 @@ const SETTINGS_VIEW_ID = "core.settings";
 const HELP_VIEW_ID = "core.help";
 const MANAGER_FILTER_STORAGE_KEY = "zicode.plugin-manager.filter";
 const SHELL_VIEW_IDS = new Set([MANAGER_VIEW_ID, SETTINGS_VIEW_ID, HELP_VIEW_ID, TOOL_CENTER_ID]);
+const COMPACT_CONTENT_FIRST_IDS = new Set([
+  SETTINGS_VIEW_ID,
+  "com.zicode.automation",
+  "com.zicode.tasks",
+]);
 const MOBILE_PRIMARY_ACTIVITY_IDS = new Set([
   "com.zicode.mail",
   CHAT_PLUGIN_ID,
@@ -465,7 +470,7 @@ export function setupPluginShell({
     return CHAT_PLUGIN_ID;
   }
 
-  async function activateFromNavigation(pluginId, { showNavigation = true } = {}) {
+  async function activateFromNavigation(pluginId, { showNavigation = !COMPACT_CONTENT_FIRST_IDS.has(pluginId) } = {}) {
     if (pendingMobileMenuBack && !await pendingMobileMenuBack.done) return false;
     // The open More menu already has its own history entry. Turn it into
     // the destination entry so Back returns directly to the prior application.

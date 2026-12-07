@@ -3,13 +3,13 @@ import { flushSync } from "react-dom";
 import type { Root } from "react-dom/client";
 import { friendlyPluginError } from "../../shared/hostErrors";
 import { t } from "../../shared/i18n";
-import { createFinanceSessionEntry } from "./finance-session-entry";
 import { mountPluginSurface } from "../../shared/reactMount.js";
 import {
   FinanceContentApp,
   FinanceNavApp,
   type FinanceWorkbenchController,
 } from "./FinanceWorkbenchApp";
+import { createFinanceSessionEntry } from "./finance-session-entry";
 import { type FinanceResponse, shortTimestamp } from "./financeWorkbenchLogic";
 import {
   createFinanceWorkbenchStore,
@@ -24,7 +24,12 @@ export interface FinanceWorkbenchOptions {
       options?: { timeoutMs?: number },
     ): Promise<FinanceResponse>;
   };
-  getTarget?(): { sceneId?: string; workspaceId?: string } | null;
+  getTarget?(): {
+    sceneId?: string;
+    workspaceId?: string;
+    sessionId?: string;
+    instanceId?: string;
+  } | null;
   openConfiguration?(): void;
   openSceneSettings?(): void;
   createFinanceSession?(): Promise<unknown>;
@@ -63,15 +68,25 @@ export function setupFinanceWorkbench({
 }: FinanceWorkbenchOptions): FinanceWorkbenchHandle | null {
   if (!configGateway) return null;
   const store = createFinanceWorkbenchStore();
+  const scopeKey = () => {
+    const target = getTarget?.();
+    return JSON.stringify([
+      target?.sceneId ?? null,
+      target?.workspaceId ?? null,
+      target?.sessionId ?? null,
+      target?.instanceId ?? null,
+    ]);
+  };
+  let currentScope = scopeKey();
+  let scopeEpoch = 0;
+  let paperRequest = 0;
   const sessionEntry = createFinanceSessionEntry(createFinanceSession);
   let navigationContainer: HTMLElement | null = null;
   let contentContainer: HTMLElement | null = null;
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
 
-  const commit = (
-    patch: Partial<ReturnType<FinanceWorkbenchStoreHook["getState"]>>,
-  ) => {
+  const commit = (patch: Partial<ReturnType<FinanceWorkbenchStoreHook["getState"]>>) => {
     store.setState(patch);
     flushSync(() => {});
   };
@@ -91,16 +106,21 @@ export function setupFinanceWorkbench({
           ? { ...result, error: localizeFinanceError(result.error) }
           : result,
       )
-      .catch((error: unknown): FinanceResponse => ({
-        ok: false,
-        error: localizeFinanceError(error),
-      }));
+      .catch(
+        (error: unknown): FinanceResponse => ({
+          ok: false,
+          error: localizeFinanceError(error),
+        }),
+      );
 
   const setBusy = (key: string, busy: boolean) => {
     commit({ busy: { ...store.getState().busy, [key]: busy } });
   };
 
-  const setResult = (key: keyof ReturnType<FinanceWorkbenchStoreHook["getState"]>, value: unknown) => {
+  const setResult = (
+    key: keyof ReturnType<FinanceWorkbenchStoreHook["getState"]>,
+    value: unknown,
+  ) => {
     commit({ [key]: value } as Partial<ReturnType<FinanceWorkbenchStoreHook["getState"]>>);
   };
 
@@ -142,7 +162,10 @@ export function setupFinanceWorkbench({
       );
       notify({ message: t("Added to Artifacts"), type: "success" });
     } catch {
-      notify({ message: t("Result was shown but could not be added to Artifacts"), type: "warning" });
+      notify({
+        message: t("Result was shown but could not be added to Artifacts"),
+        type: "warning",
+      });
     }
   }
 
@@ -160,7 +183,11 @@ export function setupFinanceWorkbench({
 
   async function loadPaperAccounts() {
     setResult("paperAccounts", { ok: false, error: t("Loading paper accounts…") });
+    const epoch = scopeEpoch;
+    const key = scopeKey();
+    const request = ++paperRequest;
     const result = await call("finance_paper_accounts", { action: "list" });
+    if (epoch !== scopeEpoch || key !== scopeKey() || request !== paperRequest) return;
     setResult("paperAccounts", result);
   }
 
@@ -295,7 +322,9 @@ export function setupFinanceWorkbench({
       if (!result?.ok) {
         setResult(
           "research",
-          result?.error ? { ok: false, error: result.error } : { ok: false, error: t("Could not save research card") },
+          result?.error
+            ? { ok: false, error: result.error }
+            : { ok: false, error: t("Could not save research card") },
         );
         return;
       }
@@ -305,6 +334,8 @@ export function setupFinanceWorkbench({
     removeResearchCard,
     refreshPaperAccounts: () => void loadPaperAccounts(),
     async createPaperAccount(account) {
+      const epoch = scopeEpoch,
+        key = scopeKey();
       setBusy("paperAccount", true);
       const result = await call("finance_paper_accounts", {
         action: "create",
@@ -312,6 +343,7 @@ export function setupFinanceWorkbench({
         baseCurrency: account.baseCurrency,
         initialCash: account.initialCash,
       });
+      if (epoch !== scopeEpoch || key !== scopeKey()) return;
       setBusy("paperAccount", false);
       if (!result?.ok) {
         setResult("paperAccounts", {
@@ -323,11 +355,15 @@ export function setupFinanceWorkbench({
       await loadPaperAccounts();
     },
     async removePaperAccount(accountId) {
+      const epoch = scopeEpoch,
+        key = scopeKey();
       if (!(await confirmRemove(t("Remove this paper account? This cannot be undone.")))) {
         return;
       }
+      if (epoch !== scopeEpoch || key !== scopeKey()) return;
       setBusy("paperAccount", true);
       const result = await call("finance_paper_accounts", { action: "remove", accountId });
+      if (epoch !== scopeEpoch || key !== scopeKey()) return;
       setBusy("paperAccount", false);
       if (!result?.ok) {
         setResult("paperAccounts", {
@@ -346,10 +382,7 @@ export function setupFinanceWorkbench({
       const result = await call("finance_paper_order", { input: parsed });
       setBusy("paperOrder", false);
       if (!result?.ok) {
-        setResult(
-          "paperOrder",
-          result?.error || t("Could not record simulated order."),
-        );
+        setResult("paperOrder", result?.error || t("Could not record simulated order."));
         return;
       }
       setResult("paperOrder", t("Simulated order recorded."));
@@ -397,7 +430,21 @@ export function setupFinanceWorkbench({
 
   function setTarget() {
     const sceneId = getTarget?.()?.sceneId ?? null;
-    commit({ sceneId });
+    const nextScope = scopeKey();
+    if (nextScope !== currentScope) {
+      currentScope = nextScope;
+      scopeEpoch += 1;
+      paperRequest += 1;
+      commit({
+        sceneId,
+        paperAccounts: null,
+        busy: { ...store.getState().busy, paperAccount: false },
+      });
+      if (sceneId === "finance" && store.getState().activeViewId === "paper")
+        void loadPaperAccounts();
+    } else {
+      commit({ sceneId });
+    }
     renderNavigation(navigationContainer);
     renderContent(contentContainer);
   }

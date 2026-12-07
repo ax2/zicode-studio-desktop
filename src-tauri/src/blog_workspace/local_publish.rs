@@ -6,14 +6,15 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
     io::{self, ErrorKind, Read, Write},
-    os::windows::fs::OpenOptionsExt,
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Component, Path, PathBuf, Prefix},
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{
-    GetDriveTypeW, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+    GetDriveTypeW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
 };
 
 const EXPIRES_AFTER: Duration = Duration::from_secs(10 * 60);
@@ -58,7 +59,7 @@ struct Publication {
     destination: PathBuf,
     destination_parent: windows_directory::DirectoryId,
     manifest: Manifest,
-    _generated: Option<Arc<tempfile::TempDir>>,
+    generated: Option<Arc<tempfile::TempDir>>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -272,7 +273,11 @@ impl Publication {
                 .ok_or("blog_publish_output_missing")?
                 .to_owned()
         };
-        let manifest = Manifest::read(&source)?;
+        let manifest = if generated.is_some() {
+            Manifest::read_generated(&source)?
+        } else {
+            Manifest::read(&source)?
+        };
         if !manifest
             .files
             .get("index.html")
@@ -285,7 +290,7 @@ impl Publication {
             destination,
             destination_parent,
             manifest,
-            _generated: generated,
+            generated,
         })
     }
 
@@ -296,7 +301,12 @@ impl Publication {
             return Err(INVALID_TARGET);
         }
         vacant(&self.destination)?;
-        if Manifest::read(&self.source).map_err(|_| CHANGED)? != self.manifest {
+        let current = if self.generated.is_some() {
+            Manifest::read_generated(&self.source)
+        } else {
+            Manifest::read(&self.source)
+        };
+        if current.map_err(|_| CHANGED)? != self.manifest {
             return Err(CHANGED);
         }
 
@@ -386,6 +396,35 @@ impl Manifest {
         self.files.keys()
     }
 
+    pub(super) fn digest(&self) -> String {
+        let mut hash = Sha256::new();
+        for (name, FileProof(bytes, contents)) in &self.files {
+            hash.update((name.len() as u64).to_le_bytes());
+            hash.update(name.as_bytes());
+            hash.update(bytes.to_le_bytes());
+            hash.update(contents);
+        }
+        format!("{:x}", hash.finalize())
+    }
+
+    pub(super) fn contains_path(&self, name: &str) -> bool {
+        self.files.contains_key(name)
+    }
+
+    pub(super) fn add_file(
+        &mut self,
+        root: &Path,
+        name: &str,
+        limit: u64,
+    ) -> Result<(), &'static str> {
+        let _root = pinned(root).map_err(|_| CHANGED)?;
+        let file = open_regular(&root.join(name)).map_err(|_| CHANGED)?;
+        let proof = measure(file, io::sink(), limit).map_err(|_| CHANGED)?;
+        self.bytes += proof.0;
+        self.files.insert(name.to_owned(), proof);
+        Ok(())
+    }
+
     pub(super) fn check_limits(&self) -> Result<(), &'static str> {
         if self.bytes > MAX_OUTPUT_BYTES || self.files.len() > MAX_ENTRIES {
             return Err("blog_publish_output_limit");
@@ -399,16 +438,44 @@ impl Manifest {
         target_root: &Path,
         checkpoint: impl Fn() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
+        self.copy(source_root, target_root, checkpoint, true)
+    }
+
+    /// A build snapshot is disposable and never resumed after a crash.
+    pub(super) fn copy_snapshot(
+        &self,
+        source_root: &Path,
+        target_root: &Path,
+        checkpoint: impl Fn() -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        self.copy(source_root, target_root, checkpoint, false)
+    }
+
+    fn copy(
+        &self,
+        source_root: &Path,
+        target_root: &Path,
+        checkpoint: impl Fn() -> Result<(), &'static str>,
+        durable: bool,
+    ) -> Result<(), &'static str> {
+        let mut pinned_parent: Option<(PathBuf, Vec<File>, Vec<File>)> = None;
         for (id, proof) in &self.files {
             checkpoint()?;
             let relative = local_path(id);
-            let source = source_root.join(&relative);
-            let _held = pinned(source.parent().ok_or(CHANGED)?).map_err(|_| CHANGED)?;
-            let source = open_regular(&source).map_err(|_| CHANGED)?;
-            let target = target_root.join(relative);
-            let _target =
-                hold_child_directories(target_root, target.parent().ok_or(WRITE_FAILED)?, true)
+            let parent = relative.parent().ok_or(CHANGED)?;
+            if pinned_parent
+                .as_ref()
+                .is_none_or(|(held, _, _)| held != parent)
+            {
+                let source_directory = source_root.join(parent);
+                let target_directory = target_root.join(parent);
+                let source_handles = pinned(&source_directory).map_err(|_| CHANGED)?;
+                let target_handles = hold_child_directories(target_root, &target_directory, true)
                     .map_err(|_| WRITE_FAILED)?;
+                pinned_parent = Some((parent.to_owned(), source_handles, target_handles));
+            }
+            let source = open_regular(&source_root.join(&relative)).map_err(|_| CHANGED)?;
+            let target = target_root.join(relative);
             let mut output = OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -418,7 +485,9 @@ impl Manifest {
             if &copied != proof {
                 return Err(CHANGED);
             }
-            output.sync_all().map_err(|_| WRITE_FAILED)?;
+            if durable {
+                output.sync_all().map_err(|_| WRITE_FAILED)?;
+            }
         }
         Ok(())
     }
@@ -429,6 +498,21 @@ impl Manifest {
     }
 
     fn read_pinned(root: &Path) -> Result<Self, &'static str> {
+        Self::scan(root, MAX_ENTRIES, false)
+    }
+
+    pub(super) fn read_generated(root: &Path) -> Result<Self, &'static str> {
+        let _root = pinned(root).map_err(|_| "blog_publish_output_invalid")?;
+        Self::scan(root, MAX_ENTRIES, true)
+    }
+
+    pub(super) fn read_dependencies(root: &Path) -> Result<Self, &'static str> {
+        let _root = pinned(root).map_err(|_| "blog_build_dependency_unverified")?;
+        // The fixed Windows Astro closure alone has more than 10,000 files.
+        Self::scan(root, 20_000, false)
+    }
+
+    fn scan(root: &Path, max_entries: usize, generated: bool) -> Result<Self, &'static str> {
         const INVALID_OUTPUT: &str = "blog_publish_output_invalid";
         const TOO_LARGE: &str = "blog_publish_output_limit";
         let mut files = BTreeMap::new();
@@ -440,7 +524,7 @@ impl Manifest {
                 hold_child_directories(root, &directory, false).map_err(|_| INVALID_OUTPUT)?;
             for entry in directory.read_dir().map_err(|_| INVALID_OUTPUT)? {
                 entries += 1;
-                if entries > MAX_ENTRIES {
+                if entries > max_entries {
                     return Err(TOO_LARGE);
                 }
                 let entry = entry.map_err(|_| INVALID_OUTPUT)?;
@@ -466,6 +550,15 @@ impl Manifest {
                     return Err(INVALID_OUTPUT);
                 }
                 let file = open_regular(&path).map_err(|_| INVALID_OUTPUT)?;
+                if generated {
+                    // Generated artifacts must not retain references to an arbitrary file.
+                    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+                    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+                        || info.nNumberOfLinks != 1
+                    {
+                        return Err(INVALID_OUTPUT);
+                    }
+                }
                 let proof =
                     measure(file, io::sink(), MAX_OUTPUT_BYTES - bytes).map_err(|error| {
                         if error.kind() == ErrorKind::InvalidData {
