@@ -4,7 +4,7 @@ use super::*;
 fn frozen_devtools_nine_package_bundle_passes_registry_admission_disabled() {
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let revision = "devtools-catalog-2026-10-18-9c17b7b91e84f1c7";
-    let output = std::process::Command::new("node")
+    let output = crate::process_command::new_command("node")
         .arg(project.join("scripts/resolve-devtools-registry-fixtures.mjs"))
         .current_dir(&project)
         .output()
