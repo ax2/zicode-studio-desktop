@@ -209,4 +209,25 @@ describe("app keyboard shortcuts", () => {
 
     expect(toggleFiles).toHaveBeenCalledTimes(1);
   });
+  it.each([{ isComposing: true }, { keyCode: 229 }])("leaves Escape to the IME without aborting an active conversation (%o)", (composition) => {
+    const abort = vi.fn();
+    setupAppKeyboardShortcuts({ input, abort, isWorking: () => true });
+    input.focus();
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...composition });
+    input.dispatchEvent(event);
+    expect(abort).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(abort).toHaveBeenCalledOnce();
+  });
+
+  it("does not open the command palette while IME composition owns the keystroke", () => {
+    const openCommandPalette = vi.fn();
+    setupAppKeyboardShortcuts({ input, abort: vi.fn(), isWorking: () => false, openCommandPalette });
+    input.focus();
+    const event = new KeyboardEvent("keydown", { key: "P", ctrlKey: true, shiftKey: true, isComposing: true, bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    expect(openCommandPalette).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
 });
