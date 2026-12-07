@@ -75,15 +75,22 @@ function verifyFile(path, expected, bundle) {
   return verifiedCandidateDigest(JSON.parse(result.stdout), expected);
 }
 
+export function verifyCandidateAttestations(expected, installer, receipt, installerBundle, receiptBundle) {
+  if ((installerBundle === undefined) !== (receiptBundle === undefined)) throw new Error('Expected both proof bundles');
+  const installerSha256 = verifyFile(installer, expected, installerBundle);
+  const receiptSha256 = verifyFile(receipt, expected, receiptBundle);
+  if (installerSha256 === receiptSha256) throw new Error('Expected two independently attested files');
+  return { installerSha256, receiptSha256 };
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const args = process.argv.slice(2);
   if (args.length !== 3 && args.length !== 5) {
     throw new Error('Expected approved identity, installer and receipt, or both files with their proof bundles');
   }
   const expected = JSON.parse(readFileSync(regularFile(args[0], 64 * 1024), 'utf8'));
-  const [installerSha256, receiptSha256] = args.length === 3
-    ? [verifyFile(args[1], expected), verifyFile(args[2], expected)]
-    : [verifyFile(args[1], expected, args[2]), verifyFile(args[3], expected, args[4])];
-  if (installerSha256 === receiptSha256) throw new Error('Expected two independently attested files');
-  process.stdout.write(JSON.stringify({ installerSha256, receiptSha256 }) + '\n');
+  const result = args.length === 3
+    ? verifyCandidateAttestations(expected, args[1], args[2])
+    : verifyCandidateAttestations(expected, args[1], args[3], args[2], args[4]);
+  process.stdout.write(JSON.stringify(result) + '\n');
 }

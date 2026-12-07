@@ -1,6 +1,10 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { addProvenance, LOCKED_INPUTS } from './windows-candidate-provenance.mjs';
 import { verifyFrozenCandidateInputs } from './verify-windows-candidate-frozen-source.mjs';
@@ -23,6 +27,17 @@ test('derives all candidate inputs from the frozen Git objects', () => {
   assert.equal(result.sourceWorkflowBlob, execFileSync('git', ['rev-parse', `${commit}:.github/workflows/windows-candidate.yml`], { encoding: 'utf8' }).trim());
   const blob = execFileSync('git', ['show', `${commit}:bun.lock`]);
   assert.notEqual(hash(Buffer.from(blob.toString().replace(/\n/g, '\r\n'))), result.inputs['bun.lock']);
+});
+
+test('a verifier outside the checkout can read the approved release Git objects', async () => {
+  const temporary = mkdtempSync(join(tmpdir(), 'studio-independent-release-verifier-'));
+  try {
+    for (const script of ['verify-windows-candidate-frozen-source.mjs', 'windows-candidate-provenance.mjs']) {
+      copyFileSync(new URL(script, import.meta.url), join(temporary, script));
+    }
+    const pinned = await import(pathToFileURL(join(temporary, 'verify-windows-candidate-frozen-source.mjs')));
+    assert.deepEqual(pinned.verifyFrozenCandidateInputs(commit, receipt, process.cwd()), verifyFrozenCandidateInputs(commit, receipt));
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
 });
 
 test('rejects unapproved commit, version, old schema and each changed frozen input', () => {

@@ -56,3 +56,9 @@ gh attestation verify <file> --repo ax2/zicode-studio-desktop
 调用方传入独立批准的来源和签署 commit/ref、run/attempt，以及各自的安装器、回执与官方证明包。普通 windows-candidate.yml 由同一 ref 手动触发。签署 commit 和源码 commit 分别核对。校验器直接调用 GitHub CLI，使用默认信任根。剩余发布接线要复核两项签署摘要分别与本轮验证的安装器、独立回执、Windows 安装回执和最终发行附件一致。
 
 默认使用 GitHub CLI 的在线查询。新版 REST 返回单独的链接证明包时，CLI 已负责读取并解码 Snappy。直接验证官方发行样本也通过了这一路径。保留显式传入官方证明包的离线入口，使用同样的受信根和精确身份校验。真实公开构建夹具已确认签名证书字段和时间戳。Studio 的生产工作流仍须生成、验证自己的安装器和回执证明。[GitHub REST 变更](https://docs.github.com/en/rest/about-the-rest-api/breaking-changes?apiVersion=2026-03-10) · [CLI 实现](https://github.com/cli/cli/blob/v2.103.0/pkg/cmd/attestation/api/client.go) · [公开夹具验证回执](https://github.com/ax2/zicode-studio-desktop/issues/989#issuecomment-7488242559)
+
+## 已接通的消费校验
+
+正式接力入口需要独立冻结的版本、源码和签署工作流身份，以及明确的第一次运行编号。启用 `requireAttestations` 后，校验器要求本次构建作业和独立签署作业均成功，独立回执与包内回执逐字节一致，重算锁定的 Git 对象和安装包摘要，再核对两份来源证明。历史元数据检查仍可用于读取旧样本。发行复用入口必须显式启用签署校验。
+
+正式工作流接线应先完成候选验证、清洁安装和启动，然后由发布作业使用仓库 `GITHUB_TOKEN` 创建指向同一源码的新标签，再核对标签与发行附件。通过工作流令牌触发的标签事件不会再开启按标签打包的工作流。现有标签只有在已指向同一已验证提交时可复用；冲突时退出，保持原指向。普通标签发布继续采用现有打包路径。[GitHub 工作流触发规则](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
