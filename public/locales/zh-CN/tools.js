@@ -124,8 +124,7 @@ export default {
   "Security tools": "安全工具",
   "Other tools": "其他工具",
   "Uncategorized tools": "未分类",
-  "Browsing loads metadata only. Choose an entry to open it.":
-    "浏览目录仅加载条目信息；选择后再打开相应工具或应用。",
+  "Open a tool or drop files on a file tool to review sharing.": "点击打开工具，或将文件拖到文件工具上确认共享。",
   "Loading tool details…": "正在加载工具详情…",
   "Open tool": "打开工具",
   "Open in application": "在应用中打开",
@@ -347,6 +346,7 @@ export default {
   "Choose up to four files totaling at most 32 MiB.": "请选择最多 4 个文件，总大小不超过 32 MiB。",
   "Clear selected files": "清除所选文件",
   "Close this tool before opening it with selected files.": "请先关闭此工具，再使用所选文件打开。",
+  "This tool cannot accept the selected files. Choose another tool.": "此工具不支持当前所选文件，请选择其他工具。",
   "This tool cannot accept the selected number of files. Choose another tool.": "此工具不支持当前所选文件数量，请选择其他工具。",
   "Selected: {name} · {bytes} bytes": "已选择：{name} · {bytes} 字节",
   "Clear selected file": "清除所选文件",

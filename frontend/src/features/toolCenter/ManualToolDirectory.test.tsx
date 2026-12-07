@@ -105,8 +105,8 @@ it("keeps the full tool directory available when a tray view arrives without his
   expect(container.textContent).not.toContain("This list belongs to the current workspace");
 });
 
-async function dropFiles(container: HTMLElement, files: File[], isDirectory = false) {
-  const dropzone = [...container.querySelectorAll("button")].find(button => button.textContent === "Choose or drop up to four files");
+async function dropFiles(container: HTMLElement, files: File[], isDirectory = false, receiver?: Element) {
+  const dropzone = receiver ?? [...container.querySelectorAll("button")].find(button => button.textContent === "Choose or drop up to four files");
   expect(dropzone).toBeTruthy();
   const event = new Event("drop", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "dataTransfer", {
@@ -146,7 +146,7 @@ it("uses only name and size to discover receivers, then discards unconfirmed fil
   expect(gateway.invokeResource).not.toHaveBeenCalled();
 });
 
-it("hands off picked files in order and shares them only after separate confirmation", async () => {
+it.each(["directory", "card"])("hands off files from the %s in order and shares them only after separate confirmation", async entry => {
   const receiver = { ...tool(0), runtime: "wasi", fileInputMatch: "declared" as const };
   const gateway = {
     ...api(),
@@ -178,10 +178,18 @@ it("hands off picked files in order and shares them only after separate confirma
     const reads = [vi.fn(async () => Uint8Array.of(97).buffer), vi.fn(async () => Uint8Array.of(98, 99).buffer)];
     Object.defineProperty(first, "arrayBuffer", { value: reads[0] });
     Object.defineProperty(second, "arrayBuffer", { value: reads[1] });
-    await dropFiles(container, [first, second]);
-    expect(container.textContent).toContain("Selected files: z-first.json, a-second.json. Their contents have not been shared.");
-    expect(gateway.searchTools.mock.lastCall?.[1]).toEqual({ query: "", offset: 0, revision: null, resourceOnly: true, selectedFileCount: 2, fileNames: [first.name, second.name] });
-    await click(container, "Open tool");
+    const card = entry === "card" ? container.querySelector(".tool-center-card") : undefined;
+    if (entry === "card") expect(card).not.toBeNull();
+    await dropFiles(container, [first, second], false, card ?? undefined);
+    const fileCriteria = { resourceOnly: true, selectedFileCount: 2, fileNames: [first.name, second.name] };
+    if (entry === "card") {
+      expect(gateway.searchTools).toHaveBeenCalledWith(scope.sceneId, { query: receiver.capabilityId, pluginId: receiver.pluginId,
+        offset: 0, revision: "revision", ...fileCriteria });
+    } else {
+      expect(container.textContent).toContain("Selected files: z-first.json, a-second.json. Their contents have not been shared.");
+      expect(gateway.searchTools.mock.lastCall?.[1]).toEqual({ query: "", offset: 0, revision: null, ...fileCriteria });
+      await click(container, "Open tool");
+    }
     const items = [...container.querySelectorAll(".plugin-resource-file-list li")].map(item => item.textContent);
     expect(items[0]).toContain("z-first.json");
     expect(items[1]).toContain("a-second.json");
@@ -198,6 +206,27 @@ it("hands off picked files in order and shares them only after separate confirma
     expect(run?.disabled).toBe(true);
     expect(gateway.revokeResource).toHaveBeenCalledTimes(2);
   } finally { vi.unstubAllGlobals(); }
+});
+
+it("keeps unmatched card drops in the directory without reading the files", async () => {
+  const receiver = { ...tool(0), runtime: "wasi" };
+  const gateway = { ...api(), prepareResource: vi.fn(), invokeResource: vi.fn() };
+  gateway.searchTools.mockImplementation(async (_scene, options) => ({
+    items: options.resourceOnly ? [] : [receiver], total: options.resourceOnly ? 0 : 1, revision: "revision", nextOffset: null,
+  }));
+  const container = await mount(gateway);
+  const card = container.querySelector(".tool-center-card");
+  expect(card).not.toBeNull();
+  const file = new File(["abc"], "unsupported.ext");
+  const read = vi.fn();
+  Object.defineProperty(file, "arrayBuffer", { value: read });
+  await dropFiles(container, [file], false, card ?? undefined);
+  expect(container.textContent).toContain("This tool cannot accept the selected files. Choose another tool.");
+  expect(container.textContent).toContain("Selected: unsupported.ext · 3 bytes");
+  expect(container.textContent).not.toContain("Confirm file sharing");
+  expect(read).not.toHaveBeenCalled();
+  expect(gateway.prepareResource).not.toHaveBeenCalled();
+  expect(gateway.invokeResource).not.toHaveBeenCalled();
 });
 
 it("preserves same-name file selections and checks the receiving tool's current limits", async () => {
