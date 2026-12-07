@@ -16,13 +16,18 @@ function ReviewJob({
   request,
   onSaved,
   disabled,
+  review,
+  onReview,
 }: {
   job: Job;
   request: CharacterRequest;
   onSaved: () => void;
   disabled: boolean;
+  review?: { source: string; text: string };
+  onReview: (text: string) => void;
 }) {
-  const [text, setText] = useState(job.result?.text ?? "");
+  const source = job.result?.text ?? "";
+  const text = review?.source === source ? review.text : source;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [active, setActive] = useState(false);
@@ -141,7 +146,7 @@ function ReviewJob({
               value={text}
               maxLength={4000}
               disabled={busy || disabled}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => onReview(e.target.value)}
             />
           </label>
           <button
@@ -221,6 +226,7 @@ function History({
     [characterId, request],
   );
   const records = useCharacterRecords(read);
+  const [reviews, setReviews] = useState<{ owner: CharacterRequest; values: Map<string, { source: string; text: string }> }>(() => ({ owner: request, values: new Map() }));
   return (
     <>
       <button
@@ -237,6 +243,12 @@ function History({
         <ReviewJob
           key={job.id + job.state}
           job={job}
+          review={reviews.owner === request ? reviews.values.get(job.id) : undefined}
+          onReview={(text) => setReviews((current) => {
+            const values = new Map(current.owner === request ? current.values : undefined);
+            values.set(job.id, { source: job.result?.text ?? "", text });
+            return { owner: request, values };
+          })}
           request={request}
           disabled={disabled || records.loading}
           onSaved={() => {
