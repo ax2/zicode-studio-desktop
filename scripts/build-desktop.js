@@ -10,9 +10,11 @@ const args = process.argv.slice(2);
 const local = args.includes("--local");
 const shellOnly = args.includes("--shell-only");
 const rustTimings = args.includes("--rust-timings");
-if (args.some((arg) => !["--local", "--shell-only", "--rust-timings"].includes(arg)) ||
-    (shellOnly && (local || rustTimings))) {
-  console.error("Usage: build-desktop.js [--local] [--rust-timings] | build-desktop.js --shell-only");
+const thinLtoTrial = args.includes("--thin-lto-trial");
+if (args.some((arg) => !["--local", "--shell-only", "--rust-timings", "--thin-lto-trial"].includes(arg)) ||
+    (shellOnly && (local || rustTimings)) ||
+    (thinLtoTrial && (!rustTimings || local || process.platform !== "win32"))) {
+  console.error("Usage: build-desktop.js [--local] [--rust-timings] | build-desktop.js --shell-only | build-desktop.js --rust-timings --thin-lto-trial");
   process.exit(1);
 }
 if (shellOnly && process.platform !== "win32") {
@@ -85,9 +87,13 @@ if (rustTimings) {
   buildArgs.push("--", "--timings");
   console.log("[build-desktop] Cargo timing reports:", path.join(env.CARGO_TARGET_DIR, "cargo-timings"));
 }
+// Compare the app optimization profile only. The Explorer DLL uses its existing release profile.
+const buildEnv = thinLtoTrial
+  ? { ...env, CARGO_PROFILE_RELEASE_LTO: "thin", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8" }
+  : env;
 const result = spawnSync(process.execPath, ["run", "tauri", "build", ...buildArgs], {
   cwd: root,
-  env,
+  env: buildEnv,
   stdio: "inherit",
   windowsHide: true,
 });

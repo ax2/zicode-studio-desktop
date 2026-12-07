@@ -7,12 +7,20 @@ on:
         description: Verify Notes data compatibility with extracted Windows candidates
         type: boolean
         default: false
+      rust_profile:
+        description: Compare cold Windows Rust builds of the same source
+        type: choice
+        default: standard
+        options:
+          - standard
+          - baseline
+          - thin-lto
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-candidate-${{ github.sha }}
+  group: windows-candidate-${{ github.sha }}-${{ inputs.rust_profile }}
   cancel-in-progress: false
 
 jobs:
@@ -63,6 +71,7 @@ jobs:
         run: bun scripts/check-release-target.mjs
 
       - name: Restore shared Windows Rust cache
+        if: inputs.rust_profile == 'standard'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> ../target"
@@ -85,17 +94,35 @@ jobs:
       - name: Build one Windows installer
         id: package
         shell: pwsh
+        env:
+          RUST_PROFILE_TRIAL: ${{ inputs.rust_profile }}
         run: |
           $nsis = Join-Path $env:CARGO_TARGET_DIR 'release/bundle/nsis'
           if ((Test-Path -LiteralPath $nsis) -and (Get-ChildItem -LiteralPath $nsis -File -Filter '*.exe')) {
             throw 'Found an installer before building the candidate'
           }
-          bun run build
-          exit $LASTEXITCODE
+          if ($env:RUST_PROFILE_TRIAL -eq 'standard') {
+            bun run build
+            exit $LASTEXITCODE
+          }
+          $cargoArgs = @('--rust-timings')
+          switch ($env:RUST_PROFILE_TRIAL) {
+            'baseline' {}
+            'thin-lto' { $cargoArgs += '--thin-lto-trial' }
+            default { throw 'Unknown Windows Rust profile trial' }
+          }
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          bun scripts/build-desktop.js @cargoArgs
+          $buildExit = $LASTEXITCODE
+          "elapsed_ms=$($timer.ElapsedMilliseconds)" >> $env:GITHUB_OUTPUT
+          exit $buildExit
 
       - name: Record the candidate installer
         id: candidate
         shell: pwsh
+        env:
+          RUST_PROFILE_TRIAL: ${{ inputs.rust_profile }}
+          PACKAGE_ELAPSED_MS: ${{ steps.package.outputs.elapsed_ms }}
         run: |
           git diff --exit-code HEAD -- bun.lock src-tauri/Cargo.lock shell/Cargo.lock src-tauri/tauri.conf.json
           if ($LASTEXITCODE -ne 0) { throw 'Candidate build changed locked inputs or the app version' }
@@ -110,20 +137,38 @@ jobs:
             throw 'Candidate installer does not match the source version and target'
           }
 
-          [ordered]@{
+          $receipt = [ordered]@{
             sourceCommit = $env:GITHUB_SHA
             version = $version
             platform = 'windows-x64'
             file = $installer.Name
             bytes = $installer.Length
             sha256 = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $nsis 'receipt.json') -Encoding utf8
+          }
+          if ($env:RUST_PROFILE_TRIAL -ne 'standard') {
+            $receipt.rustProfileTrial = $env:RUST_PROFILE_TRIAL
+            $elapsedMs = [long]$env:PACKAGE_ELAPSED_MS
+            if ($elapsedMs -le 0) { throw 'Missing Windows package timing' }
+            $exe = Get-Item -LiteralPath 'target/release/zicode-studio-desktop.exe' -ErrorAction Stop
+            $timings = Get-Item -LiteralPath 'target/cargo-timings/cargo-timing.html' -ErrorAction Stop
+            $toolchain = rustc --version
+            if ($LASTEXITCODE -ne 0) { throw 'Could not identify the compiler' }
+            [ordered]@{
+              candidate = $receipt
+              packageElapsedMs = $elapsedMs
+              rustc = $toolchain
+              executableBytes = $exe.Length
+              executableSha256 = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              cargoTimingSha256 = (Get-FileHash -LiteralPath $timings.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'studio-windows-rust-profile.json') -Encoding utf8
+          }
+          $receipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $nsis 'receipt.json') -Encoding utf8
           "installer=$nsis/$($installer.Name)" >> $env:GITHUB_OUTPUT
 
       - name: Upload the candidate and receipt
         uses: actions/upload-artifact@v7
         with:
-          name: studio-windows-candidate-${{ github.sha }}
+          name: studio-windows-candidate-${{ github.sha }}${{ inputs.rust_profile != 'standard' && format('-{0}', inputs.rust_profile) || '' }}
           path: |
             ${{ steps.candidate.outputs.installer }}
             target/release/bundle/nsis/receipt.json
@@ -134,8 +179,38 @@ jobs:
       - name: Upload the candidate receipt for verification
         uses: actions/upload-artifact@v7
         with:
-          name: studio-windows-receipt-${{ github.sha }}
+          name: studio-windows-receipt-${{ github.sha }}${{ inputs.rust_profile != 'standard' && format('-{0}', inputs.rust_profile) || '' }}
           path: target/release/bundle/nsis/receipt.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Verify fresh installation of the Windows profile trial
+        if: inputs.rust_profile != 'standard'
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $receiptPath = 'target/release/bundle/nsis/receipt.json'
+          $candidate = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
+          $installer = Join-Path (Split-Path -Parent $receiptPath) $candidate.file
+          $reportPath = Join-Path $env:RUNNER_TEMP 'studio-windows-rust-profile-installation.json'
+          ./scripts/verify-windows-installer-runtime.ps1 -Installer $installer -Version $candidate.version -Receipt $reportPath
+          $report = Get-Content -Raw -LiteralPath $reportPath | ConvertFrom-Json
+          if ($report.installerSha256.ToLowerInvariant() -cne $candidate.sha256 -or
+              $report.cases.cleanInstall.status -cne 'passed' -or $report.cases.installedStartup.status -cne 'passed') {
+            throw 'Profile trial installation did not verify the same Windows candidate'
+          }
+
+      - name: Retain Windows Rust profile measurements
+        if: ${{ !cancelled() && inputs.rust_profile != 'standard' && steps.candidate.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: studio-windows-rust-profile-${{ github.sha }}-${{ inputs.rust_profile }}
+          path: |
+            ${{ runner.temp }}/studio-windows-rust-profile.json
+            ${{ runner.temp }}/studio-windows-rust-profile-installation.json
+            target/cargo-timings/cargo-timing.html
           if-no-files-found: error
           retention-days: 7
 
