@@ -30,6 +30,8 @@ export function setupAppKeyboardShortcuts({
   toggleFiles,
 }) {
   document.addEventListener("keydown", (event) => {
+    // IME composition owns these keystrokes, including Escape to dismiss candidates.
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       if (event.defaultPrevented || overlayOwnsEscape()) return;
       if (isWorking()) {
