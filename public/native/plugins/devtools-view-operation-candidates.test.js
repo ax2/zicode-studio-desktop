@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { verifyDevtoolsPackage } from "../../../scripts/verify-devtools-package.mjs";
+import { resolveAgentAssistViewFixture } from "../../../scripts/restore-devtools-agent-assist-view-fixture.mjs";
 import { sandboxBridge, setupPluginViewHost } from "./plugin-view-host.js";
 
 const root = "tests/fixtures/devtools-view-operation-2026-10-18";
+const checkout = process.cwd();
 const candidates = [
   {
     folder: "agent-assist-preview-0.1.3-candidate-01",
@@ -18,9 +20,19 @@ const candidates = [
   },
 ];
 
+let restoredAgentAssist;
+beforeAll(async () => {
+  restoredAgentAssist = await resolveAgentAssistViewFixture(checkout, {
+    fetchMissing: process.env.GITHUB_ACTIONS === "true",
+  });
+}, 210_000);
+
 async function frozen(candidate) {
-  const directory = `${root}/${candidate.folder}`;
-  const receipt = await verifyDevtoolsPackage(directory, `${directory}-verification.json`);
+  const bundled = `${root}/${candidate.folder}`;
+  const { packageDirectory: directory, verificationFile } = candidate === candidates[0]
+    ? restoredAgentAssist
+    : { packageDirectory: bundled, verificationFile: `${bundled}-verification.json` };
+  const receipt = await verifyDevtoolsPackage(directory, verificationFile);
   expect(receipt.directoryIndex).toEqual({ status: "matched", sha256: candidate.index });
   return {
     manifest: JSON.parse(readFileSync(`${directory}/plugin.json`, "utf8")),

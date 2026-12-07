@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 
@@ -17,27 +17,37 @@ export function MailAttachments({ items, invoke, message, canDownload = true, st
   const connectionHint = useId();
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const messageKey = JSON.stringify(message);
+  const context = useRef({items, messageKey, canDownload, stale});
+  const [status, setStatus] = useState<{ context: typeof context.current; text: string } | null>(null);
+  if (context.current.items !== items || context.current.messageKey !== messageKey ||
+      context.current.canDownload !== canDownload || context.current.stale !== stale) {
+    context.current = {items, messageKey, canDownload, stale};
+  }
+  useEffect(() => () => { context.current = {...context.current}; }, []);
   if (!invoke || !items?.length) return null;
   async function save(part: number) {
     if (!canDownload || stale || lock.current || !invoke) return;
+    const requestContext = context.current;
     lock.current = true;
     setBusy(true);
-    setStatus(t("Saving attachment…"));
+    setStatus({ context: requestContext, text: t("Saving attachment…") });
     try {
       const result = await invoke<{ saved: boolean }>({kind:"downloadAttachment", ...message, part});
-      setStatus(t(result.saved ? "Attachment saved." : "Download canceled."));
+      if (context.current !== requestContext) return;
+      setStatus({ context: requestContext, text: t(result.saved ? "Attachment saved." : "Download canceled.") });
     } catch (error) {
+      if (context.current !== requestContext) return;
       const reason = String(error).replace(/^Error:\s*/, "");
       if (reason === "mail_attachment_changed") {
         onStale?.();
-        setStatus(onStale ? "" : t("The inbox changed. Refresh it before continuing."));
+        setStatus(onStale ? null : { context: requestContext, text: t("The inbox changed. Refresh it before continuing.") });
       } else if (onReauthorize && (reason === "gmail_reauthorize" || reason === "mail_client_password_or_admin_policy")) {
         onReauthorize();
-        setStatus("");
+        setStatus(null);
       } else {
-        setStatus(t(reason.includes("mail_attachment_exists") ? "A file with that name already exists. Choose another name." :
-          /credentials_disabled|password_missing|reauthorize/.test(reason) ? "Connect this mail account to download attachments." : "Could not download the attachment."));
+        setStatus({ context: requestContext, text: t(reason.includes("mail_attachment_exists") ? "A file with that name already exists. Choose another name." :
+          /credentials_disabled|password_missing|reauthorize/.test(reason) ? "Connect this mail account to download attachments." : "Could not download the attachment.") });
       }
     } finally {
       lock.current = false;
@@ -49,5 +59,5 @@ export function MailAttachments({ items, invoke, message, canDownload = true, st
     <ul>
     {items.map(item=><li key={item.id}><span translate="no">{item.name} · {item.size.toLocaleString()} B</span>{"uid" in message && <> ({t("transfer size")})</>}{" "}
       <button className="ui-button" type="button" aria-disabled={busy || stale || !canDownload || undefined} aria-describedby={canDownload ? undefined : connectionHint} aria-label={t("Download attachment")+" "+item.name} onClick={()=>void save(item.id)}>{t("Download attachment")}</button></li>)}
-  </ul>{status && <p role="status">{status}</p>}</section>;
+  </ul>{status?.context === context.current && <p role="status">{status.text}</p>}</section>;
 }

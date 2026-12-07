@@ -1,10 +1,64 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Invoke } from "./index";
 import { setLocale } from "../../shared/i18n";
 import { MailAttachments } from "./MailAttachments";
 
 afterEach(cleanup);
+it("clears an old result when the message changes and does not restore it on return", async () => {
+  setLocale("en");
+  const items = [{id: 0, name: "receipt.bin", size: 8}];
+  const invoke = vi.fn().mockResolvedValue({saved: true}) as Invoke;
+  const first = {accountId: "first", id: "42"};
+  const second = {accountId: "second", id: "42"};
+  const view = render(<MailAttachments items={items} invoke={invoke} message={first}/>);
+  fireEvent.click(screen.getByRole("button", {name: "Download attachment receipt.bin"}));
+  await screen.findByText("Attachment saved.");
+  view.rerender(<MailAttachments items={items} invoke={invoke} message={second}/>);
+  expect(screen.queryByText("Attachment saved.")).toBeNull();
+  view.rerender(<MailAttachments items={items} invoke={invoke} message={first}/>);
+  expect(screen.queryByText("Attachment saved.")).toBeNull();
+});
+it.each(["saved", "changed", "reauthorize"])("ignores a late %s response after the attachment list is refreshed", async outcome => {
+  setLocale("en");
+  let finish!: (value: { saved: boolean }) => void;
+  let fail!: (reason: Error) => void;
+  const pending = new Promise((resolve, reject) => { finish = resolve; fail = reject; });
+  const invoke = vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce({ saved: true });
+  const onStale = vi.fn();
+  const onReauthorize = vi.fn();
+  const message = { accountId: "gmail", id: "42" };
+  const view = render(<MailAttachments items={[{id: 0, name: "old.bin", size: 1}]}
+    invoke={invoke as Invoke} message={message} onStale={onStale} onReauthorize={onReauthorize}/>);
+  fireEvent.click(screen.getByRole("button", {name: "Download attachment old.bin"}));
+  view.rerender(<MailAttachments items={[{id: 0, name: "new.bin", size: 2}]}
+    invoke={invoke as Invoke} message={message} onStale={onStale} onReauthorize={onReauthorize}/>);
+  const next = screen.getByRole("button", {name: "Download attachment new.bin"});
+  expect(next.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => {
+    if (outcome === "saved") finish({saved: true});
+    else fail(Error(outcome === "changed" ? "mail_attachment_changed" : "gmail_reauthorize"));
+  });
+  await waitFor(() => expect(next.hasAttribute("aria-disabled")).toBe(false));
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(onStale).not.toHaveBeenCalled();
+  expect(onReauthorize).not.toHaveBeenCalled();
+  fireEvent.click(next);
+  await screen.findByText("Attachment saved.");
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+it("does not report an old authorization failure after leaving the message", async () => {
+  let fail!: (reason: Error) => void;
+  const pending = new Promise((_resolve, reject) => { fail = reject; });
+  const onReauthorize = vi.fn();
+  const view = render(<MailAttachments items={[{id: 0, name: "old.bin", size: 1}]}
+    invoke={vi.fn().mockReturnValue(pending) as Invoke} message={{accountId: "gmail", id: "42"}}
+    onReauthorize={onReauthorize}/>);
+  fireEvent.click(screen.getByRole("button", {name: "Download attachment old.bin"}));
+  view.unmount();
+  await act(async () => fail(Error("gmail_reauthorize")));
+  expect(onReauthorize).not.toHaveBeenCalled();
+});
 it("requests only the selected attachment and preserves its source account, message and epoch", async () => {
   setLocale("en");
   const items=[{id:0,name:"first.bin",size:32},{id:1,name:"second.bin",size:17}];

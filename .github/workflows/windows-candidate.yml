@@ -131,6 +131,14 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+      - name: Upload the candidate receipt for verification
+        uses: actions/upload-artifact@v7
+        with:
+          name: studio-windows-receipt-${{ github.sha }}
+          path: target/release/bundle/nsis/receipt.json
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Verify Notes recovery using the packaged candidate
         id: notes-replay
         if: ${{ inputs.notes_replay }}

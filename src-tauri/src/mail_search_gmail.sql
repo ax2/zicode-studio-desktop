@@ -1,6 +1,6 @@
 SELECT account,address,provider,id,epoch,subject,sender,NULL AS folder FROM (
 SELECT a.id AS account, a.address, a.provider, json_extract(hit.value,'$.id') AS id, NULL AS epoch,
-       json_extract(hit.value,'$.subject') AS subject, json_extract(hit.value,'$.from') AS sender,
+       coalesce(json_extract(hit.value,'$.subject'),'') AS subject, coalesce(json_extract(hit.value,'$.from'),'') AS sender,
        row_number() OVER (PARTITION BY a.id,json_extract(hit.value,'$.id')
                           ORDER BY (c.kind='body') DESC,c.rowid DESC) AS choice
 FROM accounts a JOIN gmail_cache c ON c.workspace=a.scope AND c.account=a.id

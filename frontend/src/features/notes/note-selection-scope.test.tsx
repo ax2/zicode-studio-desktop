@@ -71,6 +71,27 @@ it("keyboard selection identifies the notebook as well as the note", async () =>
   expect(f.row("Original").getAttribute("aria-pressed")).toBe("false");
 });
 
+it("keeps new edits when a filter is requested as the save check finishes", async () => {
+  const { store, notes } = await fixture();
+  await act(async () => { await store.getState().selectNote(notes[0]); });
+  store.setState({
+    saveEditor: async () => {
+      queueMicrotask(() => queueMicrotask(() => {
+        store.getState().setDraft({ content: "Typed after save check" });
+      }));
+    },
+  });
+
+  await act(async () => { await store.getState().applyFilter({ tag: "work" }); });
+
+  expect(store.getState()).toMatchObject({
+    selectedNote: { id: notes[0].id, notebookId: notes[0].notebookId },
+    draftContent: "Typed after save check",
+    dirty: true,
+    selectedTag: null,
+  });
+});
+
 it.each(["success", "failure after returning"] as const)(
   "ignores a stale note read after opening the trash (%s)",
   async (result) => {

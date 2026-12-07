@@ -3,8 +3,10 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyDevtoolsPackage } from "./verify-devtools-package.mjs";
+import { resolveAgentAssistViewFixture } from "./restore-devtools-agent-assist-view-fixture.mjs";
 
-const fixture = resolve(fileURLToPath(new URL("../tests/fixtures/devtools-view-operation-2026-10-18/", import.meta.url)));
+const checkout = fileURLToPath(new URL("../", import.meta.url));
+const fixture = join(checkout, "tests/fixtures/devtools-view-operation-2026-10-18");
 const candidates = [
   {
     folder: "agent-assist-preview-0.1.3-candidate-01",
@@ -27,7 +29,9 @@ const candidates = [
 export async function verifyFrozenViewCandidates(root = fixture) {
   const results = [];
   for (const expected of candidates) {
-    const directory = join(root, expected.folder);
+    const directory = expected.pluginId === "com.zicode.devtools.agent-assist" && root === fixture
+      ? (await resolveAgentAssistViewFixture(checkout, { fetchMissing: process.env.GITHUB_ACTIONS === "true" })).packageDirectory
+      : join(root, expected.folder);
     const receipt = join(root, `${expected.folder}-verification.json`);
     const inventory = await verifyDevtoolsPackage(directory, receipt);
     if (

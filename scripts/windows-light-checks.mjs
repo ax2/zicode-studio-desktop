@@ -119,8 +119,18 @@ function invokeGit(...args) {
 }
 
 export function changedFiles(event, name, git = invokeGit) {
-  const before = name === "pull_request" ? event.pull_request?.base?.sha : event.before;
+  const pullRequest = name === "pull_request" ? event.pull_request : undefined;
+  let before = name === "pull_request" ? pullRequest?.base?.sha : event.before;
   if (!isCommit(before)) return null;
+  const pullHead = pullRequest?.head?.sha;
+  if (isCommit(pullHead)) {
+    const parents = git("show", "-s", "--format=%P", "HEAD");
+    if (parents.status === 0) {
+      const [mergeBase, mergeHead, extraParent] = parents.stdout.trim().split(/\s+/);
+      // An older event base can precede the base GitHub used to generate HEAD.
+      if (!extraParent && isCommit(mergeBase) && mergeHead === pullHead) before = mergeBase;
+    }
+  }
   if (git("cat-file", "-e", `${before}^{commit}`).status !== 0) {
     if (git("fetch", "--no-tags", "--depth=1", "origin", before).status !== 0) return null;
   }

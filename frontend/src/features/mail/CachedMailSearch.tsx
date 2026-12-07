@@ -21,10 +21,11 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReply, replyBlocked = false}: {
+export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false}: {
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
   observedReadAccess: ReadonlyMap<string, boolean>;
+  onReadRejected?: (account: string, provider: string) => boolean;
   onReply?: CreateMailReply;
   replyBlocked?: boolean;
 }) {
@@ -53,6 +54,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const readingOwner = readingRequest.current;
   const readingAccess = reading && searchBodyAccess(reading.hit, gmail, alibaba);
   const [verifiedReadAccess, setVerifiedReadAccess] = useState<ReadingRequest | null>(null);
+  const [failedReadAccess, setFailedReadAccess] = useState<{ owner: ReadingRequest; attempt: number } | null>(null);
+  const [readAccessAttempt, setReadAccessAttempt] = useState(0);
   const needsRemoteAccess = reading?.status === "missing" || Boolean(reading?.status === "ready" && reading.body.attachments?.length) || Boolean(replyError?.refresh);
   const unknownSource = Boolean(readingOwner && readingOwner.hit.account !== current &&
     !observedReadAccess.has(readingOwner.hit.account));
@@ -61,10 +64,16 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     let active = true;
     const access = searchBodyAccess(readingOwner.hit, gmail, alibaba);
     void access?.canReadRemotely().then(allowed => {
-      if (allowed && active && readingRequest.current === readingOwner) setVerifiedReadAccess(readingOwner);
-    }).catch(() => {});
+      if (!active || readingRequest.current !== readingOwner) return;
+      if (allowed) {
+        setFailedReadAccess(null);
+        setVerifiedReadAccess(readingOwner);
+      } else setFailedReadAccess({ owner: readingOwner, attempt: readAccessAttempt });
+    }).catch(() => {
+      if (active && readingRequest.current === readingOwner) setFailedReadAccess({ owner: readingOwner, attempt: readAccessAttempt });
+    });
     return () => { active = false; };
-  }, [unknownSource, needsRemoteAccess, readingOwner, verifiedReadAccess, gmail, alibaba]);
+  }, [unknownSource, needsRemoteAccess, readingOwner, verifiedReadAccess, gmail, alibaba, readAccessAttempt]);
   function canDownloadFrom(account: string): boolean {
     if (account === current) return canDownloadFromCurrent !== false;
     return observedReadAccess.get(account) ?? (verifiedReadAccess?.hit.account === account && verifiedReadAccess === readingOwner);
@@ -303,6 +312,13 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       setReading(body ? { hit, status: "ready", body } : { hit, status: "missing" });
     } catch (reason) {
       if (readingRequest.current !== request) return;
+      if (download && /^(?:Error:\s*)?(?:gmail_reauthorize|mail_client_password_or_admin_policy)$/.test(String(reason))) {
+        if (onReadRejected && !onReadRejected(hit.account, hit.provider)) {
+          request.canDownload = previous?.canDownload ?? false;
+          setReading(original ?? { hit, status: "missing" });
+          return;
+        }
+      }
       const message = download ? access.error(reason) : t("Could not access local mail data.");
       if (original) {
         request.canDownload = previous?.canDownload ?? false;
@@ -398,6 +414,10 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
         if (readingRequest.current?.hit === reading.hit) void open(reading.hit);
       }}>{t("Try again")}</button>}
       {needsConnection && <p id={connectionHint}>{t("Connect this mail account to download the message body.")}</p>}
+      {unknownSource && readingOwner && failedReadAccess?.owner === readingOwner && failedReadAccess.attempt === readAccessAttempt && <button className="ui-button" type="button" onClick={() => {
+        setFailedReadAccess(null);
+        setReadAccessAttempt(attempt => attempt + 1);
+      }}>{t("Retry saved mail connection")}</button>}
       {reading.status === "missing" && <>
         {!needsConnection && <p>{t(readingAccess ? "This message is not available offline. Download it explicitly to read it." : "No message body is saved on this device.")}</p>}
         {readingAccess && !replyError?.refresh && <button className="ui-button" type="button"
@@ -412,6 +432,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
           invoke={readingAccess.invoke} message={readingAccess.message}
           canDownload={canDownloadReading} stale={attachmentRefresh !== null}
+          onReauthorize={onReadRejected && (() => { onReadRejected(reading.hit.account, reading.hit.provider); })}
           onStale={() => {
             if (readingOwner && readingRequest.current === readingOwner) setAttachmentRefresh({});
           }}/>}

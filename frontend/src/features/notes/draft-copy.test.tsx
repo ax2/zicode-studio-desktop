@@ -113,3 +113,17 @@ it("cleans up a recovery copy only after a successful Host response", async () =
   expect(records.has(draft.id)).toBe(false);
   expect(store.getState()).toMatchObject({ dirty: false, editorLocked: false, recoveryBusy: false, selectedNote: { content: "Keep these edits 中文" } });
 });
+
+it("keeps a recovery draft available when deleting it fails and allows retry", async () => {
+  const { store, draft, repository, records } = await fixture();
+  repository.remove.mockRejectedValueOnce(new Error("Storage unavailable"));
+
+  await store.getState().discardDraft(draft.id);
+  expect(records.has(draft.id)).toBe(true);
+  expect(store.getState().recoveryDrafts).toContainEqual(draft);
+  expect(store.getState().recoveryError).toBeTruthy();
+
+  await store.getState().discardDraft(draft.id);
+  expect(records.has(draft.id)).toBe(false);
+  expect(store.getState().recoveryDrafts).toEqual([]);
+});

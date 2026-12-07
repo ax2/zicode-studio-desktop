@@ -49,7 +49,7 @@ node scripts/restore-devtools-url-text-resource-fixture.mjs .cache/url-text-reso
 
 9c17、BA45、原生 Inspect 验收和 Text 权限验收中的 Inspect 对照均使用 `.cache/inspect-run`、同版本的缓存或 `ZICODE_DEVTOOLS_INSPECT_FIXTURE` 指定的恢复目录。直接运行 Text 的 Rust 验收时，可将 `ZICODE_TEST_INSPECT_012_DIR` 和 `ZICODE_TEST_INSPECT_012_RECEIPT` 分别指向恢复目录中的 `package` 和 `verification.json`。
 
-9c17 审计读取历史 Agent Assist 0.1.1 的 `.cache/agent-assist-run`、同版本的缓存或 `ZICODE_DEVTOOLS_AGENT_ASSIST_FIXTURE` 指定的恢复目录。BA45 的工具目录使用独立的 Agent Assist 0.1.3 候选。
+9c17 审计读取历史 Agent Assist 0.1.1 的 `.cache/agent-assist-run`、同版本的缓存或 `ZICODE_DEVTOOLS_AGENT_ASSIST_FIXTURE` 指定的恢复目录。BA45 审计、View 回归和真实 Host 工具目录使用独立的 Agent Assist 0.1.3 候选。用 `node scripts/restore-devtools-agent-assist-view-fixture.mjs .cache/agent-assist-view-fixture .cache/agent-assist-view-run` 恢复。缓存已准备时可加 `--offline`，也可使用 `ZICODE_DEVTOOLS_AGENT_ASSIST_VIEW_FIXTURE` 指定恢复目录。 [固定历史源](https://github.com/ax2/zicode-studio-desktop/tree/0117fdffa8604c879cd97a6c1aa146c3bee5288d/tests/fixtures/devtools-view-operation-2026-10-18/agent-assist-preview-0.1.3-candidate-01)
 
 9c17、BA45 和 Text 0.4.1 的原生 Pi 验收都可读取 `.cache/text-run`、同版本的缓存或 `ZICODE_DEVTOOLS_TEXT_FIXTURE` 指定的恢复目录。平台验收继续使用 Inspect 0.1.2 作为权限对照。
 

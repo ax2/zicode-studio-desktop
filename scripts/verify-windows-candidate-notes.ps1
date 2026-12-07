@@ -4,7 +4,8 @@
 param(
   [Parameter(Mandatory)][string]$InstallerReceipt,
   [Parameter(Mandatory)][string]$SourceCommit,
-  [Parameter(Mandatory)][string]$Receipt
+  [Parameter(Mandatory)][string]$Receipt,
+  [ValidateSet('0.8.0','0.7.10')][string]$BaselineVersion = '0.8.0'
 )
 
 Set-StrictMode -Version Latest
@@ -54,6 +55,26 @@ function Expand-NotesCandidate([string]$ArchiveTool, [string]$Installer, [string
     notesSha256=(Get-FileHash -LiteralPath $notes.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
 }
 
+function Get-NotesBaseline([string]$Version) {
+  switch ($Version) {
+    '0.8.0' {
+      return @{ version='0.8.0'; bytes=370703139;
+        sha256='ee36724c8be3787023d38bf8b438ba5368063b13aea158c6acf487a44538bba6';
+        executableSha256='f818354e3387623f68a20dc89c01418a8473e4d645bf9ea62399468719c6c151';
+        notesSha256=$null;
+        url='https://github.com/ax2/zicode-studio-desktop/releases/download/v0.8.0/ZiCode.Studio.Desktop_0.8.0_x64-setup.exe' }
+    }
+    '0.7.10' {
+      return @{ version='0.7.10'; bytes=370683834;
+        sha256='81b6a923556d1542d92de2ca02e41a12245c3b3cde2e43a751a2ec18fc63773b';
+        executableSha256='5b9b4e6e4a024db3b4ac129681fe2d986d8af50ddddc303a9f437b055bc3eeca';
+        notesSha256='9055a71228faed02af0b1ce145380c18dd7893f982f2fb32b60d6ece21114745';
+        url='https://github.com/ax2/zicode-studio-desktop/releases/download/v0.7.10/ZiCode.Studio.Desktop_0.7.10_x64-setup.exe' }
+    }
+    default { throw 'Unsupported Notes replay baseline' }
+  }
+}
+
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
     $env:STUDIO_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GH_TOKEN -or $env:GITHUB_TOKEN) {
   throw 'Notes candidate replay requires a disposable GitHub-hosted Windows runner without repository tokens'
@@ -68,28 +89,28 @@ try {
   $report.candidate = [ordered]@{ version=$candidate.version; installer=$candidate.installer.Name; bytes=$candidate.installer.Length; installerSha256=$candidate.installerSha256;
     installerReceiptSha256=$candidate.receiptSha256 }
   $report.stage = 'public-baseline'
-  $baselineSha256 = '81b6a923556d1542d92de2ca02e41a12245c3b3cde2e43a751a2ec18fc63773b'
-  $baselineExeSha256 = '5b9b4e6e4a024db3b4ac129681fe2d986d8af50ddddc303a9f437b055bc3eeca'
-  $baselineNotesSha256 = '9055a71228faed02af0b1ce145380c18dd7893f982f2fb32b60d6ece21114745'
-  $baselineUrl = 'https://github.com/ax2/zicode-studio-desktop/releases/download/v0.7.10/ZiCode.Studio.Desktop_0.7.10_x64-setup.exe'
-  $report.baseline = [ordered]@{ version='0.7.10'; installerSha256=$baselineSha256 }
+  $baselineSpec = Get-NotesBaseline $BaselineVersion
+  $report.baseline = [ordered]@{ version=$baselineSpec.version; installerSha256=$baselineSpec.sha256 }
 
   $runnerTemp = (Get-Item -LiteralPath $env:RUNNER_TEMP).FullName
   $runDirectory = Join-Path $runnerTemp ('n21-' + [guid]::NewGuid().ToString('N').Substring(0,12))
   if (Test-Path -LiteralPath $runDirectory) { throw 'A Windows Notes replay directory already exists' }
   $null = New-Item -ItemType Directory -Path $runDirectory
   $baseline = Join-Path $runDirectory 'baseline.exe'
-  curl.exe --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 2 --max-time 300 --output $baseline $baselineUrl
-  if ($LASTEXITCODE -ne 0) { throw 'Could not download the pinned public v0.7.10 Windows x64 installer' }
+  curl.exe --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 2 --max-time 300 --output $baseline $baselineSpec.url
+  if ($LASTEXITCODE -ne 0) { throw "Could not download the pinned public v$BaselineVersion Windows x64 installer" }
   $baselineFile = Get-OrdinaryNotesPackageFile $baseline
-  if ($baselineFile.Length -ne 370683834 -or (Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -cne $baselineSha256) {
-    throw 'The downloaded v0.7.10 Windows x64 installer did not match the pinned SHA-256'
+  if ($baselineFile.Length -ne $baselineSpec.bytes -or (Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -cne $baselineSpec.sha256) {
+    throw "The downloaded v$BaselineVersion Windows x64 installer did not match the pinned SHA-256"
   }
   $report.baseline.bytes = $baselineFile.Length
   $archiveTool = (Get-Command 7z.exe -CommandType Application).Source
   $old = Expand-NotesCandidate $archiveTool $baseline (Join-Path $runDirectory 'old')
-  if ($old.executableSha256 -cne $baselineExeSha256 -or $old.notesSha256 -cne $baselineNotesSha256) {
-    throw 'The extracted v0.7.10 executable or Notes asset did not match its verified original bytes'
+  # The verified installer digest binds every extracted resource. Historical
+  # baselines can additionally pin a previously measured Notes asset digest.
+  if ($old.executableSha256 -cne $baselineSpec.executableSha256 -or
+      ($baselineSpec.notesSha256 -and $old.notesSha256 -cne $baselineSpec.notesSha256)) {
+    throw "The extracted v$BaselineVersion executable or Notes asset did not match its verified original bytes"
   }
   $report.baseline.executableSha256 = $old.executableSha256
   $report.baseline.notesAssetSha256 = $old.notesSha256
