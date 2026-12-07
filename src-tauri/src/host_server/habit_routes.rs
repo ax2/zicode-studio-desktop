@@ -79,7 +79,13 @@ async fn list_habits_http(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     ensure_habits_authorized(&state, &query.scene_id)?;
     let workspace_root = habits_workspace_root(&state, &query.workspace_id)?;
-    let (habits, entries) = crate::habit_tracker::list(&workspace_root);
+    let (habits, entries) = crate::habit_tracker::list(&workspace_root).map_err(|error| {
+        plugin_api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "habits_unavailable",
+            &error,
+        )
+    })?;
     Ok(Json(json!({ "habits": habits, "entries": entries })))
 }
 
@@ -299,6 +305,16 @@ mod tests {
             json!({"removed": true, "habitId": id}),
         );
         assert_eq!(response_json(list(WORKSPACE), StatusCode::OK).await, empty);
+
+        // A damaged existing file must not be mistaken for a new empty store.
+        let damaged = br#"{"habits":["#;
+        fs::write(&storage, damaged).unwrap();
+        let failure = response_json(list(WORKSPACE), StatusCode::INTERNAL_SERVER_ERROR).await;
+        assert_eq!(failure["error"]["code"], "habits_unavailable");
+        response_json(new_habit(), StatusCode::BAD_REQUEST).await;
+        assert_eq!(fs::read(&storage).unwrap(), damaged);
+        fs::write(&storage, serde_json::to_vec(&empty).unwrap()).unwrap();
+
         response_json(permission(false), StatusCode::OK).await;
         let revoked = response_json(new_habit(), StatusCode::FORBIDDEN).await;
         assert_eq!(revoked["error"]["code"], "plugin_not_enabled");
