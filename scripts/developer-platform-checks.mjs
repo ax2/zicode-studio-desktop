@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devtools9c17BundleRoot } from "./devtools-fixture-paths.mjs";
 import { fixtureRecoveryHint, inspectFixture, jsonObjectFixture, selectedFixtureRoot, textFixture, traceFixture, transformsFixture } from "./devtools-detached-fixtures.mjs";
+import { REUSABLE_TEST_IDS } from "./developer-platform-rust-plan.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "src-tauri/Cargo.toml";
@@ -444,7 +445,7 @@ export function runStep(step, { cwd, directory, env, spawn = spawnSync }) {
       shell: false,
       windowsHide: true,
       stdio: ["ignore", fd, fd],
-      timeout: 30 * 60 * 1000,
+      timeout: step.timeoutMs ?? 30 * 60 * 1000,
     });
   } catch (error) {
     result = { error, status: null };
@@ -478,6 +479,30 @@ export function runStep(step, { cwd, directory, env, spawn = spawnSync }) {
     durationMs: Date.now() - started,
     log,
   };
+}
+
+// Explicit opt-in only. A failed/missing runner report fails the whole batch;
+// it never silently falls back to a successful or partial result.
+export function runWindowsReuseBatch({ cwd, directory, env, spawn = spawnSync }) {
+  const target = env.CARGO_TARGET_DIR || join(cwd, "target");
+  const runner = join(cwd, "scripts", "developer-platform-rust-runner.mjs");
+  const config = `target.x86_64-pc-windows-msvc.runner=${JSON.stringify([process.execPath, runner])}`;
+  const step = { id: "rust-reuse-batch", command: "cargo", args: ["test", "--manifest-path", MANIFEST,
+    "--locked", "--bin", "zicode-studio-desktop", "--config", config, "--", "--ignored"], timeoutMs: 90 * 60 * 1000 };
+  const batch = runStep(step, { cwd, directory, spawn, env: { ...env, CARGO_TARGET_DIR: target, ZICODE_REUSE_OUTPUT: directory } });
+  try {
+    const report = JSON.parse(readFileSync(join(directory, "rust-reuse-results.json"), "utf8"));
+    if (report.schemaVersion !== 1 || !/^[a-f0-9]{64}$/.test(report.executableSha256) || !Array.isArray(report.results) ||
+        report.results.length !== REUSABLE_TEST_IDS.length ||
+        report.results.some((result, index) => result.id !== REUSABLE_TEST_IDS[index]) ||
+        report.passed !== report.results.every(result => result.status === "passed") ||
+        (batch.status === "passed") !== report.passed) throw new Error("invalid_runner_report");
+    return { batch, results: report.results };
+  } catch {
+    batch.status = "failed";
+    batch.errorCode = "invalid_runner_report";
+    return { batch, results: [] };
+  }
 }
 
 function capture(command, args) {
@@ -668,7 +693,15 @@ export function main(args = process.argv.slice(2)) {
   if (Number(report.tools.node.value?.match(/^v(\d+)/)?.[1] ?? "0") >= 25) {
     env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --no-experimental-webstorage`.trim();
   }
+  const reuse = process.platform === "win32" && env.ZICODE_PLATFORM_RUST_REUSE === "1";
   for (const step of CHECKS) {
+    if (reuse && step.id === REUSABLE_TEST_IDS[0]) {
+      const batch = runWindowsReuseBatch({ cwd: ROOT, directory, env });
+      report.steps.push(batch.batch, ...batch.results);
+      save();
+      continue;
+    }
+    if (reuse && REUSABLE_TEST_IDS.includes(step.id)) continue;
     console.log(`Checking ${step.id}…`);
     report.steps.push(runStep(step, { cwd: ROOT, directory, env }));
     save();
