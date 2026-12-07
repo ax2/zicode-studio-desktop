@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +19,7 @@ const sha256 = /^[a-f0-9]{64}$/;
 const positiveId = /^[1-9][0-9]*$/;
 
 // This records assertions for later independent verification, not release authorization.
-export function addProvenance(receipt, env, readInput = readFileSync) {
+export function addProvenance(receipt, env, readInput) {
   const source = env.GITHUB_SHA;
   const workflow = env.GITHUB_WORKFLOW_REF;
   const expectedPrefix = 'ax2/zicode-studio-desktop/.github/workflows/windows-candidate.yml@';
@@ -38,7 +39,8 @@ export function addProvenance(receipt, env, readInput = readFileSync) {
       Object.hasOwn(receipt, 'rustProfileTrial')) {
     throw new Error('Invalid standard candidate receipt');
   }
-  const inputs = Object.fromEntries(LOCKED_INPUTS.map((path) => [path, digest(readInput(path))]));
+  const getInput = readInput ?? ((path) => execFileSync('git', ['show', `${source}:${path}`], { maxBuffer: 20 * 1024 * 1024 }));
+  const inputs = Object.fromEntries(LOCKED_INPUTS.map((path) => [path, digest(getInput(path))]));
   return {
     ...receipt,
     schemaVersion: 2,

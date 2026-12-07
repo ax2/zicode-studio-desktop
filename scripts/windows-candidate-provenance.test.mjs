@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -66,11 +66,12 @@ test('CLI writes a receipt using the actual checked-out lock inputs', () => {
   const dir = mkdtempSync(join(tmpdir(), 'studio-provenance-'));
   try {
     const path = join(dir, 'receipt.json');
-    writeFileSync(path, JSON.stringify(receipt));
+    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    writeFileSync(path, JSON.stringify({ ...receipt, sourceCommit: commit }));
     const result = spawnSync(process.execPath, ['scripts/windows-candidate-provenance.mjs', path],
-      { env: { ...process.env, ...env }, encoding: 'utf8' });
+      { env: { ...process.env, ...env, GITHUB_SHA: commit }, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     const output = JSON.parse(readFileSync(path, 'utf8'));
-    assert.equal(output.provenance.inputs['bun.lock'], hash(readFileSync('bun.lock')));
+    assert.equal(output.provenance.inputs['bun.lock'], hash(execFileSync('git', ['show', `${commit}:bun.lock`])));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
