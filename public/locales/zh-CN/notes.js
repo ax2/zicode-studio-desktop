@@ -46,6 +46,7 @@ export default {
   "The earlier web capture failed. Retry with the intended page.":
     "先前的网页采集失败，请确认目标网页后重试。",
   "Adding attachment…": "正在添加附件…",
+  "Wait for the attachment to finish, then try again.": "请等待附件添加完成后重试。",
   "Attachment upload was cancelled because the selected note changed. Choose the file again in the intended note.":
     "所选笔记已变化，本次附件上传已取消。请在目标笔记中重新选择文件。",
   "The attachment response did not contain a usable link.": "附件响应未包含可用链接。",

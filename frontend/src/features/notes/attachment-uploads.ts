@@ -40,7 +40,7 @@ export function createAttachmentUpload({
     if (
       !note ||
       !scope.isCurrent() ||
-      get().attachmentBusy ||
+      get().attachmentTarget ||
       get().editorLocked ||
       get().transferBusy
     )
@@ -60,7 +60,7 @@ export function createAttachmentUpload({
         );
       return false;
     };
-    set({ attachmentBusy: true, error: null });
+    set({ attachmentTarget: { notebookId: note.notebookId, id: note.id }, error: null });
     try {
       const file = await chooseFile(".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.md,.csv,.json");
       if (!file || !canDispatch()) return;
@@ -109,7 +109,7 @@ export function createAttachmentUpload({
     } catch (error) {
       if (scope.isCurrent()) set({ error: localize(error) });
     } finally {
-      if (scope.isCurrent()) set({ attachmentBusy: false });
+      if (scope.isCurrent()) set({ attachmentTarget: null });
     }
   };
 }

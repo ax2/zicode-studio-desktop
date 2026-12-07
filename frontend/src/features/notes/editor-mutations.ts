@@ -27,6 +27,7 @@ export function createEditorMutations({
   localize(error: unknown): Error;
 }) {
   const key = referenceKey;
+  const waitForAttachment = () => notify(t("Wait for the attachment to finish, then try again."));
   async function mutate(
     ticket: EditorTransition,
     notes: NoteSummary[],
@@ -34,6 +35,11 @@ export function createEditorMutations({
     batch = false,
   ) {
     if (!notes.length) return;
+    const attachment = get().attachmentTarget;
+    if (attachment && notes.some((note) => key(note) === key(attachment))) {
+      waitForAttachment();
+      return;
+    }
     const unlock = guard.lock(ticket);
     if (!unlock) return;
     set({ loading: true, error: null });
@@ -152,6 +158,11 @@ export function createEditorMutations({
       for (const id of affected) {
         for (const item of ticket.state.snapshot.notebooks)
           if (item.parentId === id) affected.add(item.id);
+      }
+      const attachment = get().attachmentTarget;
+      if (attachment && affected.has(attachment.notebookId)) {
+        waitForAttachment();
+        return;
       }
       const unlock = guard.lock(ticket);
       if (!unlock) return;
