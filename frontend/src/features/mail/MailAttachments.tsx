@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 
@@ -18,16 +18,27 @@ export function MailAttachments({ items, invoke, message, canDownload = true, st
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const messageKey = JSON.stringify(message);
+  const context = useRef({items, messageKey, canDownload, stale});
+  if (context.current.items !== items || context.current.messageKey !== messageKey ||
+      context.current.canDownload !== canDownload || context.current.stale !== stale) {
+    context.current = {items, messageKey, canDownload, stale};
+  }
+  useEffect(() => setStatus(""), [items, messageKey, canDownload, stale]);
+  useEffect(() => () => { context.current = {...context.current}; }, []);
   if (!invoke || !items?.length) return null;
   async function save(part: number) {
     if (!canDownload || stale || lock.current || !invoke) return;
+    const requestContext = context.current;
     lock.current = true;
     setBusy(true);
     setStatus(t("Saving attachment…"));
     try {
       const result = await invoke<{ saved: boolean }>({kind:"downloadAttachment", ...message, part});
+      if (context.current !== requestContext) return;
       setStatus(t(result.saved ? "Attachment saved." : "Download canceled."));
     } catch (error) {
+      if (context.current !== requestContext) return;
       const reason = String(error).replace(/^Error:\s*/, "");
       if (reason === "mail_attachment_changed") {
         onStale?.();
