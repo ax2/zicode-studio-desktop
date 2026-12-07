@@ -723,6 +723,100 @@ it.each(["gmail", "alibaba"] as const)("keeps the verified %s read grant during 
   ]);
 });
 
+it.each(["gmail", "alibaba"] as const)("retries the other %s account's local connection status without leaving the cached message", async provider => {
+  setLocale("en");
+  const isGmail = provider === "gmail";
+  const hit = { ...secondHit, provider, epoch: isGmail ? null : 7, folder: isGmail ? null : "Archive" };
+  const accounts = [firstHit, hit].map(item => ({ id: item.account, address: item.address, provider: item.provider }));
+  const local = vi.fn(async () => ({ items: [hit], more: false }));
+  const statusKind = isGmail ? "status" : "credentialStatus";
+  let checks = 0;
+  const transport = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === statusKind) {
+      if (++checks === 1) throw Error("temporary credential-store failure");
+      return isGmail ? { connected: true, read: true } : { enabled: true, configured: true };
+    }
+    if (request.kind === "cachedBody")
+      return { text: "Cached receipt", plainText: "Cached receipt", attachments: [{id: 0, name: "receipt.pdf", size: 18}] };
+    if (request.kind === "downloadAttachment") return { saved: false };
+    throw Error("Unexpected mail request");
+  });
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a"
+    invoke={local as Invoke} gmail={isGmail ? emptyDirectory(transport as Invoke) : undefined}
+    alibaba={isGmail ? undefined : emptyDirectory(transport as Invoke)}/>);
+  fireEvent.change(screen.getByLabelText("Search scope"), {target: {value: ""}});
+  fireEvent.change(screen.getByLabelText("Search cached mail"), {target: {value: "receipt"}});
+  fireEvent.click(screen.getByRole("button", {name: "Search"}));
+  fireEvent.click(await screen.findByRole("button", {name: /Second fixture/}));
+  const attachment = await screen.findByRole("button", {name: "Download attachment receipt.pdf"});
+  const retry = await screen.findByRole("button", {name: "Retry saved mail connection"});
+  expect(attachment.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByText("Cached receipt")).toBeTruthy();
+  fireEvent.click(retry);
+  await waitFor(() => expect(attachment.hasAttribute("aria-disabled")).toBe(false));
+  expect(screen.getByText("Cached receipt")).toBeTruthy();
+  expect(transport.mock.calls.map(([request]) => request.kind)).toEqual(["cachedBody", statusKind, statusKind]);
+  fireEvent.click(attachment);
+  await screen.findByText("Download canceled.");
+  expect(transport.mock.calls.at(-1)?.[0]).toMatchObject({kind: "downloadAttachment", accountId: "b", part: 0});
+});
+
+it("ignores a retried connection check after leaving the cached search result", async () => {
+  setLocale("en");
+  let finish!: (value: {connected: boolean; read: boolean}) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let checks = 0;
+  const local = vi.fn(async () => ({items: [secondHit], more: false}));
+  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedBody") return {plainText: "Cached receipt", attachments: [{id: 0, name: "receipt.pdf", size: 18}]};
+    if (request.kind === "status") {
+      if (++checks === 1) throw Error("temporary credential-store failure");
+      return pending;
+    }
+    throw Error("Unexpected mail request");
+  });
+  const accounts = [firstHit, secondHit].map(item => ({id: item.account, address: item.address, provider: item.provider}));
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a"
+    invoke={local as Invoke} gmail={emptyDirectory(gmail as Invoke)}/>);
+  fireEvent.change(screen.getByLabelText("Search scope"), {target: {value: ""}});
+  fireEvent.change(screen.getByLabelText("Search cached mail"), {target: {value: "receipt"}});
+  fireEvent.click(screen.getByRole("button", {name: "Search"}));
+  fireEvent.click(await screen.findByRole("button", {name: /Second fixture/}));
+  fireEvent.click(await screen.findByRole("button", {name: "Retry saved mail connection"}));
+  fireEvent.click(screen.getByRole("button", {name: "Back to search results"}));
+  await act(async () => finish({connected: true, read: true}));
+  expect(screen.queryByRole("article", {name: "Cached message"})).toBeNull();
+  expect(screen.queryByRole("button", {name: "Download attachment receipt.pdf"})).toBeNull();
+});
+
+it("retries an unconnected account before explicitly downloading its missing body", async () => {
+  setLocale("en");
+  let checks = 0;
+  const local = vi.fn(async () => ({items: [secondHit], more: false}));
+  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedBody") return null;
+    if (request.kind === "status") return {connected: ++checks > 1, read: checks > 1};
+    if (request.kind === "read") return {plainText: "Explicitly downloaded body"};
+    throw Error("Unexpected mail request");
+  });
+  const accounts = [firstHit, secondHit].map(item => ({id: item.account, address: item.address, provider: item.provider}));
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a"
+    invoke={local as Invoke} gmail={emptyDirectory(gmail as Invoke)}/>);
+  fireEvent.change(screen.getByLabelText("Search scope"), {target: {value: ""}});
+  fireEvent.change(screen.getByLabelText("Search cached mail"), {target: {value: "receipt"}});
+  fireEvent.click(screen.getByRole("button", {name: "Search"}));
+  fireEvent.click(await screen.findByRole("button", {name: /Second fixture/}));
+  const download = await screen.findByRole("button", {name: "Download message body"});
+  const retry = await screen.findByRole("button", {name: "Retry saved mail connection"});
+  expect(download.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(retry);
+  await waitFor(() => expect(download.hasAttribute("aria-disabled")).toBe(false));
+  expect(gmail.mock.calls.map(([request]) => request.kind)).toEqual(["cachedBody", "status", "status"]);
+  fireEvent.click(download);
+  await screen.findByText("Explicitly downloaded body");
+  expect(gmail.mock.calls.at(-1)?.[0]).toEqual({kind: "read", accountId: "b", id: "42"});
+});
+
 it("keeps a late stale attachment response out of the new search reader", async () => {
   let finishDownload!: (error: Error) => void;
   const pending = new Promise<never>((_resolve, reject) => { finishDownload = reject; });
