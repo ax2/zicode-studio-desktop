@@ -36,6 +36,7 @@ mod devtools_view_tests;
 #[cfg(test)]
 mod diagnostics_pi_tests;
 mod git_stage;
+mod clipboard_routes;
 mod habit_routes;
 mod http_access;
 #[cfg(test)]
@@ -998,10 +999,7 @@ impl HostServer {
                 post(import_document_http)
                     .layer(DefaultBodyLimit::max(MAX_DOCUMENT_HTTP_BODY_BYTES)),
             )
-            .route("/v2/clipboard", get(list_clipboard_http))
-            .route("/v2/clipboard/add", post(add_clipboard_http))
-            .route("/v2/clipboard/remove", post(remove_clipboard_http))
-            .route("/v2/clipboard/clear", post(clear_clipboard_http))
+            .merge(clipboard_routes::routes())
             .merge(habit_routes::routes())
             .route("/v2/translate", post(translate_http))
             .route("/v2/model-tools/models", get(model_tool_catalog))
@@ -2930,121 +2928,6 @@ async fn import_document_http(
             "Cannot serialize document result",
         )
     })?))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClipboardQuery {
-    scene_id: String,
-    workspace_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClipboardAddRequest {
-    scene_id: String,
-    workspace_id: String,
-    text: String,
-    #[serde(default)]
-    source: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClipboardRemoveRequest {
-    scene_id: String,
-    workspace_id: String,
-    id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClipboardClearRequest {
-    scene_id: String,
-    workspace_id: String,
-}
-
-async fn list_clipboard_http(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<ClipboardQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_clipboard_authorized(&state, &query.scene_id)?;
-    let workspace_root = state
-        .data
-        .workspace_root_path(&query.workspace_id)
-        .map_err(|error| {
-            plugin_api_error(
-                StatusCode::BAD_REQUEST,
-                "workspace_unavailable",
-                &format!("{error:?}"),
-            )
-        })?;
-    let items = crate::clipboard_inbox::list(&workspace_root);
-    Ok(Json(json!({ "items": items })))
-}
-
-async fn add_clipboard_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<ClipboardAddRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_clipboard_authorized(&state, &request.scene_id)?;
-    let workspace_root = state
-        .data
-        .workspace_root_path(&request.workspace_id)
-        .map_err(|error| {
-            plugin_api_error(
-                StatusCode::BAD_REQUEST,
-                "workspace_unavailable",
-                &format!("{error:?}"),
-            )
-        })?;
-    let item = crate::clipboard_inbox::add(
-        &workspace_root,
-        &request.text,
-        request.source.as_deref().unwrap_or("manual"),
-    )
-    .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "add_failed", &error))?;
-    Ok(Json(json!({ "item": item })))
-}
-
-async fn remove_clipboard_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<ClipboardRemoveRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_clipboard_authorized(&state, &request.scene_id)?;
-    let workspace_root = state
-        .data
-        .workspace_root_path(&request.workspace_id)
-        .map_err(|error| {
-            plugin_api_error(
-                StatusCode::BAD_REQUEST,
-                "workspace_unavailable",
-                &format!("{error:?}"),
-            )
-        })?;
-    let removed = crate::clipboard_inbox::remove(&workspace_root, &request.id)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "remove_failed", &error))?;
-    Ok(Json(json!({ "removed": removed, "id": request.id })))
-}
-
-async fn clear_clipboard_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<ClipboardClearRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_clipboard_authorized(&state, &request.scene_id)?;
-    let workspace_root = state
-        .data
-        .workspace_root_path(&request.workspace_id)
-        .map_err(|error| {
-            plugin_api_error(
-                StatusCode::BAD_REQUEST,
-                "workspace_unavailable",
-                &format!("{error:?}"),
-            )
-        })?;
-    let removed = crate::clipboard_inbox::clear(&workspace_root)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "clear_failed", &error))?;
-    Ok(Json(json!({ "removed": removed })))
 }
 
 #[derive(Deserialize)]
@@ -5783,38 +5666,6 @@ fn ensure_documents_authorized(
             StatusCode::FORBIDDEN,
             "permission_denied",
             "Documents storage permission is not granted",
-        ));
-    }
-    Ok(())
-}
-
-fn ensure_clipboard_authorized(
-    state: &HostState,
-    scene_id: &str,
-) -> Result<(), (StatusCode, Json<Value>)> {
-    let registry = state.plugins.lock().map_err(|_| {
-        plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
-    })?;
-    let plugin = registry
-        .execution_plugin(scene_id, "com.zicode.clipboard")
-        .filter(|plugin| plugin.enabled)
-        .ok_or_else(|| {
-            plugin_api_error(
-                StatusCode::FORBIDDEN,
-                "plugin_not_enabled",
-                "Clipboard is not enabled in this scene",
-            )
-        })?;
-    if !plugin
-        .permission_grants
-        .get("storage.plugin")
-        .copied()
-        .unwrap_or(false)
-    {
-        return Err(plugin_api_error(
-            StatusCode::FORBIDDEN,
-            "permission_denied",
-            "Clipboard storage permission is not granted",
         ));
     }
     Ok(())
