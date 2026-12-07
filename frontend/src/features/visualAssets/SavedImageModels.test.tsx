@@ -74,3 +74,51 @@ it("applies the selected profile to the editable form and clears a pending typed
   expect((screen.getByLabelText("Endpoint requires an API key") as HTMLInputElement).checked).toBe(false);
   expect(request.mock.calls.some(([action]) => action.apiKey === "fixture-unsaved-image-key")).toBe(false);
 });
+
+it.each([
+  ["Save image model settings", "saveSettings"],
+  ["Save and use this model", "saveModelProfile"],
+])("requires a new key after changing the image endpoint in %s", async (button, kind) => {
+  setLocale("en");
+  const updated = { ...original, baseUrl: "https://other-images.example.org/v1" };
+  const request = vi.fn(async (action: Record<string, unknown>) => {
+    if (action.kind === "modelProfiles") return { profiles: [], selectedProfileId: null };
+    return { settings: updated, credentialConfigured: false };
+  });
+  const onSaved = vi.fn();
+  render(<ImageModelSettings settings={original} configured request={request} disabled={false}
+    onSaved={onSaved} onBusyChange={() => {}} onEdit={() => {}} />);
+  fireEvent.click(screen.getByText("Image model settings"));
+  const key = screen.getByLabelText<HTMLInputElement>("API key (stored on this computer)");
+  fireEvent.change(key, { target: { value: "synthetic-draft" } });
+  fireEvent.change(screen.getByLabelText("Image model ID"), { target: { value: "image-renamed" } });
+  expect(key.value).toBe("synthetic-draft");
+  fireEvent.change(screen.getByLabelText("Image API base URL"), { target: { value: updated.baseUrl } });
+  expect(key.value).toBe("");
+  fireEvent.change(screen.getByLabelText("Saved model name"), { target: { value: "Other endpoint" } });
+  fireEvent.click(screen.getByRole("button", { name: button }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({
+    kind, settings: { ...updated, model: "image-renamed" }, apiKey: null,
+  }));
+});
+
+it("clears a pending key when the endpoint stops requiring one", async () => {
+  setLocale("en");
+  const noKey = { ...original, requiresKey: false };
+  const request = vi.fn(async (_action: Record<string, unknown>) => ({ settings: noKey, credentialConfigured: false }));
+  const onSaved = vi.fn();
+  render(<ImageModelSettings settings={original} configured request={request} disabled={false}
+    onSaved={onSaved} onBusyChange={() => {}} onEdit={() => {}} />);
+  fireEvent.click(screen.getByText("Image model settings"));
+  fireEvent.change(screen.getByLabelText("API key (stored on this computer)"), { target: { value: "synthetic-draft" } });
+  const requiresKey = screen.getByLabelText("Endpoint requires an API key");
+  fireEvent.click(requiresKey);
+  expect(screen.queryByLabelText("API key (stored on this computer)")).toBeNull();
+  fireEvent.click(requiresKey);
+  expect(screen.getByLabelText<HTMLInputElement>("API key (stored on this computer)").value).toBe("");
+  fireEvent.click(requiresKey);
+  fireEvent.click(screen.getByRole("button", { name: "Save image model settings" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(request).toHaveBeenCalledWith({ kind: "saveSettings", settings: noKey, apiKey: null });
+});
