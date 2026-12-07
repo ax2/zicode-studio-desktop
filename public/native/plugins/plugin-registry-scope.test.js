@@ -62,3 +62,28 @@ it("reports a completed write separately when the post-switch settings refresh f
   expect(f.registry.get("com.example.local").permissions["resource.read"]).toBe(true);
   expect(f.gateway.setPermission).toHaveBeenCalledOnce();
 });
+it.each(["permission", "enabled"])("does not let an earlier in-flight list overwrite a completed %s change", async action => {
+  const f = fixture();
+  await f.registry.setScene("a");
+  let release;
+  const oldSnapshot = await f.gateway.list("a");
+  f.gateway.list.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(oldSnapshot); }));
+  const staleList = f.registry.setScene("a");
+  const operation = action === "permission" ? f.registry.setPermission("com.example.local", "resource.read", true) : f.registry.setEnabled("com.example.local", true);
+  f.pending.shift()();
+  await operation;
+  release();
+  await staleList;
+  const actual = f.registry.get("com.example.local");
+  expect(action === "permission" ? actual.permissions["resource.read"] : actual.enabled).toBe(true);
+  expect(f.gateway.list).toHaveBeenCalledTimes(4); // initial, snapshot setup, stale read, write-after-read refresh
+});
+
+it("does not add a list read to a normal settled permission change", async () => {
+  const f = fixture();
+  await f.registry.setScene("a");
+  const operation = f.registry.setPermission("com.example.local", "resource.read", true);
+  f.pending.shift()(); await operation;
+  expect(f.registry.get("com.example.local").permissions["resource.read"]).toBe(true);
+  expect(f.gateway.list).toHaveBeenCalledTimes(1);
+});

@@ -307,6 +307,7 @@ export class BuiltinPluginRegistry {
   #hostPlugins = null;
   #listeners = new Set();
   #listRequest = 0;
+  #pendingList = null;
   #plugins;
   #sceneId = "programming";
   #state;
@@ -411,8 +412,8 @@ export class BuiltinPluginRegistry {
   async #settleSceneMutation(sceneId, requestId, pluginId, apply) {
     // A different scene owns the current view; never project the old receipt there.
     if (this.#sceneId !== sceneId) return;
-    if (requestId !== this.#listRequest) {
-      // The user may have left and returned or a package may have changed.
+    if (requestId !== this.#listRequest || this.#pendingList === requestId) {
+      // A list started before the write may still return an older snapshot.
       // Refresh after the write instead of applying a stale descriptor.
       try {
         await this.setScene(sceneId);
@@ -432,14 +433,19 @@ export class BuiltinPluginRegistry {
     this.#sceneId = sceneId || "programming";
     if (!this.#gateway) return;
     const requestId = ++this.#listRequest;
-    const response = await this.#gateway.list(this.#sceneId);
-    if (requestId !== this.#listRequest) return false;
-    this.#diagnostics = Array.isArray(response?.diagnostics) ? response.diagnostics : [];
-    this.#hostPlugins = (response?.plugins ?? [])
-      .map((descriptor) => this.#normalizeHostPlugin(descriptor))
-      .sort((left, right) => left.order - right.order || left.name.localeCompare(right.name));
-    this.#emit();
-    return true;
+    this.#pendingList = requestId;
+    try {
+      const response = await this.#gateway.list(this.#sceneId);
+      if (requestId !== this.#listRequest) return false;
+      this.#diagnostics = Array.isArray(response?.diagnostics) ? response.diagnostics : [];
+      this.#hostPlugins = (response?.plugins ?? [])
+        .map((descriptor) => this.#normalizeHostPlugin(descriptor))
+        .sort((left, right) => left.order - right.order || left.name.localeCompare(right.name));
+      this.#emit();
+      return true;
+    } finally {
+      if (this.#pendingList === requestId) this.#pendingList = null;
+    }
   }
 
   async reload() {
