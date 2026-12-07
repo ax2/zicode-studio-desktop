@@ -51,6 +51,7 @@ mod manual_tool_calls;
 mod manual_tool_catalog;
 mod model_gateway_http;
 mod model_tools_http;
+mod notes_backup_routes;
 mod notes_create;
 mod notes_sync_task;
 mod notes_sync_repository;
@@ -110,9 +111,7 @@ use crate::artifact_store::{ArtifactDocument, ArtifactDraft, ArtifactError, Arti
 use crate::host_data::{HostDataError, HostDataPlane};
 use crate::host_router::{HostRouter, RoutedAction, PROTOCOL_VERSION};
 use crate::native_pi_manager::{NativeLaunchSpec, NativePiManager};
-use crate::notes_vault::{
-    content_hash, now_iso, NoteSource, NotesError, NotesVault, VaultExport, VaultExportBundle,
-};
+use crate::notes_vault::{content_hash, now_iso, NoteSource, NotesError, NotesVault};
 use crate::pi_launch::{list_installed_apps, open_external, open_in_app, PiLaunchResolver};
 use crate::plugin_capabilities::{CapabilityBroker, CapabilityError, CapabilityInvocation};
 use crate::plugin_package::{preview_package, verify_package, SignedPluginPreview};
@@ -972,17 +971,7 @@ impl HostServer {
             )
             .route("/v2/notes/import-external", post(import_external_notes).layer(DefaultBodyLimit::max(MAX_BACKUP_HTTP_BODY_BYTES)))
             .route("/v2/notes/import-markdown", post(import_markdown_note))
-            .route("/v2/notes/export", get(export_notes_backup))
-            .route("/v2/notes/export-all", get(export_notes_all))
-            .route(
-                "/v2/notes/import-backup",
-                post(import_notes_backup).layer(DefaultBodyLimit::max(MAX_BACKUP_HTTP_BODY_BYTES)),
-            )
-            .route(
-                "/v2/notes/import-all-backup",
-                post(import_notes_all_backup)
-                    .layer(DefaultBodyLimit::max(MAX_BACKUP_HTTP_BODY_BYTES)),
-            )
+            .merge(notes_backup_routes::routes())
             .route("/v2/notes/rebuild", post(rebuild_notes_index))
             .route(
                 "/v2/idphoto/layout",
@@ -2127,33 +2116,9 @@ struct ImportMarkdownRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ExportNotesQuery {
-    workspace_id: String,
-    scene_id: String,
-    notebook_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ExportAllNotesQuery {
     workspace_id: String,
     scene_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ImportBackupRequest {
-    workspace_id: String,
-    scene_id: String,
-    backup: VaultExport,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ImportAllBackupRequest {
-    workspace_id: String,
-    scene_id: String,
-    backup: VaultExportBundle,
 }
 
 #[derive(Deserialize)]
@@ -3677,67 +3642,6 @@ async fn import_markdown_note(
         .import_markdown(&request.notebook_id, &request.file_name, &request.markdown)
         .map_err(notes_api_error)?;
     Ok(Json(json!({ "note": note })))
-}
-
-async fn export_notes_backup(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<ExportNotesQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &query.scene_id, false)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes.scoped(&query.workspace_id).map_err(notes_api_error)?;
-    let backup = scoped
-        .export_notebook(&query.notebook_id)
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "backup": backup })))
-}
-
-/// Export every notebook in the workspace as a single archival bundle.
-async fn export_notes_all(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<ExportAllNotesQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &query.scene_id, false)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes.scoped(&query.workspace_id).map_err(notes_api_error)?;
-    let notebooks = scoped.export_all_notebooks().map_err(notes_api_error)?;
-    Ok(Json(json!({
-        "backup": {
-            "schemaVersion": 1,
-            "notebooks": notebooks,
-        }
-    })))
-}
-
-async fn import_notes_backup(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<ImportBackupRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes
-        .scoped(&request.workspace_id)
-        .map_err(notes_api_error)?;
-    let notebook = scoped
-        .import_export(request.backup)
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "notebook": notebook })))
-}
-
-/// Restore every notebook from a workspace-level backup bundle.
-async fn import_notes_all_backup(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<ImportAllBackupRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes
-        .scoped(&request.workspace_id)
-        .map_err(notes_api_error)?;
-    let notebooks = scoped
-        .import_all_export(request.backup)
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "notebooks": notebooks })))
 }
 
 async fn rebuild_notes_index(
