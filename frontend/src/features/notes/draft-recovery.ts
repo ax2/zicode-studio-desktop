@@ -229,19 +229,26 @@ export function createNoteDraftRecovery({
         if (asCopy) return;
         const scope = capture();
         if (get().editorLocked || get().transferBusy) return;
-        const sameNote = () =>
-          get().selectedNote?.id === draft.note.id &&
-          get().selectedNote?.notebookId === draft.note.notebookId;
-        if (!sameNote()) await get().selectNote(draft.note);
-        if (!scope.isCurrent() || !sameNote() || get().editorLocked || get().transferBusy) return;
-        if (hasAttachment(get().draftContent, draft.attachmentMarkdown)) {
-          if (get().dirty) rememberSource(idFor(get()), draft);
+        const selected = get().selectedNote;
+        // Resolve the original reference through the Host to disambiguate same-ID
+        // copies when the note has moved since the attachment was uploaded.
+        const opened = selected?.id === draft.note.id && selected.notebookId === draft.note.notebookId
+          ? selected
+          : await get().selectNote(draft.note);
+        const state = get();
+        if (!scope.isCurrent() || state.editorLocked || state.transferBusy ||
+            !opened || opened.id !== draft.note.id ||
+            (opened.notebookId !== draft.note.notebookId && !opened.previousNotebookIds?.includes(draft.note.notebookId)) ||
+            state.selectedNote?.id !== opened.id || state.selectedNote.notebookId !== opened.notebookId)
+          return;
+        if (hasAttachment(state.draftContent, draft.attachmentMarkdown)) {
+          if (state.dirty) rememberSource(idFor(state), draft);
           else await forget(draft);
           return;
         }
-        rememberSource(idFor(get()), draft);
+        rememberSource(idFor(state), draft);
         set({ preview: false });
-        get().setDraft({ content: appendAttachment(get().draftContent, draft.attachmentMarkdown) });
+        get().setDraft({ content: appendAttachment(state.draftContent, draft.attachmentMarkdown) });
         return;
       }
       if (asCopy) {

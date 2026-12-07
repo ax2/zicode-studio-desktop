@@ -224,7 +224,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   saveDisabled: boolean;
   load(options?: { preserveSelection?: boolean }): Promise<void>;
   applyFilter(options?: { tag?: string | null; sourceOnly?: boolean }): Promise<void>;
-  selectNote(summary: NoteSummary): Promise<void>;
+  selectNote(summary: NoteSummary): Promise<Note | undefined>;
   loadBacklinks(note: Note): Promise<void>;
   openNote(notebookId: string, noteId: string): Promise<void>;
   openWidgetShortcut(kind: "new" | "pinned" | "recent"): Promise<void>;
@@ -523,6 +523,7 @@ export function createNotesStore(options: NotesStoreOptions) {
         expanded.add(note.notebookId);
         set({ expandedNotebookIds: expanded });
         get().syncDraftFromNote();
+        return note;
       } catch (error) {
         if (sameView()) set({ error: localizeNotesHostError(error) });
       } finally {
