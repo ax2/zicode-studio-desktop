@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import * as idphotoLogic from "./idphotoLogic";
 import { formatResultSize, IDPHOTO_SHEETS, IDPHOTO_TEMPLATES, templateById } from "./idphotoLogic";
 import { createIdPhotoStore, type IdPhotoGateway, type IdPhotoLayoutResult } from "./idphotoStore";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 function stubGateway(overrides: Partial<IdPhotoGateway> = {}): IdPhotoGateway {
   return {
@@ -138,6 +145,77 @@ describe("idphoto store", () => {
     await store.getState().layout();
     expect(store.getState().error).toContain("layout failed");
     expect(store.getState().photo).toBe("data:image/png;base64,AAAA");
+  });
+
+  it("keeps the previous downloadable layout when retrying the same settings fails", async () => {
+    const previous = { ok: true, fileName: "idphoto-fixture.png", url: "/v2/idphoto/file?file=idphoto-fixture.png" };
+    const layout = vi.fn<IdPhotoGateway["layout"]>()
+      .mockResolvedValueOnce(previous)
+      .mockRejectedValueOnce(new Error("layout failed"));
+    const store = createStore(stubGateway({ layout }));
+    store.getState().setPhoto("data:image/png;base64,AAAA", "photo.png");
+    await store.getState().layout();
+    await store.getState().layout();
+    expect(store.getState().error).toContain("layout failed");
+    expect(store.getState().result).toEqual(previous);
+  });
+
+  it("ignores a result after the user replaces the photo while layout is running", async () => {
+    const original = deferred<IdPhotoLayoutResult>();
+    const store = createStore(stubGateway({ layout: vi.fn(() => original.promise) }));
+    store.getState().setPhoto("data:image/png;base64,AAAA", "old.png");
+    const pending = store.getState().layout();
+    store.getState().setPhoto("data:image/png;base64,BBBB", "new.png");
+    original.resolve({ ok: true, fileName: "idphoto-old.png", url: "/old-result.png" });
+    await pending;
+    expect(store.getState()).toMatchObject({ photoName: "new.png", result: null, busy: false });
+  });
+
+  it("clears the previous source and result on workspace change and ignores late receipts", async () => {
+    const pendingLayout = deferred<IdPhotoLayoutResult>();
+    const layout = vi.fn<IdPhotoGateway["layout"]>()
+      .mockReturnValueOnce(pendingLayout.promise)
+      .mockResolvedValueOnce({ ok: true, fileName: "idphoto-current.png", url: "/current-result.png" });
+    const notify = vi.fn();
+    let workspaceId = "ws-1";
+    const store = createIdPhotoStore({
+      gateway: stubGateway({ layout }), getTarget: () => ({ sceneId: "programming", workspaceId }), notify,
+    });
+    store.getState().setPhoto("data:image/png;base64,AAAA", "old.png");
+    const pending = store.getState().layout();
+    workspaceId = "ws-2";
+    store.getState().setTarget();
+    expect(store.getState()).toMatchObject({ photo: "", photoName: "", result: null, busy: false });
+    store.getState().setPhoto("data:image/png;base64,BBBB", "current.png");
+    await store.getState().layout();
+    pendingLayout.resolve({ ok: true, fileName: "idphoto-old.png", url: "/old-result.png" });
+    await pending;
+    expect(store.getState().result?.url).toBe("/current-result.png");
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a photo that finishes decoding after a workspace change", async () => {
+    const decoded = deferred<string>();
+    const read = vi.spyOn(idphotoLogic, "downscaleImage").mockReturnValueOnce(decoded.promise);
+    const layout = vi.fn<IdPhotoGateway["layout"]>();
+    let workspaceId = "ws-1";
+    const store = createIdPhotoStore({
+      gateway: stubGateway({ layout }),
+      getTarget: () => ({ sceneId: "programming", workspaceId }),
+      notify: vi.fn(),
+    });
+    try {
+      const pending = store.getState().readPhoto(new File(["fixture"], "old.png", { type: "image/png" }));
+      workspaceId = "ws-2";
+      store.getState().setTarget();
+      decoded.resolve("data:image/png;base64,AAAA");
+      await pending;
+      await store.getState().layout();
+      expect(store.getState().photo).toBe("");
+      expect(layout).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it("resetAll restores every option and clears the photo and result", async () => {
