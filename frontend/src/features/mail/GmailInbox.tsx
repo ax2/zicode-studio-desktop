@@ -343,6 +343,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           }), result => {
             setClientId("");
             setClientSecret("");
+            setSavedGrantUnavailable(false);
             saveGrant(result);
             setNotice(t("Gmail client settings saved. Sign in to authorize this account."));
           });
@@ -356,6 +357,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           void run("clearClient", () => invoke<Grant>({kind: "clearClient", accountId: id}), result => {
             setClientId("");
             setClientSecret("");
+            setSavedGrantUnavailable(false);
             saveGrant(result);
             setNotice(t("Saved Gmail client settings removed. Environment settings, if present, still apply."));
           });
