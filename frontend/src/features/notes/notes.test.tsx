@@ -2,6 +2,7 @@ import { referenceKey } from "./shortcut-repository";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
+import { notifyNotesSyncLocalChange } from "../../shared/notes-sync-refresh";
 import { setupNotesApp } from "./index";
 import {
   markUnresolvedWikilinks,
@@ -4117,5 +4118,96 @@ describe("notes React components", () => {
     expect(retry).toBeTruthy();
     retry.click();
     expect(loadTrash).toHaveBeenCalled();
+  });
+});
+
+describe("sync changes to open notes", () => {
+  it("refreshes a clean open editor from local storage without saving", async () => {
+    let saved: Note = { ...NOTE, content: "Original local content", version: 1 };
+    const save = vi.fn(async () => ({ note: saved }));
+    const gateway = gatewayStub({
+      list: vi.fn(async () => ({ snapshot: { ...SNAPSHOT, notes: [{ ...saved }] } })),
+      get: vi.fn(async () => ({ note: { ...saved } })),
+      save,
+    });
+    const app = setupNotesApp({ gateway, getTarget: () => ({ sceneId: "programming", workspaceId: "ws-1" }) });
+    const content = document.createElement("div");
+    document.body.append(content);
+    app?.renderContent(content);
+    await app?.openNote("book-1", "note-1");
+    await waitFor(() => expect(content.textContent).toContain("Original local content"));
+    saved = { ...saved, content: "Updated local content", version: 2 };
+    notifyNotesSyncLocalChange("ws-1");
+    await waitFor(() => expect(content.textContent).toContain("Updated local content"));
+    expect(save).not.toHaveBeenCalled();
+    app?.destroy();
+    content.remove();
+  });
+});
+describe("sync refresh editor race protection", () => {
+  it("preserves an existing unsaved draft without fetching or saving the note", async () => {
+    const getNote = vi.fn(async () => ({ note: { ...NOTE } }));
+    const save = vi.fn(async () => ({ note: NOTE }));
+    const store = storeWithGateway({ get: getNote, save });
+    await store.getState().load();
+    await store.getState().selectNote(SNAPSHOT.notes[0]);
+    store.getState().setDraft({ content: "Unsaved draft" });
+    store.getState().cancelAutosave();
+    await store.getState().load({ preserveSelection: true, refreshOpenNote: true });
+    expect(store.getState().draftContent).toBe("Unsaved draft");
+    expect(getNote).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("preserves typing while the local reread is pending", async () => {
+    let finish!: (value: { note: Note }) => void;
+    const getNote = vi.fn()
+      .mockResolvedValueOnce({ note: { ...NOTE } })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const save = vi.fn(async () => ({ note: NOTE }));
+    const store = storeWithGateway({ get: getNote, save });
+    await store.getState().load();
+    await store.getState().selectNote(SNAPSHOT.notes[0]);
+    const refresh = store.getState().load({ preserveSelection: true, refreshOpenNote: true });
+    await waitFor(() => expect(getNote).toHaveBeenCalledTimes(2));
+    store.getState().setDraft({ content: "Typed during refresh" });
+    store.getState().cancelAutosave();
+    finish({ note: { ...NOTE, content: "Synced content" } });
+    await refresh;
+    expect(store.getState().draftContent).toBe("Typed during refresh");
+    expect(save).not.toHaveBeenCalled();
+  });
+});
+describe("sync refresh scope protection", () => {
+  it("ignores a pending local reread after switching workspace", async () => {
+    let target = { sceneId: "programming", workspaceId: "ws-1" };
+    let finish!: (value: { note: Note }) => void;
+    const getNote = vi.fn()
+      .mockResolvedValueOnce({ note: { ...NOTE } })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const store = createNotesStore({ gateway: gatewayStub({ get: getNote }), getTarget: () => target });
+    await store.getState().load();
+    await store.getState().selectNote(SNAPSHOT.notes[0]);
+    const refresh = store.getState().load({ preserveSelection: true, refreshOpenNote: true });
+    await waitFor(() => expect(getNote).toHaveBeenCalledTimes(2));
+    target = { sceneId: "programming", workspaceId: "ws-2" };
+    await store.getState().setTarget();
+    finish({ note: { ...NOTE, content: "Wrong workspace content" } });
+    await refresh;
+    expect(store.getState().draftContent).not.toBe("Wrong workspace content");
+  });
+
+  it("keeps the original editor and reports a failed local reread", async () => {
+    const getNote = vi.fn()
+      .mockResolvedValueOnce({ note: { ...NOTE } })
+      .mockRejectedValueOnce(new Error("Synthetic local read failure"));
+    const save = vi.fn(async () => ({ note: NOTE }));
+    const store = storeWithGateway({ get: getNote, save });
+    await store.getState().load();
+    await store.getState().selectNote(SNAPSHOT.notes[0]);
+    await store.getState().load({ preserveSelection: true, refreshOpenNote: true });
+    expect(store.getState().draftContent).toBe(NOTE.content);
+    expect(store.getState().error?.message).toContain("Synthetic local read failure");
+    expect(save).not.toHaveBeenCalled();
   });
 });
