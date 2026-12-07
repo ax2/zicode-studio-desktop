@@ -99,6 +99,7 @@ function Workspace({
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const sending = useRef(false);
+  const taskSelectionRevision = useRef(0);
   const onSelectionBusy = useCallback((pending: boolean) => {
     setBusy(pending);
     if (pending) setPlan(undefined);
@@ -167,6 +168,7 @@ function Workspace({
     setBusy(true);
     setError("");
     const id = crypto.randomUUID();
+    const selectionAtSubmit = taskSelectionRevision.current;
     try {
       await request({
         kind: "submit",
@@ -178,7 +180,7 @@ function Workspace({
     } catch (reason) {
       setError(t(outfitError(reason)));
     } finally {
-      setJob(id);
+      if (taskSelectionRevision.current === selectionAtSubmit) setJob(id);
       setPlan(undefined);
       setBusy(false);
       sending.current = false;
@@ -398,7 +400,13 @@ function Workspace({
               reviewOutput={isGame}
             />
           )}
-          <OutfitTaskHistory request={request} onOpen={setJob} />
+          <OutfitTaskHistory
+            request={request}
+            onOpen={(id) => {
+              taskSelectionRevision.current += 1;
+              setJob(id);
+            }}
+          />
         </>
       )}
       {busy && <p role="status">{t("Loading…")}</p>}
