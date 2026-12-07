@@ -6,7 +6,7 @@ mod runner;
 #[path = "hugo_build/tests.rs"]
 mod tests;
 
-use super::{local_publish, site::Layout};
+use super::{astro_build, local_publish, site::Layout};
 use inputs::Inputs;
 use serde::Serialize;
 use std::{
@@ -34,9 +34,19 @@ struct Workspace {
 struct Pending {
     id: Uuid,
     root: PathBuf,
-    engine: PathBuf,
-    inputs: Inputs,
+    plan: Plan,
     expires: Instant,
+}
+
+enum Plan {
+    Hugo {
+        engine: PathBuf,
+        inputs: Inputs,
+    },
+    Astro {
+        tools: astro_build::Toolchain,
+        inputs: astro_build::Inputs,
+    },
 }
 
 #[derive(Serialize)]
@@ -48,6 +58,8 @@ pub(super) struct Review {
     source: PathBuf,
     config_name: String,
     files: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dependencies: Option<serde_json::Value>,
 }
 
 struct Run {
@@ -62,7 +74,13 @@ struct Run {
 struct Build {
     id: Uuid,
     root: PathBuf,
-    output: runner::Output,
+    output: Output,
+}
+
+pub(super) struct Output {
+    pub directory: Arc<tempfile::TempDir>,
+    pub files: usize,
+    pub diagnostics: String,
 }
 
 #[derive(Serialize)]
@@ -94,18 +112,7 @@ pub(super) fn prepare(
     engine: Option<PathBuf>,
 ) -> Result<Option<Review>, String> {
     ready_hugo(root)?;
-    {
-        let mut states = workspaces()?;
-        let current = states.entry(owner.into()).or_default();
-        if current
-            .latest
-            .as_ref()
-            .is_some_and(|run| run.cancel.is_some())
-        {
-            return Err("blog_build_busy".into());
-        }
-        current.pending = None;
-    }
+    clear_pending(owner)?;
     let Some(engine) = engine else {
         return Ok(None);
     };
@@ -115,23 +122,72 @@ pub(super) fn prepare(
     let engine = fs::canonicalize(engine).map_err(|_| "blog_build_engine_unverified")?;
     let inputs = Inputs::inspect(root)?;
     drop(runner::engine_bytes(&engine)?);
+    prepare_plan(owner, root, Plan::Hugo { engine, inputs }).map(Some)
+}
+
+pub(super) fn prepare_astro(
+    owner: &str,
+    root: &Path,
+    selected_tools: Option<PathBuf>,
+) -> Result<Option<Review>, String> {
+    astro_build::ensure_layout(root)?;
+    clear_pending(owner)?;
+    let Some(selected_tools) = selected_tools else {
+        return Ok(None);
+    };
+    let inputs = astro_build::Inputs::inspect(root)?;
+    let tools = astro_build::Toolchain::inspect(&selected_tools, root)?;
+    prepare_plan(owner, root, Plan::Astro { inputs, tools }).map(Some)
+}
+
+fn clear_pending(owner: &str) -> Result<(), String> {
+    let mut states = workspaces()?;
+    let current = states.entry(owner.into()).or_default();
+    if current
+        .latest
+        .as_ref()
+        .is_some_and(|run| run.cancel.is_some())
+    {
+        return Err("blog_build_busy".into());
+    }
+    current.pending = None;
+    Ok(())
+}
+
+fn prepare_plan(owner: &str, root: &Path, plan: Plan) -> Result<Review, String> {
     let id = Uuid::new_v4();
+    let (engine, executable, config_name, files, dependencies) = match &plan {
+        Plan::Hugo { engine, inputs } => (
+            runner::ENGINE,
+            crate::process_command::working_directory(engine),
+            inputs.config_name.clone(),
+            inputs.files.names().cloned().collect(),
+            None,
+        ),
+        Plan::Astro { tools, inputs } => (
+            astro_build::ENGINE,
+            tools.executable(),
+            "astro.config.mjs".into(),
+            inputs.names(),
+            Some(tools.dependencies()),
+        ),
+    };
     let review = Review {
         id: id.to_string(),
-        engine: runner::ENGINE,
-        executable: crate::process_command::working_directory(&engine),
+        engine,
+        executable,
         source: crate::process_command::working_directory(root),
-        config_name: inputs.config_name.clone(),
-        files: inputs.files.names().cloned().collect(),
+        config_name,
+        files,
+        dependencies,
     };
     workspaces()?.entry(owner.into()).or_default().pending = Some(Pending {
         id,
         root: root.to_owned(),
-        engine,
-        inputs,
+        plan,
         expires: Instant::now() + EXPIRES_AFTER,
     });
-    Ok(Some(review))
+    Ok(review)
 }
 
 pub(super) fn discard(owner: &str, root: &Path, id: &str) -> Result<(), String> {
@@ -164,13 +220,7 @@ pub(super) fn start(owner: &str, root: &Path, id: &str, storage: &Path) -> Resul
     {
         return Err("blog_build_busy".into());
     }
-    let Pending {
-        id,
-        root,
-        engine,
-        inputs,
-        ..
-    } = take(current, root, id)?;
+    let Pending { id, root, plan, .. } = take(current, root, id)?;
     let cancel = CancellationToken::new();
     current.latest = Some(Run {
         id,
@@ -184,7 +234,14 @@ pub(super) fn start(owner: &str, root: &Path, id: &str, storage: &Path) -> Resul
     let storage = storage.to_owned();
     let owner = owner.to_owned();
     runtime.spawn(async move {
-        let result = runner::run(storage, root.clone(), engine, inputs, cancel.clone()).await;
+        let result = match plan {
+            Plan::Hugo { engine, inputs } => {
+                runner::run(storage, root.clone(), engine, inputs, cancel.clone()).await
+            }
+            Plan::Astro { tools, inputs } => {
+                astro_build::run(storage, root.clone(), inputs, tools, cancel.clone()).await
+            }
+        };
         let Ok(mut states) = workspaces() else { return };
         let Some(current) = states.get_mut(&owner) else {
             return;
