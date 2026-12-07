@@ -443,6 +443,7 @@ fn create_workspace_backup_inner(
         let content_sha256 = checksum_apps(&staging, &apps)?;
         if skip_if_identical_to.is_some_and(|previous| {
             previous.apps == apps
+                && previous.size_bytes == size_bytes
                 && previous.content_sha256.as_deref() == Some(content_sha256.as_str())
                 && is_plain_directory(&directory.join(&previous.id))
                 && backup_entries_match(&directory.join(&previous.id), previous)
@@ -1311,6 +1312,52 @@ mod tests {
         assert_eq!(list_workspace_backups(&workspace_id).unwrap().len(), 2);
         cleanup(&workspace_id);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn automatic_backup_replaces_snapshot_with_damaged_size_metadata() {
+        if !super::test_support::isolated() {
+            return;
+        }
+        let root = test_root();
+        let workspace = root.join("ws-damaged-size");
+        let workspace_id = unique_workspace_id("ws-damaged-size");
+        let notes = workspace.join(".zicode").join("notes");
+        fs::create_dir_all(&notes).unwrap();
+        fs::write(notes.join("a.md"), "original").unwrap();
+        let first = create_workspace_backup(&workspace_id, &workspace).unwrap();
+        let metadata = backups_root()
+            .unwrap()
+            .join(&workspace_id)
+            .join(&first.id)
+            .join("backup.json");
+        let mut damaged = first.clone();
+        damaged.size_bytes += 1;
+        fs::write(&metadata, serde_json::to_vec_pretty(&damaged).unwrap()).unwrap();
+        assert!(
+            restore_workspace_backup(&workspace_id, &workspace, &first.id)
+                .unwrap_err()
+                .contains("Backup data size does not match metadata")
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let replacement = backup_if_due(&workspace_id, &workspace, now + 86_400 + 60)
+            .unwrap()
+            .expect("a snapshot that cannot be restored must not suppress a new backup");
+        assert_ne!(replacement.id, first.id);
+        assert_eq!(replacement.size_bytes, first.size_bytes);
+        assert_eq!(fs::read(notes.join("a.md")).unwrap(), b"original");
+        fs::write(notes.join("a.md"), "changed").unwrap();
+        restore_workspace_backup(&workspace_id, &workspace, &replacement.id).unwrap();
+        assert_eq!(fs::read(notes.join("a.md")).unwrap(), b"original");
+        assert_eq!(
+            fs::read_to_string(metadata).unwrap(),
+            serde_json::to_string_pretty(&damaged).unwrap()
+        );
+        cleanup(&workspace_id);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
