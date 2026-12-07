@@ -10,6 +10,7 @@ type Props = {
   request: CharacterRequest;
   generation?: CharacterRequest;
   referenceSetsRevision?: number;
+  confirmationState?: Uncertainty;
 };
 type Summary = { id: string; name: string };
 type Review = {
@@ -25,22 +26,32 @@ type Review = {
 
 export function GenerationRecipes(props: Props) {
   const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [localUncertain, setUncertain] = useState(() => new Set<string>());
+  const markUncertain = (key: string, value: boolean) => setUncertain((previous) => {
+    const next = new Set(previous);
+    if (value) next.add(key); else next.delete(key);
+    return next;
+  });
+  const { uncertain, markUncertain: mark } = props.confirmationState ?? { uncertain: localUncertain, markUncertain };
   return (
     <section className="ui-card" aria-label={t("Generation recipes")}>
       <button
         type="button"
         className="ui-button"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() => { setLoaded(true); setOpen(!open); }}
       >
         {t("Generation recipes")}
       </button>
-      {open && <RecipeLibrary {...props} />}
+      <div hidden={!open}>{loaded && <RecipeLibrary {...props} uncertain={uncertain} markUncertain={mark} />}</div>
     </section>
   );
 }
 
-function RecipeLibrary({ id, disabled, request, generation, referenceSetsRevision }: Props) {
+export type Uncertainty = { uncertain: Set<string>; markUncertain(key: string, value: boolean): void };
+
+function RecipeLibrary({ id, disabled, request, generation, referenceSetsRevision, uncertain, markUncertain }: Props & Uncertainty) {
   const read = useCallback(
     async (after?: string) =>
       (await request({ kind: "recipes", id, after })) as RecordPage<Summary, string>,
@@ -103,6 +114,8 @@ function RecipeLibrary({ id, disabled, request, generation, referenceSetsRevisio
           request={request}
           generation={generation}
           referenceSetsRevision={referenceSetsRevision}
+          uncertain={uncertain}
+          markUncertain={markUncertain}
         />
       ) : (
         <GenerationRecipeForm
@@ -124,7 +137,9 @@ function RecipeVersions({
   request,
   generation,
   referenceSetsRevision,
-}: Props & { recipeId: string }) {
+  uncertain,
+  markUncertain,
+}: Props & Uncertainty & { recipeId: string }) {
   const read = useCallback(
     async (before?: number) =>
       (await request({ kind: "recipeVersions", id, recipeId, before })) as RecordPage<
@@ -218,6 +233,8 @@ function RecipeVersions({
           version={review.recipe.version}
           disabled={disabled}
           request={generation}
+          confirmationUncertain={uncertain.has(JSON.stringify([id, recipeId, review.recipe.version]))}
+          onConfirmationUncertainChange={(value) => markUncertain(JSON.stringify([id, recipeId, review.recipe.version]), value)}
         />
       )}
     </>

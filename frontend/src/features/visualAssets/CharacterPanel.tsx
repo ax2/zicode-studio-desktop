@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { CharacterReferences } from "./CharacterReferences";
 import { CharacterRevisions } from "./CharacterRevisions";
-import { GenerationRecipes } from "./GenerationRecipes";
+import { GenerationRecipes, type Uncertainty } from "./GenerationRecipes";
 import { NovelDraftPanel } from "./NovelDraftPanel";
 import {
   type CharacterAsset,
@@ -46,6 +46,12 @@ export function CharacterPanel({
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [uncertain, setUncertain] = useState(() => new Set<string>());
+  const markUncertain = (key: string, value: boolean) => setUncertain((previous) => {
+    const next = new Set(previous);
+    if (value) next.add(key); else next.delete(key);
+    return next;
+  });
   const queue = useRef(Promise.resolve());
   const request = useCallback<CharacterRequest>(
     (action) => {
@@ -108,6 +114,7 @@ export function CharacterPanel({
           generation={generation}
           novel={sceneId ? novel : undefined}
           novelScope={sceneId}
+          confirmationState={{ uncertain, markUncertain }}
           onChanged={onChanged}
         />
       )}
@@ -122,6 +129,7 @@ function CharacterLibrary({
   generation,
   novel,
   novelScope,
+  confirmationState,
   onChanged,
 }: {
   assets: CharacterAsset[];
@@ -130,6 +138,7 @@ function CharacterLibrary({
   generation: CharacterRequest;
   novel?: CharacterRequest;
   novelScope?: string;
+  confirmationState: Uncertainty;
   onChanged: () => void;
 }) {
   const read = useCallback(
@@ -273,6 +282,7 @@ function CharacterLibrary({
             }}
           />
           <GenerationRecipes
+            confirmationState={confirmationState}
             id={selected.id}
             disabled={disabled}
             referenceSetsRevision={referenceSetsRevision}

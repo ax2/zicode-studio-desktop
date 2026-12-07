@@ -10,7 +10,7 @@ interface Selection {
   recipeId: string;
   version: number;
 }
-type Props = Selection & { disabled: boolean; request: CharacterRequest };
+type Props = Selection & { disabled: boolean; request: CharacterRequest; confirmationUncertain?: boolean; onConfirmationUncertainChange?: (value: boolean) => void };
 
 interface Plan {
   port: number;
@@ -67,7 +67,9 @@ function readPlan(response: unknown) {
 
 export function ComfyGeneration(props: Props) {
   const [open, setOpen] = useState(false);
-  const [confirmationUncertain, setConfirmationUncertain] = useState(false);
+  const [localUncertain, setLocalUncertain] = useState(false);
+  const confirmationUncertain = props.confirmationUncertain ?? localUncertain;
+  const setConfirmationUncertain = props.onConfirmationUncertainChange ?? setLocalUncertain;
   return (
     <section className="ui-card" aria-label={t("Local ComfyUI generation")}>
       <button
