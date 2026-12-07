@@ -149,6 +149,7 @@ mod runtime_assets;
 mod runtime_coordinator;
 mod runtime_isolation;
 mod scene_profiles;
+#[cfg(any(windows, test))]
 mod settings_store;
 mod summary;
 mod translation;
