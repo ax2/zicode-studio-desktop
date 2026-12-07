@@ -252,7 +252,7 @@ fn hash_entry_name(hash: &mut Sha256, name: &[u8]) {
     hash.update(name);
 }
 
-fn hash_tree(path: &Path, name: &[u8], hash: &mut Sha256) -> Result<(), String> {
+fn hash_tree(path: &Path, name: &[u8], hash: &mut Sha256, size: &mut u64) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| format!("Cannot inspect {}: {error}", path.display()))?;
     if is_plain_directory_metadata(&metadata) {
@@ -268,7 +268,7 @@ fn hash_tree(path: &Path, name: &[u8], hash: &mut Sha256) -> Result<(), String> 
             .collect::<Result<Vec<_>, _>>()?;
         entries.sort_by(|left, right| left.0.cmp(&right.0));
         for (child_name, entry) in entries {
-            hash_tree(&entry.path(), &child_name, hash)?;
+            hash_tree(&entry.path(), &child_name, hash, size)?;
         }
         hash.update(b"E");
     } else if metadata.file_type().is_file() && !is_reparse_point(&metadata) {
@@ -292,6 +292,7 @@ fn hash_tree(path: &Path, name: &[u8], hash: &mut Sha256) -> Result<(), String> 
         if read_bytes != metadata.len() {
             return Err(format!("File changed while hashing: {}", path.display()));
         }
+        *size = size.checked_add(read_bytes).ok_or("Backup size overflow")?;
     } else {
         return Err(format!("Cannot hash unsupported entry: {}", path.display()));
     }
@@ -299,7 +300,12 @@ fn hash_tree(path: &Path, name: &[u8], hash: &mut Sha256) -> Result<(), String> 
 }
 
 fn checksum_apps(root: &Path, apps: &[String]) -> Result<String, String> {
+    Ok(checksum_and_size_apps(root, apps)?.0)
+}
+
+fn checksum_and_size_apps(root: &Path, apps: &[String]) -> Result<(String, u64), String> {
     let mut hash = Sha256::new();
+    let mut size = 0u64;
     hash.update(b"zicode-workspace-backup-v1\0");
     let mut names = apps.to_vec();
     names.sort();
@@ -308,9 +314,10 @@ fn checksum_apps(root: &Path, apps: &[String]) -> Result<String, String> {
             &root.join(&name),
             &backup_entry_name(name.as_ref()),
             &mut hash,
+            &mut size,
         )?;
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok((format!("{:x}", hash.finalize()), size))
 }
 
 fn atomic_json_write(path: &Path, value: &WorkspaceBackup) -> Result<(), String> {
@@ -334,7 +341,7 @@ fn prune_old_backups(workspace_id: &str, protected_ids: &[&str]) -> Result<(), S
     if !directory.is_dir() {
         return Ok(());
     }
-    let backups: Vec<_> = list_workspace_backups(workspace_id)?
+    let mut backups: Vec<_> = list_workspace_backups(workspace_id)?
         .into_iter()
         .filter(|backup| {
             has_restorable_metadata(backup)
@@ -342,6 +349,22 @@ fn prune_old_backups(workspace_id: &str, protected_ids: &[&str]) -> Result<(), S
                 && validate_backup_id(&backup.id).is_ok()
         })
         .collect();
+    if backups.len() <= MAX_BACKUPS_PER_WORKSPACE {
+        return Ok(());
+    }
+    // Damaged snapshots must not displace an older, restorable backup. Keep
+    // the damaged files for diagnosis instead of deleting them automatically.
+    backups.retain(|backup| {
+        checksum_and_size_apps(&directory.join(&backup.id), &backup.apps).is_ok_and(
+            |(actual, size)| {
+                size == backup.size_bytes
+                    && backup
+                        .content_sha256
+                        .as_ref()
+                        .is_none_or(|expected| actual == *expected)
+            },
+        )
+    });
     let mut remove = backups.len().saturating_sub(MAX_BACKUPS_PER_WORKSPACE);
     for backup in backups.into_iter().rev() {
         if remove == 0 {
@@ -577,7 +600,8 @@ pub(crate) fn workspace_restore_outcome(
 ) -> Result<Option<WorkspaceRestoreStatus>, String> {
     let root = crate::app_paths::system_root()?;
     let _lock = lock_system_restore(&root)?;
-    let pending = restore_request::read(&root)?.filter(|request| request.workspace_id == workspace_id);
+    let pending =
+        restore_request::read(&root)?.filter(|request| request.workspace_id == workspace_id);
     let outcome = match restore_request::outcome(&root) {
         Ok(outcome) => outcome.filter(|outcome| outcome.workspace_id == workspace_id),
         Err(error) if pending.is_some() => {
@@ -586,7 +610,8 @@ pub(crate) fn workspace_restore_outcome(
         }
         Err(error) => return Err(error),
     };
-    Ok((pending.is_some() || outcome.is_some()).then_some(WorkspaceRestoreStatus { outcome, pending }))
+    Ok((pending.is_some() || outcome.is_some())
+        .then_some(WorkspaceRestoreStatus { outcome, pending }))
 }
 
 fn restore_roots(system_root: &Path, workspaces: &[(String, String)]) -> Vec<PathBuf> {
@@ -1071,7 +1096,9 @@ mod tests {
         assert_eq!(status["report"]["backupId"], backup.id);
         assert_eq!(status["pending"]["requestId"], next.request_id);
         assert_eq!(status["pending"]["backupId"], backup.id);
-        assert!(workspace_restore_outcome("other-workspace").unwrap().is_none());
+        assert!(workspace_restore_outcome("other-workspace")
+            .unwrap()
+            .is_none());
         cancel_startup_restore(&next.request_id, &registered).unwrap();
     }
 
@@ -1338,6 +1365,55 @@ mod tests {
         assert_eq!(
             list_workspace_backups(&workspace_id).unwrap().len(),
             MAX_BACKUPS_PER_WORKSPACE
+        );
+        cleanup(&workspace_id);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_snapshot_does_not_displace_a_restorable_backup() {
+        if !super::test_support::isolated() {
+            return;
+        }
+        let root = test_root();
+        let workspace = root.join("ws-retention-corrupt");
+        let workspace_id = unique_workspace_id("ws-retention-corrupt");
+        let note = workspace.join(".zicode/notes/a.md");
+        fs::create_dir_all(note.parent().unwrap()).unwrap();
+        fs::write(&note, "original").unwrap();
+        let directory = backups_root().unwrap().join(&workspace_id);
+        let set_time = |backup: &WorkspaceBackup, index: usize| {
+            let path = directory.join(&backup.id).join("backup.json");
+            let mut info: WorkspaceBackup =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            info.created_at = format!("2000-01-01T00:00:{index:02}.000Z");
+            fs::write(path, serde_json::to_vec(&info).unwrap()).unwrap();
+        };
+        let oldest = create_workspace_backup(&workspace_id, &workspace).unwrap();
+        set_time(&oldest, 0);
+        let mut newest = oldest.clone();
+        for i in 1..MAX_BACKUPS_PER_WORKSPACE {
+            fs::write(&note, format!("snapshot-{i}")).unwrap();
+            newest = create_workspace_backup(&workspace_id, &workspace).unwrap();
+            set_time(&newest, i);
+        }
+        fs::write(directory.join(&newest.id).join("notes/a.md"), "damaged").unwrap();
+        fs::write(&note, "next snapshot").unwrap();
+        let added = create_workspace_backup(&workspace_id, &workspace).unwrap();
+        assert!(directory.join(&oldest.id).is_dir());
+        assert!(directory.join(&newest.id).is_dir());
+        assert!(directory.join(&added.id).is_dir());
+        assert_eq!(
+            checksum_apps(&directory.join(&oldest.id), &oldest.apps).unwrap(),
+            oldest.content_sha256.unwrap()
+        );
+        assert_ne!(
+            checksum_apps(&directory.join(&newest.id), &newest.apps).unwrap(),
+            newest.content_sha256.unwrap()
+        );
+        assert_eq!(
+            list_workspace_backups(&workspace_id).unwrap().len(),
+            MAX_BACKUPS_PER_WORKSPACE + 1
         );
         cleanup(&workspace_id);
         let _ = fs::remove_dir_all(&root);
