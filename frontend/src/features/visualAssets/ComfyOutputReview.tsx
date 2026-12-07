@@ -24,16 +24,16 @@ function readReview(response: unknown) {
 
 export function useComfyOutputReview(
   request: CharacterRequest,
-  onArchived: (entry: ArchivedOutput) => void,
+  onArchived: (attemptId: string, entry: ArchivedOutput) => void,
 ) {
   const send = (review: Record<string, unknown>) => request({ kind: "output", review });
   const review = useAnimationReview(
     {
-      confirm: async (token) => {
+      confirm: async (token, details) => {
         const { archived } = (await send({ kind: "approve", token })) as {
           archived: ArchivedOutput;
         };
-        onArchived(archived);
+        onArchived(details.attemptId, archived);
       },
       cancel: (token) => send({ kind: "cancel", token }),
     },
