@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -195,13 +195,35 @@ it.skipIf(process.platform !== "win32")("compiles the private-desktop adapter wi
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . ${literal(scriptPath("./windows-notes-restart-platform.ps1"))}
-$clean = Get-NotesCandidateEnvironment ${literal(root)}
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class StudioNotesShortPath {
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  public static extern uint GetShortPathName(string path, StringBuilder output, uint size);
+}
+'@
+$originalRoot = ${literal(root)}
+$buffer = [Text.StringBuilder]::new(32768)
+$length = [StudioNotesShortPath]::GetShortPathName($originalRoot, $buffer, [uint32]$buffer.Capacity)
+$testRoot = if ($length -gt 0 -and $length -lt $buffer.Capacity) { $buffer.ToString() } else { $originalRoot }
+$clean = Get-NotesCandidateEnvironment $testRoot
 @{ adapter=[StudioNotesCandidateProcess].Name; listenerHelper=(Get-Command Find-InstalledWebViewDebugger).Name; environment=$clean } | ConvertTo-Json -Compress
 `, { ...process.env, OPENAI_API_KEY: "synthetic-environment-test", HTTP_PROXY: "http://127.0.0.1:9" });
     expect(result.adapter).toBe("StudioNotesCandidateProcess");
     expect(result.listenerHelper).toBe("Find-InstalledWebViewDebugger");
-    expect(result.environment).toContain(`USERPROFILE=${join(root, "home")}`);
-    expect(result.environment).toContain(`TEMP=${join(root, "temp")}`);
+    const environment = Object.fromEntries(result.environment.map(entry => {
+      const separator = entry.indexOf("=");
+      return [entry.slice(0, separator), entry.slice(separator + 1)];
+    }));
+    for (const [name, directory] of [
+      ["USERPROFILE", "home"], ["TEMP", "temp"], ["TMP", "temp"],
+      ["APPDATA", "roaming"], ["LOCALAPPDATA", "local"],
+    ]) {
+      expect(environment[name]).toBeTruthy();
+      expect(await realpath(environment[name])).toBe(await realpath(join(root, directory)));
+    }
     expect(result.environment).toContain("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=0 --remote-debugging-address=127.0.0.1");
     expect(result.environment.some(value => /^(?:HTTP_PROXY|OPENAI_API_KEY)=/.test(value))).toBe(false);
   } finally { await rm(root, { recursive: true, force: true }); }
