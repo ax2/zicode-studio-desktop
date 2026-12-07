@@ -105,7 +105,9 @@ use model_tools_http::{model_tool_catalog, summarize_note, translate_http};
 use watch_routes::{
     add_watch_http, check_watch_http, list_watch_http, remove_watch_http, update_watch_http,
 };
-use websocket_session::handle_websocket;
+use websocket_session::{websocket_upgrade, websocket_upgrade_public};
+#[cfg(test)]
+use websocket_session::websocket_origin_allowed;
 
 use crate::artifact_store::{ArtifactDocument, ArtifactDraft, ArtifactError, ArtifactStore};
 use crate::host_data::{HostDataError, HostDataPlane};
@@ -4068,77 +4070,6 @@ async fn resolve_workspace(
         .find_map(|(id, root)| (root == &path).then(|| id.clone()))
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "project_not_found"))?;
     Ok(Json(json!({ "workspaceId": workspace_id })))
-}
-
-async fn websocket_upgrade(
-    State(state): State<Arc<HostState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: axum::http::HeaderMap,
-    websocket: WebSocketUpgrade,
-) -> Response {
-    if state.lifecycle.stopping() {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
-    if !websocket_origin_allowed(peer.ip(), &headers, &state.allowed_origins) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    // A remote UI can reach this loopback listener from the same machine.
-    // Its Origin must not grant the desktop role merely because peer_ip is loopback.
-    let require_remote_auth = headers
-        .get(axum::http::header::ORIGIN)
-        .and_then(|origin| origin.to_str().ok())
-        .is_some_and(|origin| origin != state.allowed_origin.as_str());
-    let lease = state.lifecycle.lease();
-    websocket
-        .max_message_size(MAX_WS_MESSAGE_BYTES)
-        .on_upgrade(move |socket| async move {
-            let _lease = lease;
-            handle_websocket(socket, state, peer.ip(), require_remote_auth).await;
-        })
-}
-
-/// WebSocket upgrade for the public tunnel gateway. Tunneled connections
-/// arrive from the loopback address, so the normal loopback exemption would
-/// let unauthenticated clients in; here a remote device token is always
-/// required.
-async fn websocket_upgrade_public(
-    State(state): State<Arc<HostState>>,
-    headers: axum::http::HeaderMap,
-    websocket: WebSocketUpgrade,
-) -> Response {
-    if state.lifecycle.stopping() {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
-    if !websocket_origin_allowed_strict(&headers, &state.allowed_origins) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    let lease = state.lifecycle.lease();
-    websocket
-        .max_message_size(MAX_WS_MESSAGE_BYTES)
-        .on_upgrade(move |socket| async move {
-            let _lease = lease;
-            handle_websocket(socket, state, IpAddr::V4(Ipv4Addr::LOCALHOST), true).await;
-        })
-}
-
-fn websocket_origin_allowed(
-    peer_ip: IpAddr,
-    headers: &HeaderMap,
-    allowed_origins: &HashSet<String>,
-) -> bool {
-    match headers.get(axum::http::header::ORIGIN) {
-        Some(origin) => origin
-            .to_str()
-            .is_ok_and(|origin| allowed_origins.contains(origin)),
-        None => peer_ip.is_loopback(),
-    }
-}
-
-fn websocket_origin_allowed_strict(headers: &HeaderMap, allowed_origins: &HashSet<String>) -> bool {
-    headers
-        .get(axum::http::header::ORIGIN)
-        .and_then(|origin| origin.to_str().ok())
-        .is_some_and(|origin| allowed_origins.contains(origin))
 }
 
 /// Send one runtime frame to the session: over the P2P DataChannel when a
