@@ -1238,6 +1238,39 @@ describe("notes store", () => {
     }
   });
 
+  it("cancels a note drag without moving it and ignores another pointer", async () => {
+    const moveNote = vi.fn(async () => ({}));
+    const store = storeWithGateway({ moveNote });
+    await store.getState().load();
+    const { container } = render(<NotesNav store={store} />);
+    const note = container.querySelector(".notes-tree-note") as HTMLElement;
+    const target = [...container.querySelectorAll(".notes-notebook-branch")].find(
+      branch => (branch.querySelector(".notes-notebook-title")?.textContent ?? "").includes("Journal"),
+    ) as HTMLElement;
+    expect(note).toBeTruthy();
+    expect(target).toBeTruthy();
+    const originalHitTest = document.elementFromPoint;
+    document.elementFromPoint = () => target;
+
+    const pointer = (type: string, id: number, x: number) =>
+      new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 10,
+        button: 0, buttons: type === "pointermove" ? 1 : 0, pointerId: id, pointerType: "touch" });
+    note.dispatchEvent(pointer("pointerdown", 1, 10));
+    document.dispatchEvent(pointer("pointermove", 1, 30));
+    await waitFor(() => expect(document.querySelector(".notes-drag-ghost")).toBeTruthy());
+
+    document.dispatchEvent(pointer("pointerup", 2, 30));
+    expect(document.querySelector(".notes-drag-ghost")).toBeTruthy();
+    document.dispatchEvent(pointer("pointercancel", 1, 30));
+
+    await waitFor(() => expect(document.querySelector(".notes-drag-ghost")).toBeNull());
+    expect(document.body.classList.contains("notes-dragging")).toBe(false);
+    expect(store.getState().dragTargetId).toBeNull();
+    expect(moveNote).not.toHaveBeenCalled();
+    if (originalHitTest) document.elementFromPoint = originalHitTest;
+    else delete (document as unknown as Record<string, unknown>).elementFromPoint;
+  });
+
   it("does not start a drag from the nested pin button", async () => {
     const store = storeWithGateway();
     await store.getState().load();
