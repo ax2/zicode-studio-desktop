@@ -2663,14 +2663,6 @@ async fn read_idphoto_file(
     State(state): State<Arc<HostState>>,
     Query(query): Query<IdPhotoFileQuery>,
 ) -> Result<Response, (StatusCode, Json<Value>)> {
-    // 仅允许本插件生成的命名文件，杜绝路径穿越。
-    if !query.file.starts_with("idphoto-") || !query.file.ends_with(".png") {
-        return Err(plugin_api_error(
-            StatusCode::BAD_REQUEST,
-            "invalid_file_name",
-            "invalid idphoto file name",
-        ));
-    }
     let workspace_root = state
         .data
         .workspace_root_path(&query.workspace_id)
@@ -2681,16 +2673,20 @@ async fn read_idphoto_file(
                 &format!("{error:?}"),
             )
         })?;
-    let path = workspace_root
-        .join(".zicode")
-        .join("idphoto")
-        .join(&query.file);
-    let bytes = std::fs::read(&path).map_err(|_| {
-        plugin_api_error(
-            StatusCode::NOT_FOUND,
-            "file_not_found",
-            "idphoto file not found",
-        )
+    let bytes = crate::idphoto::output::read(&workspace_root, &query.file).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::InvalidInput {
+            plugin_api_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_file_name",
+                "invalid idphoto file name",
+            )
+        } else {
+            plugin_api_error(
+                StatusCode::NOT_FOUND,
+                "file_not_found",
+                "idphoto file not found",
+            )
+        }
     })?;
     Response::builder()
         .status(StatusCode::OK)
