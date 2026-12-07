@@ -22,6 +22,7 @@ const imapAvailabilityErrors = new Set([
   "mail_inbox_unavailable",
   "mail_list_failed",
 ]);
+const localCredentialErrors = new Set(["mail_password_missing", "mail_credentials_disabled", "mail_vault_unavailable"]);
 export function mailError(error:unknown) {
   const code=mailErrorCode(error);
   const messages:Record<string,string>={
@@ -83,6 +84,10 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     setCredentialError(error);
     onConfig.current(status ? configured : undefined);
   }, []);
+  function markLocalCredentialUnavailable(code: string) {
+    applyCredentialStatus({configured: false, enabled: code === "mail_password_missing"}, mailError(code));
+    setOnline(false);
+  }
   useEffect(()=>{onBusy(activity);return()=>onBusy(null)},[activity,onBusy]);
   const req=<T,>(kind:string,args:Record<string,unknown>={})=>invoke<T>({kind,accountId:id,...args});
   useEffect(()=>{live.current=true;const epoch=++generation.current;lock.current=true;setActivity("blocking");setSavedFoldersState(null);
@@ -120,6 +125,10 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       if (isCurrent()) {
         if (readError) {
           const code = mailErrorCode(error);
+          if (localCredentialErrors.has(code)) {
+            markLocalCredentialUnavailable(code);
+            return false;
+          }
           if (code === "mail_client_password_or_admin_policy") onReadRejection?.(true);
           if (imapAvailabilityErrors.has(code)) setUseCachedInbox(true);
         }
@@ -144,33 +153,33 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       }
     }
     void run(async isCurrent => {
-      if (!network && !cursor) return {page:await cachedFirstPage(),append:false,interrupted:false,rejected:false};
+      if (!network && !cursor) return {page:await cachedFirstPage(),append:false,interrupted:null};
       let page: Page;
       try {
         page = await req<Page>(network?"sync":"cachedPage",{cursor,...args});
       } catch (error) {
         const code = mailErrorCode(error);
         if (network || !cursor || code !== "mail_inbox_changed" || !isCurrent()) throw error;
-        return {page:await cachedFirstPage(),append:false,interrupted:false,rejected:false};
+        return {page:await cachedFirstPage(),append:false,interrupted:null};
       }
       let pending=network&&!cursor&&page.pending;
       try {
         while(pending&&isCurrent())pending=await req<boolean>("catchUp",args);
       } catch (error) {
-        const rejected = mailErrorCode(error) === "mail_client_password_or_admin_policy";
-        if (!rejected && !imapAvailabilityErrors.has(mailErrorCode(error))) throw error;
+        const code = mailErrorCode(error);
+        if (code !== "mail_client_password_or_admin_policy" && !imapAvailabilityErrors.has(code) && !localCredentialErrors.has(code)) throw error;
         // The initial sync page is already committed. The older-mail gap is saved for the next refresh.
-        return {page,append:false,interrupted:true,rejected};
+        return {page,append:false,interrupted:code};
       }
-      return {page,append:Boolean(cursor),interrupted:false,rejected:false};
-    }, ({page:p,append,interrupted,rejected}) => {
+      return {page,append:Boolean(cursor),interrupted:null};
+    }, ({page:p,append,interrupted}) => {
       if (target !== folder) setFolder(target);
       if (target !== folder || (network && !interrupted)) {
         setUseCachedInbox(false);
       } else if (!network && online && cursor) {
         setUseCachedInbox(true);
       }
-      if (!append) setCatchUpInterrupted(interrupted);
+      if (!append) setCatchUpInterrupted(Boolean(interrupted));
       const keepReading = (network || !cursor) && target === folder && selected && p &&
         (selected.folder ?? "INBOX") === target && selected.uidValidity === p.uidValidity &&
         p.messages.some(message => message.uid === selected.uid);
@@ -186,11 +195,12 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         return;
       }
       setPage(old=>append&&old&&old.uidValidity===p.uidValidity?{...p,messages:[...old.messages,...p.messages.filter(n=>!old.messages.some(m=>m.uid===n.uid))]}:p);
+      setOnline(network);
       if (network) {
-        onReadRejection?.(rejected);
+        if (interrupted && localCredentialErrors.has(interrupted)) markLocalCredentialUnavailable(interrupted);
+        else onReadRejection?.(interrupted === "mail_client_password_or_admin_policy");
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated",{detail:id}));
       }
-      setOnline(network);
     }, { scopeCurrent: () => activeFolder.current === folder, readError: network });
   }
   function retrySavedFolders() {
@@ -263,7 +273,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         <button className="ui-button" type="button" onClick={retryCredentialStatus}>{t("Retry")}</button>
       </> : readRejected ? <p role="alert">{mailError("mail_client_password_or_admin_policy")}</p>
         : <p>{!enabled&&!busy?t("System credentials are disabled in this profile."):configured?t("Client password saved on this device."):t("Use your Alibaba Mail third-party client password. Your administrator must allow IMAP and third-party clients.")}</p>}
-      <form onSubmit={e=>{e.preventDefault();const value=secret;setSecret("");void run(()=>req<{configured:boolean}>("setPassword",{password:value}),v=>{setConfigured(v.configured);onConfig.current(v.configured,true)})}}>
+      <form onSubmit={e=>{e.preventDefault();const value=secret;setSecret("");void run(()=>req<{configured:boolean}>("setPassword",{password:value}),v=>{setConfigured(v.configured);setCredentialError("");onConfig.current(v.configured,true)})}}>
         <label>{t("Client password")}<input className="ui-input" type="password" autoComplete="new-password" maxLength={1024} disabled={!enabled} value={secret} onChange={e=>setSecret(e.target.value)}/></label>
         <button className="ui-button" disabled={!enabled||!secret}>{t("Save client password")}</button>
         <MailDisconnect connected={configured} label={t("Remove client password")} prompt={t("Remove this account’s saved client password?")}
