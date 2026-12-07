@@ -5,6 +5,26 @@ import { Blog, type Invoke, type Site } from "./index";
 
 afterEach(cleanup);
 
+it.each([true, false])("explains unavailable Git while keeping local writing available (homepage status: %s)", async hasHomepage => {
+  setLocale("en");
+  const site: Site = {
+    root: "C:/fixture/astro", paths: [], framework: "astro", homepagePicks: false,
+    changedPaths: [], pendingPush: false, gitAvailable: false,
+    ...(hasHomepage ? { defaultHomepage: { path: "dist/index.html", status: "missing" as const } } : {}),
+  };
+  const invoke = vi.fn(async request => {
+    if (request.action === "list") return site;
+    throw Error("unexpected request");
+  }) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  fireEvent.click(await view.findByText("Site details"));
+  expect(view.getByText("Git sync is unavailable. Check Git and the repository, then reopen this folder. You can still edit articles locally.")).toBeTruthy();
+  expect(view.queryByRole("button", { name: "Pull changes" })).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "New article" }));
+  expect(view.getByLabelText("Title")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
 it("keeps the unsaved Astro draft and explains recovery when the file changed externally", async () => {
   setLocale("en");
   const original = "---\ntitle: Original\nslug: original\npubDate: 2024-01-01\ncategory: [Old]\ntags: [old]\ncustom: keep\n---\nOriginal body\n";
