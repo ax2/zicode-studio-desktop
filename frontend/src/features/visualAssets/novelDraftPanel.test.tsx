@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { NovelDraftPanel } from "./NovelDraftPanel";
+import { NovelDraftReview } from "./NovelDraftReview";
 import type { CharacterRequest } from "./useCharacterRecords";
 import { type Invoke, AssetLibrary as VisualAssetsApp } from "./AssetLibrary";
 
@@ -311,4 +312,66 @@ it.each([
   } else {
     expect(card.queryByRole("button", { name: "Prepare draft from current chapter" })).toBeNull();
   }
+});
+
+it("invalidates an open chapter editor after a later chapter check without losing author text", async () => {
+  const evidence = { workspaceId: "workspace", notebookId: "book", chapterId: "chapter", chapterTitle: "Old chapter", revision: "v1", line: 1, quote: "old text" };
+  const draft = { id: "draft", facet: "identity", baseVersion: 1, approvedVersion: null, evidence, text: "Saved original" };
+  let revision = "v2";
+  const request = vi.fn<CharacterRequest>(async (action) => {
+    if (action.kind === "list") return { entries: [draft], next: null };
+    if (action.kind === "review") return { entries: [{ id: draft.id, latest: { id: "chapter", title: "Updated chapter", revision }, chapterChanged: true, baseChanged: false }] };
+    if (action.kind === "preview") return { baseVersion: 1, excerpts: [{ ...evidence, revision, quote: "new evidence" }] };
+    throw new Error("Unexpected action");
+  });
+  render(<NovelDraftPanel characterId="role" characterName="Traveler" request={request} disabled={false} onApproved={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Manuscript character drafts" }));
+  const check = await screen.findByRole("button", { name: "Check loaded chapters for changes" });
+  fireEvent.click(check);
+  const summary = await screen.findByText(/Old chapter.*Review needed/);
+  fireEvent.click(summary);
+  const card = within(summary.closest("details") as HTMLElement);
+  fireEvent.click(card.getByRole("button", { name: "Prepare draft from current chapter" }));
+  fireEvent.click(card.getByRole("button", { name: "Find chapter excerpts" }));
+  fireEvent.click(await card.findByRole("button", { name: "Use this excerpt" }));
+  const editor = card.getByRole<HTMLTextAreaElement>("textbox", { name: "Proposed character text" });
+  fireEvent.change(editor, { target: { value: "Unsaved author work" } });
+  fireEvent.click(check);
+  await waitFor(() => expect(request.mock.calls.filter(([action]) => action.kind === "review")).toHaveLength(2));
+  expect(card.getByRole<HTMLButtonElement>("button", { name: "Save character draft" }).disabled).toBe(false);
+  expect(editor.value).toBe("Unsaved author work");
+  revision = "v3";
+  fireEvent.click(check);
+  await waitFor(() => expect(request.mock.calls.filter(([action]) => action.kind === "review")).toHaveLength(3));
+  await waitFor(() => expect(card.getByText("The chapter changed. Reload it and review its evidence again.")).toBeTruthy());
+  expect(editor.value).toBe("Unsaved author work");
+  expect(card.getByRole<HTMLButtonElement>("button", { name: "Save character draft" }).disabled).toBe(true);
+  expect(card.getByRole<HTMLButtonElement>("button", { name: "Find chapter excerpts" }).disabled).toBe(true);
+  expect(card.getByRole<HTMLButtonElement>("button", { name: "Choose a model" }).closest("fieldset")?.disabled).toBe(true);
+  const savedBefore = request.mock.calls.filter(([action]) => action.kind === "save").length;
+  const form = editor.closest("form");
+  if (!form) throw new Error("Missing author form");
+  fireEvent.submit(form);
+  expect(request.mock.calls.filter(([action]) => action.kind === "save")).toHaveLength(savedBefore);
+  fireEvent.click(card.getByRole("button", { name: "Close current chapter editor" }));
+  fireEvent.click(card.getByRole("button", { name: "Prepare draft from current chapter" }));
+  fireEvent.click(card.getByRole("button", { name: "Find chapter excerpts" }));
+  await waitFor(() => expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "preview", revision: "v3" })));
+});
+it("keeps a known stale chapter disabled if review results are cleared", async () => {
+  const v2 = { id: "chapter", title: "Chapter", revision: "v2" };
+  const v3 = { ...v2, revision: "v3" };
+  const request = vi.fn<CharacterRequest>(async () => ({}));
+  const props = { notebookId: "book", facet: "identity" as const, characterId: "role", characterName: "Traveler", request, disabled: false, onSaved: vi.fn() };
+  const check = { id: "draft", latest: v2, chapterChanged: true, baseChanged: false };
+  const view = render(<NovelDraftReview {...props} check={check} />);
+  fireEvent.click(screen.getByRole("button", { name: "Prepare draft from current chapter" }));
+  view.rerender(<NovelDraftReview {...props} check={{ ...check, latest: v3 }} />);
+  await screen.findByText("The chapter changed. Reload it and review its evidence again.");
+  view.rerender(<NovelDraftReview {...props} />);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Find chapter excerpts" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Close current chapter editor" }));
+  view.rerender(<NovelDraftReview {...props} check={{ ...check, latest: v3 }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Prepare draft from current chapter" }));
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Find chapter excerpts" }).disabled).toBe(false);
 });

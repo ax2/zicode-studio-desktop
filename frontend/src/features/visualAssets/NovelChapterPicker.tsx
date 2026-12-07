@@ -25,6 +25,7 @@ export function NovelChapterPicker({
   onSaved,
   initial,
   onBusyChange,
+  sourceOutdated = false,
 }: {
   characterId: string;
   characterName: string;
@@ -33,6 +34,7 @@ export function NovelChapterPicker({
   onSaved: () => void;
   initial?: { notebookId: string; chapter: Chapter; facet: CharacterFacet };
   onBusyChange?: (busy: boolean) => void;
+  sourceOutdated?: boolean;
 }) {
   const [notebooks, setNotebooks] = useState<Note[] | null>(null);
   const [notebook, setNotebook] = useState(initial?.notebookId ?? "");
@@ -108,6 +110,10 @@ export function NovelChapterPicker({
           {t("Choose chapter from Notes")}
         </button>
       )}
+      {sourceOutdated && <div role="status">
+        <p>{t("The chapter changed. Reload it and review its evidence again.")}</p>
+        <p>{t("Copy unsaved text before closing this editor, then prepare a draft from the current chapter.")}</p>
+      </div>}
       {notebooks?.length === 0 && <p role="status">{t("No Notes notebooks in this workspace.")}</p>}
       {notebooks && notebooks.length > 0 && (
         <form
@@ -169,7 +175,7 @@ export function NovelChapterPicker({
           className="ui-toolbar"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!chapter) return;
+            if (!chapter || sourceOutdated) return;
             void run(async () => {
               clearPreview();
               const result = (await request({
@@ -236,7 +242,7 @@ export function NovelChapterPicker({
               }}
             />
           </label>
-          <button type="submit" className="ui-button" disabled={blocked || !phrase.trim()}>
+          <button type="submit" className="ui-button" disabled={blocked || sourceOutdated || !phrase.trim()}>
             {t("Find chapter excerpts")}
           </button>
         </form>
@@ -265,6 +271,7 @@ export function NovelChapterPicker({
         <form
           onSubmit={(event) => {
             event.preventDefault();
+            if (sourceOutdated) return;
             void run(async () => {
               await request({
                 kind: "save",
@@ -296,7 +303,7 @@ export function NovelChapterPicker({
               onChange={(event) => setText(event.target.value)}
             />
           </label>
-          <button type="submit" className="ui-button" disabled={blocked || !text.trim()}>
+          <button type="submit" className="ui-button" disabled={blocked || sourceOutdated || !text.trim()}>
             {t("Save character draft")}
           </button>
         </form>
@@ -309,7 +316,7 @@ export function NovelChapterPicker({
           baseVersion={preview.baseVersion}
           evidence={evidence}
           request={request}
-          disabled={blocked}
+          disabled={blocked || sourceOutdated}
         />
       )}
       {busy && <p role="status">{t("Loading…")}</p>}
