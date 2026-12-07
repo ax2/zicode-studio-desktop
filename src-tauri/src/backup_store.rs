@@ -1387,7 +1387,11 @@ mod tests {
             .unwrap()
             .expect("a future timestamp must not suppress a changed backup");
         assert_ne!(backup.id, first.id);
-        assert!(backup_if_due(&workspace_id, &workspace, now)
+        let after_creation = chrono::DateTime::parse_from_rfc3339(&backup.created_at)
+            .unwrap()
+            .timestamp() as u64
+            + 1;
+        assert!(backup_if_due(&workspace_id, &workspace, after_creation)
             .unwrap()
             .is_none());
         fs::write(&note, "later").unwrap();
