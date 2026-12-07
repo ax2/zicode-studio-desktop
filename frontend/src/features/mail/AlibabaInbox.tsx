@@ -62,6 +62,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   }, []);
   const [configured,setConfigured]=useState(false),[enabled,setEnabled]=useState(false),[secret,setSecret]=useState("");
   const canReadFromServer = configured && !readRejected;
+  const [credentialPending, setCredentialPending] = useState(true);
   const [credentialError, setCredentialError] = useState("");
   const [page,setPage]=useState<Page|null>(null),[body,setBody]=useState<Body|null>(null),[selected,setSelected]=useState<MessageRef|null>(null);
   const [attachmentRefresh, setAttachmentRefresh] = useState<MessageRef | null>(null);
@@ -84,6 +85,18 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     setCredentialError(error);
     onConfig.current(status ? configured : undefined);
   }, []);
+  const checkCredentialStatus = useCallback(async (epoch: number) => {
+    const isCurrent = () => live.current && generation.current === epoch;
+    setCredentialPending(true);
+    try {
+      const status = await invoke<CredentialStatus>({kind: "credentialStatus", accountId: id});
+      if (isCurrent()) applyCredentialStatus(status);
+    } catch (error) {
+      if (isCurrent()) applyCredentialStatus(null, mailError(error));
+    } finally {
+      if (isCurrent()) setCredentialPending(false);
+    }
+  }, [id, invoke, applyCredentialStatus]);
   function markLocalCredentialUnavailable(code: string) {
     applyCredentialStatus({configured: false, enabled: code === "mail_password_missing"}, mailError(code));
     setOnline(false);
@@ -91,21 +104,20 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   useEffect(()=>{onBusy(activity);return()=>onBusy(null)},[activity,onBusy]);
   const req=<T,>(kind:string,args:Record<string,unknown>={})=>invoke<T>({kind,accountId:id,...args});
   useEffect(()=>{live.current=true;const epoch=++generation.current;lock.current=true;setActivity("blocking");setSavedFoldersState(null);
+    applyCredentialStatus(null);
+    void checkCredentialStatus(epoch);
     void(async()=>{try{
-      const [credentials,inbox,directory]=await Promise.allSettled([
-        invoke<CredentialStatus>({kind:"credentialStatus",accountId:id}),
+      const [inbox,directory]=await Promise.allSettled([
         invoke<Page>({kind:"cachedPage",accountId:id,limit:20}),
         invoke<Folder[]>({kind:"cachedFolders",accountId:id})]);
       if(!live.current||generation.current!==epoch)return;
       if (directory.status === "fulfilled") applySavedFolders(directory.value);
       else setSavedFoldersState("failed");
-      if (credentials.status === "fulfilled") applyCredentialStatus(credentials.value);
-      else applyCredentialStatus(null, mailError(credentials.reason));
       if(inbox.status==="fulfilled")setPage(inbox.value);
       else if(!String(inbox.reason).includes("mail_cache_empty"))setError(mailError(inbox.reason));
     }finally{if(live.current&&generation.current===epoch){lock.current=false;setActivity(null)}}})();
     return()=>{live.current=false;generation.current++}
-  },[id,invoke,applyCredentialStatus,applySavedFolders]);
+  },[id,invoke,applyCredentialStatus,applySavedFolders,checkCredentialStatus]);
   async function run<T>(
     work:(isCurrent:()=>boolean)=>Promise<T>, apply:(value:T)=>void,
     { reportError, scopeCurrent, activity = "blocking", readError = false }: {
@@ -137,10 +149,6 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       return false;
     }
     finally{if(live.current&&epoch===generation.current){lock.current=false;setActivity(null)}}
-  }
-  function retryCredentialStatus() {
-    void run(() => req<CredentialStatus>("credentialStatus"), applyCredentialStatus,
-      { reportError: message => applyCredentialStatus(null, message) });
   }
   function load(network:boolean,cursor:Cursor|null=null,target=folder){
     const args={limit:20,...(target==="INBOX"?{}:{folder:target})};
@@ -268,14 +276,14 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const loadOlderFromServer = online && !olderPageFallback;
   return <section aria-label={t("Alibaba Mail inbox")}>
     <fieldset disabled={busy}><legend>{t("Mail connection")}</legend>
-      {credentialError ? <>
+      {credentialPending ? <p role="status">{t("Checking saved mail connection…")}</p> : credentialError ? <>
         <p role="alert">{credentialError}</p>
-        <button className="ui-button" type="button" onClick={retryCredentialStatus}>{t("Retry")}</button>
+        <button className="ui-button" type="button" onClick={() => void checkCredentialStatus(generation.current)}>{t("Retry")}</button>
       </> : readRejected ? <p role="alert">{mailError("mail_client_password_or_admin_policy")}</p>
         : <p>{!enabled&&!busy?t("System credentials are disabled in this profile."):configured?t("Client password saved on this device."):t("Use your Alibaba Mail third-party client password. Your administrator must allow IMAP and third-party clients.")}</p>}
       <form onSubmit={e=>{e.preventDefault();const value=secret;setSecret("");void run(()=>req<{configured:boolean}>("setPassword",{password:value}),v=>{setConfigured(v.configured);setCredentialError("");onConfig.current(v.configured,true)})}}>
-        <label>{t("Client password")}<input className="ui-input" type="password" autoComplete="new-password" maxLength={1024} disabled={!enabled} value={secret} onChange={e=>setSecret(e.target.value)}/></label>
-        <button className="ui-button" disabled={!enabled||!secret}>{t("Save client password")}</button>
+        <label>{t("Client password")}<input className="ui-input" type="password" autoComplete="new-password" maxLength={1024} disabled={!enabled||credentialPending} value={secret} onChange={e=>setSecret(e.target.value)}/></label>
+        <button className="ui-button" disabled={!enabled||credentialPending||!secret}>{t("Save client password")}</button>
         <MailDisconnect connected={configured} label={t("Remove client password")} prompt={t("Remove this account’s saved client password?")}
           disconnect={clear=>run(()=>req("forgetPassword",{clearCache:clear}),()=>{
             setSecret("");setConfigured(false);setOnline(false);setCatchUpInterrupted(false);onConfig.current(false,true);
