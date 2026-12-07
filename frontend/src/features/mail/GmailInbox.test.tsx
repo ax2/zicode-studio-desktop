@@ -14,6 +14,37 @@ function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")]){
   const view=render(<Mail invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
+it.each(["configureClient", "clearClient"] as const)(
+  "restores the Gmail connection view after %s succeeds following a temporary vault failure",
+  async operation => {
+    const { calls } = fixture(async request => {
+      if (request.kind === "status") throw Error("gmail_credentials_unavailable");
+      if (request.kind === "cachedLabels") return [];
+      if (request.kind === "cachedPage") return null;
+      if (request.kind === operation) return operation === "configureClient"
+        ? {connected: false} : {connected: true, read: true, send: false};
+      throw Error("Unexpected Gmail request");
+    });
+    const inbox = within(await screen.findByRole("region", {name: "Gmail inbox"}));
+    await inbox.findByRole("button", {name: "Retry saved Gmail connection"});
+    fireEvent.click(inbox.getByText("Gmail OAuth client settings"));
+    if (operation === "configureClient") {
+      fireEvent.change(inbox.getByLabelText("Google OAuth client ID"), {target: {value: "fixture.apps.googleusercontent.com"}});
+      fireEvent.change(inbox.getByLabelText("Google OAuth client secret"), {target: {value: "fixture-only-secret"}});
+      fireEvent.click(inbox.getByRole("button", {name: "Save Gmail client settings"}));
+      await inbox.findByText("Gmail client settings saved. Sign in to authorize this account.");
+      expect(inbox.getByRole("button", {name: "Sign in to read Gmail"})).toBeTruthy();
+    } else {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      fireEvent.click(inbox.getByRole("button", {name: "Remove Gmail client settings"}));
+      await inbox.findByText("Saved Gmail client settings removed. Environment settings, if present, still apply.");
+      expect(inbox.getByRole("button", {name: "Reconnect Gmail"})).toBeTruthy();
+    }
+    expect(inbox.queryByRole("button", {name: "Retry saved Gmail connection"})).toBeNull();
+    expect(inbox.queryByText("Could not read the saved Gmail connection.")).toBeNull();
+    expect(calls.mock.calls.map(([request]) => request.kind)).not.toContain("connect");
+  },
+);
 it("saves a Gmail client for the selected account without starting authorization", async () => {
   const { calls } = fixture(async request => {
     if (request.kind === "status") return { connected: false };
