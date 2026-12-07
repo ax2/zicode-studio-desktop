@@ -28,6 +28,9 @@ type Status = {
   files: number | null;
 };
 
+// Build output uses terminal SGR colours; display the same text without control codes.
+const terminalColors = new RegExp(`${String.fromCharCode(27)}\\[[0-9;:]*m`, "g");
+
 const messages = {
   idle: "",
   running: "Building an isolated copy of the site…",
@@ -253,7 +256,7 @@ export function LocalSiteBuild({
       {status?.diagnostics && (
         <details>
           <summary>{t("Build output log")}</summary>
-          <pre className="blog-build-log">{status.diagnostics}</pre>
+          <pre className="blog-build-log">{status.diagnostics.replace(terminalColors, "")}</pre>
         </details>
       )}
     </section>
