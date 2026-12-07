@@ -408,12 +408,9 @@ mod tests {
         const SCENE: &str = "programming";
         const LEGACY_ID: &str = "51a5d397dfb149f38e1570c62250bdf4";
         let package_digest = std::env::var("ZICODE_TEST_HABITS_DIGEST").unwrap();
-        assert!(
-            package_digest.len() == 64
-                && package_digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-        );
+        const CANONICAL_DIGEST: &str =
+            "1910790a98e5abdfe2282481ce672c2114cfff569830cdeca52cf2b3961e6067";
+        assert_eq!(package_digest, CANONICAL_DIGEST);
         const LEGACY_DIGEST: &str =
             "72c9f0fb4c38f848becc17704c6215bcb796a96e1366da68299f40ffd8533be2";
         let package = PathBuf::from(std::env::var_os("ZICODE_TEST_HABITS_PACKAGE").unwrap());
@@ -467,6 +464,52 @@ mod tests {
             )
         };
 
+        // A package with the same identity but altered View bytes must be rejected
+        // using the unchanged production allowlist, even after explicit approval.
+        let altered = temp.path().join("altered-package");
+        fs::create_dir_all(altered.join("views")).unwrap();
+        fs::copy(package.join("plugin.json"), altered.join("plugin.json")).unwrap();
+        let mut altered_view = fs::read(package.join("views/main.html")).unwrap();
+        altered_view.extend_from_slice(b"\n<!-- altered test package -->\n");
+        fs::write(altered.join("views/main.html"), altered_view).unwrap();
+        let bad_preview = host.preview_developer_plugin(&altered).unwrap();
+        assert_eq!(bad_preview.plugin_id, BUNDLE);
+        assert_ne!(bad_preview.content_sha256, CANONICAL_DIGEST);
+        host.install_previewed_developer_plugin(&altered, &bad_preview.content_sha256)
+            .unwrap();
+        let bad_list: Value = response_json(
+            get("/v2/plugins", &[("sceneId", SCENE), ("summary", "true")]),
+            StatusCode::OK,
+        )
+        .await;
+        let bad_descriptor = bad_list["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == BUNDLE)
+            .unwrap();
+        response_json(
+            post(
+                "/v2/plugins/activate-reviewed",
+                json!({"sceneId":SCENE,"pluginId":BUNDLE,
+                "review":bad_descriptor["activationReview"],"grants":["storage.plugin"]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+        let denied = response_json(
+            call("habits.list", json!({})),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        )
+        .await;
+        assert_eq!(denied["error"]["code"], "plugin_not_trusted");
+        assert_eq!(fs::read(&storage).unwrap(), legacy_bytes);
+        response_json(
+            post("/v2/plugins/uninstall", json!({"pluginId":BUNDLE})),
+            StatusCode::OK,
+        )
+        .await;
+
         let preview = host.preview_developer_plugin(&package).unwrap();
         assert_eq!(preview.plugin_id, BUNDLE);
         assert_eq!(preview.content_sha256, package_digest);
@@ -496,18 +539,7 @@ mod tests {
             StatusCode::OK,
         )
         .await;
-        // No trusted production digest exists. A test-only injection enables only this run.
-        let denied = response_json(
-            call("habits.list", json!({})),
-            StatusCode::INTERNAL_SERVER_ERROR,
-        )
-        .await;
-        assert_eq!(denied["error"]["code"], "plugin_not_trusted");
-        host.state
-            .capability_broker
-            .lock()
-            .unwrap()
-            .habits_fixture_digest = Some(package_digest);
+        // Canonical bytes use only the production allowlist.
         let view = response_json(
             get(
                 "/v2/plugin-views/source",
