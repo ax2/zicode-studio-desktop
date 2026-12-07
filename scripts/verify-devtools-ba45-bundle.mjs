@@ -13,8 +13,6 @@ const fixtures = join(root, "tests/fixtures");
 const revisionId = "devtools-catalog-2026-10-18-ba45d264d48bf094";
 const previousBundle = devtools9c17BundleRoot(root);
 const localNew = new Map([
-  ["com.zicode.devtools.agent-assist", join(fixtures,
-    "devtools-view-operation-2026-10-18/agent-assist-preview-0.1.3-candidate-01")],
   ["com.zicode.devtools.image", join(fixtures, "devtools-image-resize-candidate-020")],
   ["com.zicode.devtools.spring-actuator", join(fixtures,
     "devtools-view-operation-2026-10-18/spring-actuator-0.1.3-candidate-01")],
