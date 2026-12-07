@@ -336,6 +336,8 @@ export default {
   "Save character draft": "保存人物草案",
   "The chapter changed. Reload it and review its evidence again.":
     "章节已变化。请重新加载并核对原文。",
+  "Copy unsaved text before closing this editor, then prepare a draft from the current chapter.":
+    "关闭编辑器前请先复制未保存的文字，然后按当前章节重新准备草案。",
   "Could not prepare the chapter draft.": "无法准备章节草案。",
   "The chapter changed. Prepare a draft from the new revision.":
     "章节已变化。请按最新修订准备草案。",

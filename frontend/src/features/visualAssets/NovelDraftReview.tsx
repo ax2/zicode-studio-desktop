@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { CharacterFacet } from "./characterFacets";
 import { type Chapter, NovelChapterPicker } from "./NovelChapterPicker";
@@ -35,6 +35,13 @@ export function NovelDraftReview({
   onSaved: () => void;
 }) {
   const [chapter, setChapter] = useState<Chapter>();
+  const [knownOutdated, setKnownOutdated] = useState(false);
+  const changed = Boolean(chapter && check &&
+    (!check.latest || chapter.id !== check.latest.id || chapter.revision !== check.latest.revision));
+  useEffect(() => {
+    if (changed) setKnownOutdated(true);
+  }, [changed]);
+  const chapterOutdated = changed || knownOutdated;
   return (
     <>
       {check && (
@@ -54,7 +61,10 @@ export function NovelDraftReview({
           type="button"
           className="ui-button"
           disabled={disabled}
-          onClick={() => setChapter(check.latest ?? undefined)}
+          onClick={() => {
+            setKnownOutdated(false);
+            setChapter(check.latest ?? undefined);
+          }}
         >
           {t("Prepare draft from current chapter")}
         </button>
@@ -65,12 +75,16 @@ export function NovelDraftReview({
             type="button"
             className="ui-button"
             disabled={disabled}
-            onClick={() => setChapter(undefined)}
+            onClick={() => {
+              setChapter(undefined);
+              setKnownOutdated(false);
+            }}
           >
             {t("Close current chapter editor")}
           </button>
           <NovelChapterPicker
             initial={{ notebookId, chapter, facet }}
+            sourceOutdated={chapterOutdated}
             characterId={characterId}
             characterName={characterName}
             request={request}
