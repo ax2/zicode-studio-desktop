@@ -691,6 +691,55 @@ describe("directory-owned resource execution", () => {
     expect(f.gateway.prepareResource).not.toHaveBeenCalled();
   });
 
+  it("can select the same JSON file after a failed share and still requires confirmation", async () => {
+    const f = fixture({}, 1, false, {
+      pluginId: "com.zicode.devtools.json-file", capabilityId: "devtools.json-file.format",
+      executionProfile: "resource.wasi.json-file-transform.v1",
+      resourceInputMimeTypes: ["application/json", "application/octet-stream"],
+    });
+    const input = document.querySelector('input[type="file"]');
+    const file = { name: "input.json", size: 3, type: "application/json",
+      arrayBuffer: vi.fn(async () => new TextEncoder().encode("{}\n").buffer) };
+    let value = "";
+    Object.defineProperties(input, {
+      value: { get: () => value, set: next => { value = next; } },
+      files: { get: () => value ? [file] : [] },
+    });
+    const pick = () => {
+      const next = "C:\\fakepath\\" + file.name;
+      const event = value === next ? "cancel" : "change";
+      value = next;
+      input.dispatchEvent(new Event(event));
+    };
+    f.gateway.appendResource.mockRejectedValueOnce(new Error("upload interrupted"));
+    const confirm = f.button("Confirm file sharing");
+    const execute = f.button("Execute tool");
+
+    pick();
+    expect(file.arrayBuffer).not.toHaveBeenCalled();
+    confirm.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Select the file again to retry."));
+    expect(f.gateway.revokeResource).toHaveBeenCalledOnce();
+    expect(confirm.disabled).toBe(true);
+    expect(execute.disabled).toBe(true);
+
+    pick();
+    expect(confirm.disabled).toBe(false);
+    expect(f.gateway.prepareResource).toHaveBeenCalledTimes(1);
+    confirm.click();
+    await vi.waitFor(() => expect(execute.disabled).toBe(false));
+    expect(file.arrayBuffer).toHaveBeenCalledTimes(2);
+    expect(f.gateway.prepareResource).toHaveBeenCalledTimes(2);
+    expect(f.gateway.invokeResource).not.toHaveBeenCalled();
+    execute.click();
+    await vi.waitFor(() => expect(f.onSuccess).toHaveBeenCalledOnce());
+    expect(f.gateway.invokeResource).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ pluginId: "com.zicode.devtools.json-file", capabilityId: "devtools.json-file.format" }),
+      expect.objectContaining({ resourceId: id, contentVersion: createHash("sha256").update("{}\n").digest("hex") }),
+      expect.objectContaining({ callId: expect.any(String) }),
+    );
+  });
+
   it("shows declared input MIME types and explains a mismatched file without losing recovery", async () => {
     const f = fixture({}, 1, false, { resourceInputMimeTypes: ["text/plain"] });
     expect(document.body.textContent).toContain("Accepted file types: text/plain");

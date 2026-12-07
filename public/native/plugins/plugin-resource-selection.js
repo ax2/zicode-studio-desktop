@@ -245,6 +245,11 @@ export function createPluginResourceSelection({
     } catch {
       if (valid()) {
         checkAfterFailure = Boolean(preview);
+        if (!preview && input.value) {
+          // Reselecting the same file only fires change after the failed pick is cleared.
+          input.value = "";
+          selected = null;
+        }
         status.textContent = t(preview ? "File sharing response was not confirmed. Check preparation status before selecting again." : "File sharing failed. Select the file again to retry.");
       }
     } finally {
