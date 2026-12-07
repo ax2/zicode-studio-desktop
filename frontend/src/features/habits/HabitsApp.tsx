@@ -24,7 +24,15 @@ function HabitsNav() {
   return <nav className="habits-nav" aria-label={t("Habits")} />;
 }
 
-export function HabitsMain({ store }: { store: HabitsStore }) {
+export function HabitsMain({
+  store,
+  confirmDelete,
+  guideStorage,
+}: {
+  store: HabitsStore;
+  confirmDelete?: HabitsOptions["confirmDelete"];
+  guideStorage?: Storage | null;
+}) {
   const habits = store((state) => state.habits);
   const entries = store((state) => state.entries);
   const busy = store((state) => state.busy);
@@ -60,6 +68,7 @@ export function HabitsMain({ store }: { store: HabitsStore }) {
 
       <FirstRunGuide
         storageKey="habits"
+        storage={guideStorage}
         title={t("Build daily habits")}
         steps={[
           t("Add a habit with a name, emoji, and color."),
@@ -250,7 +259,7 @@ export function HabitsMain({ store }: { store: HabitsStore }) {
                           aria-label={`${t("Delete")} ${habit.name}`}
                           onClick={async () => {
                             if (
-                              await globalThis.confirm?.(
+                              await (confirmDelete ?? globalThis.confirm?.bind(globalThis))?.(
                                 t("Delete this habit and its history? This cannot be undone."),
                               )
                             ) {
@@ -306,7 +315,15 @@ export function createHabitsApp(options: HabitsOptions): HabitsAppApi {
     },
     renderContent(container) {
       active = true;
-      contentRoot = mountPluginSurface(container, <HabitsMain store={store} />, contentRoot);
+      contentRoot = mountPluginSurface(
+        container,
+        <HabitsMain
+          store={store}
+          confirmDelete={options.confirmDelete}
+          guideStorage={options.guideStorage}
+        />,
+        contentRoot,
+      );
     },
     deactivate() {
       active = false;

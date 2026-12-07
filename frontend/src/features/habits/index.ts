@@ -1,15 +1,15 @@
 import { createHabitsApp } from "./HabitsApp";
+import { createHabitsPluginGateway, type HabitsViewBridge } from "./habitsPluginGateway";
 import type { HabitsOptions } from "./habitsStore";
 import { HabitsHttpGateway } from "./habitsStore";
-import { createHabitsPluginGateway, type HabitsViewBridge } from "./habitsPluginGateway";
 
 export { createHabitsApp } from "./HabitsApp";
 export type { Habit, HabitEntry } from "./habitsLogic";
 export { currentStreak, lastDates, toDateKey } from "./habitsLogic";
+export type { HabitsViewBridge } from "./habitsPluginGateway";
+export { createHabitsPluginGateway } from "./habitsPluginGateway";
 export type { HabitsOptions } from "./habitsStore";
 export { HabitsHttpGateway } from "./habitsStore";
-export { createHabitsPluginGateway } from "./habitsPluginGateway";
-export type { HabitsViewBridge } from "./habitsPluginGateway";
 
 export function setupHabitsApp(options: HabitsOptions) {
   return createHabitsApp({
@@ -27,5 +27,7 @@ export function setupHabitsPluginView(
     gateway: createHabitsPluginGateway(options.bridge),
     getTarget: options.getTarget,
     notify: options.notify,
+    confirmDelete: options.confirmDelete,
+    guideStorage: options.guideStorage,
   });
 }

@@ -110,6 +110,8 @@ export interface HabitsOptions {
   gateway?: HabitsGateway;
   getTarget(): HabitsScope;
   notify(message: string): void;
+  confirmDelete?: (message: string) => boolean | Promise<boolean>;
+  guideStorage?: Storage | null;
 }
 
 export function createHabitsStore(options: HabitsOptions) {
