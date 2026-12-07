@@ -88,6 +88,8 @@ export default {
   "Confirm where to save this download, or cancel it.": "确认下载保存位置，或取消本次下载。",
   "No recent progress. Cancel to try again.":
     "下载暂无进展。可取消后重试。",
+  "The browser has not confirmed that the download stopped. You can try cancelling again.":
+    "浏览器尚未确认下载已停止。你可以再次尝试取消。",
   Downloading: "正在下载",
   "Download complete": "下载完成",
   "Download interrupted": "下载中断",
