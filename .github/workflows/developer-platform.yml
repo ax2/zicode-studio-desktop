@@ -11,6 +11,11 @@ on:
         options:
           - windows
           - all
+      reuse_rust_tests:
+        description: Pilot one Cargo test runner for the Windows Host/Worker checks
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -32,6 +37,7 @@ jobs:
       ZICODE_CI_EXPECTED_PLATFORM: ${{ matrix.platform }}
       ZICODE_CI_EXPECTED_ARCH: ${{ matrix.architecture }}
       ZICODE_CI_EXPECTED_RUST_TARGET: ${{ matrix.rust_target }}
+      ZICODE_PLATFORM_RUST_REUSE: ${{ matrix.platform == 'win32' && inputs.reuse_rust_tests && '1' || '0' }}
     steps:
       - name: Enable long paths for Windows checkout
         if: runner.os == 'Windows'
