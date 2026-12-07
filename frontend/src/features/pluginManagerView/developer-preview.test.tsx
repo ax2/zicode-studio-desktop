@@ -51,7 +51,7 @@ function setup({ required = true, existing = false, activationFails = false, act
   const installedTools = {
     list: vi.fn(async (): Promise<ToolPage> => ({ items: [tool], revision: "directory", total: 1, nextOffset: null })),
     open: vi.fn(async () => true),
-    openDirectory: vi.fn(async () => {}),
+    openDirectory: vi.fn(async () => true),
   };
   const notify = vi.fn();
   render(<PluginManagerViewApp registry={{ list: () => installed ? [plugin] : [], setScene, activateReviewed }}
@@ -506,6 +506,26 @@ it.each(["tool", "directory"] as const)("keeps the opening %s action focused and
   expect(flow.activateReviewed).toHaveBeenCalledTimes(1);
 });
 
+it("reports a cancelled Tool Center transition and lets the user retry without replaying setup", async () => {
+  const flow = setup({ required: false });
+  flow.installedTools.openDirectory.mockResolvedValueOnce(false);
+  await installPackage();
+  fireEvent.click(button("Enable plugin"));
+  const directory = await setupCard().findByRole("button", { name: "Open Tool Center" });
+
+  clickFocused(directory);
+  await waitFor(() => expect(flow.notify).toHaveBeenCalledWith("Could not open Tool Center. Try again."));
+  expect(directory.getAttribute("aria-disabled")).toBeNull();
+  expect(document.activeElement).toBe(directory);
+  expect(setupCard().getByRole("status").textContent).toBe("Available");
+
+  clickFocused(directory);
+  await waitFor(() => expect(flow.installedTools.openDirectory).toHaveBeenCalledTimes(2));
+  expect(flow.notify).toHaveBeenCalledOnce();
+  expect(flow.installDeveloperPlugin).toHaveBeenCalledOnce();
+  expect(flow.activateReviewed).toHaveBeenCalledOnce();
+});
+
 it.each(["present", "removed", "focus moved", "listing fails once"] as const)(
   "recovers keyboard access to an expired installed-tool listing when the selected tool is %s",
   async outcome => {
@@ -568,7 +588,7 @@ it.each(["packageRevision", "sceneRevision"] as const)("ignores a late retry aft
     list: vi.fn<InstalledToolActions["list"]>()
       .mockRejectedValueOnce(Error("Unavailable")).mockReturnValueOnce(pending).mockReturnValueOnce(current),
     open: vi.fn(async () => true),
-    openDirectory: vi.fn(async () => {}),
+    openDirectory: vi.fn(async () => true),
   };
   const plugin: ManagedPlugin = {
     id: preview.pluginId, name: preview.name, description: "Synthetic plugin", version: preview.version,

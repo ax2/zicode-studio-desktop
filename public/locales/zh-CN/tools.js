@@ -381,6 +381,7 @@ export default {
   "Finding available tools…": "正在查找可用工具…",
   "Could not load this plugin’s tools.": "暂时无法列出此插件的工具。",
   "Could not open this tool. Try again.": "无法打开此工具，请重试。",
+  "Could not open Tool Center. Try again.": "无法打开工具中心，请重试。",
   "Open {tool}": "打开{tool}",
   "You can review permissions and enable this plugin later in Plugin Manager.": "之后可在插件管理中核对权限并启用此插件。",
   "Select the required permissions to enable this plugin.": "勾选必需权限后即可启用此插件。",

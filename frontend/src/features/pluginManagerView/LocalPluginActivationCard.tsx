@@ -6,7 +6,7 @@ import type { ManagedPlugin } from "./pluginManagerLogic";
 export interface InstalledToolActions {
   list(pluginId: string, packageRevision: string): Promise<ToolPage>;
   open(pluginId: string, packageRevision: string, tool: DirectoryItem, revision: string): Promise<boolean>;
-  openDirectory(): Promise<unknown>;
+  openDirectory(): Promise<boolean>;
 }
 
 function PermissionName({ name }: { name: string }) {
@@ -226,7 +226,11 @@ export function LocalPluginActivationCard({
         {plugin.enabled ? (
           <>
             {installedTools ? <button ref={availableAction} type="button" className="ui-button ui-button--secondary ui-button--sm" aria-disabled={opening || undefined}
-              onClick={() => void open(installedTools.openDirectory)}>{t("Open Tool Center")}</button> : null}
+              onClick={() => void open(async () => {
+                if (!(await installedTools.openDirectory())) {
+                  throw new Error(t("Could not open Tool Center. Try again."));
+                }
+              })}>{t("Open Tool Center")}</button> : null}
             <button ref={!installedTools ? availableAction : undefined} type="button" className="ui-button ui-button--ghost ui-button--sm" onClick={() => onClose()}>{t("Close")}</button>
           </>
         ) : deferred ? (
