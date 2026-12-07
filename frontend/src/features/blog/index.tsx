@@ -162,13 +162,21 @@ export function Blog({ invoke }: { invoke: Invoke }) {
       throw new Error("Use a filename-safe slug");
     const path = edit.original === null ? `${article.slug}.md` : edit.path;
     const raw = writeArticle(edit.original, path, article, framework);
-    await invoke<string>({
-      action: "save",
-      site: site.root,
-      path,
-      text: raw,
-      expected: edit.original,
-    });
+    try {
+      await invoke<string>({
+        action: "save",
+        site: site.root,
+        path,
+        text: raw,
+        expected: edit.original,
+      });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : String(error);
+      if (code === "blog_file_changed") {
+        throw new Error("The article changed on disk. Your unsaved edits remain here; copy them before reopening.");
+      }
+      throw error;
+    }
     setEdit(editor(path, raw, framework));
     setDirty(false);
     try {

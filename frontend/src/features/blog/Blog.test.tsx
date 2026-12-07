@@ -5,6 +5,37 @@ import { Blog, type Invoke, type Site } from "./index";
 
 afterEach(cleanup);
 
+it("keeps the unsaved Astro draft and explains recovery when the file changed externally", async () => {
+  setLocale("en");
+  const original = "---\ntitle: Original\nslug: original\npubDate: 2024-01-01\ncategory: [Old]\ntags: [old]\ncustom: keep\n---\nOriginal body\n";
+  const site: Site = { root:"C:/fixture/astro", paths:["original.md"], framework:"astro", homepagePicks:false, changedPaths:[], pendingPush:false };
+  const invoke = vi.fn(async request => {
+    if (request.action === "list") return site;
+    if (request.action === "read") return original;
+    if (request.action === "save") throw Error("blog_file_changed");
+    throw Error("unexpected action");
+  }) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  fireEvent.click(await view.findByRole("button", { name:"original.md" }));
+  fireEvent.change(await view.findByLabelText("Title"), { target:{value:"My unsaved title"} });
+  fireEvent.change(view.getByLabelText("Categories (comma separated)"), { target:{value:"Research, Notes"} });
+  fireEvent.change(view.getByLabelText("Tags (comma separated)"), { target:{value:"one, two"} });
+  fireEvent.change(view.getByLabelText("Markdown text"), { target:{value:"My unsaved body"} });
+  fireEvent.click(view.getByRole("button", { name:"Save article" }));
+  await waitFor(() => expect(view.getByRole("status").textContent).toContain("Your unsaved edits remain here"));
+  expect((view.getByLabelText("Title") as HTMLInputElement).value).toBe("My unsaved title");
+  expect((view.getByLabelText("Categories (comma separated)") as HTMLInputElement).value).toBe("Research, Notes");
+  expect((view.getByLabelText("Tags (comma separated)") as HTMLInputElement).value).toBe("one, two");
+  expect((view.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toBe("My unsaved body");
+  expect((view.getByRole("button", { name:"Save article" }) as HTMLButtonElement).disabled).toBe(false);
+  const confirm=vi.spyOn(window,"confirm").mockReturnValue(false);
+  fireEvent.click(view.getByRole("button", { name:"original.md" }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect((view.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toBe("My unsaved body");
+  expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ action:"save", expected:original }));
+  confirm.mockRestore();
+});
+
 it("reports a saved Astro article even when the subsequent site refresh fails", async () => {
   setLocale("en");
   // Same CRLF Astro metadata fixture used by article.test.ts.

@@ -76,6 +76,7 @@ export default {
   "Discard unsaved article changes?": "放弃尚未保存的文章修改？",
   "Article saved locally": "文章已保存到本地",
   "The article changed on disk. Reopen it before saving.": "文章已在磁盘上更新，请重新打开后再保存。",
+  "The article changed on disk. Your unsaved edits remain here; copy them before reopening.": "文章已在磁盘上更新。未保存的修改仍在编辑器中，请先复制保存，再重新打开文章。",
   "This file exceeds the editor size limit.": "此文件超过编辑器大小上限。",
   "Save or commit local changes before pulling.": "请先提交或处理本地更改，再拉取文章。",
   "Finish the staged changes in Git first.": "请先在 Git 中处理已暂存的更改。",
