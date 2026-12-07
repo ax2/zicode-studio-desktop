@@ -189,6 +189,9 @@ export function OutfitTask({
           )}
         </p>
       )}
+      {status?.job?.state === "unknown" && !status.active && status.job.error === "visual_assets_creation_result_format_mismatch" && (
+        <p role="status">{t("The provider returned an image in a different format. It was not saved or approved. Check the saved task before trying again; the provider may have charged for the request.")}</p>
+      )}
       {status?.job?.state === "rejected" && (
         <p role="status">
           {t(outfitError(status.job.error ?? "visual_assets_creation_provider_rejected"))}
