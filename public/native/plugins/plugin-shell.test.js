@@ -847,7 +847,7 @@ describe("setupPluginShell", () => {
     expect(requested.mock.calls[0][0].detail).toEqual({ open: true });
   });
 
-  it.each(["core.settings", "com.zicode.automation"])("opens %s from compact navigation without covering its content", async (id) => {
+  it.each(["core.settings", "com.zicode.automation", "com.zicode.tasks"])("opens %s from compact navigation without covering its content", async (id) => {
     const shell = setupPluginShell({ registry: registry() });
     const requested = vi.fn();
     document.addEventListener("zicode:function-area-request", requested);
