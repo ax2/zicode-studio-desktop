@@ -94,6 +94,36 @@ it("retains incoming material separately and creates a note only on explicit sav
   expect(store.getState().draftContent).toBe("unsaved edits");
   expect(store.getState().selectedNote?.id).toBe("original");
 });
+
+it("deletes the previous stored revision when an incoming draft is discarded before its edit is saved", async () => {
+  const { store, records } = fixture();
+  await store.getState().receiveIncomingDraft({ title: "Report", content: "before" }, () => true);
+  const draft = [...records.values()][0];
+  store.getState().updateIncomingDraft(draft.id, { content: "edited" });
+
+  await store.getState().discardDraft(draft.id);
+  await store.getState().refreshDrafts();
+
+  expect(records.has(draft.id)).toBe(false);
+  expect(store.getState().recoveryDrafts).toEqual([]);
+});
+
+it("retains an unsaved incoming edit when its discard cannot update storage", async () => {
+  const { store, records, repository } = fixture();
+  await store.getState().receiveIncomingDraft({ title: "Report", content: "before" }, () => true);
+  const draft = [...records.values()][0];
+  store.getState().updateIncomingDraft(draft.id, { content: "edited" });
+  repository.put.mockRejectedValueOnce(new Error("Storage unavailable"));
+
+  await store.getState().discardDraft(draft.id);
+  expect(store.getState().recoveryDrafts[0]?.content).toBe("edited");
+  expect(store.getState().recoveryPending).toBe(true);
+  expect(records.get(draft.id)?.content).toBe("before");
+
+  await store.getState().refreshDrafts();
+  expect(records.get(draft.id)?.content).toBe("edited");
+  expect(store.getState().recoveryPending).toBe(false);
+});
 it("edits only the incoming draft and saves the latest revision to the selected notebook", async () => {
   const { store, records, create } = fixture();
   store.setState({ snapshot: { notebooks: [{ id: "book", title: "Book" }, { id: "other", title: "Other" }], notes: [], tags: [] } });
