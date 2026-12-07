@@ -119,9 +119,13 @@ it("explains rejected Astro configurations in the blog with the current locale",
   });
   const view = render(<Blog invoke={invoke as Invoke} />);
   fireEvent.click(await view.findByText("站点详情"));
+  expect(view.getByText("请在外部构建 Astro，然后在这里发布现有静态文件。")).toBeTruthy();
+  expect(view.getByRole("button", { name: "将已构建站点发布到目录" })).toBeTruthy();
   fireEvent.click(view.getByText("选择 Astro 工具链并核对构建范围"));
   const notice = await view.findByText(/使用集成、服务端适配器或自定义路径的站点请在外部构建/);
   expect(notice.getAttribute("role")).toBe("status");
+  expect(view.getByText("请在外部构建 Astro，然后在这里发布现有静态文件。")).toBeTruthy();
+  expect(view.getByRole("button", { name: "将已构建站点发布到目录" })).toBeTruthy();
   expect(invoke.mock.calls.some(([request]) => request.action === "startAstroBuild")).toBe(false);
   expect(t(messageForError("blog_build_dependency_unverified", "astro"))).toContain(
     "无法核验 Astro 工具链依赖",

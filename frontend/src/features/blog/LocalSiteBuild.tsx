@@ -129,11 +129,14 @@ export function LocalSiteBuild({
               : t("Choose Hugo and review build")}
           </button>
           {framework === "astro" && (
-            <p>
-              {t(
-                "Choose a local Astro toolchain folder containing bun.exe, bun.lock and node_modules.",
-              )}
-            </p>
+            <>
+              <p>
+                {t(
+                  "Choose a local Astro toolchain folder containing bun.exe, bun.lock and node_modules.",
+                )}
+              </p>
+              <p>{t("Build Astro externally and publish its existing static files here.")}</p>
+            </>
           )}
         </>
       )}
