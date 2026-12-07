@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 
-export interface AnimationReviewActions {
-  confirm: (token: string) => Promise<void>;
+export interface AnimationReviewActions<T = unknown> {
+  confirm: (token: string, details: T) => Promise<void>;
   cancel: (token: string) => Promise<unknown>;
 }
 
 export function useAnimationReview<T>(
-  actions: AnimationReviewActions,
+  actions: AnimationReviewActions<T>,
   read: (response: unknown) => { token: string; details: T } | undefined,
   reviewError: string,
   submitError: string,
@@ -16,7 +16,9 @@ export function useAnimationReview<T>(
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const mounted = useRef(true);
-  const ticket = useRef<{ token: string; cancel: AnimationReviewActions["cancel"] }>(undefined);
+  const ticket = useRef<{ token: string; details: T; cancel: AnimationReviewActions["cancel"] }>(
+    undefined,
+  );
   const pending = useRef(false);
 
   useEffect(() => {
@@ -53,7 +55,7 @@ export function useAnimationReview<T>(
         await actions.cancel(next.token);
         return;
       }
-      ticket.current = { token: next.token, cancel: actions.cancel };
+      ticket.current = { token: next.token, details: next.details, cancel: actions.cancel };
       setReview(next.details);
     }, reviewError);
   }
@@ -64,7 +66,7 @@ export function useAnimationReview<T>(
     ticket.current = undefined;
     setReview(undefined);
     await run(async () => {
-      if (confirm) await actions.confirm(current.token);
+      if (confirm) await actions.confirm(current.token, current.details);
       else await current.cancel(current.token);
     }, submitError);
   }

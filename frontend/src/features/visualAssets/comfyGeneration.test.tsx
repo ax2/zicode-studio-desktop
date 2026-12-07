@@ -1,10 +1,53 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ComfyGeneration } from "./ComfyGeneration";
 import type { CharacterRequest } from "./useCharacterRecords";
 
 vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
 afterEach(cleanup);
+
+it("only marks the approved attempt archived when output filenames match", async () => {
+  const request = vi.fn<CharacterRequest>(async (action) => {
+    if (action.kind === "list")
+      return {
+        attempts: [8188, 8189].map((port) => ({
+          id: `attempt-${port}`,
+          port,
+          state: "ready",
+          outputs: [{ filename: "result.png", subfolder: "" }],
+          archived: [],
+        })),
+      };
+    const review = action.review as { kind: string; id?: string };
+    if (review.kind === "preview")
+      return {
+        token: "token",
+        review: { attemptId: review.id, filename: "result.png", base64: "cG5n", sha256: "b" },
+      };
+    return { archived: { filename: "result.png", assetId: 4, revision: 1, sha256: "b" } };
+  });
+  render(
+    <ComfyGeneration
+      characterId="role"
+      recipeId="recipe"
+      version={2}
+      disabled={false}
+      request={request}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Local ComfyUI generation" }));
+  const first = (await screen.findByText(/127\.0\.0\.1:8188/)).closest(".ui-card") as HTMLElement;
+  const second = screen.getByText(/127\.0\.0\.1:8189/).closest(".ui-card") as HTMLElement;
+  fireEvent.click(within(first).getByRole("button", { name: "Preview generated image" }));
+  fireEvent.click(await within(first).findByRole("button", { name: "Approve and archive image" }));
+  await within(first).findByText("Archived in visual library · #4");
+  expect(within(second).queryByText("Archived in visual library · #4")).toBeNull();
+  expect(within(second).getByRole("button", { name: "Preview generated image" })).toBeTruthy();
+  expect(request).toHaveBeenCalledWith({
+    kind: "output",
+    review: { kind: "preview", id: "attempt-8188", filename: "result.png" },
+  });
+});
 
 it("shows the exact upload destination and reference revision before confirming generation", async () => {
   const attempt = {

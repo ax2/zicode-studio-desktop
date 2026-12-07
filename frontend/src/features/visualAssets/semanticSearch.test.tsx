@@ -4,6 +4,52 @@ import { SemanticSearch } from "./SemanticSearch";
 
 vi.mock("../../shared/i18n", () => ({ t: (s: string) => s }));
 afterEach(cleanup);
+
+it("keeps the current matches and preview when a repeated review is canceled", async () => {
+  let reviews = 0;
+  let cancelReview: (() => void) | undefined;
+  const invoke = vi.fn(async (_command: string, { request }) => {
+    switch (request.kind) {
+      case "queryModel":
+        if (request.action.kind === "catalog") return {
+          models: [{ provider: "fixture", model: "mock", name: "Fixture", endpoint: "https://unused.invalid" }],
+        };
+        reviews += 1;
+        if (reviews === 1) return { concepts: ["费用"] };
+        return new Promise(resolve => { cancelReview = () => resolve({ cancelled: true }); });
+      case "searchConcepts":
+        return { matches: [{ id: 8, name: "费用.png", matched: ["费用"] }] };
+      case "preview":
+        return { handle: "fixture-preview" };
+      case "readPreview":
+        return { mimeType: "image/png", base64: "aW1hZ2U=" };
+      default:
+        throw new Error("Unexpected request");
+    }
+  });
+  render(<SemanticSearch invoke={invoke} workspaceId="w" sceneId="s" libraryId="l" />);
+  fireEvent.click(screen.getByText("Semantic search"));
+  fireEvent.click(screen.getByRole("button", { name: "Load search models" }));
+  fireEvent.change(await screen.findByLabelText("Search model"), { target: { value: "0" } });
+  fireEvent.change(screen.getByLabelText("Search phrase"), { target: { value: "开销" } });
+  const review = screen.getByRole("button", { name: "Review model search" });
+  fireEvent.click(review);
+  fireEvent.click(await screen.findByRole("button", { name: "费用.png" }));
+  const image = await screen.findByAltText("费用.png");
+
+  fireEvent.click(review);
+  await waitFor(() => expect(cancelReview).toBeTypeOf("function"));
+  await act(async () => cancelReview?.());
+
+  expect(screen.getByRole("button", { name: "费用.png" })).toBeTruthy();
+  expect(screen.getByAltText("费用.png")).toBe(image);
+  expect(invoke.mock.calls.filter(([, args]) => args.request.kind === "searchConcepts")).toHaveLength(1);
+
+  fireEvent.change(screen.getByLabelText("Search phrase"), { target: { value: "账单" } });
+  expect(screen.queryByRole("button", { name: "费用.png" })).toBeNull();
+  expect(screen.queryByAltText("费用.png")).toBeNull();
+});
+
 it("opens the second same-name result by stable ID, including long names", async () => {
   const name = "长文件名".repeat(30) + ".png";
   const invoke = vi.fn(async (_command: string, { request: r }) => {

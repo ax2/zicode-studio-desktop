@@ -39,11 +39,11 @@ export function SemanticSearch({
     if (busy) return;
     setBusy(true);
     setError("");
-    setPreview(null);
-    setResult(null);
     try {
       if (load) {
         setSelected("");
+        setPreview(null);
+        setResult(null);
         const response = (await request({
           kind: "queryModel",
           sceneId,
@@ -72,6 +72,7 @@ export function SemanticSearch({
         query: query.trim(),
         concepts: response.concepts,
       })) as { matches: Hit[] };
+      setPreview(null);
       setResult({ concepts: response.concepts, matches: page.matches });
     } catch (e) {
       setError(
@@ -113,6 +114,7 @@ export function SemanticSearch({
             disabled={busy}
             onChange={(e) => {
               setSelected(e.target.value);
+              setPreview(null);
               setResult(null);
             }}
           >
@@ -151,6 +153,7 @@ export function SemanticSearch({
           }}
           onChange={(e) => {
             setQuery(e.target.value);
+            setPreview(null);
             setResult(null);
           }}
         />

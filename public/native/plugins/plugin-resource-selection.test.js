@@ -49,6 +49,25 @@ afterEach(() => {
   setLocale("zh-CN");
 });
 describe("trusted file confirmation controls", () => {
+  it("ignores a Studio file choice returned after sharing was canceled", async () => {
+    let finishChoice;
+    const projectFiles = {
+      choose: vi.fn(() => new Promise(resolve => { finishChoice = resolve; })),
+      prepare: vi.fn(), commit: vi.fn(), cancel: vi.fn(async () => ({})),
+    };
+    const options = setup(projectFiles);
+    [...document.querySelectorAll("button")].find(button => button.textContent === "Choose from Studio files").click();
+    await vi.waitFor(() => expect(finishChoice).toBeTypeOf("function"));
+    options.cancel.click();
+    finishChoice("late-backup.json");
+    await vi.waitFor(() => expect(options.input.disabled).toBe(false));
+    expect(projectFiles.prepare).not.toHaveBeenCalled();
+    expect(projectFiles.commit).not.toHaveBeenCalled();
+    expect(options.onResource).not.toHaveBeenCalled();
+    expect(options.confirm.disabled).toBe(true);
+    expect(document.body.textContent).not.toContain("late-backup.json");
+    options.controller.destroy();
+  });
   it("retains the in-flight project grant for cancellation and revokes a late result", async () => {
     const owner = { runtimeId: "r", sessionId: "s", pluginId: "p", capabilityId: "c" };
     const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
