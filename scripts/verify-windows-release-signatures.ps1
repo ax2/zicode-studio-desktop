@@ -1,17 +1,18 @@
 #Requires -Version 7.4
 <#
 .SYNOPSIS
-Verifies an already-signed Windows installer and application with an approved public certificate.
+Verifies signed Windows release artifacts with an approved public certificate.
 .DESCRIPTION
-Run after signing both files. Supply the SHA-256 fingerprint of the public DER
-certificate from the approved signing service or certificate record. Both files
-must carry embedded Authenticode signatures and RFC 3161 timestamps. Successful
-output records the final file SHA-256 hashes, Windows trust status, certificate
-fingerprints and authenticated timestamp times.
+Supply either artifact for its verification stage or both to verify a pair.
+Use the SHA-256 fingerprint of the public DER certificate from the approved
+signing service or certificate record. Each supplied file must carry an embedded
+Authenticode signature and RFC 3161 timestamp. Successful output records the
+final SHA-256 hashes, Windows trust status, certificate fingerprints and
+authenticated timestamp times.
 #>
 param(
-    [Parameter(Mandatory)][string]$InstallerPath,
-    [Parameter(Mandatory)][string]$ApplicationPath,
+    [ValidateNotNullOrEmpty()][string]$InstallerPath,
+    [ValidateNotNullOrEmpty()][string]$ApplicationPath,
     [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PublisherCertificateSha256
 )
 
@@ -141,12 +142,17 @@ function Confirm-ReleaseSignature([IO.FileInfo]$File, [string]$Role) {
     } finally { $stream.Dispose() }
 }
 
-$installer = Get-ReleaseFile $InstallerPath
-$application = Get-ReleaseFile $ApplicationPath
-if ($installer.FullName -ieq $application.FullName) { throw 'Supply distinct installer and application files.' }
+if (!$InstallerPath -and !$ApplicationPath) { throw 'Supply an installer path, an application path, or both.' }
+$files = [ordered]@{}
+if ($InstallerPath) { $files.installer = Get-ReleaseFile $InstallerPath }
+if ($ApplicationPath) { $files.application = Get-ReleaseFile $ApplicationPath }
+if ($files.Count -eq 2 -and $files.installer.FullName -ieq $files.application.FullName) {
+    throw 'Supply distinct installer and application files.'
+}
 $verified = @(
-    Confirm-ReleaseSignature $installer 'installer'
-    Confirm-ReleaseSignature $application 'application'
+    foreach ($role in $files.Keys) { Confirm-ReleaseSignature $files[$role] $role }
 )
-if ($verified[0].sha256 -ceq $verified[1].sha256) { throw 'Installer and application are byte-identical.' }
+if ($verified.Count -eq 2 -and $verified[0].sha256 -ceq $verified[1].sha256) {
+    throw 'Installer and application are byte-identical.'
+}
 [ordered]@{ schemaVersion = 1; artifacts = $verified } | ConvertTo-Json -Depth 5
