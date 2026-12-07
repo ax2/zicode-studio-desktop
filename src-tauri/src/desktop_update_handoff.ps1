@@ -3,6 +3,7 @@ $handoff = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:ZICO
 Remove-Item Env:ZICODE_UPDATE_HANDOFF
 $ready = $false
 $stream = $null
+$applicationStream = $null
 $parent = $null
 
 function Write-Result([string]$status, [string]$message) {
@@ -17,6 +18,29 @@ function Quote-Path([string]$value) {
     # Windows paths cannot contain a double quote; double trailing slashes before the closing quote.
     if ($value.Contains('"')) { throw 'Invalid restart argument' }
     return '"' + ($value -replace '(\\+)$', '$1$1') + '"'
+}
+
+function Assert-WindowsSignature([string]$path, [string]$role, $publisher) {
+    if ($null -ne $publisher -and $publisher -cnotmatch '^[A-Fa-f0-9]{64}$') {
+        throw 'Invalid Windows update publisher configuration'
+    }
+    $signature = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $path
+    if ($null -eq $publisher) {
+        if ($signature.Status -notin @('Valid','NotSigned')) { throw "Windows rejected ${role} signature: $($signature.Status)" }
+        return
+    }
+    if ($signature.Status -ne 'Valid') {
+        throw "Windows rejected ${role} signature: $($signature.Status)"
+    }
+    if ($signature.SignatureType -ne 'Authenticode' -or !$signature.SignerCertificate -or !$signature.TimeStamperCertificate) {
+        throw "Windows requires a timestamped embedded ${role} signature"
+    }
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $actual = [BitConverter]::ToString($hash.ComputeHash($signature.SignerCertificate.RawData)).Replace('-', '') }
+    finally { $hash.Dispose() }
+    if ($actual -ine $publisher) {
+        throw "Windows rejected the ${role} publisher certificate"
+    }
 }
 
 try {
@@ -45,8 +69,7 @@ try {
     if ($actual -cne $handoff.expectedSha256) { throw 'Downloaded installer checksum changed' }
     # Resolve the inbox Windows PowerShell module even if a launcher uses PowerShell 7.
     Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
-    $signature = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $installer
-    if ($signature.Status -notin @('Valid','NotSigned')) { throw "Windows rejected installer signature: $($signature.Status)" }
+    Assert-WindowsSignature $installer 'installer' $handoff.publisherCertificateSha256
     [Console]::Out.WriteLine('ready')
     [Console]::Out.Flush()
     $ready = $true
@@ -56,6 +79,10 @@ try {
     $setup = Start-Process -FilePath $installer -ArgumentList "/S /NS /D=$target" -PassThru
     $setup.WaitForExit()
     if ($setup.ExitCode -ne 0) { throw "Windows installer exited with code $($setup.ExitCode)" }
+    if ($null -ne $handoff.publisherCertificateSha256) {
+        $applicationStream = [IO.File]::Open($executable, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        Assert-WindowsSignature $executable 'installed application' $handoff.publisherCertificateSha256
+    }
     $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($executable).ProductVersion
     if ($version -ne $handoff.version -and $version -ne "$($handoff.version).0") { throw 'Installed application version does not match the update' }
     Write-Result 'installed' ''
@@ -69,6 +96,7 @@ try {
     else { [Console]::Out.WriteLine($_.Exception.Message); [Console]::Out.Flush() }
     exit 1
 } finally {
+    if ($applicationStream) { $applicationStream.Dispose() }
     if ($parent) { $parent.Dispose() }
     if ($stream) { $stream.Dispose() }
     if ($ready) { [IO.File]::Delete($installer) }

@@ -16,6 +16,7 @@ struct Handoff<'a> {
     executable: &'a Path,
     installer: &'a Path,
     expected_sha256: &'a str,
+    publisher_certificate_sha256: Option<&'static str>,
     version: &'a str,
     updates_dir: &'a Path,
     arguments: Vec<String>,
@@ -51,6 +52,8 @@ pub(crate) fn start(
         executable: &executable,
         installer,
         expected_sha256,
+        // Only the build can opt in. Download metadata and runtime settings never supply this pin.
+        publisher_certificate_sha256: option_env!("ZICODE_WINDOWS_UPDATE_PUBLISHER_SHA256"),
         version: expected_version,
         updates_dir,
         arguments,
