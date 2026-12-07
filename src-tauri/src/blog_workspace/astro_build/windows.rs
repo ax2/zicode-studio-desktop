@@ -1,5 +1,9 @@
 //! A fixed Windows launcher for the reviewed Astro snapshot. No inherited environment.
+#[path = "windows/job_events.rs"]
+mod job_events;
+
 use super::MANAGED_CONFIG_NAME;
+use job_events::JobEvents;
 use std::{
     ffi::OsStr,
     fs::File,
@@ -101,8 +105,15 @@ pub(super) fn run(
     if let Err(error) = child.drain() {
         return Err(start_error("stop the Astro process job")(error));
     }
+    child.poll_events();
+    let memory_limit = child.memory_limit_observed();
     drop(child);
-    let diagnostics = log.join().unwrap_or_default();
+    let mut diagnostics = log.join().unwrap_or_default();
+    if memory_limit && !matches!(result, Ok(0)) {
+        diagnostics.push_str(
+            "\nWindows Job reported a job memory limit event; an allocation was rejected.\n",
+        );
+    }
     if let Err(error) = profile.remove() {
         return Err((
             START,
@@ -418,6 +429,7 @@ struct Child {
     job: OwnedHandle,
     process: OwnedHandle,
     assigned: bool,
+    events: Option<JobEvents>,
 }
 
 impl Child {
@@ -444,6 +456,8 @@ impl Child {
                 size_of_val(&limits) as u32,
             )
         })?;
+        // Telemetry must not change whether the isolated build can start.
+        let events = JobEvents::attach(job.as_raw_handle()).ok();
         let stdin = inherit(input.as_raw_handle())?;
         let stdout = inherit(output)?;
         let handles = [stdin.as_raw_handle(), stdout.as_raw_handle()];
@@ -494,6 +508,7 @@ impl Child {
             job,
             process,
             assigned: false,
+            events,
         };
         let thread = handle(info.hThread)?;
         let job = child.job.as_raw_handle();
@@ -517,6 +532,7 @@ impl Child {
     fn wait(&self, cancel: &CancellationToken) -> Result<u32, &'static str> {
         let deadline = Instant::now() + TIME_LIMIT;
         while !cancel.is_cancelled() {
+            self.poll_events();
             match unsafe { WaitForSingleObject(self.process.as_raw_handle(), 50) } {
                 WAIT_OBJECT_0 => {
                     let mut code = 0;
@@ -530,6 +546,18 @@ impl Child {
             }
         }
         Err(CANCELLED)
+    }
+
+    fn poll_events(&self) {
+        if let Some(events) = &self.events {
+            events.poll();
+        }
+    }
+
+    fn memory_limit_observed(&self) -> bool {
+        self.events
+            .as_ref()
+            .is_some_and(JobEvents::observed_memory_limit)
     }
 
     fn drain(&self) -> io::Result<()> {
