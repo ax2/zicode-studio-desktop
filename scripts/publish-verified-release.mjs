@@ -34,7 +34,7 @@ function readPage(release, key, tag) {
   return { notes, state, binding };
 }
 
-export async function publishVerified(api, { repository, tag, sha, run, notes, files }) {
+export async function publishVerified(api, { repository, tag, sha, run, notes, files, candidateReceipt }) {
   if (
     !/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag) ||
     !/^[a-f0-9]{40}$/.test(sha) ||
@@ -61,6 +61,18 @@ export async function publishVerified(api, { repository, tag, sha, run, notes, f
   const pin = async () => {
     if ((await api.tagCommit(tag)) !== sha) throw Error("Release tag moved");
   };
+  if (candidateReceipt !== undefined) {
+    const installer = files[0];
+    if (files.length !== 1 || candidateReceipt?.platform !== "windows-x64" ||
+        candidateReceipt.sourceCommit !== sha || candidateReceipt.version !== tag.slice(1) ||
+        candidateReceipt.runAttempt !== 1 || !Number.isSafeInteger(candidateReceipt.runId) || candidateReceipt.runId <= 0 ||
+        !/^[a-f0-9]{64}$/.test(candidateReceipt.receiptSha256) || typeof candidateReceipt.file !== "string" ||
+        candidateReceipt.file.replaceAll(" ", ".") !== installer.name || candidateReceipt.bytes !== installer.size ||
+        "sha256:" + candidateReceipt.sha256 !== installer.digest) {
+      throw Error("Verified release inventory differs from the attested Windows candidate");
+    }
+    if ((await api.tagCommit(tag)) === null) await api.createTag(tag, sha);
+  }
   await pin();
   let release = await api.byTag(tag);
   if (!release)
@@ -181,12 +193,15 @@ export function githubApi(repository, token, dir) {
   }
   return {
     async tagCommit(tag) {
-      let object = (await json(`/git/ref/tags/${encodeURIComponent(tag)}`)).object;
+      const reference = await json(`/git/ref/tags/${encodeURIComponent(tag)}`, "GET", undefined, true);
+      if (reference === null) return null;
+      let object = reference.object;
       for (let i = 0; i < 8 && object.type === "tag"; i++)
         object = (await json(`/git/tags/${object.sha}`)).object;
       if (object.type !== "commit") throw Error("Tag does not identify a commit");
       return object.sha;
     },
+    createTag: (tag, sha) => json("/git/refs", "POST", { ref: `refs/tags/${tag}`, sha }),
     byTag: (tag) => json(`/releases/tags/${encodeURIComponent(tag)}`, "GET", undefined, true),
     latest: () => json("/releases/latest", "GET", undefined, true),
     create: (data) => json("/releases", "POST", data),
@@ -230,13 +245,14 @@ export function githubApi(repository, token, dir) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [dir, inventory, source] = process.argv.slice(2);
+  const [dir, inventory, source, candidateReceipt] = process.argv.slice(2);
   const {
     GITHUB_REPOSITORY: repository,
     RELEASE_TAG: tag,
     RELEASE_SHA: sha,
     GITHUB_RUN_ID: run,
     GH_TOKEN: token,
+    RELEASE_CREATE_CANDIDATE_TAG: createCandidateTag,
   } = process.env;
   const id = await publishVerified(githubApi(repository, token, dir), {
     repository,
@@ -245,6 +261,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     run,
     notes: (await readFile(source, "utf8")).trimEnd(),
     files: JSON.parse(await readFile(inventory, "utf8")),
+    candidateReceipt: createCandidateTag === "true" ? JSON.parse(await readFile(candidateReceipt, "utf8")) : undefined,
   });
   console.log(`Verified public Release ID ${id} for ${tag}`);
 }

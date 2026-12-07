@@ -88,6 +88,48 @@ it("creates public and non-latest, uploads by ID, then verifies before latest el
   await run();
   expect(state.actions).toEqual([]);
 });
+const [candidateInstaller] = options.files;
+const candidateEvidence = {
+  platform: "windows-x64",
+  sourceCommit: options.sha,
+  version: options.tag.slice(1),
+  runId: 17,
+  runAttempt: 1,
+  receiptSha256: "c".repeat(64),
+  file: candidateInstaller.name,
+  bytes: candidateInstaller.size,
+  sha256: candidateInstaller.digest.slice(7),
+};
+const candidateOptions = { files: [candidateInstaller], candidateReceipt: candidateEvidence };
+
+it("creates a new candidate release tag only after matching the verified Windows inventory", async () => {
+  const { api, run, state } = fixture();
+  state.commit = null;
+  api.createTag = (tag, commit) => {
+    state.actions.push(["tag", tag]);
+    state.commit = commit;
+  };
+  await expect(run()).rejects.toThrow("Release tag moved");
+  await expect(run({ ...candidateOptions, candidateReceipt: { ...candidateEvidence, bytes: 2 } }))
+    .rejects.toThrow("differs from the attested Windows candidate");
+  expect(state.actions).toEqual([]);
+  await run(candidateOptions);
+  expect(state.actions.map(([action]) => action)).toEqual(["tag", "create", "bind", "upload", "finish"]);
+  expect(state.commit).toBe(options.sha);
+  state.actions = [];
+  await run(candidateOptions);
+  expect(state.actions).toEqual([]);
+});
+
+it("refuses to move a published tag when reusing an attested candidate", async () => {
+  const { api, run, state } = fixture();
+  state.commit = "d".repeat(40);
+  api.createTag = vi.fn();
+  await expect(run(candidateOptions)).rejects.toThrow("Release tag moved");
+  expect(api.createTag).not.toHaveBeenCalled();
+  expect(state.actions).toEqual([]);
+});
+
 it("keeps an incomplete release off Latest and resumes only missing bytes from the same run", async () => {
   const { run, state } = fixture();
   state.fail = true;
