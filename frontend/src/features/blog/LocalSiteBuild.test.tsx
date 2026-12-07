@@ -132,3 +132,74 @@ it("explains rejected Astro configurations in the blog with the current locale",
   );
   expect(t(messageForError("blog_build_engine_unverified", "hugo"))).toContain("Hugo 0.170.1");
 });
+
+it("shows a readable real Astro failure and keeps the article editable", async () => {
+  setLocale("en");
+  const root = "C:/synthetic/astro";
+  const original = "---\ntitle: Original\n---\nOriginal body\n";
+  const site: Site = {
+    root,
+    paths: ["original.md"],
+    framework: "astro",
+    homepagePicks: false,
+    changedPaths: [],
+    pendingPush: false,
+    localPublishing: true,
+    defaultHomepage: { path: "dist/index.html", status: "missing" },
+  };
+  const failure =
+    "Astro process exited (0xC0000409).\n\u001b[33m[WARN] [vite]\u001b[39m Building static entrypoints...";
+  let state = "idle";
+  const invoke = vi.fn(async ({ action }) => {
+    switch (action) {
+      case "list":
+        return site;
+      case "read":
+        return original;
+      case "astroBuildStatus":
+        return state === "running"
+          ? {
+              state: "failed",
+              error: "blog_build_failed",
+              diagnostics: failure,
+              buildId: null,
+              files: null,
+            }
+          : { state: "idle", error: null, diagnostics: "", buildId: null, files: null };
+      case "prepareAstroBuild":
+        return {
+          id: "review",
+          engine: "Astro",
+          executable: "owned bun",
+          source: root,
+          configName: "astro.config.mjs",
+          files: [],
+        };
+      case "startAstroBuild":
+        state = "running";
+        return { id: "review", state, error: null, diagnostics: "", buildId: null, files: null };
+      default:
+        throw Error(`unexpected ${action}`);
+    }
+  });
+  const view = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await view.findByRole("button", { name: "original.md" }));
+  await view.findByLabelText("Markdown text");
+  fireEvent.click(view.getByText("Site details"));
+  fireEvent.click(view.getByRole("button", { name: "Choose Astro toolchain and review build" }));
+  fireEvent.click(await view.findByRole("button", { name: "Confirm local build" }));
+  await waitFor(() => expect(view.getByText("Build output log")).toBeTruthy());
+  fireEvent.click(view.getByText("Build output log"));
+  const log = view.container.querySelector(".blog-build-log");
+  expect(log?.textContent).toContain("Astro process exited (0xC0000409).");
+  expect(log?.textContent).toContain("[WARN] [vite] Building static entrypoints...");
+  expect(log?.textContent).not.toContain("\u001b");
+  fireEvent.change(view.getByLabelText("Markdown text"), {
+    target: { value: "Unsaved after failure" },
+  });
+  fireEvent.click(view.getByText("Site details"));
+  expect((view.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toBe(
+    "Unsaved after failure",
+  );
+  expect(invoke.mock.calls.some(([request]) => request.action === "save")).toBe(false);
+});
