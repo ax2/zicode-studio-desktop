@@ -115,7 +115,7 @@ import {
 import { renderStartupFailure } from "./features/startup-failure.js";
 import { setupTaskCenterApp } from "./react/tasks.js";
 import { setupTranslationApp } from "./react/translate.js";
-import { setupWatchApp, WatchHttpGateway } from "./react/watch.js";
+import { setupWatchLoader } from "./plugins/watch-loader.js";
 import { createSessionSelectionHandler } from "./session/session-navigation.js";
 import { createSessionStore, reduceSessionState } from "./session/session-store.js";
 import { isFileWritingTool } from "./tool-guard.js";
@@ -1187,8 +1187,10 @@ const translationApp = setupTranslationApp({
   }),
   notify: notifications.notify,
 });
-const watchApp = setupWatchApp({
-  gateway: new WatchHttpGateway({ fetchImpl: hostFetch }),
+const watchApp = setupWatchLoader({
+  registry: pluginRegistry,
+  open: (id) => pluginShell.activate(id, { focus: false }),
+  fetchImpl: hostFetch,
   getTarget: () => ({
     sceneId: target.sceneId,
     workspaceId: target.workspaceId,
