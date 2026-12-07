@@ -162,7 +162,11 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       return {page,append:Boolean(cursor),interrupted:false,rejected:false};
     }, ({page:p,append,interrupted,rejected}) => {
       if (target !== folder) setFolder(target);
-      setUseCachedOlderMessages(false);
+      if (target !== folder || (network && !interrupted)) {
+        setUseCachedOlderMessages(false);
+      } else if (!network && online && cursor) {
+        setUseCachedOlderMessages(true);
+      }
       if (!append) setCatchUpInterrupted(interrupted);
       const keepReading = (network || !cursor) && target === folder && selected && p &&
         (selected.folder ?? "INBOX") === target && selected.uidValidity === p.uidValidity &&
@@ -197,6 +201,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       window.dispatchEvent(new CustomEvent("studio-mail-directory-updated", { detail: id }));
       if (folder === "INBOX" || items.some(item => item.id === folder)) return;
       setFolder("INBOX");
+      setUseCachedOlderMessages(false);
       setPage(null);
       setSelected(null);
       setBody(null);
@@ -245,7 +250,8 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const chosen=selected && (selected.folder ?? "INBOX") === folder && selected.uidValidity === page?.uidValidity
     ? page.messages.find(m=>m.uid===selected.uid) : undefined;
   const headerLimited = chosen?.headerLimited || body?.summary?.headerLimited;
-  const loadOlderFromServer = online && canReadFromServer && !useCachedOlderMessages;
+  const olderPageFallback = useCachedOlderMessages || (online && !canReadFromServer);
+  const loadOlderFromServer = online && !olderPageFallback;
   return <section aria-label={t("Alibaba Mail inbox")}>
     <fieldset disabled={busy}><legend>{t("Mail connection")}</legend>
       {credentialError ? <>
@@ -259,7 +265,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         <MailDisconnect connected={configured} label={t("Remove client password")} prompt={t("Remove this account’s saved client password?")}
           disconnect={clear=>run(()=>req("forgetPassword",{clearCache:clear}),()=>{
             setSecret("");setConfigured(false);setOnline(false);setCatchUpInterrupted(false);onConfig.current(false,true);
-            if(clear){applySavedFolders([]);setFolder("INBOX");setPage(null);setSelected(null);setBody(null);setAttachmentRefresh(null);window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
+            if(clear){applySavedFolders([]);setFolder("INBOX");setUseCachedOlderMessages(false);setPage(null);setSelected(null);setBody(null);setAttachmentRefresh(null);window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
           })}/>
       </form>
     </fieldset>
@@ -279,7 +285,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       {page?<><p>{online?t("Showing messages retrieved from the server."):t("Showing messages saved on this device.")}</p>
         {page.messages.length===0?<p>{t("No messages on this page.")}</p>:<ul className="mail-inbox-list">{page.messages.map(m=><li key={m.uid}><button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={()=>pick(m)}><strong translate="no">{m.subject||t("No subject")}</strong><small translate="no">{m.sender}</small></button></li>)}</ul>}
         {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
-          {t(online && !loadOlderFromServer ? "Load older saved messages" : "Load older messages")}
+          {t(olderPageFallback ? "Load older saved messages" : "Load older messages")}
         </button>}
       </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
       {selected&&chosen&&<article aria-label={t("Selected message")}><h3 translate="no">{chosen.subject||t("No subject")}</h3><p translate="no">{chosen.sender}</p>

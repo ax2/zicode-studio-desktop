@@ -784,6 +784,8 @@ it.each(["mail_connect", "mail_client_password_or_admin_policy"])("continues the
   const initial = a.remote.getMockImplementation();
   if (!initial) throw Error("Missing transport fixture");
   const older = { ...summary, uid: 10, subject: "Older cached Archive mail" };
+  const oldest = { ...summary, uid: 5, subject: "Oldest cached Archive mail" };
+  const olderCursor = { ...archivedCursor, before: older.uid };
   const synced = { ...summary, uid: 9, subject: "Older server Archive mail" };
   let networkOlderAttempts = 0;
   a.remote.mockImplementation(async request => {
@@ -792,7 +794,11 @@ it.each(["mail_connect", "mail_client_password_or_admin_policy"])("continues the
       if (++networkOlderAttempts === 1) throw Error(failure);
       return { uidValidity: 7, messages: [synced], next: null };
     }
-    if (request.kind === "cachedPage" && request.cursor) return { uidValidity: 7, messages: [older], next: null };
+    if (request.kind === "cachedPage" && request.cursor) {
+      return (request.cursor as typeof archivedCursor).before === olderCursor.before
+        ? { uidValidity: 7, messages: [oldest], next: null }
+        : { uidValidity: 7, messages: [older], next: olderCursor };
+    }
     if (request.kind === "sync" || request.kind === "cachedPage") {
       return { uidValidity: 7, messages: [activeArchive], next: archivedCursor };
     }
@@ -813,11 +819,14 @@ it.each(["mail_connect", "mail_client_password_or_admin_policy"])("continues the
   expect(a.kinds().slice(start)).toEqual(["sync"]);
   fireEvent.click(offline);
   await screen.findByRole("button", { name: /Older cached Archive mail/ });
+  fireEvent.click(button("Load older saved messages"));
+  await screen.findByRole("button", { name: /Oldest cached Archive mail/ });
   expect(screen.getByText("Currently reading in Archive")).toBeTruthy();
   expect(screen.getByLabelText("IMAP folder")).toHaveProperty("value", "Archive");
   const request = { accountId: "a", folder: "Archive", cursor: archivedCursor, limit: 20 };
   expect(a.remote.mock.calls.slice(start).map(([r]) => r)).toEqual([
     { kind: "sync", ...request }, { kind: "cachedPage", ...request },
+    { kind: "cachedPage", ...request, cursor: olderCursor },
   ]);
   fireEvent.click(button("Refresh from server"));
   await screen.findByText("Showing messages retrieved from the server.");
