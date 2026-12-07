@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 const platform = readFileSync(
   new URL("../.github/workflows/developer-platform.yml", import.meta.url),
@@ -36,5 +37,25 @@ describe("release dependency cache reuse", () => {
     expect(globalSettings).not.toContain("CARGO_NET_RETRY");
     expect(release.match(/CARGO_HTTP_MULTIPLEXING: "false"/g)).toHaveLength(5);
     expect(release.match(/CARGO_NET_RETRY: "10"/g)).toHaveLength(5);
+  });
+
+  it("gives Windows candidates the same cache identity while retaining Cargo download settings", () => {
+    const workflow = parse(
+      readFileSync(new URL("../.github/workflows/windows-candidate.yml", import.meta.url), "utf8"),
+    );
+    const job = workflow.jobs.build;
+    const restore = job.steps.find((step) => step.name === "Restore shared Windows Rust cache");
+    const downloadSettings = { CARGO_HTTP_MULTIPLEXING: "false", CARGO_NET_RETRY: "10" };
+
+    const releaseKey = release.match(/^\s+shared-key: (.*)$/m)?.[1]?.replace(/\$\{\{ matrix\.os \}\}/, job["runs-on"]);
+    expect(restore.with["shared-key"]).toBe(releaseKey);
+    for (const key of Object.keys(downloadSettings)) {
+      expect(workflow.env ?? {}).not.toHaveProperty(key);
+      expect(job.env ?? {}).not.toHaveProperty(key);
+      expect(restore.env ?? {}).not.toHaveProperty(key);
+    }
+    for (const name of ["Build one Windows installer", "Measure a warm Windows Rust rebuild"]) {
+      expect(job.steps.find((step) => step.name === name).env).toMatchObject(downloadSettings);
+    }
   });
 });
