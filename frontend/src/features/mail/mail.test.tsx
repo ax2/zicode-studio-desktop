@@ -293,6 +293,7 @@ it("keeps attachments on picker cancellation and removes only the selected saved
   await act(async()=>fireEvent.click(add));
   expect(document.activeElement).toBe(add);
   expect(screen.getAllByRole("button",{name:"Remove attachment"})).toHaveLength(2);
+  expect(calls.map(request => request.kind)).toEqual(["accounts", "drafts", "pickAttachment"]);
   const remove = screen.getAllByRole("button", { name: "Remove attachment" })[1];
   remove.focus();
   await act(async()=>fireEvent.click(remove));
@@ -401,6 +402,76 @@ it.each([["gmail", "pickAttachment"], ["alibaba", "removeAttachment"]])(
     expect(adapter.mock.calls.some(([request]) => request.kind === "send")).toBe(false);
   },
 );
+
+it.each([["gmail", "pickAttachment"], ["alibaba", "removeAttachment"]])(
+  "reconciles the %s draft after an attachment write loses its receipt",
+  async (provider, operation) => {
+    setLocale("en");
+    const original = { id: "d", revision: 4, subject: "Saved fixture", recipient: "to@example.test", body: "Saved content",
+      attachments: [{ id: "a", name: "initial.bin", size: 3 }] };
+    const updated = { ...original, revision: 5, attachments: operation === "pickAttachment"
+      ? [...original.attachments, { id: "b", name: "added.bin", size: 7 }] : [] };
+    let persisted = original;
+    let failRead = false;
+    const invoke = vi.fn(async (request: Record<string, unknown>) => {
+      if (request.kind === "accounts") return [{ id: "one", provider, address: "one@example.test" }];
+      if (request.kind === "drafts" && request.account === "one") {
+        if (failRead) throw Error("mail_storage");
+        return [persisted];
+      }
+      if (request.kind === operation) {
+        persisted = updated;
+        failRead = true;
+        throw Error("mail_storage");
+      }
+      throw Error("Unexpected local request");
+    });
+    render(<Mail invoke={invoke as Invoke}/>);
+    const selected = await screen.findByRole("button", {name: original.subject});
+    await act(async () => fireEvent.click(selected));
+    const action = screen.getByRole("button", {name: operation === "pickAttachment" ? "Add attachment" : "Remove attachment"});
+    action.focus();
+    await act(async () => fireEvent.click(action));
+    const recovery = screen.getByRole("button", {name: "Reload draft attachments"});
+    expect(screen.getByRole("alert").textContent).toBe("Could not confirm the attachment change. Reload the draft attachments to continue.");
+    expect(document.activeElement).toBe(recovery);
+    expect(screen.getByLabelText("Message body").matches(":disabled")).toBe(true);
+    expect(screen.queryByRole("button", {name: "Add attachment"})).toBeNull();
+    expect(screen.queryByRole("button", {name: "Delete draft"})).toBeNull();
+    failRead = false;
+    await act(async () => fireEvent.click(recovery));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByLabelText("Message body")).toHaveProperty("value", original.body);
+    expect(Boolean(screen.queryByText(/added\.bin/))).toBe(operation === "pickAttachment");
+    expect(Boolean(screen.queryByText(/initial\.bin/))).toBe(operation === "pickAttachment");
+    expect(invoke.mock.calls.map(([request]) => request)).toEqual([
+      {kind: "accounts"}, {kind: "drafts", account: "one"},
+      {kind: operation, account: "one", id: "d", revision: 4, ...(operation === "removeAttachment" && {attachment: "a"})},
+      {kind: "drafts", account: "one"}, {kind: "drafts", account: "one"},
+    ]);
+  },
+);
+
+it("preserves a failed attachment write error when the local draft is unchanged", async () => {
+  setLocale("en");
+  const draft = { id: "d", revision: 4, subject: "Saved fixture", recipient: "", body: "Saved content" };
+  const invoke = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return [{ id: "one", provider: "gmail", address: "one@example.test" }];
+    if (request.kind === "drafts") return [draft];
+    if (request.kind === "pickAttachment") throw Error("mail_storage");
+    throw Error("Unexpected local request");
+  });
+  render(<Mail invoke={invoke as Invoke}/>);
+  const selected = await screen.findByRole("button", {name: draft.subject});
+  await act(async () => fireEvent.click(selected));
+  await act(async () => fireEvent.click(screen.getByRole("button", {name: "Add attachment"})));
+  expect(screen.getByRole("alert").textContent).toBe("Could not access local mail data.");
+  expect(screen.getByRole("button", {name: "Add attachment"}).matches(":disabled")).toBe(false);
+  expect(invoke.mock.calls.map(([request]) => request)).toEqual([
+    {kind: "accounts"}, {kind: "drafts", account: "one"},
+    {kind: "pickAttachment", account: "one", id: "d", revision: 4}, {kind: "drafts", account: "one"},
+  ]);
+});
 
 it("does not restore a draft from a late attachment reread after the mail source changes", async () => {
   setLocale("en");

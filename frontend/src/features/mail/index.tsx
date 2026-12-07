@@ -12,7 +12,7 @@ import {MailDelivery} from "./MailDelivery";
 type Account={id:string,address:string,provider:string};
 export type Draft={id?:string,revision:number,recipient:string,subject:string,body:string,gmailReply?:boolean,attachments?:{id:string,name:string,size:number}[]};
 export type Invoke=<T>(request:Record<string,unknown>)=>Promise<T>;
-type AttachmentRefresh = { account: string; id: string; revision: number };
+type AttachmentRefresh = { account: string; id: string; revision: number; receiptError?: string };
 type GmailAuthorization = GmailAccess & { revision: number; loss?: GmailGrantLoss };
 type AlibabaAuthorization = { configured: boolean; revision: number; readRejected: boolean };
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
@@ -24,6 +24,13 @@ const localMailErrors: Record<string,string> = {
   mail_duplicate: "This account is already listed.",
   mail_invalid: "Check the address or shorten the draft.",
 };
+const attachmentPreWriteErrors = new Set(["mail_attachment_read", "mail_attachment_too_large", "mail_invalid", "mail_unavailable"]);
+
+function localMailError(reason: unknown) {
+  const message = String(reason);
+  const code = Object.keys(localMailErrors).find(key => message.includes(key));
+  return t(code ? localMailErrors[code] : "Could not access local mail data.");
+}
 
 export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke}) {
   const [accounts,setAccounts]=useState<Account[]>([]), [account,setAccount]=useState("");
@@ -76,9 +83,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     try{await fn(isCurrent)}catch(e){
       if (!isCurrent()) return;
       if(onError){onError(e);return}
-      const msg=String(e);
-      const code = Object.keys(localMailErrors).find(key => msg.includes(key));
-      setError(t(code ? localMailErrors[code] : "Could not access local mail data."));
+      setError(localMailError(e));
     }finally{if(isCurrent()){lock.current=false;setBusy(false)}}
   }
   function applyAccount(id:string, rows:Draft[] | null, draftId?: string){
@@ -208,18 +213,30 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
       setDrafts(rows);
       setEdit(draft ?? blank());
       setAttachmentRefresh(null);
+      if (target.receiptError && (!draft || draft.revision === target.revision)) setError(target.receiptError);
     } catch {
       if (isCurrent()) setAttachmentRefresh(target);
     }
   }
   async function changeAttachment(isCurrent: () => boolean, attachment?:string) {
     if (!edit.id || attachmentRefresh) return;
-    const result = await invoke<{changed:boolean;revision?:number}>({
-      kind: attachment ? "removeAttachment" : "pickAttachment",
-      account, id:edit.id, revision:edit.revision, ...(attachment ? {attachment} : {})
-    });
-    if (!result.changed || !isCurrent()) return;
-    await readDraftAttachments({account, id:edit.id, revision:result.revision ?? edit.revision + 1}, isCurrent);
+    const target = {account, id: edit.id, revision: edit.revision};
+    let result: {changed: boolean; revision?: number};
+    try {
+      result = await invoke({
+        kind: attachment ? "removeAttachment" : "pickAttachment", ...target, ...(attachment ? {attachment} : {}),
+      });
+      if (typeof result?.changed !== "boolean") throw Error("mail_storage");
+    } catch (reason) {
+      if (!isCurrent()) return;
+      if (attachmentPreWriteErrors.has(String(reason).replace(/^Error:\s*/, ""))) throw reason;
+      // Recover from the saved draft. Repeating the attachment action could open a second picker or write again.
+      await readDraftAttachments({...target, receiptError: localMailError(reason)}, isCurrent);
+      return;
+    }
+    if (result.changed && isCurrent()) {
+      await readDraftAttachments({...target, revision: result.revision ?? target.revision + 1}, isCurrent);
+    }
   }
   function startAttachment(button: HTMLButtonElement, attachment?: string) {
     void run(isCurrent => {
@@ -331,7 +348,9 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
       else if(await discard()) await load(account,isCurrent,edit.id);
     })}>{t(attachmentRefresh ? "Reload draft attachments" : "Reload drafts")}</button>
     {drafts.map(d=><button className="ui-button" key={d.id} type="button" disabled={recoveringAttachments} aria-pressed={edit.id===d.id} onClick={()=>void run(async()=>{if(await discard()){setEdit(d);setDirty(false)}})}>{d.subject||d.recipient||t("Untitled draft")}</button>)}</div>
-    {attachmentRefresh&&<p role="alert">{t("Attachment change saved. Reload the draft attachments to continue.")}</p>}
+    {attachmentRefresh&&<p role="alert">{t(attachmentRefresh.receiptError
+      ? "Could not confirm the attachment change. Reload the draft attachments to continue."
+      : "Attachment change saved. Reload the draft attachments to continue.")}</p>}
     <label>{t("Recipient")}<input className="ui-input" disabled={recoveringAttachments} value={edit.recipient} onChange={e=>change("recipient",e.target.value)} /></label>
     <label>{t("Mail subject")}<input className="ui-input" disabled={recoveringAttachments} value={edit.subject} onChange={e=>change("subject",e.target.value)} /></label>
     <label>{t("Message body")}<textarea className="ui-textarea" id="studio-mail-compose-body" ref={composeBody} rows={8} disabled={recoveringAttachments} value={edit.body} onChange={e=>change("body",e.target.value)} /></label>
