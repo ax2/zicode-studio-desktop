@@ -1,4 +1,4 @@
-import { createHabitsApp } from "./HabitsApp";
+import { createHabitsApp, createHabitsAppWithGateway } from "./HabitsApp";
 import { createHabitsPluginGateway, type HabitsViewBridge } from "./habitsPluginGateway";
 import type { HabitsOptions } from "./habitsStore";
 import { HabitsHttpGateway } from "./habitsStore";
@@ -23,7 +23,7 @@ export function setupHabitsApp(options: HabitsOptions) {
 export function setupHabitsPluginView(
   options: Omit<HabitsOptions, "gateway"> & { bridge: HabitsViewBridge },
 ) {
-  return createHabitsApp({
+  return createHabitsAppWithGateway({
     gateway: createHabitsPluginGateway(options.bridge),
     getTarget: options.getTarget,
     notify: options.notify,

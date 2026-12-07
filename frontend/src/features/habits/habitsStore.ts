@@ -115,7 +115,15 @@ export interface HabitsOptions {
 }
 
 export function createHabitsStore(options: HabitsOptions) {
-  const { gateway = new HabitsHttpGateway(), getTarget, notify } = options;
+  return createHabitsStoreWithGateway({
+    ...options,
+    gateway: options.gateway ?? new HabitsHttpGateway(),
+  });
+}
+
+/** Requires an explicitly provided gateway, including in sandboxed Views. */
+export function createHabitsStoreWithGateway(options: HabitsOptions & { gateway: HabitsGateway }) {
+  const { gateway, getTarget, notify } = options;
   let loadSeq = 0;
   return create<HabitsState>()((set, get) => ({
     habits: [],

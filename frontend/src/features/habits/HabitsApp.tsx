@@ -4,7 +4,13 @@ import { FirstRunGuide } from "../../shared/FirstRunGuide";
 import { t } from "../../shared/i18n";
 import { mountPluginSurface } from "../../shared/reactMount.js";
 import { currentStreak, lastDates, toDateKey } from "./habitsLogic";
-import { createHabitsStore, type HabitsOptions, type HabitsStore } from "./habitsStore";
+import {
+  createHabitsStore,
+  createHabitsStoreWithGateway,
+  type HabitsGateway,
+  type HabitsOptions,
+  type HabitsStore,
+} from "./habitsStore";
 
 export type HabitsAppApi = {
   renderNavigation(container: HTMLElement): void;
@@ -305,7 +311,16 @@ export function HabitsMain({
 }
 
 export function createHabitsApp(options: HabitsOptions): HabitsAppApi {
-  const store = createHabitsStore(options);
+  return createHabitsAppFromStore(options, createHabitsStore(options));
+}
+
+export function createHabitsAppWithGateway(
+  options: HabitsOptions & { gateway: HabitsGateway },
+): HabitsAppApi {
+  return createHabitsAppFromStore(options, createHabitsStoreWithGateway(options));
+}
+
+function createHabitsAppFromStore(options: HabitsOptions, store: HabitsStore): HabitsAppApi {
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
   let active = false;
