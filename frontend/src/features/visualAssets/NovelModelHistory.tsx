@@ -171,6 +171,7 @@ export function NovelModelHistory({
   disabled: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   return (
     <section>
       <button
@@ -178,18 +179,24 @@ export function NovelModelHistory({
         className="ui-button"
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          setLoaded(true);
+          setOpen(!open);
+        }}
       >
         {t("Saved model tasks")}
       </button>
-      {open && (
-        <History
-          characterId={characterId}
-          request={request}
-          onSaved={onSaved}
-          disabled={disabled}
-        />
-      )}
+      <div hidden={!open}>
+        {loaded && (
+          <History
+            key={characterId}
+            characterId={characterId}
+            request={request}
+            onSaved={onSaved}
+            disabled={disabled}
+          />
+        )}
+      </div>
     </section>
   );
 }

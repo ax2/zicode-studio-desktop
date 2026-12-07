@@ -125,6 +125,31 @@ it("reads archived evidence without a model job or chapter access", async () => 
   expect(request.mock.calls).toEqual([[{ kind: "modelSource", id: "restored" }]]);
 });
 
+it("keeps unsaved author edits when model tasks are collapsed and reopened", async () => {
+  const request = vi.fn<CharacterRequest>(async () => ({
+    entries: [
+      { id: "job", plan, state: "ready", result: { text: "Blue coat" }, archivedDraftId: null },
+    ],
+    next: null,
+  }));
+  render(
+    <NovelModelHistory characterId="role" request={request} onSaved={vi.fn()} disabled={false} />,
+  );
+  const toggle = screen.getByRole("button", { name: "Saved model tasks" });
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByText(/The bridge · local/));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Author's revised coat" } });
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  expect(((await screen.findByRole("textbox")) as HTMLTextAreaElement).value).toBe(
+    "Author's revised coat",
+  );
+  expect(request).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh model tasks" }));
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Author's revised coat");
+});
+
 it("only offers cancellation for a task active in this Studio process and never resends it", async () => {
   const kinds: string[] = [];
   const request = vi.fn<CharacterRequest>(async (req) => {
