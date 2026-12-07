@@ -476,6 +476,7 @@ export function createNoteDraftRecovery({
         show();
       }
       await flush();
+      return memory.has(id) && !pending.has(id);
     },
     listen() {
       const save = () => {

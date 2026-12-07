@@ -222,3 +222,51 @@ it("keeps a recovered attachment until the saved note includes its link", async 
   expect(records.has(recovered.id)).toBe(false);
   expect(uploadAttachment).toHaveBeenCalledTimes(1);
 });
+
+it("reports failed durable recovery of a late attachment and permits retry", async () => {
+  const other = { ...firstNote, id: "other-note", title: "Other" };
+  const markdown = "[receipt.txt](/attachments/note-1/00000000-0000-0000-0000-000000000000.txt)";
+  const records = new Map<string, NoteDraft>();
+  let fail = true;
+  const repository: NoteDraftRepository = {
+    list: async () => ({ drafts: [...records.values()], unreadable: 0 }),
+    put: async (draft) => {
+      if (fail && draft.attachmentMarkdown) throw new Error("Synthetic disk failure");
+      records.set(draft.id, structuredClone(draft));
+    },
+    remove: async (id, revision) => { if (records.get(id)?.revision === revision) records.delete(id); },
+  };
+  let finishUpload!: (result: { attachment: { markdown: string } }) => void;
+  const uploadAttachment = vi.fn(() => new Promise<{ attachment: { markdown: string } }>((resolve) => { finishUpload = resolve; }));
+  const gateway = {
+    list: async () => ({ snapshot: { notebooks: [{ id: firstNote.notebookId, title: "Book" }], notes: [firstNote, other], tags: [] } }),
+    knowledge: async () => ({ snapshot: { links: [] } }),
+    get: async (_scene: string, _workspace: string, _book: string, id: string) => ({ note: id === firstNote.id ? firstNote : other }),
+    uploadAttachment,
+  } as unknown as NotesGatewayLike;
+  const notify = vi.fn();
+  const makeStore = () => createNotesStore({
+    gateway, notify, draftRepository: repository,
+    getTarget: () => ({ sceneId: "programming", workspaceId: "isolated-disk-failure" }),
+    chooseFile: async () => new File(["synthetic"], "receipt.txt", { type: "text/plain" }),
+    fileToBase64: async () => btoa("synthetic"),
+  });
+  const store = makeStore(); stores.push(store);
+  await store.getState().selectNote(firstNote);
+  const upload = store.getState().attachFile();
+  await waitFor(() => expect(uploadAttachment).toHaveBeenCalledOnce());
+  await store.getState().selectNote(other);
+  finishUpload({ attachment: { markdown } });
+  await upload;
+  expect(records.size).toBe(0);
+  expect(store.getState().recoveryPending).toBe(true);
+  expect(store.getState().recoveryError).toBeTruthy();
+  expect(notify).not.toHaveBeenCalled();
+
+  fail = false;
+  await store.getState().refreshDrafts();
+  expect(store.getState().recoveryPending).toBe(false);
+  const reopened = makeStore(); stores.push(reopened);
+  await reopened.getState().refreshDrafts();
+  expect(reopened.getState().recoveryDrafts).toEqual([expect.objectContaining({ attachmentMarkdown: markdown })]);
+});

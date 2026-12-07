@@ -30,7 +30,7 @@ export function createAttachmentUpload({
   capture(): NotesOperationScope;
   chooseFile(accept: string): Promise<File | null>;
   fileToBase64(file: File): Promise<string>;
-  retain(scope: NotesOperationScope, editor: AttachmentEditor, markdown: string): Promise<void>;
+  retain(scope: NotesOperationScope, editor: AttachmentEditor, markdown: string): Promise<boolean>;
   notify(message: string): void;
   localize(error: unknown): Error;
 }) {
@@ -92,7 +92,7 @@ export function createAttachmentUpload({
       if (typeof markdown !== "string" || !markdown.trim())
         throw new Error(t("The attachment response did not contain a usable link."));
       if (!canInsert()) {
-        await retain(scope, editor, markdown);
+        if (!(await retain(scope, editor, markdown))) return;
         if (scope.isCurrent())
           notify(t("The attachment link is in Local note recovery for the original note."));
         return;
