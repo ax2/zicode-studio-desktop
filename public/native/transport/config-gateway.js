@@ -79,11 +79,10 @@ export class ConfigGateway {
         if (sameTarget(pending.target, source)) {
           pending.target = { ...pending.target, sessionId: frame.event.sessionId };
           if (pending.early && sameTarget(pending.target, pending.early.source)) {
-            this.consumeNotify(
-              pending.early.request,
-              pending.early.source,
-              pending.early.foreground,
-            );
+            const foreground = sameTarget(pending.early.foreground, source)
+              ? pending.target
+              : pending.early.foreground;
+            this.consumeNotify(pending.early.request, pending.early.source, foreground);
           }
         }
       }
@@ -107,7 +106,14 @@ export class ConfigGateway {
     if (typeof id !== "string") return false;
     const pending = this.#pending.get(id);
     if (!pending) return true;
-    if (!sameTarget(source, foreground) && !pending.allowBackground) return true;
+    const foregroundBinding =
+      sameTarget(pending.target, foreground) &&
+      foreground.sessionId.startsWith("temporary-") &&
+      source?.sessionId &&
+      !source.sessionId.startsWith("temporary-") &&
+      sameOwner(foreground, source);
+    if (!sameTarget(source, foreground) && !foregroundBinding && !pending.allowBackground)
+      return true;
     if (!sameTarget(pending.target, source)) {
       // The Host sequences binding before subsequent events, but the two
       // producers may deliver the formal reply first. Wait for the actual

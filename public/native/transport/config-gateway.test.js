@@ -223,11 +223,14 @@ it("waits for a matching Host binding when a formal-session reply arrives first"
     message: JSON.stringify({ __picotConfig: id, ok: true }),
   };
   expect(
-    gateway.consumeRuntimeEvent({
-      type: "runtime_event",
-      target: { ...temp, sessionId: "formal" },
-      event,
-    }),
+    gateway.consumeRuntimeEvent(
+      {
+        type: "runtime_event",
+        target: { ...temp, sessionId: "formal" },
+        event,
+      },
+      temp,
+    ),
   ).toBe(true);
   await Promise.resolve();
   expect(settled).toBe(false);
