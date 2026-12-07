@@ -37,6 +37,59 @@ function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody
 }
 const button=(name:string)=>screen.getByRole("button",{name});
 
+it("opens saved Alibaba folders and drafts while the first account's credential check is pending", async () => {
+  setLocale("en");
+  const archive = { ...summary, subject: "Saved Archive message" };
+  let finish!: (status: {enabled: boolean; configured: boolean}) => void;
+  const pending = new Promise<{enabled: boolean; configured: boolean}>(resolve => { finish = resolve; });
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return ["a", "b"].map(id => ({id, provider: "alibaba", address: `${id}@example.test`}));
+    if (request.kind === "drafts") return request.account === "a"
+      ? [{id: "draft", revision: 4, subject: "Offline saved draft", body: "Draft stored on this device", recipient: "to@example.test"}]
+      : [];
+    throw Error("Unexpected write");
+  });
+  const provider = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "credentialStatus") return request.accountId === "a" ? pending : {enabled: false, configured: false};
+    if (request.kind === "cachedFolders") return request.accountId === "a" ? [{id: "Archive", name: "Saved Archive"}] : [];
+    if (request.kind === "cachedPage") return {
+      uidValidity: 7, next: null,
+      messages: [request.accountId === "b" ? {...summary, subject: "Other account inbox"} : request.folder === "Archive" ? archive : summary],
+    };
+    if (request.kind === "cachedBody" && request.accountId === "a" && request.folder === "Archive") {
+      return {summary: archive, text: "Archive body stored on this device", attachments: [{id: 0, name: "saved.pdf", size: 12}]};
+    }
+    if (request.kind === "delivery") return {status: null};
+    throw Error("Unexpected network operation");
+  });
+  render(<Mail invoke={local as Invoke} transport={provider as Invoke}/>);
+  await screen.findByRole("button", {name: /Inbox fixture/});
+  expect(screen.getByText("Checking saved mail connection…")).toBeTruthy();
+  expect(button("Refresh from server").matches(":disabled")).toBe(true);
+  fireEvent.change(screen.getByLabelText("IMAP folder"), {target: {value: "Archive"}});
+  fireEvent.click(await screen.findByRole("button", {name: /Saved Archive message/}));
+  await screen.findByText("Archive body stored on this device");
+  expect(button("Download attachment saved.pdf").getAttribute("aria-disabled")).toBe("true");
+  await act(async () => fireEvent.click(button("Offline saved draft")));
+  const review = await screen.findByRole("button", {name: "Review before sending"});
+  expect(review.matches(":disabled")).toBe(true);
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", "Draft stored on this device");
+
+  const switchAccount = await screen.findByRole("combobox", {name: "Mail account"});
+  fireEvent.change(switchAccount, {target: {value: "b"}});
+  await screen.findByText("Other account inbox");
+  const before = provider.mock.calls.length;
+  await act(async () => finish({enabled: true, configured: true}));
+  expect(screen.getByText("System credentials are disabled in this profile.")).toBeTruthy();
+  expect(button("Refresh from server").matches(":disabled")).toBe(true);
+  expect(screen.queryByText("Client password saved on this device.")).toBeNull();
+  expect(provider.mock.calls).toHaveLength(before);
+  expect(provider.mock.calls.map(([request]) => request).filter(request => request.kind === "cachedBody")).toEqual([
+    {kind: "cachedBody", accountId: "a", folder: "Archive", uidValidity: 7, uid: 30},
+  ]);
+  expect(provider.mock.calls.every(([request]) => ["credentialStatus", "cachedFolders", "cachedPage", "cachedBody", "delivery"].includes(String(request.kind)))).toBe(true);
+});
+
 it.each([
   ["sync", "mail_password_missing", "Save an Alibaba Mail client password first."],
   ["catchUp", "mail_password_missing", "Save an Alibaba Mail client password first."],

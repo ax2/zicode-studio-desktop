@@ -4,6 +4,7 @@ export default {
   "Alibaba Mail inbox": "阿里邮箱收件箱",
   "Mail connection": "邮箱连接",
   "Client password saved on this device.": "已在本机保存客户端安全密码。",
+  "Checking saved mail connection…": "正在检查已保存的邮箱连接…",
   "Use your Alibaba Mail third-party client password. Your administrator must allow IMAP and third-party clients.": "使用阿里邮箱的第三方客户端安全密码；管理员需允许 IMAP 和第三方客户端登录。",
   "Client password": "客户端安全密码",
   "Save client password": "保存安全密码",

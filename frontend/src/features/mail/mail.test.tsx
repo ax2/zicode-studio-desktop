@@ -651,9 +651,10 @@ it("creates an offline reply on the result's account and opens the saved draft",
   expect(screen.getByLabelText<HTMLInputElement>("Recipient").value).toBe(reply.recipient);
   expect(screen.getByRole("button", { name: "Original source draft" })).toBeTruthy();
   const body = screen.getByLabelText<HTMLTextAreaElement>("Message body");
-  expect(body.matches(":disabled")).toBe(true);
-  await act(async () => finishMailbox({ configured: false, enabled: false }));
+  expect(body.matches(":disabled")).toBe(false);
   await waitFor(() => expect(document.activeElement).toBe(body));
+  await act(async () => finishMailbox({ configured: false, enabled: false }));
+  expect(document.activeElement).toBe(body);
   expect(transport.mock.calls.filter(([r]) => r.kind === "replyDraft").map(([r]) => r)).toEqual([
     { kind: "replyDraft", accountId: "source", folder: "Archive", uidValidity: 9, uid: 42 },
   ]);
