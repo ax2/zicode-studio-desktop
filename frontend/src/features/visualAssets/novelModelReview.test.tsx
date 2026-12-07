@@ -215,3 +215,34 @@ it("does not carry a review into another caller or changed model suggestion", as
   fireEvent.click(screen.getByRole("button", { name: "Refresh model tasks" }));
   await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Different suggestion"));
 });
+
+it("explains an already saved suggestion after a lost receipt without losing later edits", async () => {
+  let savedText: string | undefined;
+  const onSaved = vi.fn();
+  const request = vi.fn<CharacterRequest>(async req => {
+    const action = req.action as { kind: string; selection?: { text: string } };
+    if (action.kind === "history") return { entries: [{ id: "job", plan, state: "ready", result: { text: "Original" }, archivedDraftId: null }], next: null };
+    if (action.kind === "adopt") {
+      const text = action.selection?.text;
+      if (savedText === undefined) { savedText = text; throw Error("receipt lost"); }
+      if (savedText !== text) throw Error("visual_assets_model_already_adopted");
+      return { id: "saved-draft", alreadySaved: true };
+    }
+    throw Error("unexpected action");
+  });
+  render(<NovelModelHistory characterId="role" request={request} onSaved={onSaved} disabled={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Saved model tasks" }));
+  fireEvent.click(await screen.findByText(/The bridge · local/));
+  const editor = screen.getByRole("textbox") as HTMLTextAreaElement;
+  fireEvent.change(editor, { target: { value: "First review" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save reviewed text as a draft" }));
+  await screen.findByRole("alert");
+  fireEvent.change(editor, { target: { value: "Later unsaved edit" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save reviewed text as a draft" }));
+  await screen.findByText(/already saved as a draft/);
+  expect(editor.value).toBe("Later unsaved edit");
+  expect(onSaved).not.toHaveBeenCalled();
+  fireEvent.change(editor, { target: { value: "First review" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save reviewed text as a draft" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+});

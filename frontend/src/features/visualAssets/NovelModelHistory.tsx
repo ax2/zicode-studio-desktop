@@ -84,7 +84,9 @@ function ReviewJob({
       const code = String(reason);
       setError(
         t(
-          code.includes("chapter_changed")
+          code.includes("model_already_adopted")
+            ? "This task is already saved as a draft that cannot be reused with this edit or workspace. The current text is not saved; copy it before refreshing tasks."
+            : code.includes("chapter_changed")
             ? "The chapter changed. Prepare a draft from the new revision."
             : code.includes("revision_changed")
               ? "The character version changed. Review it before preparing a new draft."
