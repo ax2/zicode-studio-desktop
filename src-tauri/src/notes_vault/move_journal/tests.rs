@@ -3,6 +3,7 @@ use super::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::time::{Duration, Instant};
 
 type Hook = Box<dyn FnMut(&str)>;
 thread_local! { static HOOK: RefCell<Option<Hook>> = RefCell::new(None); }

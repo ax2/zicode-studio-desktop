@@ -15,6 +15,7 @@ it("restores quota rejection and refreshes without sending another paid request"
       id: "quota-job",
       state: "rejected",
       error: "visual_assets_creation_quota_exhausted",
+      providerRequestId: "req_quota_fixture",
       created: 1,
     },
     active: false,
@@ -22,6 +23,8 @@ it("restores quota rejection and refreshes without sending another paid request"
   }));
   render(<OutfitTask id="quota-job" request={request} library={vi.fn()} libraryId="library" />);
   await screen.findByText(/image service has no available quota/);
+  expect(screen.getByText("Studio request ID", { exact: false }).textContent).toContain("quota-job");
+  expect(screen.getByText("Provider request ID", { exact: false }).textContent).toContain("req_quota_fixture");
   fireEvent.click(screen.getByRole("button", { name: "Refresh generation status" }));
   await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
   expect(request.mock.calls).toEqual([
@@ -191,11 +194,11 @@ it.each([
       name: "Character outfit change · Blue jacket · image-fixture",
     }),
   );
-  await screen.findByText("Request ID · saved-job");
+  const historyId = await screen.findByText("saved-job", { selector: "code" });
   if (outcome === "success") finish({});
   else fail(new Error("lost receipt"));
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
-  expect(screen.getByText("Request ID · saved-job")).toBeTruthy();
+  expect(screen.getByText("saved-job", { selector: "code" })).toBe(historyId);
   expect(actions.some((action) => action.kind === "status" && action.id === submittedId)).toBe(
     false,
   );

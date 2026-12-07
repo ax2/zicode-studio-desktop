@@ -158,6 +158,8 @@ export default {
   "Could not select this image. Retry the selection.": "未能选择这张图片，请重试。",
   "Outfit generation task": "换装生成任务",
   "Request ID": "请求编号",
+  "Studio request ID": "Studio 请求编号",
+  "Provider request ID": "供应商请求编号",
   "Refresh generation status": "刷新生成状态",
   "No saved image task was found. Check settings and review a new plan.":
     "未找到已保存的图像任务，请检查设置后重新审核计划。",

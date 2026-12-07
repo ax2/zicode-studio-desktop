@@ -29,6 +29,7 @@ type JobRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 impl Store {
     pub fn open(root: &Path, workspace: &str, scene: &str) -> Result<Self> {
@@ -46,6 +47,7 @@ impl Store {
         db.execute_batch("CREATE TABLE IF NOT EXISTS image_settings(workspace TEXT,scene TEXT,settings TEXT NOT NULL,PRIMARY KEY(workspace,scene));
             CREATE TABLE IF NOT EXISTS image_job(id TEXT PRIMARY KEY,library TEXT NOT NULL,workspace TEXT NOT NULL,scene TEXT NOT NULL,plan TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('unknown','ready','rejected')),created INTEGER NOT NULL DEFAULT(unixepoch('now')),output BLOB,thumbnail TEXT,sha256 TEXT,usage TEXT,CHECK(output IS NULL OR length(output)<=25165824));
             CREATE TABLE IF NOT EXISTS image_job_error(id TEXT PRIMARY KEY,error TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS image_job_provider_request(id TEXT PRIMARY KEY,request_id TEXT NOT NULL);
             CREATE UNIQUE INDEX IF NOT EXISTS image_unknown_plan ON image_job(library,workspace,scene,digest) WHERE state='unknown';")?;
         super::creation_model_profiles::initialize(&db)?;
         Ok(store)
@@ -82,8 +84,32 @@ impl Store {
         Ok(())
     }
     pub fn get(&self, library: &str, id: Uuid) -> Result<Option<Value>> {
-        let row: Option<JobRow> = self.db()?.query_row("SELECT plan,state,created,sha256,usage,(SELECT error FROM image_job_error WHERE id=image_job.id) FROM image_job WHERE id=?1 AND library=?2 AND workspace=?3 AND scene=?4",params![id.to_string(),library,self.workspace,self.scene],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?))).optional()?;
-        row.map(|(plan,state,created,sha256,usage,error)|Ok(json!({"id":id,"plan":serde_json::from_str::<Plan>(&plan)?,"state":state,"error":error,"created":created,"sha256":sha256,"usage":usage.map(|s|serde_json::from_str::<Value>(&s)).transpose()?}))).transpose()
+        let row: Option<JobRow> = self.db()?.query_row(
+            "SELECT job.plan,job.state,job.created,job.sha256,job.usage,error.error,provider.request_id
+             FROM image_job AS job
+             LEFT JOIN image_job_error AS error ON error.id=job.id
+             LEFT JOIN image_job_provider_request AS provider ON provider.id=job.id
+             WHERE job.id=?1 AND job.library=?2 AND job.workspace=?3 AND job.scene=?4",
+            params![id.to_string(), library, self.workspace, self.scene],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
+        ).optional()?;
+        row.map(|(plan, state, created, sha256, usage, error, provider_request_id)| {
+            Ok(json!({
+                "id": id, "plan": serde_json::from_str::<Plan>(&plan)?, "state": state,
+                "error": error, "created": created, "sha256": sha256,
+                "usage": usage.map(|s| serde_json::from_str::<Value>(&s)).transpose()?,
+                "providerRequestId": provider_request_id,
+            }))
+        }).transpose()
+    }
+
+    pub fn record_provider_request(&self, id: Uuid, request_id: &str) -> Result<()> {
+        self.db()?.execute(
+            "INSERT OR IGNORE INTO image_job_provider_request(id,request_id)
+             SELECT id,?4 FROM image_job WHERE id=?1 AND workspace=?2 AND scene=?3 AND state='unknown'",
+            params![id.to_string(), self.workspace, self.scene, request_id],
+        )?;
+        Ok(())
     }
     pub fn history(&self, library: &str, before: Option<i64>) -> Result<Value> {
         let db = self.db()?;

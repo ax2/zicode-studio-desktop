@@ -15,6 +15,7 @@ type Job = {
   plan: OutfitPlan;
   created: number;
   error?: string | null;
+  providerRequestId?: string | null;
   usage?: ImageUsage;
 };
 type ArchiveReceipt = { assetId: number; jobId?: string; plan?: Pick<OutfitPlan, "libraryId"> };
@@ -141,8 +142,13 @@ export function OutfitTask({
     <section className="ui-card" aria-label={t(taskTitle)}>
       <h4>{t(taskTitle)}</h4>
       <p className="visual-assets-backup-path">
-        {t("Request ID")} · {id}
+        {t("Studio request ID")} · <code translate="no">{id}</code>
       </p>
+      {status?.job?.providerRequestId && (
+        <p className="visual-assets-backup-path">
+          {t("Provider request ID")} · <code translate="no">{status.job.providerRequestId}</code>
+        </p>
+      )}
       <button
         type="button"
         className="ui-button"
