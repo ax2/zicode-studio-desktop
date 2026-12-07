@@ -1,4 +1,4 @@
-import { notifyNotesSyncLocalChange } from "../../shared/notes-sync-refresh";
+import { notifyNotesSyncLocalChange, watchNotesSyncLocalChanges } from "../../shared/notes-sync-refresh";
 import { NotesSyncConflictsReview } from "./NotesSyncConflictsReview";
 import type { ConflictApplied } from "./notes-sync-conflict-state";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -47,6 +47,10 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
     void readStatus();
     return () => { generation.current++; requestVersion.current++; };
   }, [readStatus]);
+  useEffect(() => watchNotesSyncLocalChanges(
+    () => current() && busy !== "start" && busy !== "cancel" ? workspaceId : undefined,
+    readStatus,
+  ), [busy, current, readStatus, workspaceId]);
   useEffect(() => { if (!ready) setConfirmation(null); }, [ready]);
   useEffect(() => {
     if (!status?.running || busy || error) return;
@@ -109,7 +113,7 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
       <button type="button" className="ui-button ui-button--secondary" disabled={!ready || Boolean(busy) || !current()} onClick={() => setReviewOpen(true)}>{t("Resolve sync conflicts")}</button>
       {reviewOpen && <NotesSyncConflictsReview key={JSON.stringify([workspaceId, sceneId, status.runId, revision])}
         scope={{ workspaceId, sceneId, runId: status.runId, revision }} enabled={ready && !busy} current={current} invoke={native} libraryId={connection.vaultId}
-        onClose={() => setReviewOpen(false)} onApplied={result => { setLocalProof(result); notifyNotesSyncLocalChange(workspaceId); void readStatus(); }} />}
+        onClose={() => setReviewOpen(false)} onApplied={setLocalProof} />}
     </>}
     {confirmation && ready && matchesConfirmation() && !status?.running && <div className="ui-panel">
       <p>{t("Sync saved notes with this WebDAV destination?")}</p>
