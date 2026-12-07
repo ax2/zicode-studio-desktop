@@ -145,6 +145,7 @@ jobs:
             scripts/macos-bundle-signing.mjs scripts/verify-macos-dmg.mjs scripts/verify-windows-installer-runtime.ps1 scripts/verify-windows-installed-startup.ps1 scripts/verify-windows-installed-shell.mjs \
             scripts/verify-windows-candidate-notes.ps1 scripts/verify-windows-notes-restart.ps1 scripts/verify-windows-notes-restart.mjs \
             scripts/windows-notes-restart-platform.ps1 scripts/windows-notes-restart-sequence.ps1 scripts/windows-notes-restart-probe.mjs scripts/windows-notes-candidate-process.cs \
+            scripts/stage-v081-registry-fixtures.mjs \
             "$RUNNER_TEMP/studio-release-verifier/"
           echo "Verification workflow source: ${{ github.workflow_sha }}"
 
@@ -299,6 +300,15 @@ jobs:
           else
             bash scripts/check-rust.sh
           fi
+
+      - name: Stage the nine verified v0.8.1 Windows registry fixtures
+        if: runner.os == 'Windows' && env.RELEASE_TAG == 'v0.8.1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse --verify HEAD)" == '666c817e980c0efe06aa817e36ed486bd88487fc' ]]
+          node "$RUNNER_TEMP/studio-release-verifier/stage-v081-registry-fixtures.mjs"
+          git diff --exit-code HEAD -- src-tauri/src/plugin_registry/provider_bundle_tests.rs
 
       - name: Check Rust on Windows
         if: runner.os == 'Windows'
