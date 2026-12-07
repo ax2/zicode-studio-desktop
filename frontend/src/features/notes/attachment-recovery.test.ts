@@ -1,6 +1,6 @@
 import { waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { NoteDraft, NoteDraftRepository } from "./draft-repository";
+import { draftScope, type NoteDraft, type NoteDraftRepository } from "./draft-repository";
 import type { Note } from "./notesLogic";
 import { createNotesStore, type NotesGatewayLike } from "./notesStore";
 
@@ -9,6 +9,69 @@ const stores: ReturnType<typeof createNotesStore>[] = [];
 afterEach(() => {
   for (const store of stores.splice(0)) store.getState().destroy();
 });
+
+it.each(["unique move", "ambiguous move"] as const)(
+  "only restores an attachment after the Host resolves its note: %s",
+  async (move) => {
+    const target = { sceneId: "programming", workspaceId: "attachment-relocation" };
+    const markdown = "[receipt.txt](/attachments/note-1/00000000-0000-0000-0000-000000000000.txt)";
+    const moved = {
+      ...firstNote, notebookId: "destination", content: "Latest moved note", version: 2,
+      previousNotebookIds: [firstNote.notebookId],
+    };
+    const copy = { ...moved, notebookId: "another-book", content: "Independent conflict copy" };
+    const recovered: NoteDraft = {
+      id: "late-attachment", revision: "revision", scope: draftScope(target),
+      updatedAt: firstNote.updatedAt, note: firstNote, title: firstNote.title,
+      icon: "", content: firstNote.content + "\n\n" + markdown + "\n",
+      tags: [], attachmentMarkdown: markdown,
+    };
+    const records = new Map([[recovered.id, recovered]]);
+    const get = vi.fn<NotesGatewayLike["get"]>(async (_scene, _workspace, book) => {
+      if (book === copy.notebookId) return { note: copy };
+      if (book === firstNote.notebookId && move === "ambiguous move") throw Error("reference_ambiguous");
+      return { note: moved };
+    });
+    const save = vi.fn<NotesGatewayLike["save"]>(async (_scene, _workspace, note) => ({
+      note: { ...note, version: Number(note.version) + 1 },
+    }));
+    const gateway = {
+      get, save,
+      list: async () => ({ snapshot: { notebooks: [], notes: [moved, copy], tags: [] } }),
+      knowledge: async () => ({ snapshot: { links: [] } }),
+    } as unknown as NotesGatewayLike;
+    const store = createNotesStore({
+      gateway, getTarget: () => target,
+      draftRepository: {
+        list: async () => ({ drafts: [...records.values()], unreadable: 0 }),
+        put: async (draft) => { records.set(draft.id, draft); },
+        remove: async (id, revision) => { if (records.get(id)?.revision === revision) records.delete(id); },
+      },
+    });
+    stores.push(store);
+    await store.getState().selectNote(copy);
+    await store.getState().refreshDrafts();
+    get.mockClear();
+    await store.getState().recoverDraft(recovered.id);
+    expect(get).toHaveBeenCalledWith(target.sceneId, target.workspaceId, firstNote.notebookId, firstNote.id);
+
+    if (move === "ambiguous move") {
+      expect(store.getState()).toMatchObject({ selectedNote: copy, draftContent: copy.content });
+      expect(save).not.toHaveBeenCalled();
+      expect(records.get(recovered.id)).toBe(recovered);
+      return;
+    }
+    expect(store.getState()).toMatchObject({
+      selectedNote: moved, draftContent: moved.content + "\n\n" + markdown + "\n",
+    });
+    await store.getState().saveEditor(true);
+    await store.getState().refreshDrafts();
+    expect(save).toHaveBeenCalledExactlyOnceWith(target.sceneId, target.workspaceId, expect.objectContaining({
+      notebookId: moved.notebookId, version: 2, content: moved.content + "\n\n" + markdown + "\n",
+    }));
+    expect(records.has(recovered.id)).toBe(false);
+  },
+);
 
 it.each(["move note", "delete note", "delete parent notebook"] as const)(
   "protects an attachment still being added when the user tries to %s",
