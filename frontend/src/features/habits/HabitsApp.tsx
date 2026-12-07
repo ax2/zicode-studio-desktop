@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import type { Root } from "react-dom/client";
 import { FirstRunGuide } from "../../shared/FirstRunGuide";
 import { t } from "../../shared/i18n";
@@ -65,6 +65,15 @@ export function HabitsMain({
     return map;
   }, [entries]);
 
+  // Opaque plugin frames deliberately omit allow-forms. Dispatch from the
+  // user gesture instead of depending on browser form submission.
+  const enter = (event: KeyboardEvent<HTMLInputElement>, action: () => Promise<void>) => {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+      return;
+    event.preventDefault();
+    void action();
+  };
+
   return (
     <div className="habits-main">
       <header className="habits-header">
@@ -99,11 +108,16 @@ export function HabitsMain({
             placeholder={t("Habit name")}
             aria-label={t("Habit name")}
             onChange={(event) => store.getState().setDraft({ draftName: event.target.value })}
+            onKeyDown={(event) => enter(event, () => store.getState().addHabit())}
           />
           <button
             type="submit"
             className="ui-button ui-button--primary ui-button--sm"
             disabled={busy || !draftName.trim()}
+            onClick={(event) => {
+              event.preventDefault();
+              void store.getState().addHabit();
+            }}
           >
             {t("Add habit")}
           </button>
@@ -191,6 +205,7 @@ export function HabitsMain({
                           onChange={(event) =>
                             store.getState().setDraft({ draftName: event.target.value })
                           }
+                          onKeyDown={(event) => enter(event, () => store.getState().saveEdit())}
                         />
                         <div
                           className="habits-picker"
@@ -230,6 +245,10 @@ export function HabitsMain({
                             type="submit"
                             className="ui-button ui-button--primary ui-button--sm"
                             disabled={busy || !draftName.trim()}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              void store.getState().saveEdit();
+                            }}
                           >
                             {t("Save")}
                           </button>

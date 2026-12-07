@@ -105,7 +105,7 @@ describe("habits store", () => {
 });
 
 it("keeps the built-in store default HTTP gateway when none is injected", async () => {
-  const fetchMock = vi.fn(async () => ({
+  const fetchMock = vi.fn(async (_url: string) => ({
     ok: true,
     json: async () => ({ habits: [HABIT], entries: [] }),
   }));
