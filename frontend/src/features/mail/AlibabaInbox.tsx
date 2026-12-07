@@ -15,7 +15,7 @@ type CredentialStatus = { configured: boolean; enabled: boolean };
 export type AlibabaActivity = "blocking" | "offline-body" | null;
 
 const mailErrorCode = (error: unknown) => String(error).replace(/^Error:\s*/, "");
-const syncAvailabilityErrors = new Set([
+const imapAvailabilityErrors = new Set([
   "mail_connect",
   "mail_tls",
   "mail_protocol",
@@ -66,7 +66,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const [attachmentRefresh, setAttachmentRefresh] = useState<MessageRef | null>(null);
   const [localBodyFailed, setLocalBodyFailed] = useState(false);
   const [online,setOnline]=useState(false),[error,setError]=useState("");
-  const [useCachedOlderMessages, setUseCachedOlderMessages] = useState(false);
+  const [useCachedInbox, setUseCachedInbox] = useState(false);
   const [catchUpInterrupted, setCatchUpInterrupted] = useState(false);
   const [activity, setActivity] = useState<AlibabaActivity>("blocking");
   const busy = activity !== null;
@@ -118,7 +118,11 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       return true;
     } catch (error) {
       if (isCurrent()) {
-        if (readError && mailErrorCode(error) === "mail_client_password_or_admin_policy") onReadRejection?.(true);
+        if (readError) {
+          const code = mailErrorCode(error);
+          if (code === "mail_client_password_or_admin_policy") onReadRejection?.(true);
+          if (imapAvailabilityErrors.has(code)) setUseCachedInbox(true);
+        }
         (reportError ?? setError)(mailError(error));
       }
       return false;
@@ -146,7 +150,6 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         page = await req<Page>(network?"sync":"cachedPage",{cursor,...args});
       } catch (error) {
         const code = mailErrorCode(error);
-        if (isCurrent() && network && cursor && syncAvailabilityErrors.has(code)) setUseCachedOlderMessages(true);
         if (network || !cursor || code !== "mail_inbox_changed" || !isCurrent()) throw error;
         return {page:await cachedFirstPage(),append:false,interrupted:false,rejected:false};
       }
@@ -155,7 +158,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         while(pending&&isCurrent())pending=await req<boolean>("catchUp",args);
       } catch (error) {
         const rejected = mailErrorCode(error) === "mail_client_password_or_admin_policy";
-        if (!rejected && !syncAvailabilityErrors.has(mailErrorCode(error))) throw error;
+        if (!rejected && !imapAvailabilityErrors.has(mailErrorCode(error))) throw error;
         // The initial sync page is already committed. The older-mail gap is saved for the next refresh.
         return {page,append:false,interrupted:true,rejected};
       }
@@ -163,9 +166,9 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     }, ({page:p,append,interrupted,rejected}) => {
       if (target !== folder) setFolder(target);
       if (target !== folder || (network && !interrupted)) {
-        setUseCachedOlderMessages(false);
+        setUseCachedInbox(false);
       } else if (!network && online && cursor) {
-        setUseCachedOlderMessages(true);
+        setUseCachedInbox(true);
       }
       if (!append) setCatchUpInterrupted(interrupted);
       const keepReading = (network || !cursor) && target === folder && selected && p &&
@@ -201,7 +204,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       window.dispatchEvent(new CustomEvent("studio-mail-directory-updated", { detail: id }));
       if (folder === "INBOX" || items.some(item => item.id === folder)) return;
       setFolder("INBOX");
-      setUseCachedOlderMessages(false);
+      setUseCachedInbox(false);
       setPage(null);
       setSelected(null);
       setBody(null);
@@ -219,7 +222,8 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   function pick(m: Summary) {
     // Opening the same cached body would bring back the rejected attachment metadata.
     if (!page || (attachmentRefresh === selected && selected?.uid === m.uid && selected.uidValidity === page.uidValidity)) return;
-    readCached({ ...(folder === "INBOX" ? {} : { folder }), uidValidity: page.uidValidity, uid: m.uid }, online && canReadFromServer);
+    readCached({ ...(folder === "INBOX" ? {} : { folder }), uidValidity: page.uidValidity, uid: m.uid },
+      online && canReadFromServer && !useCachedInbox);
   }
   function readCached(ref: MessageRef, allowServer: boolean) {
     if (lock.current || ref.uidValidity !== page?.uidValidity || (ref.folder ?? "INBOX") !== folder ||
@@ -250,7 +254,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const chosen=selected && (selected.folder ?? "INBOX") === folder && selected.uidValidity === page?.uidValidity
     ? page.messages.find(m=>m.uid===selected.uid) : undefined;
   const headerLimited = chosen?.headerLimited || body?.summary?.headerLimited;
-  const olderPageFallback = useCachedOlderMessages || (online && !canReadFromServer);
+  const olderPageFallback = useCachedInbox || (online && !canReadFromServer);
   const loadOlderFromServer = online && !olderPageFallback;
   return <section aria-label={t("Alibaba Mail inbox")}>
     <fieldset disabled={busy}><legend>{t("Mail connection")}</legend>
@@ -265,7 +269,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         <MailDisconnect connected={configured} label={t("Remove client password")} prompt={t("Remove this account’s saved client password?")}
           disconnect={clear=>run(()=>req("forgetPassword",{clearCache:clear}),()=>{
             setSecret("");setConfigured(false);setOnline(false);setCatchUpInterrupted(false);onConfig.current(false,true);
-            if(clear){applySavedFolders([]);setFolder("INBOX");setUseCachedOlderMessages(false);setPage(null);setSelected(null);setBody(null);setAttachmentRefresh(null);window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
+            if(clear){applySavedFolders([]);setFolder("INBOX");setUseCachedInbox(false);setPage(null);setSelected(null);setBody(null);setAttachmentRefresh(null);window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
           })}/>
       </form>
     </fieldset>

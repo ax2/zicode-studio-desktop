@@ -836,6 +836,66 @@ it.each(["mail_connect", "mail_client_password_or_admin_policy"])("continues the
   expect(a.kinds()).not.toContain("read");
 });
 
+it.each(["refresh", "body"])("keeps Alibaba mailbox navigation local after a disconnected %s", async failedAction => {
+  const a = setup();
+  const initial = a.remote.getMockImplementation();
+  if (!initial) throw Error("Missing transport fixture");
+  const missing = { ...summary, uid: 31, subject: "Uncached Archive message" };
+  const older = { ...summary, uid: 10, subject: "Older cached Archive message" };
+  const firstPage = { uidValidity: 7, messages: [missing, activeArchive], next: archivedCursor };
+  let connected = true;
+  a.remote.mockImplementation(async request => {
+    if (request.folder !== "Archive") return initial(request);
+    if (request.kind === "sync") {
+      if (!connected) throw Error("mail_connect");
+      return firstPage;
+    }
+    if (request.kind === "cachedPage") {
+      return request.cursor ? { uidValidity: 7, messages: [older], next: null } : firstPage;
+    }
+    if (request.kind === "cachedBody" && request.uid === summary.uid) {
+      return {summary: activeArchive, text: "Saved Archive body"};
+    }
+    if (request.kind === "cachedBody") throw Error("mail_cache_empty");
+    if (request.kind === "read") {
+      if (!connected) throw Error("mail_connect");
+      return {summary: missing, text: "Recovered server body"};
+    }
+    throw Error("Unexpected Archive operation");
+  });
+  await screen.findByText("Inbox fixture");
+  fireEvent.change(screen.getByLabelText("IMAP folder"), {target: {value: "Archive"}});
+  await screen.findByText(activeArchive.subject);
+  fireEvent.click(button("Refresh from server"));
+  await screen.findByText("Showing messages retrieved from the server.");
+  fireEvent.click(screen.getByRole("button", {name: /Archived generation seven/}));
+  await screen.findByText("Saved Archive body");
+
+  connected = false;
+  const openMissing = () => fireEvent.click(screen.getByRole("button", {name: /Uncached Archive message/}));
+  if (failedAction === "refresh") fireEvent.click(button("Refresh from server"));
+  else openMissing();
+  await screen.findByText("Could not connect to the mail server. Your local data is unchanged.");
+  if (failedAction === "refresh") expect(screen.getByText("Saved Archive body")).toBeTruthy();
+  const afterFailure = a.remote.mock.calls.length;
+  openMissing();
+  await screen.findByText("This message is not available offline. Download it explicitly to read it.");
+  expect(button("Download message body").matches(":disabled")).toBe(false);
+  fireEvent.click(button("Load older saved messages"));
+  await screen.findByText(older.subject);
+  expect(a.remote.mock.calls.slice(afterFailure).map(([r]) => r)).toEqual([
+    {kind: "cachedBody", accountId: "a", folder: "Archive", uidValidity: 7, uid: missing.uid},
+    {kind: "cachedPage", accountId: "a", folder: "Archive", cursor: archivedCursor, limit: 20},
+  ]);
+
+  connected = true;
+  fireEvent.click(button("Refresh from server"));
+  await screen.findByRole("button", {name: "Load older messages"});
+  openMissing();
+  await screen.findByText("Recovered server body");
+  expect(a.remote).toHaveBeenLastCalledWith({kind: "read", accountId: "a", folder: "Archive", uidValidity: 7, uid: missing.uid});
+});
+
 it.each(["account", "folder"])("drops an expired-cursor recovery after changing the %s", async change => {
   setLocale("en");
   let stale = false, finish!: (value: unknown) => void;
