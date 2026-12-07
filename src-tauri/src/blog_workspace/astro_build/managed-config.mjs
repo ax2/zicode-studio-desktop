@@ -23,7 +23,8 @@ export default {
 	vite: {
 		cacheDir: "./.vite-cache",
 		resolve: { preserveSymlinks: true },
-		optimizeDeps: { noDiscovery: true, include: [] },
-		ssr: { optimizeDeps: { noDiscovery: true, include: [] } },
+		// Vite 6 clears merged optimizer entries when disabled is set explicitly.
+		optimizeDeps: { disabled: true },
+		ssr: { optimizeDeps: { disabled: true } },
 	},
 };
