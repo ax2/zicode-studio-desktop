@@ -246,15 +246,14 @@ mod tests {
                 }),
             )
         };
-        let payload = json!({"sceneId": SCENE, "workspaceId": WORKSPACE, "text": " https://example.test/one "});
-        response_json(
+        let enablement = |enabled| {
             post(
                 "/v2/plugins/enablement",
-                json!({"sceneId": SCENE, "pluginId": PLUGIN, "enabled": false}),
-            ),
-            StatusCode::OK,
-        )
-        .await;
+                json!({"sceneId": SCENE, "pluginId": PLUGIN, "enabled": enabled}),
+            )
+        };
+        let payload = json!({"sceneId": SCENE, "workspaceId": WORKSPACE, "text": " https://example.test/one "});
+        response_json(enablement(false), StatusCode::OK).await;
         let rejected = response_json(
             post("/v2/clipboard/add", payload.clone()),
             StatusCode::FORBIDDEN,
@@ -262,16 +261,7 @@ mod tests {
         .await;
         assert_eq!(rejected["error"]["code"], "plugin_not_enabled");
         response_json(permission(true), StatusCode::OK).await;
-        response_json(
-            post(
-                "/v2/plugins/enablement",
-                json!({
-                    "sceneId": SCENE, "pluginId": PLUGIN, "enabled": true
-                }),
-            ),
-            StatusCode::OK,
-        )
-        .await;
+        response_json(enablement(true), StatusCode::OK).await;
         let created =
             response_json(post("/v2/clipboard/add", payload.clone()), StatusCode::OK).await;
         let item = &created["item"];
@@ -310,9 +300,24 @@ mod tests {
         .await;
         assert_eq!(cleared, json!({"removed": 1}));
         response_json(permission(false), StatusCode::OK).await;
-        let revoked =
-            response_json(post("/v2/clipboard/add", payload), StatusCode::FORBIDDEN).await;
-        assert_eq!(revoked["error"]["code"], "permission_denied");
+        // Revoking a required permission also disables the plugin.
+        let revoked = response_json(
+            post("/v2/clipboard/add", payload.clone()),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+        assert_eq!(revoked["error"]["code"], "plugin_not_enabled");
+        let cannot_enable = response_json(enablement(true), StatusCode::UNPROCESSABLE_ENTITY).await;
+        assert_eq!(cannot_enable["error"]["code"], "enablement_rejected");
+        response_json(permission(true), StatusCode::OK).await;
+        let still_disabled = response_json(list(WORKSPACE), StatusCode::FORBIDDEN).await;
+        assert_eq!(still_disabled["error"]["code"], "plugin_not_enabled");
+        response_json(enablement(true), StatusCode::OK).await;
+        assert_eq!(
+            response_json(list(WORKSPACE), StatusCode::OK).await["items"],
+            json!([])
+        );
+        response_json(post("/v2/clipboard/add", payload), StatusCode::OK).await;
         host.stop_and_wait().await.unwrap();
     }
 }
