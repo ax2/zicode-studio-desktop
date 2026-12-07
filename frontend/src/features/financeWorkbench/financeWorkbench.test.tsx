@@ -1,4 +1,4 @@
-import { fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
 import { number, percent } from "./financeWorkbenchLogic";
@@ -14,8 +14,7 @@ function mountWorkbench(
   content.id = "plugin-content";
   document.body.append(navigation, content);
   const call =
-    (overrides.call as ReturnType<typeof vi.fn>) ??
-    vi.fn(async () => ({ ok: true, data: {} }));
+    (overrides.call as ReturnType<typeof vi.fn>) ?? vi.fn(async () => ({ ok: true, data: {} }));
   const workbench = setupFinanceWorkbench({
     configGateway: { call },
     getTarget: () => target,
@@ -28,9 +27,7 @@ function mountWorkbench(
 }
 
 function submitForm(container: HTMLElement, viewId: string) {
-  const form = container.querySelector(
-    `[data-finance-view="${viewId}"] form`,
-  ) as HTMLFormElement;
+  const form = container.querySelector(`[data-finance-view="${viewId}"] form`) as HTMLFormElement;
   form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   return form;
 }
@@ -71,20 +68,21 @@ describe("finance workbench", () => {
     expect(content.textContent).toContain("金融工作台");
     expect(content.textContent).toContain("打开金融工作台");
     expect(content.textContent).not.toContain("场景");
-    expect(
-      navigation.querySelector<HTMLButtonElement>(".finance-nav-item")?.disabled,
-    ).toBe(true);
+    expect(navigation.querySelector<HTMLButtonElement>(".finance-nav-item")?.disabled).toBe(true);
   });
 
   it("opens the dedicated workbench session directly without a second configuration choice", async () => {
     const openConfiguration = vi.fn();
     const openSceneSettings = vi.fn();
     const createFinanceSession = vi.fn(async () => ({ ok: true }));
-    const { content } = mountWorkbench({ sceneId: "programming" }, {
-      openConfiguration,
-      openSceneSettings,
-      createFinanceSession,
-    });
+    const { content } = mountWorkbench(
+      { sceneId: "programming" },
+      {
+        openConfiguration,
+        openSceneSettings,
+        createFinanceSession,
+      },
+    );
 
     const sceneButton = content.querySelector<HTMLButtonElement>(
       ".finance-scene-guard .ui-button--secondary",
@@ -174,11 +172,7 @@ describe("finance workbench", () => {
     });
     const artifactGateway = {
       create: vi.fn(
-        async (
-          _sceneId: string,
-          _workspaceId: string,
-          _artifact: Record<string, unknown>,
-        ) => ({
+        async (_sceneId: string, _workspaceId: string, _artifact: Record<string, unknown>) => ({
           artifact: {},
         }),
       ),
@@ -190,21 +184,15 @@ describe("finance workbench", () => {
 
     workbench.selectView("discovery");
     fireEvent.change(
-      content.querySelector(
-        '[data-finance-view="discovery"] input',
-      ) as HTMLInputElement,
+      content.querySelector('[data-finance-view="discovery"] input') as HTMLInputElement,
       { target: { value: "historical prices" } },
     );
     submitForm(content, "discovery");
-    await vi.waitFor(() =>
-      expect(content.textContent).toContain("Historical prices"),
-    );
+    await vi.waitFor(() => expect(content.textContent).toContain("Historical prices"));
 
     workbench.selectView("backtest");
     fireEvent.change(
-      content.querySelector(
-        '[data-finance-view="backtest"] textarea',
-      ) as HTMLTextAreaElement,
+      content.querySelector('[data-finance-view="backtest"] textarea') as HTMLTextAreaElement,
       { target: { value: "{}" } },
     );
     submitForm(content, "backtest");
@@ -318,11 +306,7 @@ describe("finance workbench", () => {
     });
     const artifactGateway = {
       create: vi.fn(
-        async (
-          _sceneId: string,
-          _workspaceId: string,
-          _artifact: Record<string, unknown>,
-        ) => ({
+        async (_sceneId: string, _workspaceId: string, _artifact: Record<string, unknown>) => ({
           artifact: {},
         }),
       ),
@@ -334,14 +318,12 @@ describe("finance workbench", () => {
 
     workbench.selectView("screening");
     fireEvent.change(
-      content.querySelector(
-        '[data-finance-view="screening"] textarea',
-      ) as HTMLTextAreaElement,
+      content.querySelector('[data-finance-view="screening"] textarea') as HTMLTextAreaElement,
       { target: { value: "{}" } },
     );
     submitForm(content, "screening");
     await vi.waitFor(() => expect(content.textContent).toContain("75.00%"));
-    expect(content.querySelector('img')).toBeNull();
+    expect(content.querySelector("img")).toBeNull();
     await vi.waitFor(() => expect(artifactGateway.create).toHaveBeenCalledOnce());
     expect(artifactGateway.create.mock.calls[0][2]).toMatchObject({
       kind: "report",
@@ -355,7 +337,9 @@ describe("finance workbench", () => {
     await vi.waitFor(() => expect(content.textContent).toContain("998,000"));
 
     workbench.selectView("overview");
-    const usageButton = content.querySelector<HTMLButtonElement>('[data-finance-view="overview"] button');
+    const usageButton = content.querySelector<HTMLButtonElement>(
+      '[data-finance-view="overview"] button',
+    );
     await vi.waitFor(() => expect(usageButton?.disabled).toBe(false));
     fireEvent.click(usageButton as HTMLButtonElement);
     await vi.waitFor(() => expect(content.textContent).toContain("988"));
@@ -398,9 +382,7 @@ describe("finance workbench", () => {
 
     workbench.selectView("snapshots");
     fireEvent.change(
-      content.querySelector(
-        '[data-finance-view="snapshots"] textarea',
-      ) as HTMLTextAreaElement,
+      content.querySelector('[data-finance-view="snapshots"] textarea') as HTMLTextAreaElement,
       {
         target: {
           value: JSON.stringify({
@@ -425,9 +407,7 @@ describe("finance workbench", () => {
 
     workbench.selectView("backtest");
     fireEvent.change(
-      content.querySelector(
-        '[data-finance-view="backtest"] textarea',
-      ) as HTMLTextAreaElement,
+      content.querySelector('[data-finance-view="backtest"] textarea') as HTMLTextAreaElement,
       { target: { value: "{}" } },
     );
     submitForm(content, "backtest");
@@ -449,14 +429,9 @@ describe("finance workbench", () => {
       return { ok: true, data: {} };
     });
     const confirmRemove = vi.fn(() => false);
-    const { content, workbench } = mountWorkbench(
-      { sceneId: "finance" },
-      { call, confirmRemove },
-    );
+    const { content, workbench } = mountWorkbench({ sceneId: "finance" }, { call, confirmRemove });
     workbench.selectView("research");
-    await vi.waitFor(() =>
-      expect(content.querySelector(".finance-research-card")).toBeTruthy(),
-    );
+    await vi.waitFor(() => expect(content.querySelector(".finance-research-card")).toBeTruthy());
     const removeButton = Array.from(
       content.querySelectorAll<HTMLButtonElement>(".finance-research-card button"),
     ).find((button) => /移除|Remove/.test((button.textContent ?? "").trim()));
@@ -502,4 +477,107 @@ describe("finance workbench", () => {
     expect(JSON.parse(backtest.value)).toEqual({ bars: [1, 2], strategy: { type: "sma" } });
     expect(backtest.value).toContain("\n");
   });
+});
+
+it("does not show a previous session's paper accounts after the session changes", async () => {
+  const target = {
+    current: { sceneId: "finance", workspaceId: "workspace-a", sessionId: "session-a" },
+  };
+  const pending: Array<(value: unknown) => void> = [];
+  const call = vi.fn((op: string) =>
+    op === "finance_paper_accounts"
+      ? new Promise((resolve) => pending.push(resolve))
+      : Promise.resolve({ ok: true, data: {} }),
+  );
+  const { content, workbench } = mountWorkbench(undefined, {
+    call,
+    getTarget: () => target.current,
+  });
+  workbench.selectView("paper");
+  await vi.waitFor(() => expect(pending).toHaveLength(1));
+  target.current = { sceneId: "finance", workspaceId: "workspace-b", sessionId: "session-b" };
+  workbench.setTarget();
+  await vi.waitFor(() => expect(pending).toHaveLength(2));
+  pending[1]({ ok: true, data: { accounts: [{ id: "b", name: "Account B" }] } });
+  await vi.waitFor(() => expect(content.textContent).toContain("Account B"));
+  await act(async () => {
+    pending[0]({ ok: true, data: { accounts: [{ id: "a", name: "Account A" }] } });
+    await Promise.resolve();
+  });
+  await vi.waitFor(() => expect(content.textContent).not.toContain("Account A"));
+  expect(content.textContent).toContain("Account B");
+  workbench.destroy();
+});
+
+it("clears old accounts immediately and ignores old replies after returning to the same session", async () => {
+  const target = { current: { sceneId: "finance", workspaceId: "a", sessionId: "a" } };
+  const pending: Array<(value: unknown) => void> = [];
+  const call = vi.fn((op: string) =>
+    op === "finance_paper_accounts"
+      ? new Promise((resolve) => pending.push(resolve))
+      : Promise.resolve({ ok: true, data: {} }),
+  );
+  const { content, workbench } = mountWorkbench(undefined, {
+    call,
+    getTarget: () => target.current,
+  });
+  workbench.selectView("paper");
+  pending[0]({ ok: true, data: { accounts: [{ id: "a", name: "Old A" }] } });
+  await vi.waitFor(() => expect(content.textContent).toContain("Old A"));
+  workbench.selectView("paper");
+  target.current = { sceneId: "finance", workspaceId: "b", sessionId: "b" };
+  workbench.setTarget();
+  expect(content.textContent).not.toContain("Old A");
+  target.current = { sceneId: "finance", workspaceId: "a", sessionId: "a" };
+  workbench.setTarget();
+  expect(pending).toHaveLength(4);
+  pending[3]({ ok: true, data: { accounts: [{ id: "fresh", name: "Fresh A" }] } });
+  await vi.waitFor(() => expect(content.textContent).toContain("Fresh A"));
+  await act(async () => {
+    pending[1]({ ok: true, data: { accounts: [{ id: "stale", name: "Stale A" }] } });
+    await Promise.resolve();
+  });
+  expect(content.textContent).not.toContain("Stale A");
+  expect(content.textContent).toContain("Fresh A");
+  workbench.destroy();
+});
+
+it("does not remove an account from the next session after delayed confirmation", async () => {
+  const target = { current: { sceneId: "finance", workspaceId: "a", sessionId: "a" } };
+  let confirm: (value: boolean) => void = () => {};
+  const confirmRemove = vi.fn(
+    () =>
+      new Promise<boolean>((resolve) => {
+        confirm = resolve;
+      }),
+  );
+  const call = vi.fn(async (op: string, params?: { action?: string }) =>
+    op === "finance_paper_accounts" && params?.action === "list"
+      ? { ok: true, data: { accounts: [{ id: "a", name: "Account A" }] } }
+      : { ok: true, data: {} },
+  );
+  const { content, workbench } = mountWorkbench(undefined, {
+    call,
+    confirmRemove,
+    getTarget: () => target.current,
+  });
+  workbench.selectView("paper");
+  await vi.waitFor(() => expect(content.textContent).toContain("Account A"));
+  const button = [...content.querySelectorAll(".finance-paper-account button")].find((item) =>
+    item.textContent?.includes("移除"),
+  );
+  if (!button) throw new Error("missing remove button");
+  fireEvent.click(button);
+  target.current = { sceneId: "finance", workspaceId: "b", sessionId: "b" };
+  workbench.setTarget();
+  await act(async () => {
+    confirm(true);
+    await Promise.resolve();
+  });
+  expect(
+    call.mock.calls.some(
+      ([op, params]) => op === "finance_paper_accounts" && params?.action === "remove",
+    ),
+  ).toBe(false);
+  workbench.destroy();
 });
