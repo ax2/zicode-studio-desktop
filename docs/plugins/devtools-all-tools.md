@@ -1,3 +1,7 @@
+## 2026-12-08 开发补充 · ZiDevTools 任务历史检查
+
+确认共享一份本机 ZiDevTools v1 任务历史 SQLite 静态副本后，工具中心可查看完成、失败和取消的数量及耗时。独立 Windows Studio 已验证授权、执行、撤权和重启。 [范围与冻结包](../iterations/2026-12-08-task-history.md)
+
 ## 2026-12-03 开发补充 · JWT 内容文件与报告
 
 工具中心「JWT 内容」可从一份不超过 8 KiB 的 UTF-8 `.jwt` 或 `.txt` 填入草稿。点击执行后，可单独下载本次的 TXT 解码报告。报告展示 Header 和 Payload，并提示签名、有效期和可信度未经验证。

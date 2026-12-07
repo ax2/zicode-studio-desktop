@@ -1,0 +1,16 @@
+{
+  "contract": "zicode.devtools-plugin/1.0.0-rc.1",
+  "packageId": "com.zicode.devtools.task-history",
+  "packageVersion": "0.1.0",
+  "deliveryStatus": "unsigned_provider_candidate_not_host_accepted",
+  "tools": [
+    {
+      "sourceToolId": "task-center",
+      "capabilityId": "devtools.task-history.inspect",
+      "title": "ZiDevTools 任务历史检查",
+      "status": "candidate",
+      "inputProfile": "resource.wasi.input.draft2",
+      "scope": "确认共享一份静态任务历史 SQLite v1，查看完成、失败、取消数量和耗时。"
+    }
+  ]
+}
