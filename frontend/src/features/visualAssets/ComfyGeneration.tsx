@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { t } from "../../shared/i18n";
-import { ComfyOutputs, useComfyOutputReview } from "./ComfyOutputReview";
 import type { ArchivedOutput } from "./ComfyOutputReview";
+import { ComfyOutputs, useComfyOutputReview } from "./ComfyOutputReview";
 import { useAnimationReview } from "./useAnimationReview";
 import type { CharacterRequest } from "./useCharacterRecords";
 
@@ -92,10 +92,10 @@ function GenerationControls({ characterId, recipeId, version, disabled, request 
   const [checking, setChecking] = useState(false);
   const [statusError, setStatusError] = useState(false);
   const [reload, setReload] = useState(0);
-  const outputReview = useComfyOutputReview(request, (archived) => {
+  const outputReview = useComfyOutputReview(request, (attemptId, archived) => {
     setAttempts((entries) =>
       (entries ?? []).map((entry) =>
-        entry.outputs.some((output) => output.filename === archived.filename)
+        entry.id === attemptId
           ? { ...entry, archived: [...(entry.archived ?? []), archived] }
           : entry,
       ),
