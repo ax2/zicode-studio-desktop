@@ -117,6 +117,27 @@ it("keeps the tool cache override specific to Windows bundles", async () => {
   expect(result.spawn.mock.calls[0][1]).toEqual(["run", "tauri", "build", "--bundles", "appimage,deb"]);
 });
 
+it("uses Thin LTO only for the timed Windows app and preserves the baseline Explorer bridge", async () => {
+  const trial = await invoke(["--rust-timings", "--thin-lto-trial"]);
+  const baseline = await invoke(["--rust-timings"]);
+  expect(trial.exit).toBe(0);
+  expect(trial.spawn.mock.calls[0]).toEqual(baseline.spawn.mock.calls[0]);
+  expect(trial.spawn.mock.calls[1][1]).toEqual(baseline.spawn.mock.calls[1][1]);
+  expect(trial.spawn.mock.calls[1][2].env).toEqual({
+    ...baseline.spawn.mock.calls[1][2].env,
+    CARGO_PROFILE_RELEASE_LTO: "thin",
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8",
+  });
+  for (const result of [
+    await invoke(["--thin-lto-trial"]),
+    await invoke(["--local", "--rust-timings", "--thin-lto-trial"]),
+    await invoke(["--rust-timings", "--thin-lto-trial"], { platform: "linux" }),
+  ]) {
+    expect(result.exit).toBe(1);
+    expect(result.spawn).not.toHaveBeenCalled();
+  }
+});
+
 it("keeps local builds beside the debug DLL and skips installer-only preparation", async () => {
   const result = await invoke(["--local"]);
   expect(result.exit).toBe(0);

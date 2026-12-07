@@ -32,7 +32,7 @@ it("uploads one Windows installer and makes its receipt independently available 
   expect(steps.indexOf(receiptUpload)).toBeGreaterThan(steps.indexOf(installUpload));
   expect(steps.indexOf(receiptUpload)).toBeLessThan(steps.indexOf(replay));
   expect(receiptUpload.with).toMatchObject({
-    name: "studio-windows-receipt-${{ github.sha }}",
+    name: "studio-windows-receipt-${{ github.sha }}${{ inputs.rust_profile != 'standard' && format('-{0}', inputs.rust_profile) || '' }}",
     path: "target/release/bundle/nsis/receipt.json",
     "if-no-files-found": "error",
     "retention-days": 7,
@@ -44,6 +44,63 @@ it("uploads one Windows installer and makes its receipt independently available 
   expect(evidence.with.path.trim().split("\n")).toEqual([
     "${{ runner.temp }}/studio-windows-notes-outcome.json", "${{ runner.temp }}/studio-windows-notes-replay.json",
   ]);
+});
+
+it("runs a separately named cold Windows profile comparison only on explicit dispatch", () => {
+  const definition = parse(read("../.github/workflows/windows-candidate.yml"));
+  expect(definition.on.workflow_dispatch.inputs.rust_profile).toMatchObject({
+    type: "choice", default: "standard", options: ["standard", "baseline", "thin-lto"],
+  });
+  const steps = definition.jobs.build.steps;
+  expect(steps.find(step => step.name === "Restore shared Windows Rust cache").if).toBe("inputs.rust_profile == 'standard'");
+  expect(steps.find(step => step.id === "package").run).toContain("'thin-lto' { $cargoArgs += '--thin-lto-trial' }");
+  const install = steps.find(step => step.name === "Verify fresh installation of the Windows profile trial");
+  expect(install.if).toBe("inputs.rust_profile != 'standard'");
+  expect(install.run).toContain("verify-windows-installer-runtime.ps1 -Installer $installer");
+  expect(install.run).toContain("$report.cases.installedStartup.status");
+  expect(install.run).not.toMatch(/PreviousInstaller|RequireUpgrade/);
+  const measurements = steps.find(step => step.with?.name?.startsWith("studio-windows-rust-profile-"));
+  expect(measurements.if).toContain("inputs.rust_profile != 'standard'");
+  expect(measurements.if).toContain("!cancelled()");
+  expect(measurements.with.path.trim().split("\n")).toEqual([
+    "${{ runner.temp }}/studio-windows-rust-profile.json",
+    "${{ runner.temp }}/studio-windows-rust-profile-installation.json",
+    "target/cargo-timings/cargo-timing.html",
+  ]);
+  expect(read("../.github/workflows/release.yml")).not.toContain("--thin-lto-trial");
+});
+
+it.skipIf(process.platform !== "win32")("binds the trial measurements to the installer, executable and Cargo report", async () => {
+  const root = await mkdtemp(join(tmpdir(), "windows-profile-measurement-"));
+  try {
+    const nsis = join(root, "target", "release", "bundle", "nsis");
+    const timingDir = join(root, "target", "cargo-timings");
+    const configDir = join(root, "src-tauri");
+    await Promise.all([nsis, timingDir, configDir].map(dir => mkdir(dir, { recursive: true })));
+    await Promise.all([
+      writeFile(join(nsis, "ZiCode.Studio.Desktop_0.8.1_x64-setup.exe"), "installer"),
+      writeFile(join(root, "target", "release", "zicode-studio-desktop.exe"), "executable"),
+      writeFile(join(timingDir, "cargo-timing.html"), "cargo timing"),
+      writeFile(join(configDir, "tauri.conf.json"), JSON.stringify({ version: "0.8.1" })),
+    ]);
+    const workflow = parse(read("../.github/workflows/windows-candidate.yml"));
+    const script = join(root, "record.ps1");
+    await writeFile(script, `function git { $global:LASTEXITCODE=0 }
+function rustc { $global:LASTEXITCODE=0; return 'rustc fixture' }
+${workflow.jobs.build.steps.find(step => step.id === "candidate").run}`);
+    const env = { ...process.env, GITHUB_SHA: "a".repeat(40), GITHUB_OUTPUT: join(root, "github-output"),
+      RUNNER_TEMP: root, RUST_PROFILE_TRIAL: "thin-lto", PACKAGE_ELAPSED_MS: "12345" };
+    await launch("pwsh", ["-NoProfile", "-File", script], { cwd: root, windowsHide: true, timeout: 12_000, env });
+    const receipt = JSON.parse(await readFile(join(nsis, "receipt.json"), "utf8"));
+    const report = JSON.parse(await readFile(join(root, "studio-windows-rust-profile.json"), "utf8"));
+    expect(receipt).toMatchObject({ sourceCommit: env.GITHUB_SHA, rustProfileTrial: "thin-lto",
+      sha256: createHash("sha256").update("installer").digest("hex") });
+    expect(report).toMatchObject({ candidate: receipt, packageElapsedMs: 12345, rustc: "rustc fixture",
+      executableBytes: 10, executableSha256: createHash("sha256").update("executable").digest("hex"),
+      cargoTimingSha256: createHash("sha256").update("cargo timing").digest("hex") });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it("only enables release Notes replay by explicit Windows dispatch and retains its evidence", () => {
