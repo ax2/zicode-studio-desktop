@@ -6,6 +6,10 @@ mod bookmark_html;
 pub(crate) mod bookmark_files;
 #[cfg(windows)]
 mod profile_backup_dialog;
+#[cfg(windows)]
+mod startup_backup_dialog;
+#[cfg(any(windows, test))]
+mod startup_backup_review;
 #[cfg(any(windows, test))]
 mod profile_backup_files;
 #[cfg(windows)]
@@ -125,6 +129,8 @@ pub enum Request {
     SetUserAgent { value: Option<String> },
     #[cfg(windows)]
     ProfileSettings { request: profile_backup_dialog::Request },
+    #[cfg(windows)]
+    StartupSettings { request: startup_backup_dialog::Request },
     GetHttpProxy,
     SetHttpProxy { value: Option<String> },
     MenuLanguage { chinese: bool },
@@ -214,6 +220,7 @@ pub(crate) async fn browser_control(
                     tab_id: Some(tab), popup_request: None, zoom: 1.0, muted: false }
             }
             Request::ProfileSettings { request } => return profile_backup_dialog::handle(window, request).await,
+            Request::StartupSettings { request } => return startup_backup_dialog::handle(window, request).await,
             action @ (Request::GetUserAgent | Request::SetUserAgent { .. }) => {
                 let owner = window.label().to_owned();
                 let root = crate::app_paths::data_root()?.join("browser");

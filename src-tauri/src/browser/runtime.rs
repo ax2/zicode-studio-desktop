@@ -409,7 +409,7 @@ pub(super) fn execute_with_local_pdf(
                     json!({"url":browser.engine.view(&tab)?.url().map_err(|e|e.to_string())?}),
                 )
             }
-            Request::GetUserAgent | Request::SetUserAgent { .. } | Request::ProfileSettings { .. } | Request::GetHttpProxy | Request::SetHttpProxy { .. } | Request::Create { .. } | Request::OpenLocalPdf { .. } | Request::Status | Request::Fullscreen { .. } | Request::FindStart { .. } | Request::Suspend { .. } | Request::Snapshot { .. } | Request::SaveScreenshot { .. } | Request::SavePdf { .. } | Request::SiteSettings { .. } => unreachable!(),
+            Request::GetUserAgent | Request::SetUserAgent { .. } | Request::ProfileSettings { .. } | Request::StartupSettings { .. } | Request::GetHttpProxy | Request::SetHttpProxy { .. } | Request::Create { .. } | Request::OpenLocalPdf { .. } | Request::Status | Request::Fullscreen { .. } | Request::FindStart { .. } | Request::Suspend { .. } | Request::Snapshot { .. } | Request::SaveScreenshot { .. } | Request::SavePdf { .. } | Request::SiteSettings { .. } => unreachable!(),
         }
         Ok(Value::Null)
     }))
