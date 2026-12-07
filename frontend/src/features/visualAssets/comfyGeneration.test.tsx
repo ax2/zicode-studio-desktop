@@ -6,6 +6,89 @@ import type { CharacterRequest } from "./useCharacterRecords";
 vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
 afterEach(cleanup);
 
+it("rechecks saved attempts before permitting another plan after a lost confirmation receipt", async () => {
+  let reads = 0;
+  let release!: (value: unknown) => void;
+  const pending = new Promise(resolve => { release = resolve; });
+  const request = vi.fn<CharacterRequest>(async action => {
+    if (action.kind === "list") return ++reads === 1 ? { attempts: [] } : pending;
+    if (action.kind === "plan") return { token:"plan-token", plan:{ port:8188, budget:{providerFeeLimit:0}, inputs:{
+      settings:{checkpoint:"fixture",width:512,height:512,steps:20,cfg:7,seed:"1",denoise:1},
+      references:[], positive:"synthetic", negative:"",
+    } } };
+    if (action.kind === "confirm") throw Error("receipt lost");
+    throw Error("unexpected request");
+  });
+  render(<ComfyGeneration characterId="role" recipeId="recipe" version={1} disabled={false} request={request} />);
+  fireEvent.click(screen.getByRole("button", { name:"Local ComfyUI generation" }));
+  const plan = screen.getByRole<HTMLButtonElement>("button", { name:"Review local generation" });
+  await waitFor(() => expect(plan.disabled).toBe(false));
+  fireEvent.click(plan);
+  fireEvent.click(await screen.findByRole("button", { name:"Confirm local generation" }));
+  await waitFor(() => expect(reads).toBe(2));
+  expect(screen.getByRole<HTMLButtonElement>("button", { name:"Review local generation" }).disabled).toBe(true);
+  release({ attempts:[{ id:"uncertain", port:8188, state:"unknown", outputs:[], archived:[] }] });
+  await screen.findByText(/Submission status is unknown/);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name:"Review local generation" }).disabled).toBe(true);
+  expect(request.mock.calls.filter(([action]) => action.kind === "confirm")).toHaveLength(1);
+  expect(request.mock.calls.filter(([action]) => action.kind === "plan")).toHaveLength(1);
+});
+
+it("requires an explicit decision after an empty saved-attempt read following a lost receipt", async () => {
+  let reads = 0;
+  const request = vi.fn<CharacterRequest>(async action => {
+    if (action.kind === "list") { reads += 1; return { attempts: [] }; }
+    if (action.kind === "plan") return { token:"plan-token", plan:{ port:8188, budget:{providerFeeLimit:0}, inputs:{
+      settings:{checkpoint:"fixture",width:512,height:512,steps:20,cfg:7,seed:"1",denoise:1},
+      references:[], positive:"synthetic", negative:"",
+    } } };
+    if (action.kind === "confirm") throw Error("receipt lost");
+    throw Error("unexpected request");
+  });
+  render(<ComfyGeneration characterId="role" recipeId="recipe" version={1} disabled={false} request={request} />);
+  fireEvent.click(screen.getByRole("button", { name:"Local ComfyUI generation" }));
+  const plan = screen.getByRole<HTMLButtonElement>("button", { name:"Review local generation" });
+  await waitFor(() => expect(plan.disabled).toBe(false));
+  fireEvent.click(plan);
+  fireEvent.click(await screen.findByRole("button", { name:"Confirm local generation" }));
+  await screen.findByRole("button", { name:"Start another plan after checking" });
+  expect(reads).toBe(2);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name:"Review local generation" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name:"Local ComfyUI generation" }));
+  fireEvent.click(screen.getByRole("button", { name:"Local ComfyUI generation" }));
+  const continueButton = await screen.findByRole("button", { name:"Start another plan after checking" });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name:"Review local generation" }).disabled).toBe(true);
+  fireEvent.click(continueButton);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name:"Review local generation" }).disabled).toBe(false);
+  expect(request.mock.calls.filter(([action]) => action.kind === "confirm")).toHaveLength(1);
+  expect(request.mock.calls.filter(([action]) => action.kind === "plan")).toHaveLength(1);
+});
+
+it("does not unlock a new plan when the saved-attempt read fails", async () => {
+  let reads = 0;
+  const request = vi.fn<CharacterRequest>(async action => {
+    if (action.kind === "list") {
+      if (++reads > 1) throw Error("list unavailable");
+      return { attempts:[] };
+    }
+    if (action.kind === "plan") return { token:"plan-token", plan:{ port:8188, budget:{providerFeeLimit:0}, inputs:{
+      settings:{checkpoint:"fixture",width:512,height:512,steps:20,cfg:7,seed:"1",denoise:1},
+      references:[], positive:"synthetic", negative:"",
+    } } };
+    if (action.kind === "confirm") throw Error("receipt lost");
+    throw Error("unexpected request");
+  });
+  render(<ComfyGeneration characterId="role" recipeId="recipe" version={1} disabled={false} request={request} />);
+  fireEvent.click(screen.getByRole("button", { name:"Local ComfyUI generation" }));
+  const plan = screen.getByRole<HTMLButtonElement>("button", { name:"Review local generation" });
+  await waitFor(() => expect(plan.disabled).toBe(false));
+  fireEvent.click(plan);
+  fireEvent.click(await screen.findByRole("button", { name:"Confirm local generation" }));
+  await screen.findByRole("button", { name:"Reload generation attempts" });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name:"Review local generation" }).disabled).toBe(true);
+  expect(screen.queryByRole("button", { name:"Start another plan after checking" })).toBeNull();
+});
+
 it("only marks the approved attempt archived when output filenames match", async () => {
   const request = vi.fn<CharacterRequest>(async (action) => {
     if (action.kind === "list")

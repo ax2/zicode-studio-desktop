@@ -67,6 +67,7 @@ function readPlan(response: unknown) {
 
 export function ComfyGeneration(props: Props) {
   const [open, setOpen] = useState(false);
+  const [confirmationUncertain, setConfirmationUncertain] = useState(false);
   return (
     <section className="ui-card" aria-label={t("Local ComfyUI generation")}>
       <button
@@ -77,12 +78,15 @@ export function ComfyGeneration(props: Props) {
       >
         {t("Local ComfyUI generation")}
       </button>
-      {open && <GenerationControls {...props} />}
+      {open && <GenerationControls {...props} confirmationUncertain={confirmationUncertain} setConfirmationUncertain={setConfirmationUncertain} />}
     </section>
   );
 }
 
-function GenerationControls({ characterId, recipeId, version, disabled, request }: Props) {
+function GenerationControls({ characterId, recipeId, version, disabled, request, confirmationUncertain, setConfirmationUncertain }: Props & {
+  confirmationUncertain: boolean;
+  setConfirmationUncertain: (value: boolean) => void;
+}) {
   const selection = useMemo(
     () => ({ characterId, recipeId, version }),
     [characterId, recipeId, version],
@@ -104,11 +108,20 @@ function GenerationControls({ characterId, recipeId, version, disabled, request 
   const review = useAnimationReview(
     {
       confirm: async (token) => {
-        const { attempt } = (await request({ kind: "confirm", token })) as { attempt: Attempt };
-        setAttempts((entries) => [
-          attempt,
-          ...(entries ?? []).filter((entry) => entry.id !== attempt.id),
-        ]);
+        try {
+          const { attempt } = (await request({ kind: "confirm", token })) as { attempt: Attempt };
+          setAttempts((entries) => [
+            attempt,
+            ...(entries ?? []).filter((entry) => entry.id !== attempt.id),
+          ]);
+        } catch (reason) {
+          // A lost receipt may still mean a task was created. Do not plan again
+          // until the saved attempt list has been read successfully.
+          setConfirmationUncertain(true);
+          setAttempts(null);
+          setReload((value) => value + 1);
+          throw reason;
+        }
       },
       cancel: (token) => request({ kind: "cancel", token }),
     },
@@ -185,7 +198,7 @@ function GenerationControls({ characterId, recipeId, version, disabled, request 
           <button
             type="button"
             className="ui-button"
-            disabled={disabled || review.busy || !validPort || active || !attempts}
+            disabled={disabled || review.busy || !validPort || active || !attempts || confirmationUncertain}
             onClick={() =>
               void review.plan(() => request({ kind: "plan", selection, port: Number(port) }))
             }
@@ -202,6 +215,14 @@ function GenerationControls({ characterId, recipeId, version, disabled, request 
         <button type="button" className="ui-button" onClick={() => setReload((value) => value + 1)}>
           {t("Reload generation attempts")}
         </button>
+      )}
+      {confirmationUncertain && attempts && !active && (
+        <div>
+          <p role="status">{t("The previous confirmation outcome is unknown. Check saved attempts before starting another plan.")}</p>
+          <button type="button" className="ui-button" disabled={disabled || review.busy} onClick={() => setConfirmationUncertain(false)}>
+            {t("Start another plan after checking")}
+          </button>
+        </div>
       )}
       {attempts?.map((attempt) => (
         <div className="ui-card" key={attempt.id}>
