@@ -28,6 +28,9 @@ export function useNotesSyncConflicts(identity: ConflictScope, enabled: boolean,
       // The validated write changes local Notes even when its review card has unmounted.
       if (fields.kind === "apply") notifyNotesSyncLocalChange(scope.workspaceId);
     } catch (error) {
+      // A lost or invalid apply receipt may follow a committed local write.
+      // Refresh only the originating workspace; never infer success or retry.
+      if (fields.kind === "apply") notifyNotesSyncLocalChange(scope.workspaceId);
       if (generation.current === epoch) setFailure(conflictFailure(error, fields.kind === "apply" ? "apply" : "read"));
     } finally {
       if (generation.current === epoch) { inFlight.current = false; setBusy(false); setApplying(false); }
