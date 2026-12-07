@@ -1,3 +1,5 @@
+//! Desktop commands for workspace navigation and saved sessions.
+
 use crate::{
     app_paths, desktop_tools, open_fresh_session_at_path, open_workspace_at_path, workspace_mode,
     WorkspaceLauncher,

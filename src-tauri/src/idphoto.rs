@@ -10,7 +10,7 @@ use image::{DynamicImage, ImageBuffer, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use uuid::Uuid;
+pub(crate) mod output;
 
 pub const DPI: f64 = 300.0;
 pub const MM_PER_INCH: f64 = 25.4;
@@ -524,14 +524,7 @@ pub fn layout(
             )
         };
 
-    let output_dir = workspace_root.join(".zicode").join("idphoto");
-    std::fs::create_dir_all(&output_dir)
-        .map_err(|error| format!("Cannot create idphoto output directory: {error}"))?;
-    let file_name = format!("idphoto-{}.png", Uuid::new_v4().simple());
-    let output_path = output_dir.join(&file_name);
-    sheet
-        .save(&output_path)
-        .map_err(|error| format!("Cannot save idphoto sheet: {error}"))?;
+    let file_name = output::save(workspace_root, &sheet)?;
     let url = format!("/v2/idphoto/file?workspaceId={workspace_id}&file={file_name}");
 
     Ok(IdPhotoResult {
@@ -557,6 +550,7 @@ pub fn layout(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
 
     #[test]
     fn template_lookup_matches_known_sizes() {
@@ -656,7 +650,9 @@ mod tests {
         assert!(!result.mixed);
         let path = tmp.join(".zicode").join("idphoto").join(&result.file_name);
         assert!(path.exists());
-        let decoded = image::open(&path).unwrap();
+        let bytes = output::read(&tmp, &result.file_name).unwrap();
+        assert_eq!(bytes, std::fs::read(&path).unwrap());
+        let decoded = image::load_from_memory(&bytes).unwrap();
         assert_eq!(decoded.width(), mm_to_px(102.0));
         assert_eq!(decoded.height(), mm_to_px(152.0));
         std::fs::remove_dir_all(&tmp).ok();
