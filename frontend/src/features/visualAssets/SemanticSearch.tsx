@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { isImeComposing } from "../../shared/ime";
 import { OutfitImagePreview } from "./OutfitImagePreview";
@@ -26,6 +26,8 @@ export function SemanticSearch({
   const [result, setResult] = useState<{ concepts: string[]; matches: Hit[] } | null>(null);
 
   const [preview, setPreview] = useState<Hit | null>(null);
+  const lifecycle = useRef(0);
+  useEffect(() => () => { lifecycle.current += 1; }, []);
   const composing = useRef(false);
   const reviewOnRelease = useRef(false);
   const hasSearchInput = selected !== "" && query.trim().length > 0;
@@ -37,6 +39,8 @@ export function SemanticSearch({
   );
   async function perform(load: boolean) {
     if (busy) return;
+    const epoch = lifecycle.current;
+    const current = () => lifecycle.current === epoch;
     setBusy(true);
     setError("");
     try {
@@ -49,6 +53,7 @@ export function SemanticSearch({
           sceneId,
           action: { kind: "catalog" },
         })) as { models: Model[] };
+        if (!current()) return;
         setModels(response.models);
         if (!response.models.length) setError(t("No search models are configured for this scene."));
         return;
@@ -65,16 +70,18 @@ export function SemanticSearch({
           model: model.model,
         },
       })) as { cancelled?: boolean; concepts: string[] };
-      if (response.cancelled) return;
+      if (!current() || response.cancelled) return;
       const page = (await request({
         kind: "searchConcepts",
         libraryId,
         query: query.trim(),
         concepts: response.concepts,
       })) as { matches: Hit[] };
+      if (!current()) return;
       setPreview(null);
       setResult({ concepts: response.concepts, matches: page.matches });
     } catch (e) {
+      if (!current()) return;
       setError(
         t(
           String(e).includes("model_network_permission_required")
@@ -83,7 +90,7 @@ export function SemanticSearch({
         ),
       );
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }
   function reviewSearch() {

@@ -142,3 +142,25 @@ it("opens the same review on Enter release and ignores an IME confirmation", asy
   expect(review.getAttribute("aria-disabled")).toBeNull();
   expect(invoke).toHaveBeenCalledTimes(2);
 });
+
+it("does not rank old-library results after the search view is unmounted", async () => {
+  let finish!: (result: { concepts: string[] }) => void;
+  const invoke = vi.fn(async (_command: string, { request }) => {
+    if (request.kind === "queryModel" && request.action.kind === "catalog") return {
+      models: [{ provider: "fixture", model: "local", name: "Fixture", endpoint: "https://unused.invalid" }],
+    };
+    if (request.kind === "queryModel") return new Promise<{ concepts: string[] }>(resolve => { finish = resolve; });
+    if (request.kind === "searchConcepts") return { matches: [] };
+    throw Error("unexpected request");
+  });
+  const view = render(<SemanticSearch invoke={invoke} workspaceId="old" sceneId="scene" libraryId="old-library" />);
+  fireEvent.click(screen.getByText("Semantic search"));
+  fireEvent.click(screen.getByRole("button", { name: "Load search models" }));
+  fireEvent.change(await screen.findByLabelText("Search model"), { target: { value: "0" } });
+  fireEvent.change(screen.getByLabelText("Search phrase"), { target: { value: "old phrase" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review model search" }));
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
+  view.unmount();
+  await act(async () => finish({ concepts: ["old"] }));
+  expect(invoke.mock.calls.filter(([, args]) => args.request.kind === "searchConcepts")).toHaveLength(0);
+});
