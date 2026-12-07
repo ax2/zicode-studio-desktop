@@ -315,6 +315,17 @@ mod tests {
             [json!({"subject":"Facture","sender":"receipts@example.test","senderName":"ÉQUIPE LOCALE 财务团队"}).to_string()],
         )
         .unwrap();
+        db.execute(
+            "INSERT INTO gmail_cache VALUES ('here','gmail','body','old',?1)",
+            [json!({"id":"old","plainText":"missing headers fixture"}).to_string()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO alibaba_inbox(scope,account,folder,epoch,uid,meta,body)
+             VALUES ('here','ali','Archive',7,43,?1,'missing headers fixture')",
+            [json!({}).to_string()],
+        )
+        .unwrap();
         drop(db);
 
         let search =
@@ -332,6 +343,15 @@ mod tests {
                 .unwrap()
             };
         let first = search("here", None, None, "  café  ", 0);
+        let missing_headers = search("here", None, None, "missing headers fixture", 0);
+        let missing_headers = missing_headers["items"].as_array().unwrap();
+        assert_eq!(missing_headers.len(), 2);
+        assert_eq!(missing_headers[0]["account"], "gmail");
+        assert_eq!(missing_headers[1]["account"], "ali");
+        for item in missing_headers {
+            assert_eq!(item["subject"], "");
+            assert_eq!(item["sender"], "");
+        }
         assert_eq!(first["items"].as_array().unwrap().len(), 40);
         assert_eq!(first["items"][0]["id"], "a00");
         assert_eq!(first["items"][39]["id"], "a39");
