@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { setLocale } from "../../shared/i18n";
 import { ImageModelSettings } from "./ImageModelSettings";
@@ -8,6 +9,47 @@ import type { ImageSettings } from "./outfit-types";
 const original: ImageSettings = { baseUrl: "https://images.example.org/v1", model: "image-existing", requiresKey: true, size: "auto", quality: "auto" };
 const second: ImageSettings = { ...original, baseUrl: "http://127.0.0.1:8188/v1", model: "local-manual", requiresKey: false };
 afterEach(() => { cleanup(); setLocale("zh-CN"); vi.restoreAllMocks(); });
+
+it("recovers current settings explicitly after an uncertain model selection", async () => {
+  setLocale("en");
+  let failRead = true;
+  let selected = "one";
+  const request = vi.fn(async (action: Record<string, unknown>) => {
+    if (action.kind === "modelProfiles")
+      return { profiles: [{ id: "one", name: "Existing", settings: original }, { id: "two", name: "Local", settings: second }], selectedProfileId: selected };
+    if (action.kind === "selectModelProfile") { selected = "two"; throw new Error("receipt lost"); }
+    if (action.kind === "settings") {
+      if (failRead) throw new Error("read failed");
+      return { settings: second, credentialConfigured: false };
+    }
+    throw new Error("unexpected");
+  });
+  function Harness() {
+    const [value, setValue] = useState(original);
+    const [edited, setEdited] = useState(false);
+    const [configured, setConfigured] = useState(true);
+    return <><ImageModelSettings settings={value} configured={configured} request={request} disabled={false}
+      onSaved={(result) => { setValue(result.settings); setConfigured(result.credentialConfigured); setEdited(false); }}
+      onBusyChange={() => {}} onEdit={() => setEdited(true)} /><p>{edited ? "blocked" : "ready"}</p></>;
+  }
+  render(<Harness />);
+  fireEvent.click(screen.getByText("Image model settings"));
+  fireEvent.click(screen.getByRole("button", { name: "Load saved models" }));
+  await waitFor(() => expect((screen.getByLabelText("Active image model") as HTMLSelectElement).value).toBe("one"));
+  fireEvent.change(screen.getByLabelText("Active image model"), { target: { value: "two" } });
+  await screen.findByRole("alert");
+  expect(screen.getByText("blocked")).toBeTruthy();
+  expect((screen.getByLabelText("Image model ID") as HTMLInputElement).value).toBe(original.model);
+  fireEvent.click(screen.getByRole("button", { name: "Reload image settings" }));
+  await waitFor(() => expect(request.mock.calls.filter(([a]) => a.kind === "settings")).toHaveLength(1));
+  expect(screen.getByText("blocked")).toBeTruthy();
+  expect((screen.getByLabelText("Image model ID") as HTMLInputElement).value).toBe(original.model);
+  failRead = false;
+  fireEvent.click(screen.getByRole("button", { name: "Reload image settings" }));
+  await screen.findByText("ready");
+  expect((screen.getByLabelText("Image model ID") as HTMLInputElement).value).toBe(second.model);
+  expect(request.mock.calls.filter(([a]) => a.kind === "selectModelProfile")).toHaveLength(1);
+});
 
 it("loads and selects named image models without generation or changing manual local model support", async () => {
   setLocale("en");
