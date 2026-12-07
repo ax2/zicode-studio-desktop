@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
+import { watchNotesSyncLocalChanges } from "../../shared/notes-sync-refresh";
+import { createNotesStore, type NotesGatewayLike } from "../notes/notesStore";
 import { NotesSyncConflictsReview } from "./NotesSyncConflictsReview";
 
 const fixture = JSON.parse(readFileSync("tests/fixtures/notes-sync-conflicts/contract.json", "utf8"));
@@ -95,4 +97,68 @@ it("allows close after an uncertain save failure without reporting success", asy
   expect(onClose).toHaveBeenCalledOnce();
   expect(onApplied).not.toHaveBeenCalled();
   expect(invoke.mock.calls.filter(([, args]) => args.request.kind === "apply")).toHaveLength(1);
+});
+
+it("refreshes only the original workspace after a committed local resolution loses its receipt", async () => {
+  setLocale("en");
+  let saved = { id: "note", notebookId: "book", title: "Before", content: "Saved before", tags: [], version: 1 };
+  const list = vi.fn(async () => ({ snapshot: { notebooks: [{ id: "book", title: "Book" }], notes: [{ ...saved }], tags: [] } }));
+  const otherList = vi.fn(list);
+  const save = vi.fn();
+  const gateway = { list, save, get: async () => ({ note: { ...saved } }), knowledge: async () => ({ snapshot: { links: [] } }) } as unknown as NotesGatewayLike;
+  const otherGateway = { ...gateway, list: otherList } as NotesGatewayLike;
+  const store = createNotesStore({ gateway, getTarget: () => ({ workspaceId, sceneId }) });
+  const other = createNotesStore({ gateway: otherGateway, getTarget: () => ({ workspaceId: "other", sceneId }) });
+  await store.getState().load(); await store.getState().selectNote(saved);
+  store.getState().setDraft({ content: "Unsaved author text" }); store.getState().cancelAutosave();
+  const stop = watchNotesSyncLocalChanges(() => workspaceId, () => store.getState().load({ preserveSelection: true }));
+  const stopOther = watchNotesSyncLocalChanges(() => "other", () => other.getState().load({ preserveSelection: true }));
+  const onApplied = vi.fn();
+  const invoke = vi.fn(async (_: string, args: {request: Record<string, unknown>}) => {
+    if (args.request.kind === "apply") { saved = { ...saved, title: "Resolved on disk", version: 2 }; throw Error("response lost"); }
+    return fixture.responses[String(args.request.kind)];
+  });
+  try {
+    const view = render(<NotesSyncConflictsReview scope={{workspaceId,sceneId,revision,runId}} enabled current={() => true}
+      invoke={invoke} libraryId="synthetic-library" onApplied={onApplied} onClose={() => {}} />);
+    fireEvent.change(await view.findByRole("combobox"), { target: { value: "both" } });
+    fireEvent.click(view.getByRole("button", { name: "Review choices" }));
+    fireEvent.click(view.getByRole("button", { name: "Confirm and save locally" }));
+    await view.findByRole("alert");
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(store.getState().snapshot.notes[0]?.title).toBe("Resolved on disk"));
+    expect(store.getState().draftContent).toBe("Unsaved author text");
+    expect(store.getState().dirty).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    expect(otherList).not.toHaveBeenCalled();
+    expect(onApplied).not.toHaveBeenCalled();
+    expect(invoke.mock.calls.filter(([, args]) => args.request.kind === "apply")).toHaveLength(1);
+    expect(view.getByRole("alert").textContent).toContain("could not be confirmed");
+  } finally { stop(); stopOther(); store.getState().destroy(); other.getState().destroy(); }
+});
+
+it("refreshes the original workspace when an uncertain apply fails after leaving settings", async () => {
+  setLocale("en");
+  let fail!: (reason: Error) => void;
+  const refreshed = vi.fn(async () => {}), unrelated = vi.fn(async () => {}), onApplied = vi.fn();
+  const stop = watchNotesSyncLocalChanges(() => workspaceId, refreshed);
+  const stopOther = watchNotesSyncLocalChanges(() => "other", unrelated);
+  const invoke = vi.fn(async (_: string, args: {request: Record<string, unknown>}) => {
+    if (args.request.kind === "apply") return new Promise((_resolve, reject) => { fail = reject; });
+    return fixture.responses[String(args.request.kind)];
+  });
+  try {
+    const view = render(<NotesSyncConflictsReview scope={{workspaceId,sceneId,revision,runId}} enabled current={() => true}
+      invoke={invoke} libraryId="synthetic-library" onApplied={onApplied} onClose={() => {}} />);
+    fireEvent.change(await view.findByRole("combobox"), { target: { value: "both" } });
+    fireEvent.click(view.getByRole("button", { name: "Review choices" }));
+    fireEvent.click(view.getByRole("button", { name: "Confirm and save locally" }));
+    await waitFor(() => expect(fail).toBeTypeOf("function"));
+    view.unmount();
+    await act(async () => fail(Error("response lost")));
+    expect(refreshed).toHaveBeenCalledOnce();
+    expect(unrelated).not.toHaveBeenCalled();
+    expect(onApplied).not.toHaveBeenCalled();
+    expect(invoke.mock.calls.filter(([, args]) => args.request.kind === "apply")).toHaveLength(1);
+  } finally { stop(); stopOther(); }
 });
