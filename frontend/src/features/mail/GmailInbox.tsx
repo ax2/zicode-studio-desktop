@@ -351,6 +351,15 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           <label>{t("Google OAuth client secret")} <input className="ui-input" type="password" value={clientSecret} onChange={event => setClientSecret(event.target.value)} autoComplete="new-password" required /></label>
           <button className="ui-button" type="submit">{t("Save Gmail client settings")}</button>
         </form>
+        <button className="ui-button" type="button" onClick={() => {
+          if (!window.confirm(t("Remove the Gmail client settings saved for this account?"))) return;
+          void run("clearClient", () => invoke<Grant>({kind: "clearClient", accountId: id}), result => {
+            setClientId("");
+            setClientSecret("");
+            saveGrant(result);
+            setNotice(t("Saved Gmail client settings removed. Environment settings, if present, still apply."));
+          });
+        }}>{t("Remove Gmail client settings")}</button>
       </details>
       <MailDisconnect connected={!disconnected} label={t("Disconnect Gmail")} prompt={t("Disconnect Gmail on this device? Saved drafts will remain.")}
         disconnect={clear=>run("disconnect",()=>invoke<{revoked:boolean}>({kind:"disconnect",accountId:id,clearCache:clear}),r=>{

@@ -40,6 +40,27 @@ it("saves a Gmail client for the selected account without starting authorization
   expect(secret.value).toBe("");
   expect(inbox.getByText("Reconnect Gmail with the permission needed for this action.")).toBeTruthy();
 });
+it("removes only the selected Gmail client's stored configuration after confirmation", async () => {
+  const confirmation = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: true, read: true };
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedPage") return null;
+    if (request.kind === "clearClient") return { connected: true, read: false, send: false, needsReconnect: true };
+    throw Error("Unexpected Gmail request");
+  });
+  const inbox = within(await screen.findByRole("region", { name: "Gmail inbox" }));
+  await inbox.findByText("Gmail is connected for reading.");
+  fireEvent.click(inbox.getByText("Gmail OAuth client settings"));
+  calls.mockClear();
+  fireEvent.click(inbox.getByRole("button", { name: "Remove Gmail client settings" }));
+  expect(calls).not.toHaveBeenCalled();
+  fireEvent.click(inbox.getByRole("button", { name: "Remove Gmail client settings" }));
+  await inbox.findByText("Saved Gmail client settings removed. Environment settings, if present, still apply.");
+  expect(confirmation).toHaveBeenCalledTimes(2);
+  expect(calls.mock.calls.map(([request]) => request)).toEqual([{kind: "clearClient", accountId: "one"}]);
+  expect(inbox.getByText("Reconnect Gmail with the permission needed for this action.")).toBeTruthy();
+});
 it("recovers stale Gmail inbox attachments without discarding the saved body", async () => {
   const archived = { ...entry, subject: "Archived fixture" };
   let refreshes = 0;

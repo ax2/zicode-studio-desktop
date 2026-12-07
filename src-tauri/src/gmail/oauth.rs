@@ -68,6 +68,14 @@ impl Config {
             .and_then(|entry| entry.set_password(&encoded))
             .map_err(|_| "gmail_credentials_unavailable")
     }
+    pub fn clear(key: &str) -> Result<()> {
+        match keyring::Entry::new(super::SERVICE, &format!("{key}:oauth-client"))
+            .and_then(|entry| entry.delete_credential())
+        {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err("gmail_credentials_unavailable"),
+        }
+    }
     pub fn load(key: &str) -> Result<Self> {
         let entry = keyring::Entry::new(super::SERVICE, &format!("{key}:oauth-client"))
             .map_err(|_| "gmail_credentials_unavailable")?;
@@ -81,6 +89,9 @@ impl Config {
             Err(keyring::Error::NoEntry) => {}
             Err(_) => return Err("gmail_credentials_unavailable"),
         }
+        Self::load_environment()
+    }
+    pub fn load_environment() -> Result<Self> {
         let id =
             std::env::var("STUDIO_GMAIL_CLIENT_ID").map_err(|_| "gmail_client_not_configured")?;
         let secret = std::env::var("STUDIO_GMAIL_CLIENT_SECRET")
