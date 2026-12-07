@@ -1,13 +1,16 @@
 //! A fixed Windows launcher for the reviewed Astro snapshot. No inherited environment.
 #[path = "windows/job_events.rs"]
 mod job_events;
+#[path = "windows/log.rs"]
+mod log;
 
 use super::MANAGED_CONFIG_NAME;
 use job_events::JobEvents;
+use log::read_log;
 use std::{
     ffi::OsStr,
     fs::File,
-    io::{self, Read},
+    io,
     mem::{size_of, size_of_val},
     os::windows::{
         ffi::OsStrExt,
@@ -59,7 +62,6 @@ use windows_sys::Win32::{
 };
 
 const TIME_LIMIT: Duration = Duration::from_secs(120);
-const LOG_LIMIT: usize = 48 * 1024;
 const START: &str = "blog_build_start_failed";
 const FAILED: &str = "blog_build_failed";
 const CANCELLED: &str = "blog_build_cancelled";
@@ -639,25 +641,6 @@ fn environment(temp: &Path, source: &Path, runtime: &Path) -> io::Result<Vec<u16
     ];
     entries.sort_unstable_by_key(|entry| entry.to_ascii_lowercase());
     Ok(entries.iter().flat_map(wide).chain(Some(0)).collect())
-}
-
-fn read_log(mut reader: impl Read) -> String {
-    let mut captured = Vec::new();
-    let mut buffer = [0; 4096];
-    let mut truncated = false;
-    while let Ok(count) = reader.read(&mut buffer) {
-        if count == 0 {
-            break;
-        }
-        let take = count.min(LOG_LIMIT - captured.len());
-        captured.extend_from_slice(&buffer[..take]);
-        truncated |= count > take;
-    }
-    let mut log = String::from_utf8_lossy(&captured).trim().to_owned();
-    if truncated {
-        log.push_str("\n[output truncated]");
-    }
-    log
 }
 
 #[cfg(test)]
