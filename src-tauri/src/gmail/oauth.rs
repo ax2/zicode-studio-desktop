@@ -299,4 +299,40 @@ mod client_config_tests {
         assert!(Config::checked(valid.id.clone(), "line\nbreak".into()).is_err());
         assert!(Config::checked(valid.id, "x".repeat(2049)).is_err());
     }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Opt-in: writes only randomly named synthetic Windows credentials"]
+    fn windows_client_settings_are_saved_and_removed_independently() {
+        use std::panic::{catch_unwind, resume_unwind};
+        use uuid::Uuid;
+
+        let first = format!("synthetic-client-{}", Uuid::new_v4());
+        let second = format!("synthetic-client-{}", Uuid::new_v4());
+        let first_id = "fixture-one.apps.googleusercontent.com";
+        let second_id = "fixture-two.apps.googleusercontent.com";
+        let result = catch_unwind(|| {
+            Config::save(&first, first_id.into(), "fixture-secret-one".into()).unwrap();
+            Config::save(&second, second_id.into(), "fixture-secret-two".into()).unwrap();
+            let saved = Config::load(&first).unwrap();
+            assert_eq!(saved.id, first_id);
+            assert!(*saved.secret == "fixture-secret-one");
+
+            Config::clear(&first).unwrap();
+            Config::clear(&first).unwrap();
+            let cleared = Config::load(&first).ok().map(|config| config.id);
+            let fallback = Config::load_environment().ok().map(|config| config.id);
+            assert_eq!(cleared, fallback);
+            let saved = Config::load(&second).unwrap();
+            assert_eq!(saved.id, second_id);
+            assert!(*saved.secret == "fixture-secret-two");
+        });
+        let first_cleanup = Config::clear(&first);
+        let second_cleanup = Config::clear(&second);
+        if let Err(error) = result {
+            resume_unwind(error);
+        }
+        first_cleanup.unwrap();
+        second_cleanup.unwrap();
+    }
 }
