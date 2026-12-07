@@ -334,7 +334,7 @@ fn prune_old_backups(workspace_id: &str, protected_ids: &[&str]) -> Result<(), S
     if !directory.is_dir() {
         return Ok(());
     }
-    let backups: Vec<_> = list_workspace_backups(workspace_id)?
+    let mut backups: Vec<_> = list_workspace_backups(workspace_id)?
         .into_iter()
         .filter(|backup| {
             has_restorable_metadata(backup)
@@ -342,6 +342,17 @@ fn prune_old_backups(workspace_id: &str, protected_ids: &[&str]) -> Result<(), S
                 && validate_backup_id(&backup.id).is_ok()
         })
         .collect();
+    if backups.len() <= MAX_BACKUPS_PER_WORKSPACE {
+        return Ok(());
+    }
+    // Damaged snapshots must not displace an older, restorable backup. Keep
+    // the damaged files for diagnosis instead of deleting them automatically.
+    backups.retain(|backup| {
+        backup.content_sha256.as_ref().is_none_or(|expected| {
+            checksum_apps(&directory.join(&backup.id), &backup.apps)
+                .is_ok_and(|actual| actual.eq_ignore_ascii_case(expected))
+        })
+    });
     let mut remove = backups.len().saturating_sub(MAX_BACKUPS_PER_WORKSPACE);
     for backup in backups.into_iter().rev() {
         if remove == 0 {
@@ -577,7 +588,8 @@ pub(crate) fn workspace_restore_outcome(
 ) -> Result<Option<WorkspaceRestoreStatus>, String> {
     let root = crate::app_paths::system_root()?;
     let _lock = lock_system_restore(&root)?;
-    let pending = restore_request::read(&root)?.filter(|request| request.workspace_id == workspace_id);
+    let pending =
+        restore_request::read(&root)?.filter(|request| request.workspace_id == workspace_id);
     let outcome = match restore_request::outcome(&root) {
         Ok(outcome) => outcome.filter(|outcome| outcome.workspace_id == workspace_id),
         Err(error) if pending.is_some() => {
@@ -586,7 +598,8 @@ pub(crate) fn workspace_restore_outcome(
         }
         Err(error) => return Err(error),
     };
-    Ok((pending.is_some() || outcome.is_some()).then_some(WorkspaceRestoreStatus { outcome, pending }))
+    Ok((pending.is_some() || outcome.is_some())
+        .then_some(WorkspaceRestoreStatus { outcome, pending }))
 }
 
 fn restore_roots(system_root: &Path, workspaces: &[(String, String)]) -> Vec<PathBuf> {
@@ -1071,7 +1084,9 @@ mod tests {
         assert_eq!(status["report"]["backupId"], backup.id);
         assert_eq!(status["pending"]["requestId"], next.request_id);
         assert_eq!(status["pending"]["backupId"], backup.id);
-        assert!(workspace_restore_outcome("other-workspace").unwrap().is_none());
+        assert!(workspace_restore_outcome("other-workspace")
+            .unwrap()
+            .is_none());
         cancel_startup_restore(&next.request_id, &registered).unwrap();
     }
 
@@ -1338,6 +1353,48 @@ mod tests {
         assert_eq!(
             list_workspace_backups(&workspace_id).unwrap().len(),
             MAX_BACKUPS_PER_WORKSPACE
+        );
+        cleanup(&workspace_id);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_snapshot_does_not_displace_a_restorable_backup() {
+        if !super::test_support::isolated() {
+            return;
+        }
+        let root = test_root();
+        let workspace = root.join("ws-retention-corrupt");
+        let workspace_id = unique_workspace_id("ws-retention-corrupt");
+        let note = workspace.join(".zicode/notes/a.md");
+        fs::create_dir_all(note.parent().unwrap()).unwrap();
+        fs::write(&note, "original").unwrap();
+        let oldest = create_workspace_backup(&workspace_id, &workspace).unwrap();
+        let mut newest = oldest.clone();
+        for i in 1..MAX_BACKUPS_PER_WORKSPACE {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            fs::write(&note, format!("snapshot-{i}")).unwrap();
+            newest = create_workspace_backup(&workspace_id, &workspace).unwrap();
+        }
+        let directory = backups_root().unwrap().join(&workspace_id);
+        fs::write(directory.join(&newest.id).join("notes/a.md"), "damaged").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        fs::write(&note, "next snapshot").unwrap();
+        let added = create_workspace_backup(&workspace_id, &workspace).unwrap();
+        assert!(directory.join(&oldest.id).is_dir());
+        assert!(directory.join(&newest.id).is_dir());
+        assert!(directory.join(&added.id).is_dir());
+        assert_eq!(
+            checksum_apps(&directory.join(&oldest.id), &oldest.apps).unwrap(),
+            oldest.content_sha256.unwrap()
+        );
+        assert_ne!(
+            checksum_apps(&directory.join(&newest.id), &newest.apps).unwrap(),
+            newest.content_sha256.unwrap()
+        );
+        assert_eq!(
+            list_workspace_backups(&workspace_id).unwrap().len(),
+            MAX_BACKUPS_PER_WORKSPACE + 1
         );
         cleanup(&workspace_id);
         let _ = fs::remove_dir_all(&root);
