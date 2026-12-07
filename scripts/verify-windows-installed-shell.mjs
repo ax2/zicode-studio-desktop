@@ -15,9 +15,11 @@ export function localOrigin(value) {
 }
 
 export function selectInstalledShell(targets, host, debug) {
-  const matching = targets.filter(
-    ({ type, url }) => type === "page" && new URL(url).origin === host.origin,
-  );
+  const matching = targets.filter(({ type, url }) => {
+    if (type !== "page") return false;
+    try { return new URL(url).origin === host.origin; }
+    catch { return false; }
+  });
   if (matching.length > 1) throw new Error("Multiple WebViews match the installed Studio shell");
   if (!matching.length) return null;
   const socket = new URL(matching[0].webSocketDebuggerUrl);
