@@ -3,7 +3,7 @@ mod cache_authority;
 #[path = "plugin_detached_worker.rs"]
 pub(crate) mod detached_worker;
 #[path = "habits_host.rs"]
-mod habits_host;
+pub(crate) mod habits_host;
 #[path = "plugin_output_contract.rs"]
 pub(crate) mod output_contract;
 #[path = "plugin_schema_constraints.rs"]

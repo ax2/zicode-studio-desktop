@@ -13,6 +13,7 @@ use std::{path::PathBuf, sync::Arc};
 
 pub(super) fn routes() -> Router<Arc<HostState>> {
     Router::new()
+        .route("/v2/habits/implementation", get(habits_implementation_http))
         .route("/v2/habits", get(list_habits_http))
         .route("/v2/habits/upsert", post(upsert_habit_http))
         .route("/v2/habits/toggle", post(toggle_habit_http))
@@ -24,6 +25,39 @@ pub(super) fn routes() -> Router<Arc<HostState>> {
 struct HabitsQuery {
     scene_id: String,
     workspace_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HabitsImplementationQuery {
+    scene_id: String,
+    workspace_id: String,
+    revision: Option<String>,
+}
+
+async fn habits_implementation_http(
+    State(state): State<Arc<HostState>>,
+    Query(query): Query<HabitsImplementationQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let root = habits_workspace_root(&state, &query.workspace_id)?;
+    let registry = state.plugins.lock().map_err(|_| {
+        plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
+    })?;
+    crate::plugin_capabilities::habits_host::select_entry(
+        &registry,
+        &query.scene_id,
+        &query.workspace_id,
+        &root,
+        query.revision.as_deref(),
+    )
+    .map(Json)
+    .map_err(|_| {
+        plugin_api_error(
+            StatusCode::CONFLICT,
+            "habits_selection_stale",
+            "Habits selection changed. Reopen it.",
+        )
+    })
 }
 
 #[derive(Deserialize)]
@@ -247,6 +281,23 @@ mod tests {
             )
         };
         let empty = json!({"habits": [], "entries": []});
+
+        let implementation = |revision: Option<&str>| {
+            let mut request = client
+                .get(format!("{}/v2/habits/implementation", host.origin()))
+                .header("x-zicode-desktop-token", host.desktop_token())
+                .query(&[("workspaceId", WORKSPACE), ("sceneId", SCENE)]);
+            if let Some(revision) = revision {
+                request = request.query(&[("revision", revision)]);
+            }
+            request
+        };
+        assert_eq!(
+            response_json(implementation(None), StatusCode::OK).await,
+            json!({"kind":"builtin"})
+        );
+        let stale = response_json(implementation(Some("stale")), StatusCode::CONFLICT).await;
+        assert_eq!(stale["error"]["code"], "habits_selection_stale");
 
         let rejected = response_json(new_habit(), StatusCode::FORBIDDEN).await;
         assert_eq!(rejected["error"]["code"], "plugin_not_enabled");

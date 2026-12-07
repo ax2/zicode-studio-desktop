@@ -5,6 +5,73 @@ const HABITS_PACKAGE_ID: &str = "com.zicode.habits.studio-package";
 // An official package has not yet been frozen. Never add fixture digests here.
 const TRUSTED_HABITS_PACKAGE_DIGESTS: &[&str] = &[];
 
+/// Derive a read-only entry selection from current Host state, never from the View.
+/// A supplied revision is a recheck, not an authorization credential.
+pub(crate) fn select_entry(
+    registry: &PluginRegistry,
+    scene: &str,
+    workspace: &str,
+    root: &std::path::Path,
+    expected: Option<&str>,
+) -> Result<Value, ()> {
+    select_entry_with_approved(
+        registry,
+        scene,
+        workspace,
+        root,
+        expected,
+        TRUSTED_HABITS_PACKAGE_DIGESTS,
+    )
+}
+
+fn select_entry_with_approved(
+    registry: &PluginRegistry,
+    scene: &str,
+    workspace: &str,
+    root: &std::path::Path,
+    expected: Option<&str>,
+    approved: &[&str],
+) -> Result<Value, ()> {
+    let available = registry.approved_habits_source(scene, HABITS_PACKAGE_ID, approved)
+        && [
+            "habits.list",
+            "habits.upsert",
+            "habits.toggle",
+            "habits.remove",
+        ]
+        .iter()
+        .all(|id| registry.capability(scene, HABITS_PACKAGE_ID, id).is_some())
+        && registry
+            .view_snapshot(scene, HABITS_PACKAGE_ID, "habits.main")
+            .and_then(|snapshot| snapshot.read())
+            .is_ok_and(|view| view.location == "main");
+    if !available {
+        return if expected.is_some() {
+            Err(())
+        } else {
+            Ok(json!({"kind":"builtin"}))
+        };
+    }
+    let (package_revision, scene_revision) = registry.execution_revision(scene, HABITS_PACKAGE_ID);
+    let material = serde_json::to_vec(&json!([
+        "habits-entry-v1",
+        scene,
+        workspace,
+        root.to_string_lossy(),
+        package_revision.to_string(),
+        scene_revision.to_string()
+    ]))
+    .map_err(|_| ())?;
+    let revision = format!("{:x}", Sha256::digest(material));
+    if expected.is_some_and(|candidate| candidate != revision) {
+        return Err(());
+    }
+    Ok(
+        json!({"kind":"package", "pluginId":HABITS_PACKAGE_ID, "viewId":"habits.main",
+        "sceneId":scene, "workspaceId":workspace, "revision":revision}),
+    )
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Upsert {
@@ -122,20 +189,21 @@ mod tests {
 
     fn package(root: &std::path::Path, id: &str, marker: &str) {
         std::fs::create_dir_all(root).unwrap();
-        let capabilities: Vec<Value> = [
-            "habits.list",
-            "habits.upsert",
-            "habits.toggle",
-            "habits.remove",
-        ]
-        .iter()
-        .map(|id| json!({"id":id,"title":id,"inputSchema":{"type":"object"}}))
-        .collect();
-        std::fs::write(root.join("plugin.json"), serde_json::to_vec(&json!({
-            "schemaVersion":1,"id":id,"name":"Isolated habits fixture","description":"Synthetic fixture",
-            "version":"1.0.0","publisher":"test","contributes":{"capabilities":capabilities},
-            "permissions":{"required":[{"name":"storage.plugin","reason":"Test storage"}]}
-        })).unwrap()).unwrap();
+        let mut manifest: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/habits-entry-proof/plugin.json"
+        ))
+        .unwrap();
+        manifest["id"] = json!(id);
+        std::fs::write(
+            root.join("plugin.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("view.html"),
+            include_str!("../../tests/fixtures/habits-entry-proof/view.html"),
+        )
+        .unwrap();
         std::fs::write(root.join("marker.txt"), marker).unwrap();
     }
 
@@ -159,6 +227,147 @@ mod tests {
                 input,
             },
         )
+    }
+
+    #[test]
+    fn entry_proof_is_scoped_revocable_and_never_trusts_a_forged_declaration() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("plugins");
+        let source = fixture.path().join("approved");
+        let fake = fixture.path().join("fake");
+        let workspace = fixture.path().join("one");
+        let other = fixture.path().join("two");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        package(&source, HABITS_PACKAGE_ID, "approved");
+        package(&fake, HABITS_PACKAGE_ID, "forged");
+        let digest = PluginRegistry::preview_developer_package(&root, &source)
+            .unwrap()
+            .content_sha256;
+        let mut registry = PluginRegistry::open(root).unwrap();
+        registry.install_developer(&source).unwrap();
+        registry
+            .set_permission("programming", HABITS_PACKAGE_ID, "storage.plugin", true)
+            .unwrap();
+        registry
+            .set_enabled("programming", HABITS_PACKAGE_ID, true)
+            .unwrap();
+        registry
+            .set_permission("writing", HABITS_PACKAGE_ID, "storage.plugin", true)
+            .unwrap();
+        registry
+            .set_enabled("writing", HABITS_PACKAGE_ID, true)
+            .unwrap();
+        assert_eq!(
+            select_entry(&registry, "programming", "one", &workspace, None).unwrap()["kind"],
+            "builtin"
+        );
+        let proof = select_entry_with_approved(
+            &registry,
+            "programming",
+            "one",
+            &workspace,
+            None,
+            &[&digest],
+        )
+        .unwrap();
+        assert_eq!(proof["kind"], "package");
+        assert_eq!(proof["viewId"], "habits.main");
+        let revision = proof["revision"].as_str().unwrap();
+        assert!(select_entry_with_approved(
+            &registry,
+            "programming",
+            "one",
+            &workspace,
+            Some(revision),
+            &[&digest]
+        )
+        .is_ok());
+        assert!(select_entry_with_approved(
+            &registry,
+            "programming",
+            "two",
+            &other,
+            Some(revision),
+            &[&digest]
+        )
+        .is_err());
+        assert!(select_entry_with_approved(
+            &registry,
+            "writing",
+            "one",
+            &workspace,
+            Some(revision),
+            &[&digest]
+        )
+        .is_err());
+        assert!(select_entry_with_approved(
+            &registry,
+            "programming",
+            "one",
+            &other,
+            Some(revision),
+            &[&digest]
+        )
+        .is_err());
+        registry
+            .set_permission("programming", HABITS_PACKAGE_ID, "storage.plugin", false)
+            .unwrap();
+        assert!(select_entry_with_approved(
+            &registry,
+            "programming",
+            "one",
+            &workspace,
+            Some(revision),
+            &[&digest]
+        )
+        .is_err());
+        assert_eq!(
+            select_entry_with_approved(
+                &registry,
+                "programming",
+                "one",
+                &workspace,
+                None,
+                &[&digest]
+            )
+            .unwrap()["kind"],
+            "builtin"
+        );
+        registry
+            .set_permission("programming", HABITS_PACKAGE_ID, "storage.plugin", true)
+            .unwrap();
+        registry
+            .set_enabled("programming", HABITS_PACKAGE_ID, true)
+            .unwrap();
+        assert!(select_entry_with_approved(
+            &registry,
+            "programming",
+            "one",
+            &workspace,
+            Some(revision),
+            &[&digest]
+        )
+        .is_err());
+        registry.install_developer(&fake).unwrap();
+        registry
+            .set_permission("programming", HABITS_PACKAGE_ID, "storage.plugin", true)
+            .unwrap();
+        registry
+            .set_enabled("programming", HABITS_PACKAGE_ID, true)
+            .unwrap();
+        assert_eq!(
+            select_entry_with_approved(
+                &registry,
+                "programming",
+                "one",
+                &workspace,
+                None,
+                &[&digest]
+            )
+            .unwrap()["kind"],
+            "builtin"
+        );
     }
 
     #[test]
