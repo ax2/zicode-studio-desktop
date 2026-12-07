@@ -20,6 +20,13 @@ it("selects only the installed shell on the current Host origin", () => {
   expect(() => selectInstalledShell([page, page], host, debug)).toThrow(/Multiple WebViews/);
 });
 
+it.each(["", "not a URL", undefined])("ignores unrelated transient pages with URL %s", (url) => {
+  const transient = { ...page, url };
+  expect(selectInstalledShell([transient], host, debug)).toBeNull();
+  expect(selectInstalledShell([transient, page], host, debug)?.href).toBe(page.webSocketDebuggerUrl);
+  expect(() => selectInstalledShell([transient, page, page], host, debug)).toThrow(/Multiple WebViews/);
+});
+
 it.each([
   "ws://127.0.0.1:59000/devtools/page/other-owner",
   "ws://example.com:57932/devtools/page/other-host",
