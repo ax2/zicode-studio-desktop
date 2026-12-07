@@ -347,7 +347,7 @@ async fn quota_and_wrong_format_remain_rejected_or_unknown_without_an_output_to_
         assert_eq!(request_id, "fixture-provider-request");
         assert!(f.store.get(&plan.library_id, id).unwrap().unwrap()["providerRequestId"].is_null());
         f.store.record_provider_request(id, &request_id).unwrap();
-        let error = response.result.err().unwrap().to_string();
+        let error = response.result.err().unwrap();
         assert_client_request_id(&worker.join().unwrap(), id);
         if quota {
             assert_eq!(error, "visual_assets_creation_quota_exhausted");

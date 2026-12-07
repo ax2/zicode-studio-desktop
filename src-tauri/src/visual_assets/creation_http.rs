@@ -13,7 +13,7 @@ pub(super) struct Output {
 }
 
 pub(super) struct Response {
-    pub result: Result<Output>,
+    pub result: std::result::Result<Output, String>,
     pub provider_request_id: Option<String>,
 }
 
@@ -126,12 +126,12 @@ pub(super) async fn create(
         plan.result_extension(&output.bytes)?;
         Ok(output)
     };
-    let result = tokio::select! { biased;
+    let result: Result<Output> = tokio::select! { biased;
         _ = cancel.cancelled() => Err("visual_assets_creation_cancelled".into()),
         result = request => result,
     };
     Response {
-        result,
+        result: result.map_err(|error| error.to_string()),
         provider_request_id,
     }
 }

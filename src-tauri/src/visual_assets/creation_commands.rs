@@ -234,7 +234,7 @@ fn dispatch(work: Dispatch) {
                 .result
                 .as_ref()
                 .err()
-                .map(|error| error.to_string())
+                .cloned()
                 .filter(|code| super::creation_errors::rejected(code));
             (response.result.ok(), rejected, response.provider_request_id)
         } else {
