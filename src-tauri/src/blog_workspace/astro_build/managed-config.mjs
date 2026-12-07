@@ -19,7 +19,7 @@ export default {
 	trailingSlash: config.trailingSlash,
 	output: "static",
 	publicDir: "../assets",
-	outDir: "../public",
+	outDir: "./.studio-output",
 	cacheDir: "./.astro-cache",
 	vite: {
 		cacheDir: "./.vite-cache",
