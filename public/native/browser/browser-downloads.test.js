@@ -81,10 +81,10 @@ it("continues a resumable interruption only on explicit action for the original 
   expect(row("original").textContent).not.toContain(t(interruption));
   expect(getByRole(row("replacement"), "button", { name: t("Save to Downloads") })).toBeTruthy();
 });
-it("shows each operation's own progress and keeps retry approval separate", async () => {
+it.each([0, 25])("shows stalled progress (%i bytes) and keeps retry approval separate", async received => {
   const stale = "No recent progress. Cancel to try again.";
   const needsSave = "Confirm where to save this download, or cancel it.";
-  let original = { ...item("original", "downloading", 25), stalled: true };
+  let original = { ...item("original", "downloading", received), stalled: true };
   let waiting = item("resumed", "waiting", 62);
   const deliberate = item("deliberate");
   const calls = [];
@@ -99,6 +99,7 @@ it("shows each operation's own progress and keeps retry approval separate", asyn
   await tick();
   const row = id => dialog.querySelector('[data-download-id="' + id + '"]');
   expect(row("original").textContent).toContain(t(stale));
+  expect(row("original").textContent).toContain(`${received} B / 100 B`);
   expect(getByRole(row("original"), "button", { name: t("Cancel download") })).toBeTruthy();
   expect(row("resumed").textContent).toContain("62 B / 100 B");
   expect(row("resumed").textContent).toContain(t(needsSave));
