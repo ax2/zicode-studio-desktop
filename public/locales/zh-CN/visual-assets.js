@@ -121,6 +121,7 @@ export default {
   "Choose a person and describe the outfit. Review the model and images before uploading.":
     "选择人物图片并描述新服装，上传前核对模型和图片。",
   "Reload image settings": "重新加载图像设置",
+  "Reloading replaces unsaved image model edits.": "重新加载会替换尚未保存的图像模型修改。",
   "Person image": "人物原图",
   "Clothing reference (optional)": "服装参考图（可选）",
   "Describe the new outfit": "描述新服装",

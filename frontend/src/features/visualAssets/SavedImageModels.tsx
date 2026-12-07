@@ -15,6 +15,7 @@ export function SavedImageModels({ settings, apiKey, request, disabled, onSaved,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [needsRecovery, setNeedsRecovery] = useState(false);
   async function read() {
     const value = await request({ kind: "modelProfiles" }) as { profiles: Profile[]; selectedProfileId: string | null };
     if (!Array.isArray(value?.profiles)) throw new Error("visual_assets_model_profiles_unavailable");
@@ -24,14 +25,28 @@ export function SavedImageModels({ settings, apiKey, request, disabled, onSaved,
     if (busy || disabled) return;
     setBusy(true); onBusyChange(true); setError("");
     if (action) onEdit();
+    let mutationAcknowledged = false;
     try {
       if (action) {
         const value = await request(action) as Saved;
         if (!value?.settings) throw new Error("visual_assets_model_profiles_unavailable");
         onSaved(value); setSelected(value.selectedProfileId ?? "");
+        mutationAcknowledged = true;
+        setNeedsRecovery(false);
         if (action.kind === "saveModelProfile") setName("");
       }
       await read();
+    } catch (reason) { setError(t(outfitError(reason))); if (action && !mutationAcknowledged) setNeedsRecovery(true); }
+    finally { setBusy(false); onBusyChange(false); }
+  }
+  async function recover() {
+    if (busy || disabled) return;
+    setBusy(true); onBusyChange(true); setError("");
+    try {
+      const value = await request({ kind: "settings" }) as Saved;
+      if (!value?.settings) throw new Error("visual_assets_model_profiles_unavailable");
+      await read();
+      onSaved(value); setNeedsRecovery(false);
     } catch (reason) { setError(t(outfitError(reason))); }
     finally { setBusy(false); onBusyChange(false); }
   }
@@ -68,5 +83,11 @@ export function SavedImageModels({ settings, apiKey, request, disabled, onSaved,
     </fieldset>
     {busy && <p role="status">{t("Updating model settings…")}</p>}
     {error && <p role="alert">{error}</p>}
+    {needsRecovery && <div>
+      <p>{t("Reloading replaces unsaved image model edits.")}</p>
+      <button type="button" className="ui-button" disabled={busy || disabled} onClick={() => void recover()}>
+        {t("Reload image settings")}
+      </button>
+    </div>}
   </section>;
 }
