@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ArchivedSuggestion, NovelModelHistory } from "./NovelModelHistory";
 import { NovelModelPlan } from "./NovelModelPlan";
@@ -195,6 +195,59 @@ it("preserves an older task's author review after refreshing and reloading the p
   fireEvent.click(await screen.findByText(/Earlier chapter · local/));
   expect((screen.getAllByRole("textbox")[1] as HTMLTextAreaElement).value).toBe("Author's older review");
   expect(request.mock.calls.every(([action]) => (action.action as { kind: string }).kind === "history")).toBe(true);
+});
+
+it("keeps a saved draft visible when an older task page arrives after the post-save refresh", async () => {
+  let finishAdoption = () => {};
+  let finishOlderPage = () => {};
+  const adoption = new Promise<void>((resolve) => {
+    finishAdoption = resolve;
+  });
+  const olderPage = new Promise<void>((resolve) => {
+    finishOlderPage = resolve;
+  });
+  const job = { id: "current", plan, state: "ready", result: { text: "Coat" }, archivedDraftId: null };
+  const older = {
+    ...job,
+    id: "older",
+    plan: { ...plan, evidence: { ...evidence, chapterTitle: "Earlier chapter" } },
+  };
+  let saved = false;
+  const request = vi.fn<CharacterRequest>(async (req) => {
+    const action = req.action as { kind: string; before?: number };
+    if (action.kind === "adopt") {
+      await adoption;
+      saved = true;
+      return { id: "draft" };
+    }
+    if (action.kind !== "history") throw new Error("unexpected action");
+    if (action.before === 10) {
+      await olderPage;
+      return { entries: [older], next: null };
+    }
+    return { entries: [saved ? { ...job, archivedDraftId: "draft" } : job], next: 10 };
+  });
+  render(
+    <NovelModelHistory characterId="role" request={request} onSaved={vi.fn()} disabled={false} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Saved model tasks" }));
+  fireEvent.click(await screen.findByText(/The bridge · local/));
+  fireEvent.click(screen.getByRole("button", { name: "Save reviewed text as a draft" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load older model tasks" }));
+  await act(async () => {
+    finishAdoption();
+  });
+  expect(screen.getByText(/The bridge · local · Saved as draft/)).toBeTruthy();
+
+  await act(async () => {
+    finishOlderPage();
+  });
+  expect(screen.getByText(/The bridge · local · Saved as draft/)).toBeTruthy();
+  expect(screen.queryByText(/Earlier chapter · local/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save reviewed text as a draft" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Load older model tasks" }));
+  expect(await screen.findByText(/Earlier chapter · local/)).toBeTruthy();
+  expect(screen.getByText(/The bridge · local · Saved as draft/)).toBeTruthy();
 });
 
 it("does not carry a review into another caller or changed model suggestion", async () => {
