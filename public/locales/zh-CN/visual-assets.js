@@ -397,6 +397,7 @@ export default {
   "Review the complete model request": "查看完整模型请求",
   "Request submitted. Open saved model tasks to review its status.": "请求已提交。打开已保存的模型任务查看状态。",
   "Authorize and send this request once": "授权并发送本次请求",
+  "This task is already saved as a draft that cannot be reused with this edit or workspace. The current text is not saved; copy it before refreshing tasks.": "此任务已有草案，但不能用于当前修改或工作区。当前文字尚未保存，请在刷新任务前复制。",
   "Could not save the reviewed model suggestion.": "无法保存审核后的模型建议。",
   "Saved as draft": "已保存为草案",
   "Ready for review": "待审核",
