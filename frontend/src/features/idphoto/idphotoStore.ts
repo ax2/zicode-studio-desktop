@@ -92,6 +92,7 @@ export interface IdPhotoState {
   mixed: boolean;
   slots: Array<{ template: string; count: number }>;
   crop: { x: number; y: number; w: number; h: number } | null;
+  readingPhoto: boolean;
   busy: boolean;
   error: string;
   result: IdPhotoLayoutResult | null;
@@ -138,6 +139,7 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
   return create<IdPhotoState>()((set, get) => ({
     photo: "",
     photoName: "",
+    readingPhoto: false,
     templateId: "one_inch",
     sheetId: "6inch",
     background: "keep",
@@ -154,20 +156,23 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
     result: null,
 
     async readPhoto(file) {
+      get().setTarget();
       const revision = ++photoRevision;
+      layoutRevision += 1;
+      set({ readingPhoto: true, busy: false, error: "" });
       const target = getTarget();
       const isCurrent = () => revision === photoRevision && sameTarget(target, getTarget());
       try {
         const photo = await downscaleImage(file);
         if (isCurrent()) get().setPhoto(photo, file.name);
       } catch (error) {
-        if (isCurrent()) set({ error: error instanceof Error ? error.message : String(error) });
+        if (isCurrent()) set({ readingPhoto: false, error: error instanceof Error ? error.message : String(error) });
       }
     },
 
     setPhoto(photo, name) {
       photoRevision += 1;
-      set({ photo, photoName: name, ...clearLayout() });
+      set({ photo, photoName: name, crop: null, readingPhoto: false, ...clearLayout() });
     },
     setTemplate(templateId) {
       set({ templateId, ...clearLayout() });
@@ -209,8 +214,9 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
     },
 
     async layout() {
+      get().setTarget();
       const state = get();
-      if (!state.photo || state.busy) return;
+      if (!state.photo || state.readingPhoto || state.busy) return;
       const target = getTarget();
       const revision = ++layoutRevision;
       const isCurrent = () => revision === layoutRevision && sameTarget(target, getTarget());
@@ -256,6 +262,7 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
       set({
         photo: "",
         photoName: "",
+        readingPhoto: false,
         crop: null,
         ...clearLayout(),
       });
@@ -266,6 +273,7 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
       set({
         photo: "",
         photoName: "",
+        readingPhoto: false,
         templateId: "one_inch",
         sheetId: "6inch",
         background: "keep",

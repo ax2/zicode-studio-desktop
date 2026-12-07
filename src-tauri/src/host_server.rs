@@ -2588,6 +2588,15 @@ async fn layout_idphoto_http(
                 &format!("Invalid idphoto input: {error}"),
             )
         })?;
+    // The workbench sends the selected preview. Only the Pi capability accepts
+    // workspace paths, which are resolved through the registered root handle.
+    if !input.image.starts_with("data:") {
+        return Err(plugin_api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_parameters",
+            "Choose a photo in ID Photo Layout before generating a sheet.",
+        ));
+    }
     let result = crate::idphoto::layout(&input, &workspace_root, &workspace_id)
         .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "layout_failed", &error))?;
     Ok(Json(serde_json::to_value(result).map_err(|_| {

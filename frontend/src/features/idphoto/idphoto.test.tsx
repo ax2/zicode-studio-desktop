@@ -1,4 +1,6 @@
+import { act, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { createIdPhotoApp } from "./IdPhotoApp";
 import * as idphotoLogic from "./idphotoLogic";
 import { formatResultSize, IDPHOTO_SHEETS, IDPHOTO_TEMPLATES, templateById } from "./idphotoLogic";
 import { createIdPhotoStore, type IdPhotoGateway, type IdPhotoLayoutResult } from "./idphotoStore";
@@ -51,6 +53,31 @@ describe("idphoto logic", () => {
       formatResultSize({ widthMm: 102, heightMm: 152, cols: 3, rows: 3 }),
     ).toContain("3列 × 3行");
   });
+});
+
+it("clears the picker after a failed read so the same photo can be selected again", async () => {
+  const read = vi.spyOn(idphotoLogic, "downscaleImage").mockRejectedValue(new Error("Unreadable"));
+  const app = createIdPhotoApp({
+    gateway: stubGateway(),
+    getTarget: () => ({ sceneId: "programming", workspaceId: "ws-1" }),
+    notify: vi.fn(),
+  });
+  const root = document.createElement("div");
+  const file = new File(["fixture"], "portrait.png");
+  try {
+    act(() => app.renderContent(root));
+    const input = root.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error('Missing source photo picker');
+    const clear = vi.spyOn(input, "value", "set");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await act(async () => { fireEvent.change(input, { target: { files: [file] } }); });
+      expect(clear).toHaveBeenLastCalledWith("");
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => app.destroy());
+    read.mockRestore();
+  }
 });
 
 describe("idphoto store", () => {
@@ -216,6 +243,58 @@ describe("idphoto store", () => {
     } finally {
       read.mockRestore();
     }
+  });
+
+  it("blocks generation while decoding a replacement and drops the previous crop", async () => {
+    const decoded = deferred<string>();
+    const read = vi.spyOn(idphotoLogic, "downscaleImage").mockReturnValueOnce(decoded.promise);
+    const gateway = stubGateway();
+    const store = createStore(gateway);
+    store.getState().setPhoto("data:image/png;base64,AAAA", "old.png");
+    store.getState().setCrop({ x: 0.1, y: 0, w: 0.5, h: 0.6 });
+    try {
+      const pending = store.getState().readPhoto(new File(["fixture"], "next.png"));
+      await store.getState().layout();
+      expect(gateway.layout).not.toHaveBeenCalled();
+      decoded.resolve("data:image/png;base64,BBBB");
+      await pending;
+      await store.getState().layout();
+      expect(gateway.layout).toHaveBeenCalledOnce();
+      expect(gateway.layout).toHaveBeenCalledWith(expect.objectContaining({ image: "data:image/png;base64,BBBB", crop: undefined }));
+      expect(store.getState()).toMatchObject({ readingPhoto: false, photoName: "next.png", crop: null });
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("keeps the reviewed image and sheet if replacement fails and accepts the same file again", async () => {
+    const file = new File(["fixture"], "portrait.png");
+    const read = vi.spyOn(idphotoLogic, "downscaleImage")
+      .mockRejectedValueOnce(new Error("Unreadable image"))
+      .mockResolvedValueOnce("data:image/png;base64,BBBB");
+    const store = createStore(stubGateway());
+    try {
+      store.getState().setPhoto("data:image/png;base64,AAAA", "old.png");
+      await store.getState().layout();
+      const previous = store.getState().result;
+      await store.getState().readPhoto(file);
+      expect(store.getState()).toMatchObject({ result: previous, readingPhoto: false, photoName: "old.png", error: "Unreadable image" });
+      await store.getState().readPhoto(file);
+      expect(store.getState()).toMatchObject({ result: null, readingPhoto: false, photoName: file.name, error: "" });
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("does not send a previous workspace's preview before the shell refresh arrives", async () => {
+    let workspaceId = "ws-1";
+    const gateway = stubGateway();
+    const store = createIdPhotoStore({ gateway, getTarget: () => ({ sceneId: "programming", workspaceId }), notify: vi.fn() });
+    store.getState().setPhoto("data:image/png;base64,AAAA", "old.png");
+    workspaceId = "ws-2";
+    await store.getState().layout();
+    expect(gateway.layout).not.toHaveBeenCalled();
+    expect(store.getState().photo).toBe("");
   });
 
   it("resetAll restores every option and clears the photo and result", async () => {

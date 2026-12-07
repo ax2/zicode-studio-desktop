@@ -233,6 +233,7 @@ function IdPhotoMain({ store }: { store: IdPhotoStore }) {
   const cols = store((state) => state.cols);
   const rows = store((state) => state.rows);
   const busy = store((state) => state.busy);
+  const readingPhoto = store((state) => state.readingPhoto);
   const error = store((state) => state.error);
   const result = store((state) => state.result);
   const mixed = store((state) => state.mixed);
@@ -299,7 +300,11 @@ function IdPhotoMain({ store }: { store: IdPhotoStore }) {
             type="file"
             accept="image/*"
             hidden
-            onChange={(event) => pickFile(event.target.files?.[0])}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              pickFile(file);
+            }}
           />
           {photo ? (
             <div className="idphoto-source-preview">
@@ -549,8 +554,8 @@ function IdPhotoMain({ store }: { store: IdPhotoStore }) {
             <button
               type="button"
               className="ui-button ui-button--primary"
-              disabled={busy || !photo}
-              aria-busy={busy}
+              disabled={busy || readingPhoto || !photo}
+              aria-busy={busy || readingPhoto}
               onClick={() => void store.getState().layout()}
             >
               {busy ? t("Generating…") : t("Generate layout")}

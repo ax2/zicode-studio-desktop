@@ -1,30 +1,11 @@
 //! The original layout engine and the local PNG route share this directory.
 //! Never resolve a caller-provided path or create directories on a history read.
-use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
-use cap_std::fs::{Dir, Metadata, OpenOptions, OpenOptionsExt};
+use super::files;
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
 use image::ImageFormat;
-use std::io::{self, BufWriter, ErrorKind, Read, Write};
+use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::Path;
-
-// The largest supported sheet is A4 at 300 dpi (under 35 MB of raw RGBA).
-const MAX_PNG: u64 = 64 * 1024 * 1024;
-
-fn reject_link(metadata: &Metadata) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        use cap_std::fs::MetadataExt;
-        if metadata.file_attributes()
-            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-            != 0
-        {
-            return Err(ErrorKind::InvalidData.into());
-        }
-    }
-    if metadata.file_type().is_symlink() {
-        return Err(ErrorKind::InvalidData.into());
-    }
-    Ok(())
-}
 
 fn directory(root: &Path, create: bool) -> io::Result<Dir> {
     let mut dir = Dir::open_ambient_dir(root, cap_std::ambient_authority())?;
@@ -36,9 +17,7 @@ fn directory(root: &Path, create: bool) -> io::Result<Dir> {
                 }
             }
         }
-        reject_link(&dir.symlink_metadata(name)?)?;
-        dir = dir.open_dir_nofollow(name)?;
-        reject_link(&dir.dir_metadata()?)?;
+        dir = files::child(&dir, name)?;
     }
     Ok(dir)
 }
@@ -76,21 +55,8 @@ pub(crate) fn read(root: &Path, name: &str) -> io::Result<Vec<u8>> {
         return Err(ErrorKind::InvalidInput.into());
     }
     let dir = directory(root, false)?;
-    let mut options = OpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
-    #[cfg(windows)]
-    options.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
-    #[cfg(unix)]
-    options.custom_flags(libc::O_NONBLOCK);
-    let file = dir.open_with(name, &options)?;
-    let metadata = file.metadata()?;
-    reject_link(&metadata)?;
-    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > MAX_PNG {
-        return Err(ErrorKind::InvalidData.into());
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_PNG + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_PNG || image::guess_format(&bytes).ok() != Some(ImageFormat::Png) {
+    let bytes = files::read_regular(&dir, name)?;
+    if image::guess_format(&bytes).ok() != Some(ImageFormat::Png) {
         return Err(ErrorKind::InvalidData.into());
     }
     Ok(bytes)
