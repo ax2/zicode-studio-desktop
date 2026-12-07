@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { changedFiles, classify } from "./windows-light-checks.mjs";
 
@@ -91,7 +95,7 @@ test("push diffs from the event's previous tip, including renamed and deleted pa
   assert.deepEqual(calls[1], ["diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"]);
 });
 
-test("pull requests compare the base SHA to the checked-out merge and fetch a shallow base once", () => {
+test("pull requests fall back to the event base when the head is absent", () => {
   const calls = [];
   const files = changedFiles({ pull_request: { base: { sha: base } } }, "pull_request", (...args) => {
     calls.push(args);
@@ -102,6 +106,40 @@ test("pull requests compare the base SHA to the checked-out merge and fetch a sh
     ["cat-file", "-e", `${base}^{commit}`],
     ["fetch", "--no-tags", "--depth=1", "origin", base],
     ["diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"],
+  ]);
+});
+
+test("a PR merge ignores files added to the base after the event snapshot", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "studio-windows-light-base-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => spawnSync("git", [
+    "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args,
+  ], { cwd, encoding: "utf8", windowsHide: true });
+  const run = (...args) => {
+    const result = git(...args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const commit = (name, content) => {
+    writeFileSync(join(cwd, name), content);
+    run("add", "--", name);
+    run("commit", "--quiet", "-m", name);
+    return run("rev-parse", "HEAD");
+  };
+  run("init", "--quiet", "-b", "main");
+  const eventBase = commit("base.md", "base");
+  run("switch", "--quiet", "-c", "feature");
+  const featureHead = commit("proposal.md", "proposal");
+  run("switch", "--quiet", "main");
+  commit("unrelated-mail.tsx", "base change");
+  run("merge", "--quiet", "--no-ff", "-m", "PR merge", "feature");
+  assert.deepEqual(run("diff", "--name-only", eventBase, "HEAD").split(/\r?\n/), [
+    "proposal.md", "unrelated-mail.tsx",
+  ]);
+  const event = head => ({ pull_request: { base: { sha: eventBase }, head: { sha: head } } });
+  assert.deepEqual(changedFiles(event(featureHead), "pull_request", git), ["proposal.md"]);
+  assert.deepEqual(changedFiles(event(eventBase), "pull_request", git), [
+    "proposal.md", "unrelated-mail.tsx",
   ]);
 });
 
