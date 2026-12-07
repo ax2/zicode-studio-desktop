@@ -84,7 +84,7 @@ pub struct CapabilityBroker {
     #[cfg(test)]
     pub(crate) worker_observer: Option<WorkerObserver>,
     #[cfg(test)]
-    habits_fixture_digest: Option<String>,
+    pub(crate) habits_fixture_digest: Option<String>,
     data_root: PathBuf,
     notes: NotesVault,
     workspace_roots: Option<Arc<RwLock<HashMap<String, PathBuf>>>>,

@@ -2,6 +2,14 @@
 use super::*;
 
 const HABITS_PACKAGE_ID: &str = "com.zicode.habits.studio-package";
+
+pub(super) fn handles_host_operation(plugin: &str, capability: &str) -> bool {
+    plugin == HABITS_PACKAGE_ID
+        && matches!(
+            capability,
+            "habits.list" | "habits.upsert" | "habits.toggle" | "habits.remove"
+        )
+}
 // An official package has not yet been frozen. Never add fixture digests here.
 const TRUSTED_HABITS_PACKAGE_DIGESTS: &[&str] = &[];
 

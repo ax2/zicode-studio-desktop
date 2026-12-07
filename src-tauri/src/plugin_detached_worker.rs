@@ -65,6 +65,7 @@ impl CapabilityBroker {
         self.worker_reservations
             .retain(|_, entry| entry.lease.strong_count() > 0);
         if !external
+            || habits_host::handles_host_operation(&request.plugin_id, &request.capability_id)
             || key.as_ref().is_some_and(|key| {
                 self.idempotency.contains_key(key) || self.worker_reservations.contains_key(key)
             })
