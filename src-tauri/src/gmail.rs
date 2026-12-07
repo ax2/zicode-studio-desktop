@@ -4,6 +4,7 @@ mod attachment;
 mod authorization_tests;
 mod oauth;
 pub(crate) mod reply;
+mod sign_in;
 mod sync;
 mod store;
 #[cfg(test)]
@@ -13,6 +14,7 @@ use oauth::{Config, Result, READ, SEND};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use sign_in::SignIns;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock},
@@ -20,6 +22,7 @@ use std::{
 use tauri::{Manager, WebviewWindow};
 use tauri_plugin_shell::ShellExt;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 const TOKEN: &str = "https://oauth2.googleapis.com/token";
 const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
@@ -73,6 +76,7 @@ fn clear_secret(key: &str) -> Result<()> {
 struct Gate {
     generation: u64,
     stop: CancellationToken,
+    sign_ins: SignIns,
 }
 impl Gate {
     fn invalidate(&mut self) {
@@ -80,11 +84,34 @@ impl Gate {
         self.stop = CancellationToken::new();
         self.generation = self.generation.wrapping_add(1);
     }
+
+    fn start_sign_in(&mut self, owner: &str, id: Uuid) -> Result<()> {
+        self.sign_ins.start(owner, id)?;
+        self.invalidate();
+        Ok(())
+    }
+
+    fn cancel_sign_in(&mut self, owner: &str, id: Uuid) {
+        if self.sign_ins.cancel(owner, id) {
+            self.invalidate();
+        }
+    }
 }
 #[derive(Default)]
 struct AccountGate {
     state: Mutex<Gate>,
     network: tokio::sync::Mutex<()>,
+}
+struct SignInAttempt<'a> {
+    account: &'a AccountGate,
+    id: Uuid,
+}
+impl Drop for SignInAttempt<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut gate) = self.account.state.lock() {
+            gate.sign_ins.finish(self.id);
+        }
+    }
 }
 type Gates = Mutex<HashMap<String, Arc<AccountGate>>>;
 static GATES: OnceLock<Gates> = OnceLock::new();
@@ -119,8 +146,15 @@ fn saved_grant_status(saved: Option<&Saved>, client_id: Option<&str>) -> Value {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
     Status,
+    PrepareConnect,
+    #[serde(rename_all = "camelCase")]
     Connect {
+        attempt_id: Uuid,
         send: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    CancelConnect {
+        attempt_id: Uuid,
     },
     #[serde(rename_all = "camelCase")]
     ConfigureClient {
@@ -249,11 +283,23 @@ pub(crate) async fn mail_gmail(
                 *revision,
             )?)
         }
+        Request::PrepareConnect => {
+            if !crate::desktop_profile::system_credentials_enabled() {
+                return Err("gmail_credentials_disabled".into());
+            }
+            let mut g = gate.state.lock().map_err(|_| "gmail_unavailable")?;
+            return Ok(json!({ "attemptId": g.sign_ins.prepare(window.label())? }));
+        }
+        Request::CancelConnect { attempt_id } => {
+            let mut g = gate.state.lock().map_err(|_| "gmail_unavailable")?;
+            g.cancel_sign_in(window.label(), *attempt_id);
+            return Ok(Value::Null);
+        }
         Request::Cancel => {
-            gate.state
-                .lock()
-                .map_err(|_| "gmail_unavailable")?
-                .invalidate();
+            let mut g = gate.state.lock().map_err(|_| "gmail_unavailable")?;
+            if !g.sign_ins.is_active() {
+                g.invalidate();
+            }
             return Ok(Value::Null);
         }
         _ => {}
@@ -304,11 +350,15 @@ pub(crate) async fn mail_gmail(
     }
     let (generation, stop) = {
         let mut g = gate.state.lock().map_err(|_| "gmail_unavailable")?;
-        if matches!(
-            request,
-            Request::Connect { .. } | Request::Disconnect { .. } | Request::ConfigureClient { .. } | Request::ClearClient
-        ) {
-            g.invalidate()
+        match &request {
+            Request::Connect { attempt_id, .. } => {
+                g.start_sign_in(window.label(), *attempt_id)?;
+            }
+            Request::Disconnect { .. } | Request::ConfigureClient { .. } | Request::ClearClient => {
+                g.sign_ins.clear();
+                g.invalidate();
+            }
+            _ => {}
         }
         if download
             .as_ref()
@@ -317,6 +367,10 @@ pub(crate) async fn mail_gmail(
             return Err("gmail_cancelled".into());
         }
         (g.generation, g.stop.clone())
+    };
+    let _sign_in = match &request {
+        Request::Connect { attempt_id, .. } => Some(SignInAttempt { account: &gate, id: *attempt_id }),
+        _ => None,
     };
     let current = || -> Result<std::sync::MutexGuard<'_, Gate>> {
         let g = gate.state.lock().map_err(|_| "gmail_unavailable")?;
@@ -393,14 +447,17 @@ pub(crate) async fn mail_gmail(
         return Ok(json!({"connected":false,"revoked":revoked}));
     }
     let cfg = Config::load(&key)?;
-    if let Request::Connect { send } = request {
+    if let Request::Connect { send, .. } = request {
         let login = oauth::Login::bind().await?;
         let url = login.url(&cfg.id, &address, send)?;
-        #[allow(deprecated)]
-        window
-            .shell()
-            .open(url.to_string(), None)
-            .map_err(|_| "gmail_browser_unavailable")?;
+        {
+            let _g = current()?;
+            #[allow(deprecated)]
+            window
+                .shell()
+                .open(url.to_string(), None)
+                .map_err(|_| "gmail_browser_unavailable")?;
+        }
         let code = login.wait(&stop).await?;
         let mut tok = oauth::until_cancelled(
             &stop,

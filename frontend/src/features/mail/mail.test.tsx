@@ -40,6 +40,7 @@ it.each([
       case "downloadAttachment":
         if (request.accountId === "peer") throw Error(isGmail ? "gmail_reauthorize" : "mail_client_password_or_admin_policy");
         return {saved: true};
+      case "prepareConnect": return { attemptId: "test-sign-in" };
       case "connect": return {connected: true, read: true, send: false};
       case "setPassword": return {configured: true};
       case "delivery": return {status: null};
@@ -105,6 +106,7 @@ it("ignores an old search-body rejection after the account is reauthorized", asy
       case "cachedBody": return null;
       case "read": return pending;
       case "disconnect": return {connected: false, revoked: true};
+      case "prepareConnect": return { attemptId: "test-sign-in" };
       case "connect": return {connected: true, read: true, send: true};
       case "delivery": return {status: null};
       default: throw Error("Unexpected invocation " + request.kind);
@@ -873,6 +875,7 @@ it("keeps an expired Gmail inbox attachment offline until its own account reconn
   if (!backend) throw Error("Missing Gmail fixture");
   let reconnected = false;
   gmail.mockImplementation(async request => {
+    if (request.kind === "prepareConnect") return { attemptId: "test-sign-in" };
     if (request.kind === "connect") {
       reconnected = true;
       return { connected: true, read: true, send: false };
@@ -927,6 +930,7 @@ it("ignores an expired attachment response from before the Gmail account reconne
     if (request.kind === "downloadAttachment") {
       return new Promise((_resolve, reject) => { rejectDownload = reject; });
     }
+    if (request.kind === "prepareConnect") return { attemptId: "test-sign-in" };
     if (request.kind === "connect") return { connected: true, read: true, send: false };
     return backend(request);
   });
@@ -1058,6 +1062,7 @@ it.each(["gmail_reauthorize", "gmail_permission_denied"])(
         };
         case "delivery": return { status: null };
         case "send": throw Error(error);
+        case "prepareConnect": return { attemptId: "test-sign-in" };
         case "connect": return { connected: true, read: true, send: false };
         case "downloadAttachment": return { saved: true };
         default: throw Error("Unexpected Gmail request");
@@ -1183,6 +1188,7 @@ it.each(["gmail", "alibaba"] as const)(
         case "send": throw Error("gmail_permission_denied");
         case "disconnect": connected = false; return { connected: false, revoked: true };
         case "forgetPassword": connected = false; return { configured: false };
+        case "prepareConnect": return { attemptId: "test-sign-in" };
         case "connect": connected = true; return { connected: true, read: true, send: false };
         case "setPassword": connected = true; return { configured: true };
         case "downloadAttachment": return { saved: true };
@@ -1312,6 +1318,7 @@ it.each(["gmail", "alibaba"] as const)(
         case "cachedPage": return gmail ? { items: [], nextCursor: null } : { uidValidity: 7, messages: [], next: null };
         case "disconnect": connected = false; return { connected: false, revoked: true };
         case "forgetPassword": connected = false; return { configured: false };
+        case "prepareConnect": return { attemptId: "test-sign-in" };
         case "connect": connected = true; return { connected: true, read: true, send: false };
         case "setPassword": connected = true; return { configured: true };
         case "cachedBody":

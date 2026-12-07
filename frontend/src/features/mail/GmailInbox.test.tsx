@@ -7,13 +7,68 @@ const account=(id:string)=>({id,provider:"gmail",address:id+"@example.test"});
 const draft={id:"d",revision:4,recipient:"recipient@example.test",subject:"Saved subject",body:"Body checked before sending"};
 const entry={id:"abc",from:"News <sender@example.test>",subject:"Inbox fixture",date:"today",snippet:"preview"};
 afterEach(()=>{cleanup();vi.restoreAllMocks();setLocale("en")});
-function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")]){
+function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")],prepare?: (request: Input) => Promise<unknown>){
   setLocale("en");
   const local=vi.fn(async(r:Input)=>r.kind==="accounts"?accounts:[draft]);
-  const transport=vi.fn(remote);
+  let attempts = 0;
+  const transport = vi.fn(async (request: Input) => request.kind === "prepareConnect"
+    ? prepare?.(request) ?? { attemptId: `attempt-${++attempts}` }
+    : remote(request));
   const view=render(<Mail invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
+it("binds a late account-switch cancellation to the original Gmail sign-in", async () => {
+  const pending = new Map<unknown, (result: unknown) => void>();
+  let deliverCancel!: () => void;
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "cachedPage" || request.kind === "cachedLabels") return null;
+    if (request.kind === "connect") return new Promise(resolve => pending.set(request.attemptId, resolve));
+    if (request.kind === "cancelConnect") return new Promise(resolve => {
+      deliverCancel = () => { pending.delete(request.attemptId); resolve(null); };
+    });
+    throw Error("Unexpected Gmail request");
+  }, [account("one"), account("two")]);
+  const select = await screen.findByRole("combobox", { name: "Mail account" });
+  async function start() {
+    const button = await screen.findByRole("button", { name: "Sign in to read Gmail" });
+    await waitFor(() => expect(button.matches(":disabled")).toBe(false));
+    fireEvent.click(button);
+  }
+  await start();
+  await waitFor(() => expect(pending.has("attempt-1")).toBe(true));
+  fireEvent.change(select, { target: { value: "two" } });
+  await waitFor(() => expect(select).toHaveProperty("value", "two"));
+  await waitFor(() => expect(deliverCancel).toBeTypeOf("function"));
+  fireEvent.change(select, { target: { value: "one" } });
+  await waitFor(() => expect(select).toHaveProperty("value", "one"));
+  await start();
+  await waitFor(() => expect(pending.has("attempt-2")).toBe(true));
+  await act(async () => deliverCancel());
+  expect(pending.has("attempt-1")).toBe(false);
+  expect(calls.mock.calls.map(([request]) => request).filter(request => request.kind === "cancelConnect"))
+    .toEqual([{ kind: "cancelConnect", accountId: "one", attemptId: "attempt-1" }]);
+  await act(async () => pending.get("attempt-2")?.({ connected: true, read: true }));
+  await screen.findByText("Gmail is connected for reading.");
+});
+
+it("retires a preparation that arrives after the user canceled without opening Google sign-in", async () => {
+  let prepared!: (result: unknown) => void;
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: false };
+    if (["cachedPage", "cachedLabels", "cancelConnect"].includes(String(request.kind))) return null;
+    throw Error("Unexpected Gmail request");
+  }, [account("one")], () => new Promise(resolve => { prepared = resolve; }));
+  const signIn = await screen.findByRole("button", { name: "Sign in to read Gmail" });
+  await waitFor(() => expect(signIn.matches(":disabled")).toBe(false));
+  fireEvent.click(signIn);
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel sign-in" }));
+  await screen.findByText("Sign-in canceled.");
+  await act(async () => prepared({ attemptId: "old" }));
+  expect(calls).toHaveBeenCalledWith({ kind: "cancelConnect", accountId: "one", attemptId: "old" });
+  expect(calls.mock.calls.some(([request]) => request.kind === "connect" || request.kind === "cancel")).toBe(false);
+});
+
 it.each([false, true])("rechecks Gmail read access after attachment permission denial: %s", async readAllowed => {
   let statusReads = 0;
   const { calls } = fixture(async request => {
@@ -589,7 +644,7 @@ it.each(["list", "labels", "read"])("retains confirmed Gmail connection loss fro
 
   fireEvent.click(reconnect());
   await inbox().findByText("Gmail is connected for reading.");
-  expect(calls).toHaveBeenCalledWith({ kind: "connect", accountId: "one", send: false });
+  expect(calls).toHaveBeenCalledWith({ kind: "connect", accountId: "one", send: false, attemptId: "attempt-1" });
   expect(read().matches(":disabled")).toBe(false);
   expect(send.matches(":disabled")).toBe(true);
   expect(calls.mock.calls.some(([r]) => r.kind === "send")).toBe(false);
@@ -687,7 +742,7 @@ it("cancels browser authorization; a late successful result cannot grant sending
   let done:((v:unknown)=>void)|undefined;
   const v=fixture(async r=>{
     if(r.kind==="status")return {connected:false};
-    if(r.kind==="cachedPage"||r.kind==="cancel")return null;
+    if(r.kind==="cachedPage"||r.kind==="cancelConnect")return null;
     if(r.kind==="connect")return new Promise(resolve=>{done=resolve});
     throw Error("unexpected");
   });
@@ -712,7 +767,7 @@ it.each([false, true])("retries a saved Gmail grant when credentials fail after 
       case "cachedBody": return { ...entry, plainText: "Keep reading after Gmail cancellation" };
       case "delivery": return null;
       case "connect": return new Promise(resolve => { finishConnect = resolve; });
-      case "cancel": return null;
+      case "cancelConnect": return null;
       default: throw Error("Unexpected Gmail request");
     }
   });
@@ -727,6 +782,7 @@ it.each([false, true])("retries a saved Gmail grant when credentials fail after 
   const start = inbox.getByRole("button", { name: connected ? "Reconnect Gmail" : "Sign in to read Gmail" });
   start.focus();
   fireEvent.click(start);
+  await waitFor(() => expect(finishConnect).toBeTypeOf("function"));
   fireEvent.click(await inbox.findByRole("button", { name: "Cancel sign-in" }));
   const retry = await inbox.findByRole("button", { name: "Retry saved Gmail connection" });
   expect(inbox.getByText("Sign-in canceled.")).toBeTruthy();
@@ -743,8 +799,9 @@ it.each([false, true])("retries a saved Gmail grant when credentials fail after 
   expect(inbox.getByRole("button", { name: "Refresh from server" }).matches(":disabled")).toBe(false);
   expect(send.matches(":disabled")).toBe(true);
   expect(calls.mock.calls.map(([request]) => request)).toEqual([
-    { kind: "connect", accountId: "one", send: connected },
-    { kind: "cancel", accountId: "one" },
+    { kind: "prepareConnect", accountId: "one" },
+    { kind: "connect", accountId: "one", send: connected, attemptId: "attempt-1" },
+    { kind: "cancelConnect", accountId: "one", attemptId: "attempt-1" },
     { kind: "status", accountId: "one" },
     { kind: "status", accountId: "one" },
   ]);
@@ -957,7 +1014,7 @@ it.each(["cancel", "denied", "moved"] as const)("keeps the Gmail authorization k
   const v = fixture(async request => {
     switch (request.kind) {
       case "status": return { connected: false };
-      case "cachedPage": case "cachedLabels": case "cancel": return null;
+      case "cachedPage": case "cachedLabels": case "cancelConnect": return null;
       case "connect": return new Promise((_, reject) => { deny = reject; });
       default: throw Error("Unexpected Gmail request");
     }
