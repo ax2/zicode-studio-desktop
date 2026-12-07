@@ -5,6 +5,8 @@ export default {
   "Default output missing. Custom builds may use another directory.": "默认位置暂无输出。自定义构建可能使用其他目录。",
   "Could not verify the default output.": "无法核实默认位置的输出。",
   "Homepage recommendations": "首页推荐",
+  "Git sync": "Git 同步",
+  "Git sync is unavailable. Check Git and the repository, then reopen this folder. You can still edit articles locally.": "Git 同步不可用。请检查 Git 和仓库状态，然后重新打开此目录；文章仍可在本地编辑。",
   "Site preview and publishing": "站点预览和发布",
   "Build site locally": "在本机构建站点",
   "Choose Hugo and review build": "选择 Hugo 并核对构建范围",

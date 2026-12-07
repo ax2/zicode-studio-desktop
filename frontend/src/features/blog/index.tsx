@@ -265,11 +265,12 @@ export function Blog({ invoke }: { invoke: Invoke }) {
       {root && site && (
         <div className="blog-layout">
           <aside>
-            {site.defaultHomepage && (
+            {(site.defaultHomepage || site.gitAvailable === false) && (
               <SiteDetails
                 key={root}
                 homepage={site.defaultHomepage}
                 recommendations={picks !== null}
+                gitAvailable={site.gitAvailable}
               >
                 {site.localPublishing ? (
                   <>
