@@ -32,8 +32,10 @@ export function NoteTreeItem({ store, note }: { store: NotesStore; note: NoteSum
     if (dragRef.current || event.button !== 0) return;
     const startX = event.clientX;
     const startY = event.clientY;
+    const pointerId = event.pointerId;
     dragRef.current = { startX, startY, active: false, ghost: null, targetId: null };
     const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
       const session = dragRef.current;
       if (!session) return;
       const dx = moveEvent.clientX - session.startX;
@@ -55,6 +57,7 @@ export function NoteTreeItem({ store, note }: { store: NotesStore; note: NoteSum
       }
     };
     const onUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onUp);
@@ -62,7 +65,9 @@ export function NoteTreeItem({ store, note }: { store: NotesStore; note: NoteSum
       dragRef.current = null;
       document.body.classList.remove("notes-dragging");
       if (session?.ghost) session.ghost.remove();
-      const targetId = session?.active ? dropTargetIdAt(upEvent.clientX, upEvent.clientY) : null;
+      const targetId = session?.active && upEvent.type === "pointerup"
+        ? dropTargetIdAt(upEvent.clientX, upEvent.clientY)
+        : null;
       store.getState().setDragTarget(null);
       if (targetId && session && targetId !== note.notebookId) {
         void store.getState().moveNoteTo(note.notebookId, note.id, targetId);
