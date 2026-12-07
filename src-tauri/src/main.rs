@@ -31,6 +31,8 @@ mod restore_startup;
 mod blog_deploy;
 mod clipboard_inbox;
 mod credential_broker;
+mod desktop_scene_credentials;
+use desktop_scene_credentials::{delete_scene_credential, scene_credential_status, store_scene_credential};
 mod desktop_automation;
 use desktop_automation::{
     background_automation_login_start_enabled, background_automation_worker_status,
@@ -205,15 +207,6 @@ use project_file_picker::{
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_dialog::MessageDialogKind;
 
-#[tauri::command]
-fn store_scene_credential(
-    scene_id: String,
-    provider: String,
-    secret: String,
-) -> Result<(), String> {
-    credential_broker::store_scene_credential(&scene_id, &provider, &secret)
-}
-
 /// Show a best-effort desktop notification for background work on supported
 /// Windows, macOS and Linux notification backends.
 /// Best-effort: failures are logged and never surface to the caller.
@@ -254,19 +247,6 @@ mod desktop_notification_tests {
             "desktop notification backend failed: {result:?}",
         );
     }
-}
-
-#[tauri::command]
-fn delete_scene_credential(scene_id: String, provider: String) -> Result<(), String> {
-    credential_broker::delete_scene_credential(&scene_id, &provider)
-}
-
-#[tauri::command]
-fn scene_credential_status(
-    scene_id: String,
-    provider: String,
-) -> Result<credential_broker::CredentialStatus, String> {
-    credential_broker::scene_credential_status(&scene_id, &provider)
 }
 
 #[tauri::command]
