@@ -127,6 +127,7 @@ export function setupMobileExperience({
     root.render(
         createElement(MobileExperienceBridge, {
         store,
+        connectionSlot: documentRef.querySelector<HTMLElement>(".session-header .header-left"),
         onRetry: recoverConnection,
         onInstall: () => void acceptInstall(),
         onDismiss: dismissInstall,
