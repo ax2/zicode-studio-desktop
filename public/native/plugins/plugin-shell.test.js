@@ -847,6 +847,24 @@ describe("setupPluginShell", () => {
     expect(requested.mock.calls[0][0].detail).toEqual({ open: true });
   });
 
+  it.each(["core.settings", "com.zicode.automation"])("opens %s from compact navigation without covering its content", async (id) => {
+    const shell = setupPluginShell({ registry: registry() });
+    const requested = vi.fn();
+    document.addEventListener("zicode:function-area-request", requested);
+    try {
+      await vi.waitFor(() => expect(shell.getActivePluginId()).toBe("core.chat"));
+      document.querySelector("[data-mobile-activity-more]").click();
+      document.querySelector(`[data-mobile-plugin-id="${id}"]`).click();
+      await vi.waitFor(() => expect(requested).toHaveBeenCalledOnce());
+      expect(shell.getActivePluginId()).toBe(id);
+      expect(requested.mock.calls[0][0].detail).toEqual({ open: false });
+      expect(document.querySelector("[data-mobile-activity-menu]").hidden).toBe(true);
+    } finally {
+      document.removeEventListener("zicode:function-area-request", requested);
+      shell.destroy();
+    }
+  });
+
   it("restores the previous application when browser Back reveals its history state", async () => {
     const shell = setupPluginShell({ registry: registry() });
     document.querySelector('[data-plugin-id="com.zicode.notes"]').click();
