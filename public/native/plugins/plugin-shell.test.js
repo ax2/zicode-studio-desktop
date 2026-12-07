@@ -559,10 +559,11 @@ describe("setupPluginShell", () => {
   });
 
   it("renders application activities while preserving Chat as the default surface", async () => {
+    delete document.body.dataset.activePlugin;
     const shell = setupPluginShell({ registry: registry() });
 
+    await vi.waitFor(() => expect(document.body.dataset.activePlugin).toBe("core.chat"));
     expect(shell.getActivePluginId()).toBe("core.chat");
-    expect(document.body.dataset.activePlugin).toBe("core.chat");
     expect(document.getElementById("messages").classList.contains("hidden")).toBe(false);
     expect(document.querySelector('[data-plugin-id="com.zicode.notes"]')).not.toBeNull();
     expect(
