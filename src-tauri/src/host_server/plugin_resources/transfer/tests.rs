@@ -24,11 +24,19 @@ fn reinstall_target_with_mime(host: &HostServer, package: &std::path::Path, mime
         serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
     manifest["contributes"]["capabilities"][0]["resourceInputMimeTypes"] = json!([mime_type]);
     std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    host.state
-        .plugins
-        .lock()
-        .unwrap()
-        .install_developer(package)
+    let mut registry = host.state.plugins.lock().unwrap();
+    registry.install_developer(package).unwrap();
+    let id = "com.zicode.studio.transfer-target";
+    let installed = registry.execution_plugin("programming", id).unwrap();
+    assert!(!installed.enabled);
+    assert!(!installed
+        .permission_grants
+        .get("resource.read")
+        .copied()
+        .unwrap_or(false));
+    registry.set_enabled("programming", id, true).unwrap();
+    registry
+        .set_permission("programming", id, "resource.read", true)
         .unwrap();
 }
 
