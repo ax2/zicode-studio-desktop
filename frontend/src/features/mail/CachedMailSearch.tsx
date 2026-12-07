@@ -90,6 +90,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const refreshRetry = useRef<HTMLButtonElement>(null);
   const refreshRetryInFlight = useRef(false);
   const firstResult = useRef<HTMLButtonElement>(null);
+  const pendingPageControl = useRef<HTMLButtonElement | null>(null);
   const paginationFocus = useRef<HTMLButtonElement | null>(null);
   const readingHeading = useRef<HTMLHeadingElement>(null);
   const openedResult = useRef<{button: HTMLButtonElement; focusPending: boolean} | null>(null);
@@ -138,6 +139,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const clear=useCallback(()=>{
     requestedOffset.current = null;
     displayedOffset.current = null;
+    pendingPageControl.current = null;
     paginationFocus.current = null;
     ++searchGeneration.current;
     updatedAccounts.current.clear();
@@ -201,6 +203,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     setBusy(true);
     setError(false);
     if (!background) {
+      pendingPageControl.current = button ?? null;
       updatedAccounts.current.clear();
       setFailedRefresh(null);
     }
@@ -226,7 +229,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       updatedAccounts.current.clear();
       displayedOffset.current = nextOffset;
       requestedOffset.current = nextOffset;
-      const focusOwner = button ?? refreshRetry.current;
+      const focusOwner = pendingPageControl.current ?? button ?? refreshRetry.current;
       paginationFocus.current = focusOwner && focusOwner.ownerDocument.activeElement === focusOwner ? focusOwner : null;
       setFailedRefresh(null);
       setPage(results);
@@ -239,6 +242,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       }
     } finally {
       if (version === searchGeneration.current) {
+        pendingPageControl.current = null;
         refreshRetryInFlight.current = false;
         setBusy(false);
       }
