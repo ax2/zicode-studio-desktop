@@ -1,5 +1,77 @@
 use super::*;
 
+pub(super) async fn websocket_upgrade(
+    State(state): State<Arc<HostState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+    websocket: WebSocketUpgrade,
+) -> Response {
+    if state.lifecycle.stopping() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    if !websocket_origin_allowed(peer.ip(), &headers, &state.allowed_origins) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    // A remote UI can reach this loopback listener from the same machine.
+    // Its Origin must not grant the desktop role merely because peer_ip is loopback.
+    let require_remote_auth = headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|origin| origin.to_str().ok())
+        .is_some_and(|origin| origin != state.allowed_origin.as_str());
+    let lease = state.lifecycle.lease();
+    websocket
+        .max_message_size(MAX_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| async move {
+            let _lease = lease;
+            handle_websocket(socket, state, peer.ip(), require_remote_auth).await;
+        })
+}
+
+/// WebSocket upgrade for the public tunnel gateway. Tunneled connections
+/// arrive from the loopback address, so the normal loopback exemption would
+/// let unauthenticated clients in; here a remote device token is always
+/// required.
+pub(super) async fn websocket_upgrade_public(
+    State(state): State<Arc<HostState>>,
+    headers: axum::http::HeaderMap,
+    websocket: WebSocketUpgrade,
+) -> Response {
+    if state.lifecycle.stopping() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    if !websocket_origin_allowed_strict(&headers, &state.allowed_origins) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let lease = state.lifecycle.lease();
+    websocket
+        .max_message_size(MAX_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| async move {
+            let _lease = lease;
+            handle_websocket(socket, state, IpAddr::V4(Ipv4Addr::LOCALHOST), true).await;
+        })
+}
+
+pub(super) fn websocket_origin_allowed(
+    peer_ip: IpAddr,
+    headers: &HeaderMap,
+    allowed_origins: &HashSet<String>,
+) -> bool {
+    match headers.get(axum::http::header::ORIGIN) {
+        Some(origin) => origin
+            .to_str()
+            .is_ok_and(|origin| allowed_origins.contains(origin)),
+        None => peer_ip.is_loopback(),
+    }
+}
+
+fn websocket_origin_allowed_strict(headers: &HeaderMap, allowed_origins: &HashSet<String>) -> bool {
+    headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|origin| origin.to_str().ok())
+        .is_some_and(|origin| allowed_origins.contains(origin))
+}
+
+
 pub(super) async fn handle_websocket(
     mut socket: WebSocket,
     state: Arc<HostState>,
