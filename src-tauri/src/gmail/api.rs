@@ -6,6 +6,7 @@ use base64::{
 use futures_util::{stream, StreamExt, TryStreamExt};
 use reqwest::Client;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 pub const BASE: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -421,6 +422,16 @@ fn attachment_name(part: &Value) -> &str {
         .filter(|s| !s.is_empty())
         .unwrap_or("attachment.bin")
 }
+fn attachment_source(part: &Value) -> Option<String> {
+    let part_id = part["partId"].as_str();
+    let remote_id = part["body"]["attachmentId"].as_str();
+    let inline = part["body"]["data"].as_str().map(|data| data.trim_end_matches('='));
+    if part_id.is_none() && remote_id.is_none() && inline.is_none() {
+        return None;
+    }
+    let identity = json!([part_id, remote_id, inline]);
+    Some(format!("{:x}", Sha256::digest(identity.to_string().as_bytes())))
+}
 async fn full_message(client: &Client, base: &str, token: &str, id: &str) -> Result<Value> {
     if !valid_id(id) {
         return Err("gmail_invalid");
@@ -446,7 +457,7 @@ pub async fn read(client: &Client, base: &str, token: &str, id: &str) -> Result<
     result["attachments"] = json!(parts
         .iter()
         .enumerate()
-        .map(|(id, p)| json!({"id":id,"name":attachment_name(p),"size":p["body"]["size"]}))
+        .map(|(id, p)| json!({"id":id,"name":attachment_name(p),"size":p["body"]["size"],"source":attachment_source(p)}))
         .collect::<Vec<_>>());
     let body = body_part(&m["payload"], "text/plain", 0)?;
     let html = match body_part(&m["payload"], "text/html", 0) {
@@ -473,7 +484,10 @@ pub async fn attachment(
     let part = parts.get(index).ok_or("mail_attachment_missing")?;
     let body = &part["body"];
     let size = body["size"].as_u64().ok_or("gmail_invalid_response")?;
-    if expected["name"] != attachment_name(part) || expected["size"].as_u64() != Some(size) {
+    if expected["name"] != attachment_name(part)
+        || expected["size"].as_u64() != Some(size)
+        || expected["source"].as_str().is_some_and(|source| attachment_source(part).as_deref() != Some(source))
+    {
         return Err("mail_attachment_changed");
     }
     if size > LIMIT {

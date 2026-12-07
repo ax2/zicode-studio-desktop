@@ -867,6 +867,46 @@ it.each(["gmail", "alibaba"] as const)("refreshes the identified %s message afte
   expect(onReadRejected).not.toHaveBeenCalled();
 });
 
+it.each(["gmail", "alibaba"] as const)("keeps the clicked %s attachment selection through an explicit reread", async provider => {
+  setLocale("en");
+  const gmail = provider === "gmail";
+  const hit = { ...secondHit, provider, epoch: gmail ? null : 7, folder: gmail ? null : "Archive" };
+  const accounts = [firstHit, hit].map(item => ({id: item.account, address: item.address, provider: item.provider}));
+  const local = vi.fn(async () => ({items: [firstHit, hit], more: false}));
+  const attachment = {id: 0, name: "same.pdf", size: 4};
+  const ref = gmail ? {accountId: "b", id: "42"} : {accountId: "b", folder: "Archive", uid: 42, uidValidity: 7};
+  const transport = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedBody" || request.kind === "read") {
+      const cached = request.kind === "cachedBody";
+      const body = cached ? "Originally opened message" : "Explicitly refreshed message";
+      return {text: body, plainText: body, attachments: [{...attachment, selection: cached ? "original" : "updated"}]};
+    }
+    if (request.kind === "downloadAttachment") {
+      if (request.selection === "original") throw Error("mail_attachment_changed");
+      if (request.selection === "updated") return {saved: true};
+    }
+    throw Error("Unexpected mail operation");
+  });
+  render(<CachedMailSearch accounts={accounts} current="a" invoke={local as Invoke} observedReadAccess={new Map([["b", true]])}
+    gmail={gmail ? transport as Invoke : undefined} alibaba={gmail ? undefined : transport as Invoke}/>);
+  fireEvent.change(screen.getByLabelText("Search scope"), {target: {value: ""}});
+  fireEvent.change(screen.getByLabelText("Search cached mail"), {target: {value: "fixture"}});
+  fireEvent.click(screen.getByRole("button", {name: "Search"}));
+  fireEvent.click(await screen.findByRole("button", {name: /Second fixture/}));
+  fireEvent.click(await screen.findByRole("button", {name: "Download attachment same.pdf"}));
+  const refresh = await screen.findByRole("button", {name: "Refresh message for attachments"});
+  expect(screen.getByText("Originally opened message")).toBeTruthy();
+  fireEvent.click(refresh);
+  await screen.findByText("Explicitly refreshed message");
+  const calls = () => transport.mock.calls.map(([request]) => request).filter(request => request.kind !== "cachedLabels");
+  const originalDownload = {kind: "downloadAttachment", ...ref, part: 0, selection: "original"};
+  expect(calls()).toEqual([{kind: "cachedBody", ...ref}, originalDownload, {kind: "read", ...ref}]);
+  fireEvent.click(screen.getByRole("button", {name: "Download attachment same.pdf"}));
+  await screen.findByText("Attachment saved.");
+  expect(calls().at(-1)).toEqual({...originalDownload, selection: "updated"});
+});
+
 it("keeps a late stale attachment response out of the new search reader", async () => {
   let finishDownload!: (error: Error) => void;
   const pending = new Promise<never>((_resolve, reject) => { finishDownload = reject; });

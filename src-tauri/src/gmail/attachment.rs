@@ -42,6 +42,45 @@ mod tests {
     use tokio::sync::Notify;
 
     #[tokio::test]
+    async fn same_name_and_size_do_not_authorize_a_different_remote_part() {
+        use std::sync::atomic::AtomicBool;
+
+        let replaced = Arc::new(AtomicBool::new(false));
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let app = Router::new()
+            .route("/me/messages/42", get({
+                let replaced = replaced.clone();
+                move || async move {
+                    let source = if replaced.load(Ordering::Relaxed) { "replacement" } else { "original" };
+                    Json(json!({"id":"42","payload":{"mimeType":"application/octet-stream",
+                        "filename":"proof.bin","partId":"0","body":{"attachmentId":source,"size":4}}}))
+                }
+            }))
+            .route("/me/messages/42/attachments/{id}", get({
+                let fetches = fetches.clone();
+                move || async move {
+                    fetches.fetch_add(1, Ordering::Relaxed);
+                    Json(json!({"size":4,"data":"AP8BAg"}))
+                }
+            }));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base = format!("http://{}/me", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let original = api::read(&client, &base, "loopback-only", "42").await.unwrap();
+        replaced.store(true, Ordering::Relaxed);
+        assert_eq!(api::attachment(&client, &base, "loopback-only", "42", 0, &original["attachments"][0]).await,
+            Err("mail_attachment_changed"));
+        assert_eq!(fetches.load(Ordering::Relaxed), 0);
+
+        let updated = api::read(&client, &base, "loopback-only", "42").await.unwrap();
+        assert_eq!(api::attachment(&client, &base, "loopback-only", "42", 0, &updated["attachments"][0]).await.unwrap(),
+            [0, 255, 1, 2]);
+        assert_eq!(fetches.load(Ordering::Relaxed), 1);
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn confirmed_attachment_checks_cache_before_network_and_again_before_save() {
         let reads = Arc::new(AtomicUsize::new(0));
         let fetches = Arc::new(AtomicUsize::new(0));

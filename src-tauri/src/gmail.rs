@@ -11,6 +11,7 @@ mod store;
 mod tests;
 
 use oauth::{Config, Result, READ, SEND};
+use crate::mail_attachment::selection as attachment_selection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -191,6 +192,7 @@ pub(crate) enum Request {
     DownloadAttachment {
         id: String,
         part: usize,
+        selection: String,
     },
     #[serde(rename_all = "camelCase")]
     Send {
@@ -230,11 +232,12 @@ pub(crate) async fn mail_gmail(
     let path = root.join("mail").join("mail.sqlite3");
     let address = store::address(&path, &scope, &account_id)?;
     let cache_epoch = match request {
-        Request::Labels | Request::List { .. } | Request::Read { .. } | Request::DownloadAttachment { .. } => {
+        Request::Labels | Request::List { .. } | Request::Read { .. } | Request::CachedBody { .. } | Request::DownloadAttachment { .. } => {
             store::cache_generation(&path, &scope, &account_id)?
         }
         _ => 0,
     };
+    let attachment_scope = |id: &str| json!(["gmail",scope,account_id,id,cache_epoch]);
     let key = format!(
         "{:x}",
         Sha256::digest(format!(
@@ -269,7 +272,8 @@ pub(crate) async fn mail_gmail(
 
         }
         Request::CachedBody { id } => {
-            return Ok(store::cached(&path, &scope, &account_id, "body", id)?)
+            let body = store::cached(&path, &scope, &account_id, "body", id)?;
+            return Ok(attachment_selection::expose(body, &attachment_scope(id)));
         }
         Request::ReplyDraft { id } => {
             return Ok(store::reply_draft(&path, &scope, &account_id, id)?)
@@ -309,7 +313,17 @@ pub(crate) async fn mail_gmail(
         attachment::check_generation(&path, &scope, &account_id, cache_epoch)?;
         Ok(())
     };
-    let download = if let Request::DownloadAttachment { id, part } = &request {
+    let selected_attachment = |id: &str, part: usize, selection: &str| -> Result<Value> {
+        let body = store::cached(&path, &scope, &account_id, "body", id)?;
+        let item = body["attachments"]
+            .get(part)
+            .filter(|a| a["id"].as_u64() == Some(part as u64))
+            .cloned()
+            .ok_or("mail_attachment_missing")?;
+        attachment_selection::check(&attachment_scope(id), &item, selection)?;
+        Ok(item)
+    };
+    let download = if let Request::DownloadAttachment { id, part, selection } = &request {
         // Bind the explicit selection to the account grant active when it opened.
         let authorization_generation = gate
             .state
@@ -319,12 +333,7 @@ pub(crate) async fn mail_gmail(
         if !api::valid_id(id) {
             return Err("gmail_invalid".into());
         }
-        let body = store::cached(&path, &scope, &account_id, "body", id)?;
-        let item = body["attachments"]
-            .get(*part)
-            .filter(|a| a["id"].as_u64() == Some(*part as u64))
-            .cloned()
-            .ok_or("mail_attachment_missing")?;
+        let item = selected_attachment(id, *part, selection)?;
         let name = item["name"]
             .as_str()
             .ok_or("mail_attachment_missing")?
@@ -339,6 +348,7 @@ pub(crate) async fn mail_gmail(
             return Ok(json!({"saved":false}));
         };
         check_attachment_scope()?;
+        selected_attachment(id, *part, selection)?;
         Some((target, item, authorization_generation))
     } else {
         None
@@ -596,13 +606,14 @@ pub(crate) async fn mail_gmail(
             let data = api::read(&client, api::BASE, &access, &id).await?;
             let _g = current()?;
             store::cache(&path, &scope, &account_id, cache_epoch, "body", &id, &data)?;
-            data
+            attachment_selection::expose(data, &attachment_scope(&id))
         }
-        Request::DownloadAttachment { id, part } => {
+        Request::DownloadAttachment { id, part, selection } => {
             let (target, item, _) = download.ok_or("mail_attachment_missing")?;
             let verify = || -> std::result::Result<_, String> {
                 let guard = current()?;
                 check_attachment_scope()?;
+                selected_attachment(&id, part, &selection)?;
                 Ok(guard)
             };
             attachment::save_confirmed(

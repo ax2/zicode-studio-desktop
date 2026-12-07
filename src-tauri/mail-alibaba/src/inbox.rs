@@ -35,6 +35,15 @@ pub struct Attachment {
     pub id: usize,
     pub name: String,
     pub size: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<AttachmentSource>,
+}
+#[derive(PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AttachmentSource {
+    section: Vec<u32>,
+    content_id: Option<String>,
+    md5: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -1,4 +1,5 @@
 //! Trusted workspace IPC for the Alibaba mail adapter. Browser pages and Pi have no route to it.
+use crate::mail_attachment::selection as attachment_selection;
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -61,6 +62,7 @@ pub(crate) enum Request {
         uid_validity: u32,
         uid: u32,
         part: usize,
+        selection: String,
     },
     CachedBody {
         account_id: String,
@@ -170,6 +172,9 @@ pub(crate) async fn mail_alibaba(
         let adapter=Alibaba::default();
         let vault=||credential(&workspace_id,&id);
         let pwd=||password(&workspace_id,&id);
+        let attachment_scope = |mailbox: &Mailbox<'_>, epoch: u32, uid: u32| {
+            json!(["alibaba", workspace_id, id, mailbox.folder(), epoch, uid, mailbox.cache_generation()])
+        };
         match request {
           Request::ReplyDraft{uid_validity,uid,..}=>Ok(mailbox.reply_draft(&uuid::Uuid::new_v4().to_string(),uid_validity,uid)?),
           Request::CredentialStatus{..}=>{
@@ -205,24 +210,38 @@ pub(crate) async fn mail_alibaba(
           Request::CatchUp{limit,..}=>Ok(json!(mailbox.catch_up(&adapter,pwd()?.as_str(),limit)?)),
           Request::Sync{cursor,limit,..}=>Ok(json!(mailbox.sync(&adapter,pwd()?.as_str(),cursor,limit)?)),
           Request::CachedPage{cursor,limit,..}=>Ok(json!(mailbox.cached_page(cursor,limit)?)),
-          Request::Read{uid_validity,uid,..}=>Ok(json!(mailbox.read(&adapter,pwd()?.as_str(),uid_validity,uid)?)),
-          Request::CachedBody{uid_validity,uid,..}=>Ok(json!(mailbox.cached_body(uid_validity,uid)?)),
-          Request::DownloadAttachment{uid_validity,uid,part,..}=>{
-              mailbox.attachment_is_current(uid_validity)?;
-              let body=mailbox.cached_body(uid_validity,uid)?;
-              let attachment=body.attachments.get(part).filter(|a| a.id==part).ok_or("mail_attachment_missing")?;
+          Request::Read{uid_validity,uid,..}=>{
+              let body = mailbox.read(&adapter,pwd()?.as_str(),uid_validity,uid)?;
+              Ok(attachment_selection::expose(json!(body), &attachment_scope(&mailbox,uid_validity,uid)))
+          }
+          Request::CachedBody{uid_validity,uid,..}=>{
+              let body = mailbox.cached_body(uid_validity,uid)?;
+              Ok(attachment_selection::expose(json!(body), &attachment_scope(&mailbox,uid_validity,uid)))
+          }
+          Request::DownloadAttachment{uid_validity,uid,part,selection,..}=>{
+              let selected_attachment = || -> Result<studio_alibaba_mail::Attachment, &'static str> {
+                  mailbox.attachment_is_current(uid_validity)?;
+                  let body = mailbox.cached_body(uid_validity,uid).map_err(|error| {
+                      if error == "mail_cache_empty" { "mail_attachment_missing" } else { error }
+                  })?;
+                  let attachment = body.attachments.into_iter().nth(part).filter(|item| item.id == part)
+                      .ok_or("mail_attachment_missing")?;
+                  attachment_selection::check(&attachment_scope(&mailbox,uid_validity,uid), &json!(attachment), &selection)?;
+                  Ok(attachment)
+              };
+              let attachment = selected_attachment()?;
               let Some(target)=crate::mail_attachment::choose(&window,&attachment.name)? else { return Ok(json!({"saved":false})); };
               crate::resource_export_picker::context(&window,&workspace_id)?;
               let password = {
                   let _authorization = attachment_authorization()?;
-                  mailbox.attachment_is_current(uid_validity)?;
+                  selected_attachment()?;
                   pwd()?
               };
-              let bytes = mailbox.read_attachment(&adapter, password.as_str(), uid_validity, uid, attachment)?;
+              let bytes = mailbox.read_attachment(&adapter, password.as_str(), uid_validity, uid, &attachment)?;
               drop(password);
               let _authorization = attachment_authorization()?;
               crate::resource_export_picker::context(&window,&workspace_id)?;
-              mailbox.attachment_is_current(uid_validity)?;
+              selected_attachment()?;
               crate::mail_attachment::save(&target,&bytes)?;
               Ok(json!({"saved":true}))
           }

@@ -5,7 +5,7 @@ const MAX_ATTACHMENT: usize = 25 * 1024 * 1024;
 const MAX_ENCODED: usize = 36 * 1024 * 1024;
 
 struct Part {
-    path: Vec<u32>,
+    source: AttachmentSource,
     header: String,
     kind: String,
     name: Option<String>,
@@ -55,7 +55,12 @@ fn collect(tree: &BodyStructure<'_>, path: &mut Vec<u32>, parts: &mut Vec<Part>)
     let name=description.attachment_name().map(str::to_owned).or_else(||
         (common.disposition.as_ref().is_some_and(|d|d.ty.eq_ignore_ascii_case("attachment"))
          || !matches!(kind.as_str(),"text/plain"|"text/html")).then(||"attachment.bin".into()));
-    parts.push(Part{path:if path.is_empty(){vec![1]}else{path.clone()},header,kind,name,octets:other.octets as usize});
+    let source = AttachmentSource {
+        section: if path.is_empty() { vec![1] } else { path.clone() },
+        content_id: other.id.map(str::to_owned),
+        md5: other.md5.map(str::to_owned),
+    };
+    parts.push(Part{source,header,kind,name,octets:other.octets as usize});
     Ok(())
 }
 
@@ -78,10 +83,10 @@ fn structure(session:&mut imap::Session<Bounded>, uid:u32)->Result<(Summary,Vec<
 // Construct an independent MIME part from its typed BODYSTRUCTURE metadata and
 // its transfer-encoded payload. Never fetch the whole message or a sibling part.
 fn fetch_part(session:&mut imap::Session<Bounded>, uid:u32, part:&Part)->Result<Vec<u8>> {
-    let section=part.path.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
+    let section=part.source.section.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
     let requested=part.octets+1;
     let rows=session.uid_fetch(uid.to_string(),format!("(UID BODY.PEEK[{section}]<0.{requested}>)")).map_err(|_|"mail_read_failed")?;
-    let section = SectionPath::Part(part.path.clone(), None);
+    let section = SectionPath::Part(part.source.section.clone(), None);
     let bytes = rows
         .iter()
         .filter(|row| row.uid == Some(uid))
@@ -102,7 +107,7 @@ impl Alibaba {
         let mut attachments=Vec::new();let mut remaining=MAX_MESSAGE;let mut body_limited=false;
         for part in parts {
             if let Some(name)=part.name {
-                attachments.push(Attachment{id:attachments.len(),name,size:part.octets});continue;
+                attachments.push(Attachment{id:attachments.len(),name,size:part.octets,source:Some(part.source)});continue;
             }
             let is_html=part.kind=="text/html";
             if (is_html && html.is_some()) || (!is_html && text.is_some()){continue;}
@@ -123,7 +128,10 @@ impl Alibaba {
         if epoch!=validity{return Err("mail_inbox_changed");}
         let (_,parts)=structure(&mut session,uid)?;
         let part=parts.iter().filter(|p|p.name.is_some()).nth(expected.id).ok_or("mail_attachment_missing")?;
-        if part.name.as_ref()!=Some(&expected.name) || part.octets!=expected.size{return Err("mail_attachment_changed");}
+        if part.name.as_ref()!=Some(&expected.name) || part.octets!=expected.size
+            || expected.source.as_ref().is_some_and(|source| source != &part.source) {
+            return Err("mail_attachment_changed");
+        }
         if part.octets>MAX_ENCODED{return Err("mail_message_too_large");}
         let mime=fetch_part(&mut session,uid,part)?;
         let m=MessageParser::new().parse(&mime).ok_or("mail_mime_invalid")?;
