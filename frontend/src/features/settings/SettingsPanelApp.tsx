@@ -818,6 +818,7 @@ function ThinkingEffortControl({
 function WorkspaceBackupSection({ store }: { store: BackupStore }) {
   const backups = store((state) => state.backups);
   const queuedBackupId = store((state) => state.queuedBackupId);
+  const unconfirmedRestoreId = store((state) => state.unconfirmedRestoreId);
   const backupAvailable = store((state) => state.available);
   const loading = store((state) => state.loading);
   const creating = store((state) => state.creating);
@@ -834,7 +835,7 @@ function WorkspaceBackupSection({ store }: { store: BackupStore }) {
   const visibleBackups = [
     ...backups
       .filter(hasRestorableBackupMetadata)
-      .filter((backup, index) => index < 7 || backup.id === queuedBackupId),
+      .filter((backup, index) => index < 7 || backup.id === queuedBackupId || backup.id === unconfirmedRestoreId),
     ...backups.filter((backup) => !hasRestorableBackupMetadata(backup)),
   ];
 
@@ -886,6 +887,11 @@ function WorkspaceBackupSection({ store }: { store: BackupStore }) {
           {t("Restore queued. Restart ZiCode Studio to apply the backup.")}
         </p>
       )}
+      {unconfirmedRestoreId && (
+        <p className="settings-help" role="status">
+          {t("Restore status is unknown. Refresh before trying again.")}
+        </p>
+      )}
       {backups.length > 0 ? (
         <ul className="workspace-backup-list" aria-label={t("Workspace backups")}>
           {visibleBackups.map((backup) => (
@@ -918,7 +924,7 @@ function WorkspaceBackupSection({ store }: { store: BackupStore }) {
               <button
                 type="button"
                 className="ui-button ui-button--ghost ui-button--sm"
-                disabled={mutating || queuedBackupId === backup.id}
+                disabled={mutating || queuedBackupId === backup.id || unconfirmedRestoreId === backup.id}
                 onClick={async () => {
                   if (
                     (await globalThis.confirm?.(
@@ -938,6 +944,7 @@ function WorkspaceBackupSection({ store }: { store: BackupStore }) {
                 disabled={
                   mutating ||
                   queuedBackupId !== null ||
+                  unconfirmedRestoreId !== null ||
                   !hasRestorableBackupMetadata(backup)
                 }
                 onClick={async () => {

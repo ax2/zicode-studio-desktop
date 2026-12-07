@@ -50,6 +50,7 @@ interface BackupState {
   workspaceId: string | null;
   backups: WorkspaceBackup[];
   queuedBackupId: string | null;
+  unconfirmedRestoreId: string | null;
   available: boolean;
   loading: boolean;
   creating: boolean;
@@ -147,6 +148,7 @@ export function createBackupStore(options: BackupStoreOptions = {}) {
           workspaceId,
           backups: [],
           queuedBackupId: null,
+          unconfirmedRestoreId: null,
           loading: false,
           creating: false,
           deletingId: null,
@@ -166,6 +168,7 @@ export function createBackupStore(options: BackupStoreOptions = {}) {
       workspaceId: null,
       backups: [],
       queuedBackupId: null,
+      unconfirmedRestoreId: null,
       available: Boolean(invoke),
       loading: false,
       creating: false,
@@ -202,10 +205,18 @@ export function createBackupStore(options: BackupStoreOptions = {}) {
             if (!isRestoreRequest(outcome.pending, workspaceId)) {
               throw new Error(t("Could not load workspace backups."));
             }
-            set({ queuedBackupId: outcome.pending.backupId, status: queuedMessage() });
+            set({
+              queuedBackupId: outcome.pending.backupId,
+              unconfirmedRestoreId: null,
+              status: queuedMessage(),
+            });
             return;
           }
-          if (get().queuedBackupId) set({ queuedBackupId: null, status: "" });
+          const { queuedBackupId, status } = get();
+          if (outcome === null) {
+            set({ queuedBackupId: null, unconfirmedRestoreId: null, status: queuedBackupId ? "" : status });
+            return;
+          }
           if (
             outcome &&
             typeof outcome === "object" &&
@@ -216,11 +227,16 @@ export function createBackupStore(options: BackupStoreOptions = {}) {
             typeof outcome.report === "object" &&
             "backupId" in outcome.report &&
             typeof outcome.report.backupId === "string" &&
-            isRestoreReport(outcome.report, outcome.report.backupId) &&
-            !get().status
+            isRestoreReport(outcome.report, outcome.report.backupId)
           ) {
-            set({ status: t("Workspace restored from backup.") });
+            set({
+              queuedBackupId: null,
+              unconfirmedRestoreId: null,
+              status: !status || queuedBackupId ? t("Workspace restored from backup.") : status,
+            });
+            return;
           }
+          throw new Error(t("Could not load workspace backups."));
         };
         const reads = await Promise.allSettled([readBackups(), readRestore()]);
         if (!ownsRead()) return;
@@ -262,6 +278,7 @@ export function createBackupStore(options: BackupStoreOptions = {}) {
         if (
           !workspaceId ||
           get().queuedBackupId === id ||
+          get().unconfirmedRestoreId === id ||
           (expectedWorkspaceId && expectedWorkspaceId !== workspaceId) ||
           !invoke ||
           get().creating ||
@@ -287,6 +304,7 @@ export function createBackupStore(options: BackupStoreOptions = {}) {
         if (
           !workspaceId ||
           get().queuedBackupId ||
+          get().unconfirmedRestoreId ||
           (expectedWorkspaceId && expectedWorkspaceId !== workspaceId) ||
           !invoke ||
           get().creating ||
@@ -314,7 +332,14 @@ export function createBackupStore(options: BackupStoreOptions = {}) {
             await get().load();
           }
         } catch (error) {
-          if (isCurrent(workspaceId, epoch)) set({ error: friendlyBackupError(error) });
+          if (isCurrent(workspaceId, epoch)) {
+            // A missing response can arrive after the Host has queued the restore.
+            set({ unconfirmedRestoreId: id });
+            await get().load();
+            if (isCurrent(workspaceId, epoch) && !get().queuedBackupId && !get().error) {
+              set({ error: friendlyBackupError(error) });
+            }
+          }
         } finally {
           if (isCurrent(workspaceId, epoch)) set({ restoringId: null });
         }

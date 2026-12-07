@@ -1,4 +1,4 @@
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
 import { createBackupStore } from "./backupStore";
@@ -522,6 +522,38 @@ describe("workspace backup feedback", () => {
       "list_workspace_backups", "workspace_restore_outcome",
     ]);
   });
+  it("shows the refresh action and protects the snapshot while restore status is unknown", async () => {
+    const workspaceId = "workspace-a";
+    const backups = ["pending", "other"].map(id => ({
+      id, workspaceId, workspaceRoot: "D:/isolated",
+      createdAt: "2026-12-01T00:00:00.000Z", sizeBytes: 12, apps: ["notes"],
+    }));
+    let outcomeAvailable = false;
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "list_workspace_backups") return backups;
+      if (command === "restore_workspace_backup") throw Error("Restore response lost");
+      if (command === "workspace_restore_outcome" && outcomeAvailable) return null;
+      throw Error("Restore status unavailable");
+    });
+    const controller = controllerStub();
+    controller.backupStore = createBackupStore({ getWorkspaceId: () => workspaceId, invoke });
+    const view = render(<SettingsApp store={createSettingsStore()} controller={controller} />);
+    await act(() => controller.backupStore.getState().restoreBackup("pending"));
+    expect(view.getByText(t("Restore status is unknown. Refresh before trying again."))).toBeTruthy();
+    const section = view.container.querySelector("#workspace-backup-section") as HTMLElement;
+    const rows = [...section.querySelectorAll(".workspace-backup-item")];
+    const [pendingDelete, pendingRestore] = rows[0].querySelectorAll("button");
+    const [otherDelete, otherRestore] = rows[1].querySelectorAll("button");
+    expect(pendingDelete.disabled).toBe(true);
+    expect(pendingRestore.disabled).toBe(true);
+    expect(otherDelete.disabled).toBe(false);
+    expect(otherRestore.disabled).toBe(true);
+    outcomeAvailable = true;
+    fireEvent.click(within(section).getByRole("button", { name: t("Refresh") }));
+    await waitFor(() => expect(pendingRestore.disabled).toBe(false));
+    expect(view.queryByText(t("Restore status is unknown. Refresh before trying again."))).toBeNull();
+  });
+
   it("announces a later delete error instead of the previous success", async () => {
     const { buttons, status } = renderBackup();
     const confirm = vi.spyOn(globalThis, "confirm").mockReturnValue(true);
