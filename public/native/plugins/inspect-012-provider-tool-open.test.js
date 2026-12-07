@@ -4,18 +4,25 @@ import { TextEncoder } from "node:util";
 import { JSDOM } from "jsdom";
 import { expect, it, vi } from "vitest";
 import { verifyDevtoolsPackage } from "../../../scripts/verify-devtools-package.mjs";
+import { resolveInspectStrictFixture } from "../../../scripts/restore-devtools-inspect-strict-yaml-fixture.mjs";
 import { sandboxBridge } from "./plugin-view-host.js";
 
 const legacy = {
   version: "0.1.2", candidate: process.env.ZICODE_TEST_INSPECT_012_DIR,
   receipt: process.env.ZICODE_TEST_INSPECT_012_RECEIPT, fileCount: 616,
 };
-const strictDirectory = join("tests", "fixtures", "devtools-inspect-strict-yaml", "inspect-0.1.4-candidate-02");
-const strict = { version: "0.1.4", candidate: strictDirectory, receipt: strictDirectory + "-verification.json", fileCount: 619 };
+const strict = { version: "0.1.4", fileCount: 619 };
 
 it.each(legacy.candidate && legacy.receipt ? [legacy, strict] : [strict])(
   "routes all eight real Inspect $version View tool locations without invoking a capability",
   async ({ version, candidate, receipt, fileCount }) => {
+  if (version === "0.1.4") {
+    const restored = await resolveInspectStrictFixture(process.cwd(), {
+      fetchMissing: process.env.GITHUB_ACTIONS === "true",
+    });
+    candidate = restored.packageDirectory;
+    receipt = restored.verificationFile;
+  }
   const verified = await verifyDevtoolsPackage(candidate, receipt);
   expect(verified.fileCount).toBe(fileCount);
   expect(verified.directoryIndex.status).toBe("matched");
@@ -71,4 +78,4 @@ it.each(legacy.candidate && legacy.receipt ? [legacy, strict] : [strict])(
   } finally {
     window.close();
   }
-});
+}, 210_000);

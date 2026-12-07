@@ -86,6 +86,23 @@ export const inspectFixture = frozenFixture("inspect", "0.1.2", "01", {
   logicalBytes: 2_341_254,
 });
 
+const inspectStrictCommit = "e83246331e8c292877987a2f42f687f7a7e76237";
+const inspectStrictPath = "tests/fixtures/devtools-inspect-strict-yaml/inspect-0.1.4-candidate-02";
+export const inspectStrictFixture = Object.freeze({
+  name: "inspect-strict-yaml",
+  packageId: "com.zicode.devtools.inspect",
+  version: "0.1.4",
+  commit: inspectStrictCommit,
+  indexSha256: "ad2349420097697c2b4c14fab5c1a0a97eb67382e87fcbf4569fa0d8f57c7d9e",
+  receiptSha256: "f2a80333aa6fc2a12296558f40af2b140577a32ef4621df77d3045166dbc5c16",
+  receiptBytes: 111_407,
+  fileCount: 619,
+  logicalBytes: 2_456_328,
+  override: "ZICODE_DEVTOOLS_INSPECT_STRICT_YAML_FIXTURE",
+  acquire: (payload, temporary) =>
+    acquire(payload, temporary, inspectStrictPath, `${inspectStrictPath}-verification.json`, inspectStrictCommit),
+});
+
 export const agentAssistFixture = frozenFixture("agent-assist", "0.1.1", "02", {
   packagePath: "release/agent-assist-preview-0.1.1-candidate-02",
   indexSha256: "28cef544d9a46c264763d5c3ac0e447adc224bec989df2ccacacc83462af0f3a",
@@ -285,6 +302,7 @@ export function detachedFixtureFor(entry) {
     jsonObjectFixture,
     springActuatorFixture,
     inspectFixture,
+    inspectStrictFixture,
     agentAssistFixture,
     agentAssistViewFixture,
     textFixture,
