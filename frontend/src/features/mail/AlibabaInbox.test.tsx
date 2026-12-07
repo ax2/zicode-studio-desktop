@@ -37,6 +37,89 @@ function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody
 }
 const button=(name:string)=>screen.getByRole("button",{name});
 
+it.each(["sync", "folders", "read", "catchUp"] as const)(
+  "retains cached mail and marks only IMAP as rejected after %s denies the client password",
+  async operation => {
+    const a = setup();
+    await screen.findByRole("button", {name: /Inbox fixture/});
+    const initial = a.remote.getMockImplementation();
+    if (!initial) throw Error("Missing transport fixture");
+    let denied = false;
+    a.remote.mockImplementation(async request => {
+      if (request.kind === "cachedBody") {
+        if (operation === "read") throw Error("mail_cache_empty");
+        return {summary, text: "Saved offline body", attachments: [{id: 0, name: "saved.pdf", size: 12}]};
+      }
+      if (request.kind === "sync" && operation === "catchUp" && !denied)
+        return {uidValidity: 7, messages: [{...summary, subject: "Committed latest message"}], next: null, pending: true};
+      if (request.kind === operation && !denied) {
+        denied = true;
+        throw Error("mail_client_password_or_admin_policy");
+      }
+      return initial(request);
+    });
+    fireEvent.click(screen.getByRole("button", {name: /Inbox fixture/}));
+    if (operation === "read") {
+      fireEvent.click(await screen.findByRole("button", {name: "Download message body"}));
+    } else {
+      await screen.findByText("Saved offline body");
+      fireEvent.click(button(operation === "folders" ? "Refresh folder list" : "Refresh from server"));
+    }
+    await screen.findAllByText("Sign-in was refused. Check the client password and your administrator’s IMAP permissions.");
+    await waitFor(() => expect(button("Refresh from server").matches(":disabled")).toBe(false));
+    expect(button("Refresh folder list").matches(":disabled")).toBe(true);
+    if (operation !== "read") {
+      expect(screen.getByText("Saved offline body")).toBeTruthy();
+      expect(screen.getByRole("button", {name: "Download attachment saved.pdf"}).getAttribute("aria-disabled")).toBe("true");
+    }
+    if (operation === "catchUp") {
+      expect(screen.getByRole("button", {name: /Committed latest message/})).toBeTruthy();
+      expect(screen.getByText("Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.")).toBeTruthy();
+    }
+    fireEvent.click(button("Prepared"));
+    const review = await screen.findByRole("button", {name: "Review before sending"});
+    await waitFor(() => expect(review.matches(":disabled")).toBe(false));
+    fireEvent.click(button("Refresh from server"));
+    await waitFor(() => expect(button("Refresh folder list").matches(":disabled")).toBe(false));
+  },
+);
+it.each(["automatic body read", "attachment refresh"] as const)(
+  "keeps the saved draft and stops online reading when %s loses IMAP access",
+  async operation => {
+    const a = setup();
+    await screen.findByRole("button", {name: /Inbox fixture/});
+    const initial = a.remote.getMockImplementation();
+    if (!initial) throw Error("Missing transport fixture");
+    a.remote.mockImplementation(async request => {
+      if (request.kind === "cachedBody") {
+        if (operation === "automatic body read") throw Error("mail_cache_empty");
+        return {summary, text: "Saved offline body", attachments: [{id: 0, name: "saved.pdf", size: 12}]};
+      }
+      if (request.kind === "downloadAttachment") throw Error("mail_attachment_changed");
+      if (request.kind === "read") throw Error("mail_client_password_or_admin_policy");
+      return initial(request);
+    });
+    if (operation === "automatic body read") {
+      fireEvent.click(button("Refresh from server"));
+      await screen.findByText("Showing messages retrieved from the server.");
+    }
+    fireEvent.click(screen.getByRole("button", {name: /Inbox fixture/}));
+    if (operation === "attachment refresh") {
+      fireEvent.click(await screen.findByRole("button", {name: "Download attachment saved.pdf"}));
+      fireEvent.click(await screen.findByRole("button", {name: "Refresh message for attachments"}));
+    }
+    await screen.findAllByText("Sign-in was refused. Check the client password and your administrator’s IMAP permissions.");
+    await waitFor(() => expect(button("Refresh from server").matches(":disabled")).toBe(false));
+    expect(button("Refresh folder list").matches(":disabled")).toBe(true);
+    if (operation === "attachment refresh") {
+      expect(screen.getByText("Saved offline body")).toBeTruthy();
+      expect(button("Refresh message for attachments").matches(":disabled")).toBe(true);
+    }
+    fireEvent.click(button("Prepared"));
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Recipient").value).toBe("receiver@example.test"));
+  },
+);
+
 it("recovers stale Alibaba inbox attachments without losing the open message", async () => {
   const a = setup();
   const initial = a.remote.getMockImplementation();

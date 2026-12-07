@@ -49,6 +49,8 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
   const owner=accounts.find(a=>a.id===account);
   const [label,setLabel]=useState("INBOX");
   const [gmailAuthorizations, setGmailAuthorizations] = useState(() => new Map<string, GmailAuthorization>());
+  const latestAuthorizations = useRef({ gmail: gmailAuthorizations, alibaba: alibabaAuthorizations });
+  latestAuthorizations.current = { gmail: gmailAuthorizations, alibaba: alibabaAuthorizations };
   const gmailAuthorization = gmailAuthorizations.get(account);
   const alibabaAuthorization = alibabaAuthorizations.get(account);
   const observedReadAccess = useMemo(() => {
@@ -264,6 +266,32 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
       return new Map(current).set(account, { ...grant, readRejected: rejected });
     });
   }
+  function searchReadRejected(id: string, provider: string) {
+    if (provider === "gmail") {
+      const revision = gmailAuthorizations.get(id)?.revision ?? 0;
+      if ((latestAuthorizations.current.gmail.get(id)?.revision ?? 0) !== revision) return false;
+      setGmailAuthorizations(current => {
+        const previous = current.get(id);
+        if ((previous?.revision ?? 0) !== revision) return current;
+        return new Map(current).set(id, {
+          read: previous?.read ?? false, send: false, revision, loss: "connection",
+        });
+      });
+      return true;
+    } else if (provider === "alibaba") {
+      const revision = alibabaAuthorizations.get(id)?.revision ?? 0;
+      if ((latestAuthorizations.current.alibaba.get(id)?.revision ?? 0) !== revision) return false;
+      setAlibabaAuthorizations(current => {
+        const previous = current.get(id);
+        if ((previous?.revision ?? 0) !== revision) return current;
+        return new Map(current).set(id, {
+          configured: previous?.configured ?? false, revision, readRejected: true,
+        });
+      });
+      return true;
+    }
+    return false;
+  }
   const recoveringAttachments = attachmentRefresh !== null;
   const draftBlocked = busy || recoveringAttachments || draftsUnavailable;
   const savedDraftReady = Boolean(edit.id) && !recoveringAttachments;
@@ -284,7 +312,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     <label>{t("Email address")}<input className="ui-input" disabled={mailBusy} required type="email" value={address} onChange={e=>setAddress(e.target.value)} /></label>
     <button className="ui-button ui-button--primary" type="submit" disabled={mailBusy}>{t("Add local account")}</button></form></fieldset>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
-      observedReadAccess={observedReadAccess}
+      observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy}/>}
     {gmail&&owner&&<GmailInbox key={account} id={account} address={owner.address} label={label} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
       grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked}/>}

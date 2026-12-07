@@ -13,7 +13,7 @@ function Invoke-NotesRestartSequence($Old, $New, $Phases, [scriptblock]$Start, [
         if ($phase -ceq 'reopen') { $reservation = & $Reserve $initial.Port }
         $run = & $Start $candidate
         $record.pid = $run.Id
-        $endpoints = & $WaitForHost $run $candidate
+        $endpoints = & $WaitForHost $run $candidate $record
         $origin = $endpoints.Host
         $record.host = $origin.AbsoluteUri
         $record.debugger = $endpoints.Debugger.AbsoluteUri
