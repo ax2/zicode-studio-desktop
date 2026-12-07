@@ -14,6 +14,32 @@ function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")]){
   const view=render(<Mail invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
+it("saves a Gmail client for the selected account without starting authorization", async () => {
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedPage") return null;
+    if (request.kind === "configureClient") return { connected: true, read: false, send: false, needsReconnect: true };
+    throw Error("Unexpected Gmail request");
+  });
+  const inbox = within(await screen.findByRole("region", { name: "Gmail inbox" }));
+  await inbox.findByText("Gmail is not connected. Local drafts are still available.");
+  fireEvent.click(inbox.getByText("Gmail OAuth client settings"));
+  const client = inbox.getByLabelText("Google OAuth client ID") as HTMLInputElement;
+  const secret = inbox.getByLabelText("Google OAuth client secret") as HTMLInputElement;
+  fireEvent.change(client, { target: { value: "example.apps.googleusercontent.com" } });
+  fireEvent.change(secret, { target: { value: "fixture-only-secret" } });
+  calls.mockClear();
+  fireEvent.click(inbox.getByRole("button", { name: "Save Gmail client settings" }));
+  await inbox.findByText("Gmail client settings saved. Sign in to authorize this account.");
+  expect(calls.mock.calls.map(([request]) => request)).toEqual([{
+    kind: "configureClient", accountId: "one",
+    clientId: "example.apps.googleusercontent.com", clientSecret: "fixture-only-secret",
+  }]);
+  expect(client.value).toBe("");
+  expect(secret.value).toBe("");
+  expect(inbox.getByText("Reconnect Gmail with the permission needed for this action.")).toBeTruthy();
+});
 it("recovers stale Gmail inbox attachments without discarding the saved body", async () => {
   const archived = { ...entry, subject: "Archived fixture" };
   let refreshes = 0;
