@@ -817,6 +817,56 @@ it("retries an unconnected account before explicitly downloading its missing bod
   expect(gmail.mock.calls.at(-1)?.[0]).toEqual({kind: "read", accountId: "b", id: "42"});
 });
 
+it.each(["gmail", "alibaba"] as const)("refreshes the identified %s message after its cached attachment disappears", async provider => {
+  setLocale("en");
+  const gmail = provider === "gmail";
+  const hit = { ...secondHit, provider, epoch: gmail ? null : 7, folder: gmail ? null : "Archive" };
+  const accounts = [firstHit, hit].map(item => ({ id: item.account, address: item.address, provider: item.provider }));
+  const local = vi.fn(async () => ({ items: [firstHit, hit], more: false }));
+  const available = { id: 0, name: "retained.pdf", size: 18 };
+  const missing = { id: 1, name: "removed.pdf", size: 29 };
+  const onReadRejected = vi.fn();
+  const transport = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedBody") {
+      return { text: "Existing cached body", plainText: "Existing cached body", attachments: [available, missing] };
+    }
+    if (request.kind === "read") {
+      return { text: "Refreshed cached body", plainText: "Refreshed cached body", attachments: [available] };
+    }
+    if (request.kind === "downloadAttachment") {
+      if (request.part === missing.id) throw Error("mail_attachment_missing");
+      if (request.part === available.id) return { saved: true };
+    }
+    throw Error("Unexpected mail operation");
+  });
+  render(<CachedMailSearch accounts={accounts} current="a" invoke={local as Invoke} observedReadAccess={new Map([["b", true]])}
+    gmail={gmail ? transport as Invoke : undefined} alibaba={gmail ? undefined : transport as Invoke} onReadRejected={onReadRejected} />);
+  fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "fixture" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Second fixture/ }));
+  const removed = await screen.findByRole("button", { name: "Download attachment removed.pdf" });
+  fireEvent.click(removed);
+  const refresh = await screen.findByRole("button", { name: "Refresh message for attachments" });
+  expect(screen.getByText("Existing cached body")).toBeTruthy();
+  expect(removed.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(removed);
+
+  const calls = () => transport.mock.calls.map(([request]) => request).filter(request => request.kind !== "cachedLabels");
+  const ref = gmail ? { accountId: "b", id: "42" } : { accountId: "b", folder: "Archive", uid: 42, uidValidity: 7 };
+  const attempted = { kind: "downloadAttachment", ...ref, part: 1 };
+  expect(calls()).toEqual([{ kind: "cachedBody", ...ref }, attempted]);
+  fireEvent.click(refresh);
+  await screen.findByText("Refreshed cached body");
+  expect(screen.queryByRole("button", { name: "Download attachment removed.pdf" })).toBeNull();
+  expect(calls()).toEqual([{ kind: "cachedBody", ...ref }, attempted, { kind: "read", ...ref }]);
+  fireEvent.click(screen.getByRole("button", { name: "Download attachment retained.pdf" }));
+  await screen.findByText("Attachment saved.");
+  expect(calls().at(-1)).toEqual({ kind: "downloadAttachment", ...ref, part: 0 });
+  expect(onReadRejected).not.toHaveBeenCalled();
+});
+
 it("keeps a late stale attachment response out of the new search reader", async () => {
   let finishDownload!: (error: Error) => void;
   const pending = new Promise<never>((_resolve, reject) => { finishDownload = reject; });

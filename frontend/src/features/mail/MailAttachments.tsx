@@ -39,7 +39,7 @@ export function MailAttachments({ items, invoke, message, canDownload = true, st
     } catch (error) {
       if (context.current !== requestContext) return;
       const reason = String(error).replace(/^Error:\s*/, "");
-      if (reason === "mail_attachment_changed") {
+      if (reason === "mail_attachment_changed" || reason === "mail_attachment_missing") {
         onStale?.();
         setStatus(onStale ? null : { context: requestContext, text: t("The inbox changed. Refresh it before continuing.") });
       } else if (onReauthorize && (reason === "gmail_reauthorize" || reason === "mail_client_password_or_admin_policy")) {
