@@ -113,6 +113,7 @@ impl<'a> Mailbox<'a> {
         Ok(())
     }
     pub fn folder(&self) -> &str { &self.folder }
+    pub fn cache_generation(&self) -> i64 { self.generation }
     pub fn attachment_is_current(&self, epoch: u32) -> Result<()> {
         let current: bool = self.db.query_row("SELECT EXISTS(SELECT 1 FROM alibaba_epoch WHERE scope=?1 AND account=?2 AND folder=?5 AND epoch=?3) AND COALESCE((SELECT generation FROM alibaba_cache_generation WHERE scope=?1 AND account=?2),0)=?4",
             params![self.scope,self.account.id,epoch,self.generation,self.folder],|r|r.get(0)).map_err(db_err)?;

@@ -5,6 +5,8 @@ use std::{
 use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+pub(crate) mod selection;
+
 #[cfg(windows)]
 use crate::browser::download_filename;
 #[cfg(not(windows))]

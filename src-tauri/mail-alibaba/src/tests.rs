@@ -372,7 +372,7 @@ fn imap_unsolicited_fetch_flags_allow_read_and_offline_body() {
 
 #[test]
 fn imap_unsolicited_fetch_flags_allow_explicit_attachment_read() {
-    let attachment = Attachment { id: 0, name: "proof.bin".into(), size: 8 };
+    let attachment = Attachment { id: 0, name: "proof.bin".into(), size: 8, source: None };
     let results = [FetchStage::Structure, FetchStage::Part].map(|stage| {
         let f = fixture_with_unsolicited_flags(stage, 30);
         let bytes = f.adapter.attachment("user@example.test", "synthetic", "INBOX", 7, 30, &attachment);
@@ -392,8 +392,31 @@ fn imap_unsolicited_fetch_flags_allow_explicit_attachment_read() {
 }
 
 #[test]
+fn imap_rejects_a_same_name_same_size_attachment_at_a_different_mime_section() {
+    let f = fixture_with_unsolicited_flags(FetchStage::Structure, 30);
+    let letter = f.adapter.letter("user@example.test", "synthetic", "INBOX", 7, 30).unwrap();
+    f.thread.join().unwrap();
+    let original = &letter.attachments[0];
+    let mut replaced = serde_json::to_value(original).unwrap();
+    assert_eq!(replaced["source"]["section"], serde_json::json!([2]));
+    replaced["source"]["section"] = serde_json::json!([3]);
+    let stale = serde_json::from_value::<Attachment>(replaced).unwrap();
+
+    let f = fixture_with_unsolicited_flags(FetchStage::Structure, 30);
+    assert_eq!(f.adapter.attachment("user@example.test", "synthetic", "INBOX", 7, 30, &stale), Err("mail_attachment_changed"));
+    f.thread.join().unwrap();
+    let commands = f.rx.try_iter().collect::<Vec<_>>();
+    assert_eq!(commands.len(), 1);
+    assert!(commands[0].contains("BODYSTRUCTURE"));
+
+    let f = fixture_with_unsolicited_flags(FetchStage::Structure, 30);
+    assert_eq!(f.adapter.attachment("user@example.test", "synthetic", "INBOX", 7, 30, original).unwrap(), [0, 255, 1, 2]);
+    f.thread.join().unwrap();
+}
+
+#[test]
 fn imap_unsolicited_fetch_flags_reject_another_uids_data() {
-    let attachment = Attachment { id: 0, name: "proof.bin".into(), size: 8 };
+    let attachment = Attachment { id: 0, name: "proof.bin".into(), size: 8, source: None };
     for stage in [FetchStage::Structure, FetchStage::Part] {
         let f = fixture_with_unsolicited_flags(stage, 20);
         let bytes = f.adapter.attachment("user@example.test", "synthetic", "INBOX", 7, 30, &attachment);

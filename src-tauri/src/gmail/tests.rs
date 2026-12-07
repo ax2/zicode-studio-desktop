@@ -161,7 +161,10 @@ async fn actual_local_http_refresh_pagination_plain_body_scoped_send_log() {
     assert_eq!(msg["plainText"], "plain");
     assert_eq!(msg["html"], "tracker");
     let listed=&msg["attachments"];
-    assert_eq!(listed[0],json!({"id":0,"name":"fixture.bin","size":4}));
+    assert_eq!(listed[0]["id"], 0);
+    assert_eq!(listed[0]["name"], "fixture.bin");
+    assert_eq!(listed[0]["size"], 4);
+    assert_eq!(listed[0]["source"].as_str().unwrap().len(), 64);
     assert_eq!(api::attachment(&client,&base,&tok.access_token,"ab23",0,&listed[0]).await.unwrap(),[0,255,1,2]);
     assert_eq!(api::attachment(&client,&base,&tok.access_token,"ab23",1,&listed[1]).await.unwrap(),[1,2]);
     assert!(api::attachment(&client,&base,&tok.access_token,"ab23",1,&listed[0]).await.is_err());

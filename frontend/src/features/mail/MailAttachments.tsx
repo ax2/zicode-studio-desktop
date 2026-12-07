@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 
-export type Attachment = { id: number; name: string; size: number };
+export type Attachment = { id: number; name: string; size: number; selection?: string };
 export type MessageRef = {accountId: string; id: string} | {accountId: string; folder?:string; uidValidity: number; uid: number};
 
 export function MailAttachments({ items, invoke, message, canDownload = true, stale = false, onStale, onReauthorize }: {
@@ -26,14 +26,14 @@ export function MailAttachments({ items, invoke, message, canDownload = true, st
   }
   useEffect(() => () => { context.current = {...context.current}; }, []);
   if (!invoke || !items?.length) return null;
-  async function save(part: number) {
+  async function save(item: Attachment) {
     if (!canDownload || stale || lock.current || !invoke) return;
     const requestContext = context.current;
     lock.current = true;
     setBusy(true);
     setStatus({ context: requestContext, text: t("Saving attachment…") });
     try {
-      const result = await invoke<{ saved: boolean }>({kind:"downloadAttachment", ...message, part});
+      const result = await invoke<{ saved: boolean }>({kind:"downloadAttachment", ...message, part: item.id, selection: item.selection});
       if (context.current !== requestContext) return;
       setStatus({ context: requestContext, text: t(result.saved ? "Attachment saved." : "Download canceled.") });
     } catch (error) {
@@ -58,6 +58,6 @@ export function MailAttachments({ items, invoke, message, canDownload = true, st
     {!canDownload && <p id={connectionHint}>{t("Connect this mail account to download attachments.")}</p>}
     <ul>
     {items.map(item=><li key={item.id}><span translate="no">{item.name} · {item.size.toLocaleString()} B</span>{"uid" in message && <> ({t("transfer size")})</>}{" "}
-      <button className="ui-button" type="button" aria-disabled={busy || stale || !canDownload || undefined} aria-describedby={canDownload ? undefined : connectionHint} aria-label={t("Download attachment")+" "+item.name} onClick={()=>void save(item.id)}>{t("Download attachment")}</button></li>)}
+      <button className="ui-button" type="button" aria-disabled={busy || stale || !canDownload || undefined} aria-describedby={canDownload ? undefined : connectionHint} aria-label={t("Download attachment")+" "+item.name} onClick={()=>void save(item)}>{t("Download attachment")}</button></li>)}
   </ul>{status?.context === context.current && <p role="status">{status.text}</p>}</section>;
 }
