@@ -13,7 +13,7 @@ import { parse } from "yaml";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const launch = promisify(execFile);
 
-it("keeps the manual Windows package path and adds only opt-in JSON replay evidence", () => {
+it("uploads one Windows installer and makes its receipt independently available before optional replay", () => {
   const definition = parse(read("../.github/workflows/windows-candidate.yml"));
   expect(Object.keys(definition.on)).toEqual(["workflow_dispatch"]);
   expect(definition.on.workflow_dispatch.inputs.notes_replay).toMatchObject({ type: "boolean", default: false });
@@ -21,6 +21,7 @@ it("keeps the manual Windows package path and adds only opt-in JSON replay evide
   expect(Object.keys(definition.jobs)).toEqual(["build"]);
   const steps = definition.jobs.build.steps;
   const installUpload = steps.find(step => step.with?.name?.startsWith("studio-windows-candidate-"));
+  const receiptUpload = steps.find(step => step.with?.name?.startsWith("studio-windows-receipt-"));
   const replay = steps.find(step => step.id === "notes-replay");
   const evidence = steps.find(step => step.with?.name?.startsWith("studio-windows-notes-replay-"));
   expect(steps.filter(step => step.run?.includes("bun run build"))).toHaveLength(1);
@@ -28,6 +29,14 @@ it("keeps the manual Windows package path and adds only opt-in JSON replay evide
   expect(installUpload.with.path.trim().split("\n")).toEqual([
     "${{ steps.candidate.outputs.installer }}", "target/release/bundle/nsis/receipt.json",
   ]);
+  expect(steps.indexOf(receiptUpload)).toBeGreaterThan(steps.indexOf(installUpload));
+  expect(steps.indexOf(receiptUpload)).toBeLessThan(steps.indexOf(replay));
+  expect(receiptUpload.with).toMatchObject({
+    name: "studio-windows-receipt-${{ github.sha }}",
+    path: "target/release/bundle/nsis/receipt.json",
+    "if-no-files-found": "error",
+    "retention-days": 7,
+  });
   expect(replay.if).toBe("${{ inputs.notes_replay }}");
   expect(replay.run).toContain("verify-windows-candidate-notes.ps1");
   expect(replay.run).toContain("target/release/bundle/nsis/receipt.json");
