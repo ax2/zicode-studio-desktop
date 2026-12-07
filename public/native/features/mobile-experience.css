@@ -12,13 +12,20 @@
   z-index: 150;
 }
 
+.session-header .mobile-connection-status {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+}
+
 .mobile-connection-status[hidden],
+.mobile-connection-status .mobile-connection-mode[hidden],
+.mobile-connection-status .mobile-connection-retry[hidden],
 .mobile-install-card[hidden] {
   display: none;
 }
 
-.mobile-connection-status .mobile-connection-message,
-.mobile-connection-status .mobile-connection-retry {
+.mobile-connection-status .mobile-connection-message {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -66,7 +73,22 @@
 }
 
 .mobile-connection-status[data-state="stalled"] {
-  background: var(--danger);
+  width: auto;
+  height: auto;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.mobile-connection-retry {
+  width: var(--space-11);
+  height: var(--space-11);
+  min-height: var(--space-11);
+}
+
+.mobile-connection-retry svg {
+  width: var(--space-5);
+  height: var(--space-5);
 }
 
 @keyframes mobileConnectionPulse {
@@ -85,7 +107,7 @@
    connection status dot and the direct-connection badge below it are covered
    by the drawer and redundant; hide them until the drawer closes again. */
 @media (max-width: 768px), (max-height: 520px) and (pointer: coarse) {
-  body:has(#sidebar:not(.collapsed)) .mobile-connection-status {
+  body:has(#sidebar:not([hidden]):not(.collapsed)) .mobile-connection-status {
     display: none !important;
   }
 }
@@ -133,13 +155,6 @@
 }
 
 @media (max-width: 768px), (max-height: 520px) and (pointer: coarse) {
-  .mobile-connection-status {
-    top: max(var(--space-2), env(safe-area-inset-top, 0px));
-    left: calc(var(--space-2) + var(--space-12) + var(--space-2));
-    width: 12px;
-    height: 12px;
-  }
-
   .mobile-install-card {
     right: max(var(--space-2), env(safe-area-inset-right, 0px));
     bottom: calc(var(--mobile-nav-height) + var(--space-2));

@@ -139,6 +139,7 @@ describe("mobile experience", () => {
   });
 
   it("escalates a slow reconnect into a clear manual recovery action", async () => {
+    document.body.innerHTML = '<div class="session-header"><div class="header-left"></div></div>';
     vi.useFakeTimers();
     const adapter = makeAdapter();
     let view;
@@ -152,6 +153,8 @@ describe("mobile experience", () => {
       });
       const status = document.querySelector(".mobile-connection-status");
       const retry = document.querySelector(".mobile-connection-retry");
+      expect(status.parentElement).toBe(document.querySelector(".header-left"));
+      expect(retry.getAttribute("aria-label")).toMatch(/Retry|重试/);
       expect(retry.hidden).toBe(true);
 
       await vi.advanceTimersByTimeAsync(1_000);
@@ -162,6 +165,9 @@ describe("mobile experience", () => {
       retry.click();
       expect(adapter.reconnectNow).toHaveBeenCalledOnce();
       expect(status.dataset.state).toBe("reconnecting");
+      expect(retry.hidden).toBe(true);
+      adapter.emit(true);
+      expect(status.dataset.state).toBe("connected");
       expect(retry.hidden).toBe(true);
     } finally {
       view?.dispose();
