@@ -95,6 +95,23 @@ export const agentAssistFixture = frozenFixture("agent-assist", "0.1.1", "02", {
   logicalBytes: 41_270,
 });
 
+const agentAssistViewPath = "tests/fixtures/devtools-view-operation-2026-10-18/agent-assist-preview-0.1.3-candidate-01";
+const agentAssistViewCommit = "0117fdffa8604c879cd97a6c1aa146c3bee5288d";
+export const agentAssistViewFixture = Object.freeze({
+  name: "agent-assist-view",
+  packageId: "com.zicode.devtools.agent-assist",
+  version: "0.1.3",
+  commit: agentAssistViewCommit,
+  indexSha256: "9b7e7dee63fbdad60b178d597754c05dfd587a824874ae33282352b3ef010c63",
+  receiptSha256: "68f02c569b1df0858374a48a83c0c9f0207317bed233775d833c2e3775e425a8",
+  receiptBytes: 3_969,
+  fileCount: 13,
+  logicalBytes: 79_409,
+  override: "ZICODE_DEVTOOLS_AGENT_ASSIST_VIEW_FIXTURE",
+  acquire: (payload, temporary) =>
+    acquire(payload, temporary, agentAssistViewPath, `${agentAssistViewPath}-verification.json`, agentAssistViewCommit),
+});
+
 export const textFixture = frozenFixture("text", "0.4.1", "02", {
   packagePath: "release/text-plugin-0.4.1-candidate-02",
   indexSha256: "7c6b1a226526eb35eb0acc4a0d571652bc29049e9cf5bd8d18267c55a39dde9f",
@@ -181,7 +198,7 @@ function git(directory, args, input) {
   return result.stdout.trim();
 }
 
-async function acquire(payload, temporary, packagePath, receiptPath) {
+async function acquire(payload, temporary, packagePath, receiptPath, sourceCommit = commit) {
   const checkout = join(temporary, "source");
   await mkdir(checkout);
   git(checkout, ["init", "--quiet", "--template="]);
@@ -195,9 +212,9 @@ async function acquire(payload, temporary, packagePath, receiptPath) {
     ["sparse-checkout", "set", "--no-cone", "--stdin"],
     `/.gitattributes\n/${receiptPath}\n/${packagePath}/\n`,
   );
-  git(checkout, ["fetch", "--depth=1", "--filter=blob:none", "origin", commit]);
+  git(checkout, ["fetch", "--depth=1", "--filter=blob:none", "origin", sourceCommit]);
   git(checkout, ["checkout", "--quiet", "--detach", "FETCH_HEAD"]);
-  if (git(checkout, ["rev-parse", "HEAD"]) !== commit) throw Error("fixture_source_mismatch");
+  if (git(checkout, ["rev-parse", "HEAD"]) !== sourceCommit) throw Error("fixture_source_mismatch");
   await cp(join(checkout, packagePath), join(payload, "package"), { recursive: true });
   await copyFile(join(checkout, receiptPath), join(payload, "verification.json"));
 }
@@ -269,6 +286,7 @@ export function detachedFixtureFor(entry) {
     springActuatorFixture,
     inspectFixture,
     agentAssistFixture,
+    agentAssistViewFixture,
     textFixture,
     urlTextResourceFixture,
   ].find(

@@ -4,6 +4,18 @@ use super::*;
 async fn frozen_devtools_view_candidates_are_discoverable_through_real_host_http() {
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let fixture = project.join("tests/fixtures/devtools-view-operation-2026-10-18");
+    let restored = crate::process_command::new_command("node")
+        .arg(project.join("scripts/restore-devtools-agent-assist-view-fixture.mjs"))
+        .arg("--resolve")
+        .current_dir(&project)
+        .output()
+        .expect("Node is required to prepare the Agent Assist View fixture");
+    assert!(
+        restored.status.success(),
+        "Cannot prepare Agent Assist View fixture: {}",
+        String::from_utf8_lossy(&restored.stderr)
+    );
+    let agent_assist = PathBuf::from(std::str::from_utf8(&restored.stdout).unwrap().trim());
     let scratch = project.join(".cache/task-scratch");
     let root = scratch.join(format!("devtools-view-host-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(root.join("public")).unwrap();
@@ -16,11 +28,11 @@ async fn frozen_devtools_view_candidates_are_discoverable_through_real_host_http
     ).await.unwrap();
     {
         let mut registry = host.state.plugins.lock().unwrap();
-        for (folder, plugin_id) in [
-            ("agent-assist-preview-0.1.3-candidate-01", "com.zicode.devtools.agent-assist"),
-            ("spring-actuator-0.1.3-candidate-01", "com.zicode.devtools.spring-actuator"),
+        for (directory, plugin_id) in [
+            (agent_assist, "com.zicode.devtools.agent-assist"),
+            (fixture.join("spring-actuator-0.1.3-candidate-01"), "com.zicode.devtools.spring-actuator"),
         ] {
-            assert_eq!(registry.install_developer(&fixture.join(folder)).unwrap(), plugin_id);
+            assert_eq!(registry.install_developer(&directory).unwrap(), plugin_id);
         }
     }
     let (events_tx, events_rx) = std::sync::mpsc::channel();
