@@ -5,6 +5,11 @@ import { build } from "esbuild";
 const out = process.argv[2];
 if (!out) throw new Error("Specify a new output directory");
 const root = resolve(import.meta.dirname, "..");
+
+// Package content is trusted by digest, so Windows checkout line endings must not change it.
+async function readPackageText(relativePath) {
+  return (await readFile(resolve(root, relativePath), "utf8")).replace(/\r\n/g, "\n");
+}
 const result = await build({
   entryPoints: [resolve(root, "packages/habits-view/view.ts")],
   bundle: true,
@@ -18,15 +23,15 @@ const result = await build({
   alias: { i18n: resolve(root, "packages/habits-view/i18n.ts") },
   legalComments: "inline",
 });
-const css = await readFile(resolve(root, "public/native/plugins/habits-app.css"), "utf8");
-const base = await readFile(resolve(root, "packages/habits-view/base.css"), "utf8");
+const css = await readPackageText("public/native/plugins/habits-app.css");
+const base = await readPackageText("packages/habits-view/base.css");
 const js = result.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
 const target = resolve(out);
 await mkdir(target, { recursive: false });
 await mkdir(resolve(target, "views"));
 await writeFile(
   resolve(target, "plugin.json"),
-  await readFile(resolve(root, "packages/habits-view/plugin.json")),
+  await readPackageText("packages/habits-view/plugin.json"),
 );
 await writeFile(
   resolve(target, "views/main.html"),
