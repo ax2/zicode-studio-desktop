@@ -268,7 +268,7 @@ export function createPluginResourceSelection({
   panel.append(fileStatus.element);
   container.prepend(panel);
   return {
-    offerLocalFile: selectLocalFile,
+    offerLocalFiles: files => files.length === 1 ? selectLocalFile(files[0]) : undefined,
     destroy() {
       active = false;
       window.removeEventListener("zicode:entry-changed", refreshOpenedFile);

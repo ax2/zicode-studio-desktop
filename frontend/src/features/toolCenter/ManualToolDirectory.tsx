@@ -20,7 +20,8 @@ type OpenedTool = ToolOpenRequest & {
   draft?: { scope: DraftScope; values: Record<string, string>; focus?: boolean };
   fileOffer?: ToolFileOffer & { scope: DraftScope; catalogRevision?: number };
 };
-type PendingFile = { file: File; scope: DraftScope };
+type PendingFiles = { files: File[]; scope: DraftScope };
+const INTAKE_MAX_BYTES = 32 * 1024 * 1024;
 
 export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, openApplication, openViewOperation, requestedTool, getResourceTarget, receiveNoteDraft }: {
   api: ManualToolApi; scope: ToolAccessScope; accessStore?: ToolAccessStore;
@@ -46,17 +47,19 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   const [opened, setOpened] = useState<OpenedTool[]>([]);
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const draftScope = useMemo(() => ({ api, sceneId: scope.sceneId, workspaceId: scope.workspaceId }), [api, scope.sceneId, scope.workspaceId]);
-  const [pickedFile, setPickedFile] = useState<PendingFile | null>(null);
-  const pendingFile = useRef<PendingFile | null>(null);
+  const [pickedFile, setPickedFile] = useState<PendingFiles | null>(null);
+  const pendingFile = useRef<PendingFiles | null>(null);
   const filePicker = useRef<HTMLInputElement>(null);
-  const [checkingFileTool, setCheckingFileTool] = useState<PendingFile | null>(null);
+  const [checkingFileTool, setCheckingFileTool] = useState<PendingFiles | null>(null);
   const [fileError, setFileError] = useState("");
   const intake = pickedFile?.scope === draftScope ? pickedFile : null;
   const fileToolsOnly = intake !== null || fileFilter.enabled;
   const directoryToolsOnly = intake === null && directoryFilter.enabled;
-  const fileName = intake?.file.name ?? fileFilter.fileName;
-  const fileNames = intake ? null : fileFilter.fileNames;
-  const selectedFileCount = intake ? null : fileFilter.selectedFileCount;
+  const intakeNames = useMemo(() => intake?.files.map(file => file.name) ?? null, [intake]);
+  const fileName = intakeNames ? (intakeNames.length === 1 ? intakeNames[0] : null) : fileFilter.fileName;
+  const selectedFileCount = intakeNames ? (intakeNames.length > 1 ? intakeNames.length : null) : fileFilter.selectedFileCount;
+  const fileNames = intakeNames ? (intakeNames.length > 1 && new Set(intakeNames).size === intakeNames.length
+    && new TextEncoder().encode(JSON.stringify(intakeNames)).length <= 8192 ? intakeNames : null) : fileFilter.fileNames;
   const draftAction = useMemo(() => ({ draftScope, activeTool, catalogRevision }), [draftScope, activeTool, catalogRevision]);
   const currentDraftAction = useRef<typeof draftAction | null>(null);
   const kept = useMemo(() => ({ draftScope, catalogRevision, drafts: new Map() as KeptWorkbenchDrafts }), [draftScope, catalogRevision]);
@@ -78,7 +81,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     for (const item of opened) {
       const offer = item.fileOffer;
       if (offer && (item.tool.toolId !== activeTool || offer.scope !== draftScope || offer.catalogRevision !== catalogRevision)) {
-        offer.file = null;
+        offer.files = null;
         offer.discard?.();
       }
     }
@@ -190,15 +193,16 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   useEffect(() => {
     if (effectiveView !== "all") setCursor({ offset: 0, revision: null });
   }, [effectiveView, access.state.revision, scope.sceneId, scope.workspaceId]);
-  function pickFile(files: FileList | null, hasFolder = false) {
-    if (!files?.length && !hasFolder) return;
-    const file = files?.[0];
-    if (hasFolder || files?.length !== 1 || !file || !validEntryName(file.name) ||
-        !Number.isSafeInteger(file.size) || file.size < 0 || file.size > 32 * 1024 * 1024) {
-      setFileError("Choose one file up to 32 MiB.");
+  function pickFiles(selection: FileList | null, hasFolder = false) {
+    if (!selection?.length && !hasFolder) return;
+    const files = Array.from(selection ?? []);
+    if (hasFolder || files.length < 1 || files.length > 4 ||
+        files.some(file => !validEntryName(file.name) || !Number.isSafeInteger(file.size) || file.size < 0) ||
+        files.reduce((total, file) => total + file.size, 0) > INTAKE_MAX_BYTES) {
+      setFileError("Choose up to four files totaling at most 32 MiB.");
       return;
     }
-    const picked = { file, scope: draftScope };
+    const picked = { files, scope: draftScope };
     pendingFile.current = picked;
     setPickedFile(picked);
     setFileError("");
@@ -206,10 +210,10 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     setQuery(""); setSource(""); setCategory(""); setView("all");
     setCursor({ offset: 0, revision: null });
   }
-  async function openWithPickedFile(tool: ManualTool, revision: string, picked: PendingFile) {
+  async function openWithPickedFiles(tool: ManualTool, revision: string, picked: PendingFiles) {
     if (checkingFileTool === picked || pendingFile.current !== picked) return;
     if (openedRef.current.some(item => item.tool.toolId === tool.toolId)) {
-      setFileError("Close this tool before opening it with a selected file.");
+      setFileError("Close this tool before opening it with selected files.");
       return;
     }
     if (openedRef.current.length >= 8) {
@@ -229,8 +233,9 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         setFileError("Tool is unavailable. Check plugin enablement and permissions.");
         return;
       }
-      if ((detail.capability.resourceInputMin ?? 1) > 1) {
-        setFileError("This tool needs more than one file. Choose another tool.");
+      const { resourceInputMin = 1, resourceInputMax = 1 } = detail.capability;
+      if (picked.files.length < resourceInputMin || picked.files.length > resourceInputMax) {
+        setFileError("This tool cannot accept the selected number of files. Choose another tool.");
         return;
       }
       const existing = openedRef.current;
@@ -239,7 +244,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         return;
       }
       const restored = reopen({ tool, revision });
-      setOpened([...existing, { ...restored, fileOffer: { file: picked.file, scope: draftScope, catalogRevision } }]);
+      setOpened([...existing, { ...restored, fileOffer: { files: picked.files, scope: draftScope, catalogRevision } }]);
       clearPickedFile();
       setActiveTool(tool.toolId);
     } catch (reason) {
@@ -286,8 +291,8 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         keepOwner: readers.current.get(tool.toolId)?.() ? kept : undefined })} />
     <div hidden={activeTool !== null} className="manual-tool-directory-list">
     <div className="ui-toolbar">
-      <input ref={filePicker} type="file" hidden aria-label={t("Choose or drop one file")} onChange={event => {
-        pickFile(event.currentTarget.files);
+      <input ref={filePicker} type="file" multiple hidden aria-label={t("Choose or drop up to four files")} onChange={event => {
+        pickFiles(event.currentTarget.files);
         event.currentTarget.value = "";
       }} />
       <button type="button" className="ui-button ui-button--secondary" onClick={() => filePicker.current?.click()}
@@ -299,15 +304,17 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         onDrop={event => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
-          pickFile(event.dataTransfer.files, Array.from(event.dataTransfer.items).some(item => item.webkitGetAsEntry?.()?.isDirectory));
-        }}>{t("Choose or drop one file")}</button>
+          pickFiles(event.dataTransfer.files, Array.from(event.dataTransfer.items).some(item => item.webkitGetAsEntry?.()?.isDirectory));
+        }}>{t("Choose or drop up to four files")}</button>
       {intake && <button type="button" className="ui-button ui-button--ghost" onClick={() => {
         clearPickedFile(); setPage(null); setCursor({ offset: 0, revision: null });
-      }}>{t("Clear selected file")}</button>}
+      }}>{t(intake.files.length === 1 ? "Clear selected file" : "Clear selected files")}</button>}
     </div>
     {fileError && <p role="alert">{t(fileError)}</p>}
     {intake && <p className="tool-center-source" role="status">
-      {t("Selected: {name} · {bytes} bytes").replace("{name}", intake.file.name).replace("{bytes}", String(intake.file.size))}
+      {intake.files.length === 1
+        ? t("Selected: {name} · {bytes} bytes").replace("{name}", intake.files[0].name).replace("{bytes}", String(intake.files[0].size))
+        : t("Selected files: {names}. Their contents have not been shared.").replace("{names}", intake.files.map(file => file.name).join(", "))}
     </p>}
     {accessStore && <fieldset className="ui-toolbar" aria-label={t("Tool list")}>
       {(["all", "favorites", "recent"] as const).map(value => <button key={value} type="button"
@@ -388,7 +395,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
             aria-disabled={intake !== null && checkingFileTool === intake ? true : undefined}
             onClick={() => {
               if (intake && tool.kind !== "view-operation") {
-                void openWithPickedFile(tool, page.revision, intake);
+                void openWithPickedFiles(tool, page.revision, intake);
                 return;
               }
               if (tool.kind === "view-operation") {
