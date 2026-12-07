@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { type Invoke, AssetLibrary as VisualAssetsApp } from "./AssetLibrary";
+import { CharacterPanel } from "./CharacterPanel";
 
 vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
 afterEach(cleanup);
@@ -195,4 +196,56 @@ it("offers a newly approved reference to an open recipe without changing its dra
   expect(name.value).toBe("Draft recipe");
   fireEvent.change(approved, { target: { value: "10" } });
   expect(approved.value).toBe("10");
+});
+
+it("keeps an uncertain generation scoped to its character after closing the character panel", async () => {
+  const draft = { identityVersion: 1, appearanceVersion: null, styleVersion: null, referenceSetId: null, prompt: "synthetic", negativePrompt: "", settingsJson: "{}" };
+  const invoke = vi.fn<Invoke>(async (_command, input) => {
+    const request = input.request as { kind: string; action: Record<string, unknown> };
+    const action = request.action;
+    if (request.kind === "generation") {
+      if (action.kind === "list") return { attempts: [] };
+      if (action.kind === "plan") return { token: "token", plan: { port: 8188, budget: { providerFeeLimit: 0 }, inputs: { settings: { checkpoint: "fixture", width: 512, height: 512, steps: 20, cfg: 7, seed: "1", denoise: 1 }, references: [], positive: "synthetic", negative: "" } } };
+      if (action.kind === "confirm") throw Error("receipt lost");
+    }
+    if (request.kind === "characters") {
+      if (action.kind === "list") return { entries: [{ id: "role", name: "First" }, { id: "other", name: "Second" }], next: null };
+      if (action.kind === "revisions") return { entries: [{ version: 1, text: "Identity" }], next: null };
+      if (action.kind === "referenceSets") return { entries: [], next: null };
+      if (action.kind === "recipes") return { entries: [{ id: "recipe", name: "Recipe" }], next: null };
+      if (action.kind === "recipeVersions") return { entries: [{ version: 1, draft }], next: null };
+      if (action.kind === "recipeInputs") return { recipe: { version: 1, draft }, identity: "Identity", appearance: null, style: null, referenceSet: null };
+    }
+    throw Error("Unexpected request");
+  });
+  const view = render(<CharacterPanel key="isolated-library" invoke={invoke} workspaceId="isolated" libraryId="library" assets={[]} disabled={false} onChanged={vi.fn()} />);
+  const openCharacter = async (id: string) => {
+    const choice = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Choose character" });
+    await screen.findByRole("option", { name: id === "role" ? "First" : "Second" });
+    fireEvent.change(choice, { target: { value: id } });
+    fireEvent.click(screen.getByRole("button", { name: "Generation recipes" }));
+    await screen.findByRole("option", { name: "Recipe" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Choose generation recipe" }), { target: { value: "recipe" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Review recipe version 1" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Local ComfyUI generation" }));
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Characters" }));
+  await openCharacter("role");
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Review local generation" }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Review local generation" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm local generation" }));
+  await screen.findByRole("button", { name: "Start another plan after checking" });
+  fireEvent.click(screen.getByRole("button", { name: "Characters" }));
+  fireEvent.click(screen.getByRole("button", { name: "Characters" }));
+  await openCharacter("other");
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Review local generation" }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Characters" }));
+  fireEvent.click(screen.getByRole("button", { name: "Characters" }));
+  await openCharacter("role");
+  await screen.findByRole("button", { name: "Start another plan after checking" });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Review local generation" }).disabled).toBe(true);
+  view.rerender(<CharacterPanel key="other-library" invoke={invoke} workspaceId="isolated" libraryId="other-library" assets={[]} disabled={false} onChanged={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Characters" }));
+  await openCharacter("role");
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Review local generation" }).disabled).toBe(false));
 });
