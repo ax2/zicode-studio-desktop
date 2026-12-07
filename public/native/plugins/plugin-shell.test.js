@@ -501,6 +501,30 @@ afterEach(() => {
 });
 
 describe("setupPluginShell", () => {
+  it.each(["", "plaintext-only"])("does not switch applications from a contenteditable=%s editor", async (mode) => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    const shell = setupPluginShell({ registry: registry() });
+    try {
+      await shell.activate("core.chat", { focus: false });
+      const editor = document.createElement("div");
+      editor.setAttribute("contenteditable", mode);
+      const child = document.createElement("span");
+      editor.append(child);
+      document.querySelector(".main").append(editor);
+      const editKey = new KeyboardEvent("keydown", { key: "1", ctrlKey: true, bubbles: true, cancelable: true });
+      child.dispatchEvent(editKey);
+      expect(editKey.defaultPrevented).toBe(false);
+      expect(shell.getActivePluginId()).toBe("core.chat");
+      const key = new KeyboardEvent("keydown", { key: "1", ctrlKey: true, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(key);
+      await vi.waitFor(() => expect(shell.getActivePluginId()).toBe("com.zicode.browser"));
+      expect(key.defaultPrevented).toBe(true);
+    } finally {
+      shell.destroy();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
+    }
+  });
   it("keeps the mounted browser and focused unsent input when the application language changes", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} });
     const browser = setupBrowserApp({ invoke: async name => {

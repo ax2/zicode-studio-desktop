@@ -965,9 +965,12 @@ export function setupPluginShell({
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
     if (!/^[1-9]$/.test(event.key)) return;
     const target = event.target;
+    const editable = target instanceof HTMLElement ? target.closest("[contenteditable]") : null;
+    const editableValue = editable?.getAttribute("contenteditable")?.toLowerCase();
     if (
       target instanceof HTMLElement &&
-      target.closest("input, textarea, select, [contenteditable='true']")
+      (target.closest("input, textarea, select") || target.isContentEditable ||
+        editableValue === "" || editableValue === "true" || editableValue === "plaintext-only")
     ) {
       return;
     }
