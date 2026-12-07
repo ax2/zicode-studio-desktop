@@ -165,7 +165,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   workflowBusy: NoteWorkflow | null;
   canDeactivate(): Promise<boolean>;
   openSource?: (url: string) => Promise<void>;
-  attachmentBusy: boolean;
+  attachmentTarget: Pick<Note, "notebookId" | "id"> | null;
   editorLocked: boolean;
   relationshipLoading: boolean;
   relationshipError: string | null;
@@ -370,7 +370,7 @@ export function createNotesStore(options: NotesStoreOptions) {
     openSource: onOpenSource ? (url) => onOpenSource(url, operationScope.capture()) : undefined,
     workflowBusy: null,
     ...createNoteWorkflowActions({ get, set, gateway, guard, capture: operationScope.capture, notify, localize: localizeNotesHostError, confirmPublish, invoke, onUseInChat }),
-    attachmentBusy: false,
+    attachmentTarget: null,
     editorLocked: false,
     ...createEditorNavigation({ get, set, gateway, guard, notify, localize: localizeNotesHostError }),
     ...createEditorMutations({ get, set, gateway, guard, capture: operationScope.capture, notify, confirmDelete, moveShortcuts: shortcuts.moved, localize: localizeNotesHostError }),
@@ -759,7 +759,7 @@ export function createNotesStore(options: NotesStoreOptions) {
         mode: "library", editingNotebookId: null, summaryModel: null, capturing: false,
         query: "", selectedTag: null, sourceOnly: false, ...readNotebookLayout(layoutScope()),
         trash: [], trashLoading: false, trashBusy: false, trashLoaded: false, trashError: null,
-        workflowBusy: null, attachmentBusy: false, editorLocked: false, transferBusy: false, externalImport: null, saveState: "idle", saveDisabled: true,
+        workflowBusy: null, attachmentTarget: null, editorLocked: false, transferBusy: false, externalImport: null, saveState: "idle", saveDisabled: true,
         selectedNote: null, selectedNotebookId: null, selectedNoteIds: [], selectMode: false, snapshot: { notebooks: [], notes: [], tags: [] },
         dirty: false,
         editorConflict: null,

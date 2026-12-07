@@ -10,6 +10,74 @@ afterEach(() => {
   for (const store of stores.splice(0)) store.getState().destroy();
 });
 
+it.each(["move note", "delete note", "delete parent notebook"] as const)(
+  "protects an attachment still being added when the user tries to %s",
+  async (action) => {
+    let saved = firstNote;
+    const other = { ...firstNote, notebookId: "other-book", title: "Independent copy" };
+    const markdown = "[receipt.txt](/attachments/note-1/00000000-0000-0000-0000-000000000000.txt)";
+    let finishUpload!: (result: { attachment: { markdown: string } }) => void;
+    const uploadAttachment = vi.fn(() => new Promise<{ attachment: { markdown: string } }>((resolve) => {
+      finishUpload = resolve;
+    }));
+    const moveNote = vi.fn(async () => ({}));
+    const deleteNote = vi.fn(async () => ({}));
+    const deleteNotebook = vi.fn(async () => ({}));
+    const gateway = {
+      list: async () => ({ snapshot: {
+        notebooks: [
+          { id: "parent", title: "Parent" },
+          { id: saved.notebookId, title: "Original book", parentId: "parent" },
+          { id: other.notebookId, title: "Independent book" },
+        ],
+        notes: [saved, other], tags: [],
+      } }),
+      get: async (_scene: string, _workspace: string, book: string) => ({ note: book === saved.notebookId ? saved : other }),
+      save: async (_scene: string, _workspace: string, note: Note) => {
+        saved = { ...note, updatedAt: saved.updatedAt, version: saved.version + 1 };
+        return { note: saved };
+      },
+      knowledge: async () => ({ snapshot: { links: [] } }),
+      listTrash: async () => ({ trash: [] }),
+      uploadAttachment, moveNote, delete: deleteNote, deleteNotebook,
+    } as unknown as NotesGatewayLike;
+    const notify = vi.fn();
+    const store = createNotesStore({
+      gateway, notify, confirmDelete: () => true,
+      draftRepository: { list: async () => ({ drafts: [], unreadable: 0 }), put: async () => {}, remove: async () => {} },
+      getTarget: () => ({ sceneId: "programming", workspaceId: "attachment-fixture" }),
+      chooseFile: async () => new File(["synthetic"], "receipt.txt", { type: "text/plain" }),
+      fileToBase64: async () => btoa("synthetic"),
+    });
+    stores.push(store);
+    await store.getState().load();
+    await store.getState().selectNote(saved);
+    const upload = store.getState().attachFile();
+    await waitFor(() => expect(uploadAttachment).toHaveBeenCalledTimes(1));
+    const mutate = () => {
+      switch (action) {
+        case "move note": return store.getState().moveNoteTo(saved.notebookId, saved.id, other.notebookId);
+        case "delete note": return store.getState().deleteNoteFromList(saved);
+        case "delete parent notebook": return store.getState().deleteNotebook("parent");
+      }
+    };
+    await mutate();
+    expect(moveNote).not.toHaveBeenCalled();
+    expect(deleteNote).not.toHaveBeenCalled();
+    expect(deleteNotebook).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalled();
+
+    // A conflict copy can share a note ID but has its own notebook and storage.
+    await store.getState().deleteNoteFromList(other);
+    expect(deleteNote).toHaveBeenCalledTimes(1);
+    finishUpload({ attachment: { markdown } });
+    await upload;
+    expect(saved.content).toContain(markdown);
+    await mutate();
+    expect(moveNote.mock.calls.length + deleteNote.mock.calls.length + deleteNotebook.mock.calls.length).toBe(2);
+  },
+);
+
 it("keeps a recovered attachment until the saved note includes its link", async () => {
   let saved = firstNote;
   const other = { ...firstNote, id: "other-note", title: "Other note", content: "Unrelated", version: 1 };

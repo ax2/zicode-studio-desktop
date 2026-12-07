@@ -1404,7 +1404,7 @@ function backlinkKindLabel(kind: string): string {
 
 function NoteEditor({ store }: { store: NotesStore }) {
   const workflowBusy = store((state) => state.workflowBusy);
-  const attachmentBusy = store((state) => state.attachmentBusy);
+  const attachmentBusy = store((state) => state.attachmentTarget !== null);
   const editorLocked = store((state) => state.editorLocked);
   const note = store((state) => state.selectedNote) as Note;
   const openSource = store((state) => state.openSource);
