@@ -1,3 +1,5 @@
+import type { Framework } from "./article";
+
 const messages: Record<string, string> = {
   blog_build_unsupported_config:
     "Local Hugo builds require a simple JSON or TOML config and site layouts. Themes, modules, additional configs and custom paths use your external build tools.",
@@ -9,6 +11,7 @@ const messages: Record<string, string> = {
   blog_build_start_failed: "Studio could not start the verified Hugo executable.",
   blog_build_staging_failed: "Studio could not create the temporary build copy.",
   blog_build_timeout: "The local build timed out. See its log for details.",
+  blog_build_cancelled: "The site build was cancelled",
   blog_build_no_homepage: "The local build did not produce a static homepage.",
   blog_build_failed: "The site build failed. See its log for details.",
   blog_publish_target:
@@ -53,7 +56,18 @@ const messages: Record<string, string> = {
   blog_select_site: "Choose a blog folder first.",
   blog_selection_unavailable: "The blog folder setting is unavailable.",
 };
-export function messageForError(error: unknown) {
+const astroBuildMessages: Record<string, string> = {
+  blog_build_unsupported_config:
+    "Local Astro builds require a static astro.config.mjs. Use external build tools for integrations, server adapters or custom paths.",
+  blog_build_engine_unverified:
+    "Choose the local Astro toolchain folder with the verified Bun 1.4.3 Windows x64 executable.",
+  blog_build_dependency_unverified:
+    "The Astro toolchain dependencies could not be verified. Check the lockfile and dependencies.",
+  blog_build_start_failed: "Studio could not start the verified Astro toolchain.",
+};
+
+export function messageForError(error: unknown, buildFramework?: Framework) {
   const code = error instanceof Error ? error.message : String(error);
+  if (buildFramework === "astro" && astroBuildMessages[code]) return astroBuildMessages[code];
   return messages[code] ?? code;
 }
