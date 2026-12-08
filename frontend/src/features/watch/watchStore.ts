@@ -14,7 +14,7 @@ interface WatchList {
   networkAllowed?: boolean;
 }
 
-class WatchAccessDenied extends Error {}
+export class WatchAccessDenied extends Error {}
 
 export interface WatchGateway {
   list(scope: WatchScope): Promise<WatchList>;
