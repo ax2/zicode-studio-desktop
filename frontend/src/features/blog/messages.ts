@@ -26,6 +26,8 @@ const messages: Record<string, string> = {
     "Could not start the local publication record. Nothing was published.",
   blog_publish_failure_unrecorded:
     "Local publication failed. Could not save the final publication result.",
+  blog_publish_record_unavailable: "This local publication record is unavailable.",
+  blog_publish_review_unavailable: "Could not read the baseline for this publication.",
   blog_asset_not_image:
     "An attachment does not match its image format. Check the file before syncing.",
   blog_article_retirement_required:

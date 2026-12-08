@@ -73,19 +73,22 @@ pub(crate) async fn blog_workspace(
     expected: Option<String>,
     confirmation_id: Option<String>,
     build_id: Option<String>,
+    publication_id: Option<i64>,
     paths: Option<Vec<String>>,
     owners: Option<Vec<String>>,
     deletions: Option<Vec<String>>,
 ) -> Result<Value, String> {
     #[cfg(not(windows))]
-    let _ = (confirmation_id, build_id);
+    let _ = (confirmation_id, build_id, publication_id);
     crate::require_workspace_window(&window)?;
     let config = crate::app_paths::data_root()?.join("blog-workspace.json");
     tauri::async_runtime::spawn_blocking(move || {
         let picked = if action == "choose"
             || (cfg!(windows)
-                && matches!(action.as_str(), "prepareLocalPublish" | "prepareAstroBuild"))
-        {
+                && matches!(
+                    action.as_str(),
+                    "prepareLocalPublish" | "prepareAstroBuild" | "locateLocalPublication"
+                )) {
             window
                 .app_handle()
                 .dialog()
@@ -224,6 +227,31 @@ pub(crate) async fn blog_workspace(
                 config.parent().ok_or(publish_history::UNAVAILABLE)?,
                 &root
             )?)),
+            #[cfg(windows)]
+            "reviewLocalPublication" | "locateLocalPublication" => {
+                if action == "locateLocalPublication" && picked.is_none() {
+                    return Ok(Value::Null);
+                }
+                let target = picked
+                    .map(|folder| {
+                        folder
+                            .into_path()
+                            .map_err(|_| "blog_publish_record_unavailable")
+                    })
+                    .transpose()?;
+                Ok(json!(
+                    local_publish::recheck::review(
+                        config.parent().ok_or(publish_history::UNAVAILABLE)?,
+                        &root,
+                        publication_id.ok_or("blog_publish_record_unavailable")?,
+                        target.as_deref(),
+                    )
+                    .map_err(|error| match error {
+                        publish_history::UNAVAILABLE => "blog_publish_review_unavailable",
+                        _ => error,
+                    })?
+                ))
+            }
             #[cfg(windows)]
             "cancelLocalPublish" => {
                 local_publish::cancel(

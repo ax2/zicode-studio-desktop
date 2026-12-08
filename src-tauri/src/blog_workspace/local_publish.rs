@@ -64,14 +64,17 @@ struct Publication {
     generated: Option<Arc<tempfile::TempDir>>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Serialize, serde::Deserialize)]
 pub(super) struct Manifest {
     files: BTreeMap<String, FileProof>,
     bytes: u64,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Serialize, serde::Deserialize)]
 struct FileProof(u64, [u8; 32]);
+
+#[path = "local_publish/recheck.rs"]
+pub(super) mod recheck;
 
 impl Plans {
     fn install(
@@ -174,19 +177,21 @@ pub(super) fn confirm(
         plan.manifest.files.len(),
     )?;
 
-    match plan.commit() {
-        Ok(mut receipt) => {
+    match plan.commit_recorded() {
+        Ok((mut receipt, baseline)) => {
             let outcome = if receipt.verified {
                 "verified"
             } else {
                 "unverified"
             };
-            receipt.history_saved = history.finish(entry, outcome, None).is_ok();
+            receipt.history_saved = history
+                .finish(entry, outcome, None, baseline.as_ref())
+                .is_ok();
             Ok(receipt)
         }
         Err(error) => {
             history
-                .finish(entry, "failed", Some(error))
+                .finish(entry, "failed", Some(error), None)
                 .map_err(|_| "blog_publish_failure_unrecorded")?;
             Err(error.into())
         }
@@ -326,7 +331,23 @@ impl Publication {
         })
     }
 
+    #[cfg(test)]
     fn commit(self) -> Result<Receipt, &'static str> {
+        self.commit_recorded().map(|(receipt, _)| receipt)
+    }
+
+    fn commit_recorded(self) -> Result<(Receipt, Option<recheck::Baseline>), &'static str> {
+        let (receipt, target) = self.commit_to()?;
+        let baseline = target.map(|target| recheck::Baseline {
+            destination: self.destination,
+            parent: self.destination_parent,
+            target,
+            manifest: self.manifest,
+        });
+        Ok((receipt, baseline))
+    }
+
+    fn commit_to(&self) -> Result<(Receipt, Option<windows_directory::DirectoryId>), &'static str> {
         let parent = self.destination.parent().ok_or(INVALID_TARGET)?;
         let parent_handles = pinned(parent).map_err(|_| INVALID_TARGET)?;
         if directory_id(&parent_handles).map_err(|_| INVALID_TARGET)? != self.destination_parent {
@@ -355,16 +376,20 @@ impl Publication {
         }
         windows_directory::publish_open(&stage_handle, &self.destination)
             .map_err(|_| WRITE_FAILED)?;
+        let target = windows_directory::identity(&stage_handle).ok();
         drop(staged.keep());
         drop(stage_handle);
         let verified =
             Manifest::read(&self.destination).is_ok_and(|actual| actual == self.manifest);
-        Ok(Receipt {
-            destination: presented(&self.destination),
-            files: self.manifest.files.len(),
-            verified,
-            history_saved: false,
-        })
+        Ok((
+            Receipt {
+                destination: presented(&self.destination),
+                files: self.manifest.files.len(),
+                verified,
+                history_saved: false,
+            },
+            target,
+        ))
     }
 }
 
@@ -405,6 +430,12 @@ fn measure(mut input: File, mut out: impl Write, maximum: u64) -> io::Result<Fil
         out.write_all(&buffer[..count])?;
     }
     Ok(FileProof(bytes, hash.finalize().into()))
+}
+
+fn single_link(file: &File) -> bool {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    (unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) }) != 0
+        && info.nNumberOfLinks == 1
 }
 
 impl Manifest {
@@ -583,14 +614,9 @@ impl Manifest {
                     return Err(INVALID_OUTPUT);
                 }
                 let file = open_regular(&path).map_err(|_| INVALID_OUTPUT)?;
-                if generated {
-                    // Generated artifacts must not retain references to an arbitrary file.
-                    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-                    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
-                        || info.nNumberOfLinks != 1
-                    {
-                        return Err(INVALID_OUTPUT);
-                    }
+                // Generated artifacts must not retain references to an arbitrary file.
+                if generated && !single_link(&file) {
+                    return Err(INVALID_OUTPUT);
                 }
                 let proof =
                     measure(file, io::sink(), MAX_OUTPUT_BYTES - bytes).map_err(|error| {

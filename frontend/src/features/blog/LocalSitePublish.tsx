@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 import { messageForError } from "./messages";
+import { PublicationRecheck } from "./PublicationRecheck";
 
 type Review = {
   confirmationId: string;
@@ -212,6 +213,15 @@ export function LocalSitePublish({
                       <dd>{entry.files}</dd>
                     </dl>
                     {entry.error && <p>{t(messageForError(entry.error))}</p>}
+                    {(entry.outcome === "verified" || entry.outcome === "unverified") && (
+                      <PublicationRecheck
+                        publicationId={entry.id}
+                        site={site}
+                        disabled={disabled}
+                        invoke={invoke}
+                        run={run}
+                      />
+                    )}
                   </details>
                 </li>
               );
