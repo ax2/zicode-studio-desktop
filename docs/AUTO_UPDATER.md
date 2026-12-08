@@ -63,7 +63,9 @@ bun scripts/windows-release-test-plan.mjs --baseline $publicReleaseSha --candida
 | `blog.rust` | 桌面二进制测试中的 `blog_workspace::` 测试组 |
 | `blog.windows-astro-publication` | `blog_workspace::astro_build::tests::real_verified_windows_astro_build_and_local_publication`，需要已固定版本的离线 Astro 工具链与普通 Windows 账号 |
 
-该命令用于预览，不执行测试或提供通过回执。候选和正式发布暂时沿用现有门槛，常规发布仍验收本版 Windows 安装和启动，不回放旧版升级。
+正式发布在固定候选提交并核对版本后，将观察结果写到 `prepare-release` 的作业摘要。上一版按小于目标版本的最高稳定版本选择，只接受匿名可读的 GitHub Release、已完成的发布记录和带 SHA-256 的 Windows x64 安装包元数据。观察步骤只拉取该标签的源码，不下载安装包，并核对标签对象、发布记录中的提交和源码版本。元数据不完整、标签不符或网络出错时，摘要记录原因并保留全量范围。
+
+预览不执行测试、不提供通过回执。候选和正式发布沿用现有门槛，常规发布仍验收本版 Windows 安装和启动，不回放旧版升级。
 
 ## 相关文件
 
