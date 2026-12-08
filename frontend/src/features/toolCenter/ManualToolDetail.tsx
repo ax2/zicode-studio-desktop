@@ -258,7 +258,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
     fields[0].key === "value" && fields[0].kind === "object" && fields[0].required;
   const textField = fields?.find(field => field.key === "text" && field.kind === "string");
   const boundedTextTool = enabledWasi && textField?.maxLength === 8192;
-  const regexMatches = boundedTextTool && comparePlugin && tool.version === "0.1.0" &&
+  const regexMatches = boundedTextTool && comparePlugin && (tool.version === "0.1.0" || tool.version === "0.1.1") &&
     tool.capabilityId === "devtools.compare.regex.matches";
   const computeQrFile = boundedTextTool && computePlugin && (tool.version === "0.1.0" || tool.version === "0.2.0") &&
     tool.capabilityId === "devtools.compute.qr.png";

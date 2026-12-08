@@ -403,6 +403,43 @@ it("accepts exactly 8 KiB as the JSON query draft", async () => {
   expect(document.value).toBe(content);
 });
 
+it("imports and undoes original text independently of the pattern on frozen Compare 0.1.1", async () => {
+  const manifest = JSON.parse(readFileSync(join(process.cwd(),
+    "tests/fixtures/devtools-compare-precise/compare-0.1.1-candidate-01/plugin.json"), "utf8")) as {
+      id: string;
+      version: string;
+      contributes: { capabilities: Array<{ id: string; inputSchema: unknown }> };
+    };
+  const capability = manifest.contributes.capabilities.find(({ id }) => id === "devtools.compare.regex.matches");
+  if (!capability) throw new Error("The frozen Compare manifest is missing regex matches");
+  const { api, container, submit } = await mount({ ...tool, pluginId: manifest.id, version: manifest.version,
+    capabilityId: capability.id }, undefined, capability.inputSchema);
+  const form = within(container);
+  const field = container.querySelector<HTMLTextAreaElement>('[id$="-text"]');
+  const pattern = container.querySelector<HTMLTextAreaElement>('[id$="-pattern"]');
+  if (!field || !pattern) throw new Error("The regex match form is missing its text or pattern input");
+  const input = form.getByLabelText("UTF-8 文本文件");
+  const content = "甲=3\r\n乙=7\r\n";
+  const file = new NodeFile([content], "matches.log");
+  fireEvent.change(field, { target: { value: "原草稿" } });
+  fireEvent.change(pattern, { target: { value: "=([0-9]+)" } });
+  const importFile = async () => {
+    await act(async () => fireEvent.change(input, { target: { files: [file] } }));
+  };
+  await importFile();
+  expect(field.value).toBe("甲=3\n乙=7\n");
+  fireEvent.change(pattern, { target: { value: "乙=([0-9]+)" } });
+  await act(async () => { form.getByRole("button", { name: "撤销上次导入" }).click(); });
+  expect(field.value).toBe("原草稿");
+  expect(pattern.value).toBe("乙=([0-9]+)");
+
+  await importFile();
+  expect(api.invoke).not.toHaveBeenCalled();
+  await submit();
+  expect(vi.mocked(api.invoke).mock.calls[0][4]).toEqual({ text: content, pattern: "乙=([0-9]+)" });
+  expect(Buffer.from(await file.arrayBuffer())).toEqual(Buffer.from(content));
+});
+
 const compareWorker = process.env.ZICODE_TEST_COMPARE_WORKER;
 const compareModule = process.env.ZICODE_TEST_COMPARE_MODULE;
 
