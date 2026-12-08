@@ -87,7 +87,10 @@ pub(crate) async fn blog_workspace(
             || (cfg!(windows)
                 && matches!(
                     action.as_str(),
-                    "prepareLocalPublish" | "prepareAstroBuild" | "locateLocalPublication"
+                    "prepareLocalPublish"
+                        | "prepareHistoricalPublish"
+                        | "prepareAstroBuild"
+                        | "locateLocalPublication"
                 )) {
             window
                 .app_handle()
@@ -214,6 +217,19 @@ pub(crate) async fn blog_workspace(
                         parent.as_deref()
                     )?))
                 }
+            }
+            #[cfg(windows)]
+            "prepareHistoricalPublish" => {
+                let parent = picked
+                    .map(|directory| directory.into_path().map_err(|_| "blog_publish_target"))
+                    .transpose()?;
+                Ok(json!(local_publish::republish::prepare(
+                    window.label(),
+                    &root,
+                    parent.as_deref(),
+                    config.parent().ok_or(publish_history::UNAVAILABLE)?,
+                    publication_id.ok_or("blog_publish_record_unavailable")?
+                )?))
             }
             #[cfg(windows)]
             "confirmLocalPublish" => Ok(json!(local_publish::confirm(

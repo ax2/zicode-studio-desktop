@@ -28,6 +28,10 @@ const messages: Record<string, string> = {
     "Local publication failed. Could not save the final publication result.",
   blog_publish_record_unavailable: "This local publication record is unavailable.",
   blog_publish_review_unavailable: "Could not read the baseline for this publication.",
+  blog_publish_historical_artifact_unavailable:
+    "This historical artifact is unavailable or no longer matches the publication record.",
+  blog_publish_historical_artifact_private:
+    "This historical artifact contains dependency, credential, or Git paths and cannot be republished.",
   blog_asset_not_image:
     "An attachment does not match its image format. Check the file before syncing.",
   blog_article_retirement_required:

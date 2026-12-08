@@ -1,13 +1,13 @@
 use super::*;
 use std::env;
 
-struct Site {
-    root: PathBuf,
-    parent: PathBuf,
-    source_article: PathBuf,
+pub(super) struct Site {
+    pub(super) root: PathBuf,
+    pub(super) parent: PathBuf,
+    pub(super) source_article: PathBuf,
 }
 
-fn make_site(base: &Path, name: &str, layout: Layout) -> Site {
+pub(super) fn make_site(base: &Path, name: &str, layout: Layout) -> Site {
     let root = base.join(name);
     let collection = root.join(local_path(layout.collection()));
     let dist = root

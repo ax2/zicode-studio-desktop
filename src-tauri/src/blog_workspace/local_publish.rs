@@ -61,7 +61,13 @@ struct Publication {
     destination: PathBuf,
     destination_parent: windows_directory::DirectoryId,
     manifest: Manifest,
-    generated: Option<Arc<tempfile::TempDir>>,
+    source_kind: SourceKind,
+}
+
+enum SourceKind {
+    SiteOutput,
+    Generated { _build: Arc<tempfile::TempDir> },
+    Historical(republish::HistoricalSource),
 }
 
 #[derive(PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -73,8 +79,18 @@ pub(super) struct Manifest {
 #[derive(PartialEq, Eq, Serialize, serde::Deserialize)]
 struct FileProof(u64, [u8; 32]);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CopyMode {
+    Snapshot,
+    Publication,
+    HistoricalPublication,
+}
+
 #[path = "local_publish/recheck.rs"]
 pub(super) mod recheck;
+
+#[path = "local_publish/republish.rs"]
+pub(super) mod republish;
 
 impl Plans {
     fn install(
@@ -93,12 +109,20 @@ impl Plans {
         parent: Option<&Path>,
         generated: Option<Arc<tempfile::TempDir>>,
     ) -> Result<Option<Review>, &'static str> {
-        self.0.retain(|_, p| p.expires > Instant::now());
-        self.0.remove(owner);
+        self.reset(owner);
         let Some(parent) = parent else {
             return Ok(None);
         };
         let publication = Publication::inspect_output(root, parent, generated)?;
+        Ok(Some(self.remember(owner, root, publication)))
+    }
+
+    fn reset(&mut self, owner: &str) {
+        self.0.retain(|_, p| p.expires > Instant::now());
+        self.0.remove(owner);
+    }
+
+    fn remember(&mut self, owner: &str, root: &Path, publication: Publication) -> Review {
         let id = Uuid::new_v4();
         let review = Review {
             confirmation_id: id.to_string(),
@@ -116,7 +140,7 @@ impl Plans {
                 publication,
             },
         );
-        Ok(Some(review))
+        review
     }
 
     fn take(&mut self, owner: &str, root: &Path, id: &str) -> Result<Publication, &'static str> {
@@ -279,6 +303,29 @@ fn hold_child_directories(root: &Path, path: &Path, create: bool) -> io::Result<
     Ok(handles)
 }
 
+fn new_destination(
+    root: &Path,
+    parent: &Path,
+    historical_source: Option<&Path>,
+) -> Result<(PathBuf, windows_directory::DirectoryId), &'static str> {
+    if !is_local_drive(parent) || !is_local_drive(root) {
+        return Err(INVALID_TARGET);
+    }
+    let (parent, held) = windows_directory::hold(parent).map_err(|_| INVALID_TARGET)?;
+    if !is_local_drive(&parent)
+        || parent.starts_with(root)
+        || historical_source.is_some_and(|source| parent.starts_with(source))
+    {
+        return Err(INVALID_TARGET);
+    }
+    let destination = parent.join(root.file_name().ok_or(INVALID_TARGET)?);
+    vacant(&destination)?;
+    Ok((
+        destination,
+        directory_id(&held).map_err(|_| INVALID_TARGET)?,
+    ))
+}
+
 impl Publication {
     #[cfg(test)]
     fn inspect(root: &Path, parent: &Path) -> Result<Self, &'static str> {
@@ -290,16 +337,7 @@ impl Publication {
         parent: &Path,
         generated: Option<Arc<tempfile::TempDir>>,
     ) -> Result<Self, &'static str> {
-        if !is_local_drive(parent) || !is_local_drive(root) {
-            return Err(INVALID_TARGET);
-        }
-        let (parent, held) = windows_directory::hold(parent).map_err(|_| INVALID_TARGET)?;
-        if !is_local_drive(&parent) || parent.starts_with(root) {
-            return Err(INVALID_TARGET);
-        }
-        let destination = parent.join(root.file_name().ok_or(INVALID_TARGET)?);
-        vacant(&destination)?;
-        let destination_parent = directory_id(&held).map_err(|_| INVALID_TARGET)?;
+        let (destination, destination_parent) = new_destination(root, parent, None)?;
         let source = if let Some(build) = generated.as_ref() {
             build.path().join("public")
         } else {
@@ -327,7 +365,10 @@ impl Publication {
             destination,
             destination_parent,
             manifest,
-            generated,
+            source_kind: match generated {
+                Some(build) => SourceKind::Generated { _build: build },
+                None => SourceKind::SiteOutput,
+            },
         })
     }
 
@@ -348,20 +389,40 @@ impl Publication {
     }
 
     fn commit_to(&self) -> Result<(Receipt, Option<windows_directory::DirectoryId>), &'static str> {
+        self.install_to(|| Ok(()))
+    }
+
+    fn install_to(
+        &self,
+        checkpoint: impl Fn() -> Result<(), &'static str>,
+    ) -> Result<(Receipt, Option<windows_directory::DirectoryId>), &'static str> {
         let parent = self.destination.parent().ok_or(INVALID_TARGET)?;
         let parent_handles = pinned(parent).map_err(|_| INVALID_TARGET)?;
         if directory_id(&parent_handles).map_err(|_| INVALID_TARGET)? != self.destination_parent {
             return Err(INVALID_TARGET);
         }
         vacant(&self.destination)?;
-        let current = if self.generated.is_some() {
-            Manifest::read_generated(&self.source)
-        } else {
-            Manifest::read(&self.source)
+        let historic_handles = match &self.source_kind {
+            SourceKind::Historical(source) => Some(
+                source
+                    .verify(&self.source, &self.manifest)
+                    .map_err(|_| CHANGED)?,
+            ),
+            _ => None,
         };
-        if current.map_err(|_| CHANGED)? != self.manifest {
-            return Err(CHANGED);
-        }
+        let copy_mode = if historic_handles.is_some() {
+            CopyMode::HistoricalPublication
+        } else {
+            let current = if matches!(self.source_kind, SourceKind::Generated { .. }) {
+                Manifest::read_generated(&self.source)
+            } else {
+                Manifest::read(&self.source)
+            };
+            if current.map_err(|_| CHANGED)? != self.manifest {
+                return Err(CHANGED);
+            }
+            CopyMode::Publication
+        };
 
         let staged = tempfile::Builder::new()
             .prefix(".zicode-site-")
@@ -370,9 +431,12 @@ impl Publication {
         let stage_handle =
             windows_directory::open(staged.path(), true).map_err(|_| WRITE_FAILED)?;
         self.manifest
-            .copy_pinned(&self.source, staged.path(), || Ok(()))?;
+            .copy(&self.source, staged.path(), checkpoint, copy_mode)?;
         if Manifest::read_pinned(staged.path()).map_err(|_| WRITE_FAILED)? != self.manifest {
             return Err(WRITE_FAILED);
+        }
+        if historic_handles.is_some() && !recheck::matches_pinned(&self.source, &self.manifest) {
+            return Err(CHANGED);
         }
         windows_directory::publish_open(&stage_handle, &self.destination)
             .map_err(|_| WRITE_FAILED)?;
@@ -502,7 +566,7 @@ impl Manifest {
         target_root: &Path,
         checkpoint: impl Fn() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
-        self.copy(source_root, target_root, checkpoint, true)
+        self.copy(source_root, target_root, checkpoint, CopyMode::Publication)
     }
 
     /// A build snapshot is disposable and never resumed after a crash.
@@ -512,7 +576,7 @@ impl Manifest {
         target_root: &Path,
         checkpoint: impl Fn() -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
-        self.copy(source_root, target_root, checkpoint, false)
+        self.copy(source_root, target_root, checkpoint, CopyMode::Snapshot)
     }
 
     fn copy(
@@ -520,7 +584,7 @@ impl Manifest {
         source_root: &Path,
         target_root: &Path,
         checkpoint: impl Fn() -> Result<(), &'static str>,
-        durable: bool,
+        mode: CopyMode,
     ) -> Result<(), &'static str> {
         let mut pinned_parent: Option<(PathBuf, Vec<File>, Vec<File>)> = None;
         for (id, proof) in &self.files {
@@ -539,6 +603,9 @@ impl Manifest {
                 pinned_parent = Some((parent.to_owned(), source_handles, target_handles));
             }
             let source = open_regular(&source_root.join(&relative)).map_err(|_| CHANGED)?;
+            if mode == CopyMode::HistoricalPublication && !single_link(&source) {
+                return Err(CHANGED);
+            }
             let target = target_root.join(relative);
             let mut output = OpenOptions::new()
                 .write(true)
@@ -549,7 +616,7 @@ impl Manifest {
             if &copied != proof {
                 return Err(CHANGED);
             }
-            if durable {
+            if mode != CopyMode::Snapshot {
                 output.sync_all().map_err(|_| WRITE_FAILED)?;
             }
         }
@@ -634,6 +701,9 @@ impl Manifest {
     }
 }
 
+#[cfg(test)]
+#[path = "local_publish/republish_tests.rs"]
+mod republish_tests;
 #[cfg(test)]
 #[path = "local_publish/tests.rs"]
 mod tests;

@@ -1,11 +1,12 @@
-use super::{
-    MAX_ENTRIES, MAX_OUTPUT_BYTES, Manifest, is_local_drive, presented, publish_history, site,
-};
 use super::{directory_id, hold_child_directories, measure, open_regular, single_link};
+use super::{
+    is_local_drive, presented, publish_history, site, Manifest, MAX_ENTRIES, MAX_OUTPUT_BYTES,
+};
 use crate::windows_directory::{self, DirectoryId};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs::File,
     io,
     path::{Path, PathBuf},
 };
@@ -33,13 +34,7 @@ impl Baseline {
 
     fn inspect(&self, root: &Path, picked: Option<&Path>) -> Option<Report> {
         let parent = self.destination.parent()?;
-        if !is_local_drive(parent) || parent.starts_with(root) {
-            return None;
-        }
-        let parent_handles = windows_directory::hold_exact(parent).ok()?;
-        if directory_id(&parent_handles).ok()? != self.parent {
-            return None;
-        }
+        let _parent_handles = hold_original_parent(root, parent, &self.parent)?;
         let destination = match picked {
             Some(picked) if picked.parent()? == presented(parent) => {
                 parent.join(picked.file_name()?)
@@ -47,12 +42,7 @@ impl Baseline {
             Some(_) => return Some(Report::OutsideAuthorizedFolder),
             None => self.destination.clone(),
         };
-        // Open the child itself without following links. Keep the parent chain and
-        // the original publication directory pinned while enumerating descendants.
-        let target = windows_directory::open(&destination, false).ok()?;
-        if windows_directory::identity(&target).ok()? != self.target {
-            return None;
-        }
+        let _target = open_original_target(&destination, &self.target)?;
         let mut scan = Scan::default();
         scan.walk(&destination, &self.manifest).ok()?;
         Some(Report::Compared {
@@ -61,6 +51,28 @@ impl Baseline {
             changes: scan.changes,
         })
     }
+}
+
+pub(super) fn hold_original_parent(
+    root: &Path,
+    path: &Path,
+    expected: &DirectoryId,
+) -> Option<Vec<File>> {
+    if !is_local_drive(path) || path.starts_with(root) {
+        return None;
+    }
+    let handles = windows_directory::hold_exact(path).ok()?;
+    (&directory_id(&handles).ok()? == expected).then_some(handles)
+}
+
+pub(super) fn open_original_target(path: &Path, expected: &DirectoryId) -> Option<File> {
+    let handle = windows_directory::open(path, false).ok()?;
+    (&windows_directory::identity(&handle).ok()? == expected).then_some(handle)
+}
+
+pub(super) fn matches_pinned(path: &Path, manifest: &Manifest) -> bool {
+    let mut scan = Scan::default();
+    scan.walk(path, manifest).is_ok() && scan.complete && scan.changes.is_empty()
 }
 
 #[derive(Serialize)]

@@ -109,3 +109,95 @@ it("checks a selected publication from site details and locates it without rewri
     { action: "reviewLocalPublication", site: site.root, publicationId: 41 },
   ]);
 });
+
+it("previews and separately confirms a selected historical artifact, with cancel and retry", async () => {
+  setLocale("en");
+  const site: Site = {
+    root: "C:/fixture/blog",
+    defaultHomepage: { path: "dist/index.html", status: "found" },
+    paths: [],
+    localPublishing: true,
+    homepagePicks: false,
+    changedPaths: [],
+    pendingPush: false,
+  };
+  const entry = {
+    id: 41,
+    source: "C:/fixture/blog/dist",
+    destination: "C:/first/blog",
+    digest: "b".repeat(64),
+    files: 2,
+    startedAt: "2026-12-07T20:00:00.000Z",
+    completedAt: "2026-12-07T20:00:01.000Z",
+    outcome: "verified",
+    error: null,
+  };
+  const target = "C:/another/blog";
+  let attempt = 0;
+  let confirmed = false;
+  const invoke = vi.fn(async (request) => {
+    switch (request.action) {
+      case "list":
+        return site;
+      case "listLocalPublications":
+        return confirmed ? [{ ...entry, id: 42, source: entry.destination, destination: target }, entry] : [entry];
+      case "prepareHistoricalPublish":
+        expect(request.publicationId).toBe(41);
+        attempt += 1;
+        if (attempt === 1) throw "blog_publish_historical_artifact_unavailable";
+        if (attempt === 2) return null;
+        return {
+          confirmationId: `preview-${attempt}`,
+          source: entry.destination,
+          destination: target,
+          files: ["index.html", "assets/theme.css"],
+          totalBytes: 512,
+        };
+      case "cancelLocalPublish":
+        return null;
+      case "confirmLocalPublish":
+        confirmed = true;
+        return { destination: target, files: 2, verified: true, historySaved: true };
+      default:
+        throw Error("unexpected action");
+    }
+  }) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  fireEvent.click(await view.findByText("Site details"));
+  fireEvent.click(view.getByText("Recent local publications"));
+  fireEvent.click(await view.findByText(/Published and verified locally/));
+  const republish = view.getByRole("button", { name: "Republish to a new folder" });
+  const reviewLabel = "Review local site publication";
+  fireEvent.click(republish);
+  expect(
+    await view.findByText("This historical artifact is unavailable or no longer matches the publication record."),
+  ).toBeTruthy();
+  fireEvent.click(republish);
+  await waitFor(() => expect(republish.hasAttribute("aria-disabled")).toBe(false));
+  expect(view.queryByRole("region", { name: reviewLabel })).toBeNull();
+
+  fireEvent.click(republish);
+  const review = await view.findByRole("region", { name: reviewLabel });
+  expect(document.activeElement).toBe(review);
+  expect(within(review).getByText("Historical publication artifact")).toBeTruthy();
+  expect(within(review).getByText(entry.destination)).toBeTruthy();
+  expect(within(review).getByText(target)).toBeTruthy();
+  fireEvent.click(within(review).getByText(/Files to publish/));
+  expect(within(review).getByText("assets/theme.css")).toBeTruthy();
+  fireEvent.click(within(review).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(republish));
+  expect(invoke).toHaveBeenLastCalledWith({
+    action: "cancelLocalPublish", site: site.root, confirmationId: "preview-3",
+  });
+  expect(confirmed).toBe(false);
+
+  fireEvent.click(republish);
+  fireEvent.click(await view.findByRole("button", { name: "Confirm republishing" }));
+  expect(await view.findByText(target)).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith({
+    action: "confirmLocalPublish", site: site.root, confirmationId: "preview-4",
+  });
+  await waitFor(() => {
+    expect(view.getAllByText(/Published and verified locally/)).toHaveLength(3);
+  });
+});

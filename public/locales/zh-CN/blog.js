@@ -83,6 +83,13 @@ export default {
   "Unreadable path": "路径不可读",
   "This local publication record is unavailable.": "这条本地发布记录不可用。",
   "Could not read the baseline for this publication.": "无法读取这次发布的复核清单。",
+  "Historical publication artifact": "历史发布产物",
+  "Republish to a new folder": "重新发布到新文件夹",
+  "Confirm republishing": "确认重新发布",
+  "This historical artifact is unavailable or no longer matches the publication record.":
+    "该历史产物已无法取得，或与原发布记录不再匹配。",
+  "This historical artifact contains dependency, credential, or Git paths and cannot be republished.":
+    "该历史产物包含依赖、凭据或 Git 相关路径，无法重新发布。",
   "Published, but destination verification failed": "已发布到本地，但目标文件回读核验失败",
   "Choose a local destination outside the blog folder with room for a new site folder.": "请选择博客目录之外的本地位置，并确保同名站点目录尚不存在。",
   "The publication review expired or the output changed. Review the files again.": "发布确认已过期或构建输出已变化，请重新核对文件。",
