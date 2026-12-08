@@ -129,8 +129,10 @@ it.each([
         };
       case "cancelLocalPublish":
         return null;
+      case "listLocalPublications":
+        return [];
       case "confirmLocalPublish":
-        return { verified: true, destination, files: 2 };
+        return { verified: true, destination, files: 2, historySaved: true };
       default:
         throw new Error("unexpected action");
     }
@@ -144,6 +146,7 @@ it.each([
   expect(requests.map((request) => request.action)).toEqual([
     "list",
     `${framework}BuildStatus`,
+    "listLocalPublications",
     "prepareLocalPublish",
   ]);
   fireEvent.click(view.getByRole("button", { name: "Cancel" }));
@@ -159,11 +162,66 @@ it.each([
   fireEvent.click(await view.findByText("Confirm local publication"));
   expect(await view.findByText(/Published and verified locally/)).toBeTruthy();
   expect(view.getByText(destination)).toBeTruthy();
-  expect(requests.at(-1)).toEqual({
+  expect(requests.find((request) => request.action === "confirmLocalPublish")).toEqual({
     action: "confirmLocalPublish",
     site: site.root,
     confirmationId: "review-2",
   });
+  await waitFor(() =>
+    expect(requests.filter((request) => request.action === "listLocalPublications")).toHaveLength(2),
+  );
+});
+
+it("reads saved publication results after reopening the blog without publishing", async () => {
+  setLocale("en");
+  const site: Site = {
+    root: "C:/offline/history-site",
+    defaultHomepage: { path: "dist/index.html", status: "found" },
+    paths: [],
+    localPublishing: true,
+    homepagePicks: false,
+    changedPaths: [],
+    pendingPush: false,
+  };
+  const entry = {
+    id: 2,
+    source: "C:/offline/history-site/dist",
+    destination: "C:/owned/publish/published-site",
+    digest: "b".repeat(64),
+    files: 2,
+    startedAt: "2026-12-07T20:00:00.000Z",
+    completedAt: "2026-12-07T20:00:01.000Z",
+    outcome: "verified",
+    error: null,
+  };
+  const failed = {
+    ...entry,
+    id: 1,
+    outcome: "failed",
+    destination: "C:/owned/publish/unchanged-site",
+    error: "blog_publish_changed",
+  };
+  const invoke = vi.fn(async (request) => {
+    if (request.action === "list") return site;
+    if (request.action === "listLocalPublications") return [entry, failed];
+    throw new Error("unexpected action");
+  }) as Invoke;
+
+  for (let mount = 0; mount < 2; mount += 1) {
+    const view = render(<Blog invoke={invoke} />);
+    fireEvent.click(await view.findByText("Site details"));
+    fireEvent.click(view.getByText("Recent local publications"));
+    fireEvent.click(await view.findByText("Published and verified locally", { exact: false }));
+    expect(view.getByText(entry.destination)).toBeTruthy();
+    fireEvent.click(view.getByText("Publication failed. No files were installed at the destination.", { exact: false }));
+    expect(view.getByText(failed.destination)).toBeTruthy();
+    expect(view.getByText("The publication review expired or the output changed. Review the files again.")).toBeTruthy();
+    view.unmount();
+  }
+  expect(invoke).toHaveBeenCalledWith({ action: "listLocalPublications", site: site.root });
+  expect(vi.mocked(invoke).mock.calls.map(([request]) => request.action)).toEqual([
+    "list", "listLocalPublications", "list", "listLocalPublications",
+  ]);
 });
 
 it.each([

@@ -22,6 +22,10 @@ const messages: Record<string, string> = {
   blog_publish_output_invalid: "The build output could not be read or contains unsupported files.",
   blog_publish_output_limit: "The build output exceeds the local publication limit.",
   blog_publish_write_failed: "Local publication failed. Check the destination and try again.",
+  blog_publish_history_unavailable:
+    "Could not start the local publication record. Nothing was published.",
+  blog_publish_failure_unrecorded:
+    "Local publication failed. Could not save the final publication result.",
   blog_asset_not_image:
     "An attachment does not match its image format. Check the file before syncing.",
   blog_article_retirement_required:

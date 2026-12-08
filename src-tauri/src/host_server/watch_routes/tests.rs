@@ -192,10 +192,16 @@ async fn watch_history_remains_accessible_after_network_revocation() {
         response_json(list(WORKSPACE), StatusCode::OK).await,
         history(false)
     );
-    let removed = response_json(post("/v2/watch/remove", watch_id), StatusCode::OK).await;
+    let removed = response_json(post("/v2/watch/remove", watch_id.clone()), StatusCode::OK).await;
     assert_eq!(removed["removed"], true);
     assert_eq!(
         response_json(list(WORKSPACE), StatusCode::OK).await,
         json!({"items": [], "networkAllowed": false})
     );
+
+    fs::write(&storage, b"{").unwrap();
+    let failed = response_json(list(WORKSPACE), StatusCode::INTERNAL_SERVER_ERROR).await;
+    assert_eq!(failed["error"]["code"], "watch_history_unavailable");
+    response_json(post("/v2/watch/remove", watch_id), StatusCode::BAD_REQUEST).await;
+    assert_eq!(fs::read(&storage).unwrap(), b"{");
 }

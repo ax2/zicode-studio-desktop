@@ -230,8 +230,14 @@ export default {{ output: 'static' }};
         .unwrap()
         .unwrap();
     let review = serde_json::to_value(review).unwrap();
-    let receipt =
-        local_publish::confirm(owner, &root, review["confirmationId"].as_str().unwrap()).unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let receipt = local_publish::confirm(
+        owner,
+        &root,
+        review["confirmationId"].as_str().unwrap(),
+        profile.path(),
+    )
+    .unwrap();
     assert_eq!(serde_json::to_value(receipt).unwrap()["verified"], true);
     for name in ["entry/index.html", "index.html", "assets/theme.css"] {
         assert_eq!(

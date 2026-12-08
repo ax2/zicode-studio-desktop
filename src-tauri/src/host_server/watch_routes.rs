@@ -98,7 +98,13 @@ pub(super) async fn list_watch_http(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let network_allowed = ensure_watch_authorized(&state, &query.scene_id, WatchAccess::Local)?;
     let workspace_root = watch_workspace_root(&state, &query.workspace_id)?;
-    let items = crate::web_watch::list(&workspace_root);
+    let items = crate::web_watch::list(&workspace_root).map_err(|error| {
+        plugin_api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "watch_history_unavailable",
+            &error,
+        )
+    })?;
     Ok(Json(
         json!({ "items": items, "networkAllowed": network_allowed }),
     ))
