@@ -167,6 +167,9 @@ it.each([
     site: site.root,
     confirmationId: "review-2",
   });
+  await waitFor(() =>
+    expect(requests.filter((request) => request.action === "listLocalPublications")).toHaveLength(2),
+  );
 });
 
 it("reads saved publication results after reopening the blog without publishing", async () => {

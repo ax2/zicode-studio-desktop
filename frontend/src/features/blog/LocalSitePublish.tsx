@@ -47,21 +47,20 @@ export function LocalSitePublish({
 }) {
   const [review, setReview] = useState<Review | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
-  const [history, setHistory] = useState<Publication[]>([]);
-  const [historyError, setHistoryError] = useState(false);
+  const [history, setHistory] = useState<{ version: number; entries: Publication[] | null } | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
+  const recent = history?.version === historyVersion ? history.entries : undefined;
 
   useEffect(() => {
     let cancelled = false;
     void invoke<Publication[]>({ action: "listLocalPublications", site }).then(
       (entries) => {
         if (cancelled) return;
-        setHistory(entries);
-        setHistoryError(false);
+        setHistory({ version: historyVersion, entries });
       },
       () => {
         if (cancelled) return;
-        setHistoryError(true);
+        setHistory({ version: historyVersion, entries: null });
       },
     );
     return () => {
@@ -184,13 +183,15 @@ export function LocalSitePublish({
       )}
       <details className="blog-publication-history">
         <summary>{t("Recent local publications")}</summary>
-        {historyError ? (
+        {recent === undefined ? (
+          <p>{t("Loading…")}</p>
+        ) : recent === null ? (
           <p>{t("Could not read local publication history.")}</p>
-        ) : history.length === 0 ? (
+        ) : recent.length === 0 ? (
           <p>{t("No local publications recorded.")}</p>
         ) : (
           <ol>
-            {history.map((entry) => {
+            {recent.map((entry) => {
               const timestamp = entry.completedAt ?? entry.startedAt;
               return (
                 <li key={entry.id}>
