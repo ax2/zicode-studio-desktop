@@ -58,7 +58,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Save Bun package downloads on main
-        if: steps.plan.outputs.dependencies == 'true' && github.ref == 'refs/heads/main' && steps.bun-packages.outputs.cache-hit != 'true'
+        if: steps.plan.outputs.dependencies == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bun-packages.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: ~/.bun/install/cache

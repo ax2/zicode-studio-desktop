@@ -15,7 +15,7 @@ const release = readWorkflow("release");
 
 describe("release dependency cache reuse", () => {
   it("preserves the existing platform cache prefix and target directory", () => {
-    const job = platform.match(/^  (\w+):\n    name: Platform checks/m)?.[1];
+    const job = platform.match(/^ {2}(\w+):\n {4}name: Platform checks/m)?.[1];
     const inputKey = platform.match(/^\s+key: (developer-platform-.*)$/m)?.[1];
     const sharedKey = release.match(/^\s+shared-key: (.*)$/m)?.[1];
     expect(job).toBe("platform");
@@ -29,7 +29,7 @@ describe("release dependency cache reuse", () => {
   it("restores without saving Rust caches on Windows release tag pushes", () => {
     const step = release.split("      - name: Cache Rust build\n")[1]?.split("\n      - name:")[0];
     expect(step).toContain("uses: Swatinem/rust-cache@v2");
-    expect(step).toContain("save-if: ${{ runner.os != 'Windows' || github.event_name != 'push' || github.ref_type != 'tag' }}");
+    expect(step).toContain(`save-if: \${{ runner.os != 'Windows' || github.event_name != 'push' || github.ref_type != 'tag' }}`);
   });
 
   it("keeps download retry settings out of the global compiler cache identity", () => {
@@ -81,7 +81,7 @@ describe("release dependency cache reuse", () => {
     expect(candidate.with).toEqual(restore.with);
     expect(releaseWindows.with).toEqual({
       ...restore.with,
-      key: restore.with.key.replace("windows-x64", "${{ matrix.pi_target }}"),
+      key: restore.with.key.replace("windows-x64", `\${{ matrix.pi_target }}`),
     });
     for (const step of [restore, candidate, releaseWindows]) {
       expect(step.uses).toBe("actions/cache/restore@v5");
@@ -95,6 +95,7 @@ describe("release dependency cache reuse", () => {
     const writer = light.find((step) => step.name === "Save Bun package downloads on main");
     expect(restore.uses).toBe("actions/cache/restore@v5");
     expect(writer.uses).toBe("actions/cache/save@v5");
+    expect(writer.if).toContain("github.event_name == 'push'");
     expect(writer.if).toContain("github.ref == 'refs/heads/main'");
     expect(writer.if).toContain("steps.bun-packages.outputs.cache-hit != 'true'");
     expect(light.findIndex((step) => step.name === "Install frontend dependencies once")).toBeLessThan(
@@ -102,7 +103,7 @@ describe("release dependency cache reuse", () => {
     );
     expect(writer.with).toEqual({
       path: restore.with.path,
-      key: "${{ steps.bun-packages.outputs.cache-primary-key }}",
+      key: `\${{ steps.bun-packages.outputs.cache-primary-key }}`,
     });
     expect(restore.with.path).toBe("~/.bun/install/cache");
     expect(restore.with.key).toContain("hashFiles('bun.lock')");
