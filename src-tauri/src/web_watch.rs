@@ -3,9 +3,12 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use uuid::Uuid;
 
+static STORE_MUTATION: Mutex<()> = Mutex::new(());
 const MAX_WATCHERS: usize = 200;
 const MAX_NAME_CHARS: usize = 120;
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
@@ -47,22 +50,37 @@ fn watch_path(workspace_root: &Path) -> PathBuf {
         .join("watch.json")
 }
 
-fn read_file(workspace_root: &Path) -> WatchFile {
-    std::fs::read(watch_path(workspace_root))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<WatchFile>(&bytes).ok())
-        .unwrap_or_default()
+fn read_file(workspace_root: &Path) -> Result<WatchFile, String> {
+    match std::fs::read(watch_path(workspace_root)) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|_| "Watch history is invalid and was not changed".to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(WatchFile::default()),
+        Err(_) => Err("Watch history could not be read and was not changed".to_string()),
+    }
 }
 
-fn write_file(workspace_root: &Path, file: &WatchFile) -> Result<(), String> {
+// Only hold the lock over the local read-modify-replace, never over DNS or page fetches.
+fn mutate<T>(
+    workspace_root: &Path,
+    apply: impl FnOnce(&mut WatchFile) -> Result<T, String>,
+) -> Result<T, String> {
+    let _guard = STORE_MUTATION
+        .lock()
+        .map_err(|_| "Cannot lock watch history")?;
+    let mut file = read_file(workspace_root)?;
+    let result = apply(&mut file)?;
     let path = watch_path(workspace_root);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("Cannot create watch directory: {error}"))?;
-    }
-    let bytes = serde_json::to_vec_pretty(file)
-        .map_err(|error| format!("Cannot serialize watch list: {error}"))?;
-    std::fs::write(&path, bytes).map_err(|error| format!("Cannot save watch list: {error}"))
+    let parent = path.parent().ok_or("Cannot find watch directory")?;
+    let save_error = |error: std::io::Error| format!("Cannot save watch list: {error}");
+    std::fs::create_dir_all(parent).map_err(save_error)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(save_error)?;
+    let bytes = serde_json::to_vec_pretty(&file)
+        .map_err(|e| format!("Cannot serialize watch list: {e}"))?;
+    temp.write_all(&bytes)
+        .and_then(|_| temp.as_file().sync_all())
+        .map_err(save_error)?;
+    temp.persist(path).map_err(|e| save_error(e.error))?;
+    Ok(result)
 }
 
 fn validate_url(raw_url: &str) -> Result<reqwest::Url, String> {
@@ -100,37 +118,36 @@ pub fn add(workspace_root: &Path, name: &str, url: &str) -> Result<WatchItem, St
         ));
     }
     validate_url(url)?;
-    let mut file = read_file(workspace_root);
-    if file.items.len() >= MAX_WATCHERS {
-        return Err(format!(
-            "The maximum of {MAX_WATCHERS} watchers has been reached"
-        ));
-    }
-    let item = WatchItem {
-        id: Uuid::new_v4().simple().to_string(),
-        name: trimmed_name.to_string(),
-        url: url.trim().to_string(),
-        last_hash: None,
-        last_checked_at: None,
-        change_count: 0,
-        created_at: Utc::now().to_rfc3339(),
-    };
-    file.items.insert(0, item.clone());
-    write_file(workspace_root, &file)?;
-    Ok(item)
+    mutate(workspace_root, |file| {
+        if file.items.len() >= MAX_WATCHERS {
+            return Err(format!(
+                "The maximum of {MAX_WATCHERS} watchers has been reached"
+            ));
+        }
+        let item = WatchItem {
+            id: Uuid::new_v4().simple().to_string(),
+            name: trimmed_name.to_string(),
+            url: url.trim().to_string(),
+            last_hash: None,
+            last_checked_at: None,
+            change_count: 0,
+            created_at: Utc::now().to_rfc3339(),
+        };
+        file.items.insert(0, item.clone());
+        Ok(item)
+    })
 }
 
-pub fn list(workspace_root: &Path) -> Vec<WatchItem> {
-    read_file(workspace_root).items
+pub fn list(workspace_root: &Path) -> Result<Vec<WatchItem>, String> {
+    Ok(read_file(workspace_root)?.items)
 }
 
 pub fn remove(workspace_root: &Path, id: &str) -> Result<bool, String> {
-    let mut file = read_file(workspace_root);
-    let before = file.items.len();
-    file.items.retain(|item| item.id != id);
-    let removed = file.items.len() < before;
-    write_file(workspace_root, &file)?;
-    Ok(removed)
+    mutate(workspace_root, |file| {
+        let before = file.items.len();
+        file.items.retain(|item| item.id != id);
+        Ok(file.items.len() < before)
+    })
 }
 
 pub fn update(workspace_root: &Path, id: &str, name: &str, url: &str) -> Result<WatchItem, String> {
@@ -144,52 +161,113 @@ pub fn update(workspace_root: &Path, id: &str, name: &str, url: &str) -> Result<
         ));
     }
     validate_url(url)?;
-    let mut file = read_file(workspace_root);
-    let item = file
-        .items
-        .iter_mut()
-        .find(|item| item.id == id)
-        .ok_or_else(|| "Watcher not found".to_string())?;
-    item.name = trimmed_name.to_string();
-    item.url = url.trim().to_string();
-    let updated = item.clone();
-    write_file(workspace_root, &file)?;
-    Ok(updated)
+    mutate(workspace_root, |file| {
+        let item = file
+            .items
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or_else(|| "Watcher not found".to_string())?;
+        item.name = trimmed_name.to_string();
+        item.url = url.trim().to_string();
+        Ok(item.clone())
+    })
 }
 
 pub fn check(workspace_root: &Path, id: &str) -> Result<WatchCheckResult, String> {
-    let mut file = read_file(workspace_root);
-    let index = file
+    let before = read_file(workspace_root)?
         .items
-        .iter()
-        .position(|item| item.id == id)
-        .ok_or_else(|| "Watcher not found".to_string())?;
-    let url = validate_url(&file.items[index].url)?;
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or("Watcher not found")?;
+    let url = validate_url(&before.url)?;
     let (bytes, title) = fetch_page(&url)?;
-    let hash = sha256_hex(&bytes);
-    let previous_hash = file.items[index].last_hash.clone();
-    let changed = previous_hash.as_deref() != Some(hash.as_str());
-    if changed {
-        file.items[index].change_count += 1;
-    }
-    let checked_at = Utc::now().to_rfc3339();
-    file.items[index].last_hash = Some(hash.clone());
-    file.items[index].last_checked_at = Some(checked_at.clone());
-    write_file(workspace_root, &file)?;
-    Ok(WatchCheckResult {
-        id: file.items[index].id.clone(),
-        changed,
-        hash,
-        content_length: bytes.len(),
-        checked_at,
-        previous_hash,
-        title,
+    record_check(workspace_root, &before, &bytes, title)
+}
+
+fn record_check(
+    root: &Path,
+    before: &WatchItem,
+    bytes: &[u8],
+    title: Option<String>,
+) -> Result<WatchCheckResult, String> {
+    let hash = sha256_hex(bytes);
+    mutate(root, |file| {
+        let item = file
+            .items
+            .iter_mut()
+            .find(|item| item.id == before.id)
+            .ok_or("Watcher not found")?;
+        if item.url != before.url
+            || item.last_checked_at != before.last_checked_at
+            || item.last_hash != before.last_hash
+        {
+            return Err("Watcher changed during check. Check again.".to_string());
+        }
+        let previous_hash = item.last_hash.replace(hash.clone());
+        let changed = previous_hash.as_deref() != Some(hash.as_str());
+        if changed {
+            item.change_count = item.change_count.saturating_add(1);
+        }
+        let checked_at = Utc::now().to_rfc3339();
+        item.last_checked_at = Some(checked_at.clone());
+        Ok(WatchCheckResult {
+            id: item.id.clone(),
+            changed,
+            hash,
+            content_length: bytes.len(),
+            checked_at,
+            previous_hash,
+            title,
+        })
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrupt_or_unreadable_history_is_not_an_empty_watch_list() {
+        let root = tempfile::tempdir().unwrap();
+        let path = watch_path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"{").unwrap();
+        assert!(list(root.path()).is_err());
+        assert!(add(root.path(), "New", "https://8.8.8.8/").is_err());
+        assert!(remove(root.path(), "absent").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(list(root.path()).is_err());
+        assert!(remove(root.path(), "absent").is_err());
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn concurrent_checks_merge_and_late_results_cannot_restore_or_retarget_items() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let a = add(root, "A", "https://8.8.8.8/").unwrap();
+        let b = add(root, "B", "https://1.1.1.1/").unwrap();
+        std::thread::scope(|scope| {
+            for item in [&a, &b] {
+                scope.spawn(move || record_check(root, item, b"first", None).unwrap());
+            }
+        });
+        let items = list(root).unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items
+            .iter()
+            .all(|item| item.change_count == 1 && item.last_checked_at.is_some()));
+        assert!(record_check(root, &a, b"stale", None).is_err());
+        let [b, a] = items.as_slice() else { panic!() };
+        update(root, &a.id, "New", "https://1.1.1.1/").unwrap();
+        remove(root, &b.id).unwrap();
+        let before = std::fs::read(watch_path(root)).unwrap();
+        assert!(record_check(root, a, b"late", None).is_err());
+        assert!(record_check(root, b, b"late", None).is_err());
+        assert_eq!(std::fs::read(watch_path(root)).unwrap(), before);
+    }
 
     fn tmp_root() -> PathBuf {
         std::env::temp_dir().join(format!("web-watch-test-{}", Uuid::new_v4().simple()))
@@ -201,9 +279,9 @@ mod tests {
         // CRUD does not fetch the page; use a public literal to avoid external DNS.
         let item = add(&root, "  Example  ", "https://8.8.8.8/").unwrap();
         assert_eq!(item.name, "Example");
-        assert_eq!(list(&root).len(), 1);
+        assert_eq!(list(&root).unwrap().len(), 1);
         assert!(remove(&root, &item.id).unwrap());
-        assert!(list(&root).is_empty());
+        assert!(list(&root).unwrap().is_empty());
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -223,7 +301,7 @@ mod tests {
         let updated = update(&root, &item.id, "Renamed", "https://1.1.1.1/").unwrap();
         assert_eq!(updated.name, "Renamed");
         assert_eq!(updated.url, "https://1.1.1.1/");
-        assert_eq!(list(&root)[0].name, "Renamed");
+        assert_eq!(list(&root).unwrap()[0].name, "Renamed");
         std::fs::remove_dir_all(&root).ok();
     }
 

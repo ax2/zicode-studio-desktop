@@ -1,3 +1,9 @@
+## Compare 0.1.1 正则文件导入回归
+
+工具中心「正则表达式匹配」在 Compare 0.1.0 和 0.1.1 均可导入不超过 8 KiB 的 UTF-8 文本。撤销导入恢复原正文，同时保留编辑后的正则。导入与执行需要分别操作。
+
+隔离 Windows Studio 使用同一冻结包对比归档候选前端和修复前端。通过实际网页文件输入导入含中文和 CRLF 的日志，核对手动执行、原件摘要、取消保存无产物及确认后产物回读。保留 TXT 另存入口，系统文件对话框随 Windows 批次验收。 [冻结包](../../tests/fixtures/devtools-compare-precise/compare-0.1.1-candidate-01)
+
 ## 2026-12-08 开发补充 · ZiDevTools 任务历史检查
 
 确认共享一份本机 ZiDevTools v1 任务历史 SQLite 静态副本后，工具中心可查看完成、失败和取消的数量及耗时。独立 Windows Studio 已验证授权、执行、撤权和重启。 [范围与冻结包](../iterations/2026-12-08-task-history.md)

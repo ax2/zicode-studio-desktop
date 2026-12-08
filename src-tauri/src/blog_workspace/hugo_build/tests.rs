@@ -126,8 +126,13 @@ async fn real_verified_windows_hugo_build_and_local_publication() {
         .iter()
         .any(|path| path == "blog/entry/index.html"));
     assert_eq!(parent.read_dir().unwrap().count(), 0);
-    let confirmed =
-        local_publish::confirm(owner, &root, review["confirmationId"].as_str().unwrap()).unwrap();
+    let confirmed = local_publish::confirm(
+        owner,
+        &root,
+        review["confirmationId"].as_str().unwrap(),
+        &storage,
+    )
+    .unwrap();
     assert_eq!(serde_json::to_value(confirmed).unwrap()["verified"], true);
     let published = parent.join("owned-hugo");
     assert!(fs::read_to_string(published.join("blog/entry/index.html"))
