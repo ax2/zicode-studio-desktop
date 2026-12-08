@@ -139,7 +139,6 @@ jobs:
       contents: read
     env:
       PI_TARGET_PLATFORM: ${{ matrix.pi_target }}
-      CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
 
     steps:
       # Verification infrastructure is pinned independently of the immutable
@@ -456,6 +455,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.notes_replay && runner.os == 'Windows' }}
         shell: pwsh
         env:
+          CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           RELEASE_SHA: ${{ needs.prepare-release.outputs.release_sha }}
           APP_VERSION: ${{ needs.prepare-release.outputs.app_version }}
@@ -513,6 +513,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
+          CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           PUBLISHING: ${{ github.event_name == 'push' || inputs.publish == true }}
           WINDOWS_BASELINE_VERSION: ${{ needs.prepare-release.outputs.windows_baseline_version }}
@@ -602,6 +603,8 @@ jobs:
       - name: Extract Windows candidate for local acceptance
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
         run: |
           if ($env:CANDIDATE_REUSE -ceq 'true') {
             $verified = Get-Content -LiteralPath "$env:RUNNER_TEMP/verified-candidate-reuse.json" -Raw | ConvertFrom-Json
