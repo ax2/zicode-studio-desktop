@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
+import { messageForError } from "./messages";
 
 type Review = {
   confirmationId: string;
@@ -9,7 +10,25 @@ type Review = {
   files: string[];
   totalBytes: number;
 };
-type Receipt = { destination: string; files: number; verified: boolean };
+type Receipt = { destination: string; files: number; verified: boolean; historySaved: boolean };
+type Publication = {
+  id: number;
+  source: string;
+  destination: string;
+  digest: string;
+  files: number;
+  startedAt: string;
+  completedAt: string | null;
+  outcome: "pending" | "verified" | "unverified" | "failed";
+  error: string | null;
+};
+
+const outcomes: Record<Publication["outcome"], string> = {
+  pending: "Publication result not recorded. Check the destination.",
+  verified: "Published and verified locally",
+  unverified: "Published, but destination verification failed",
+  failed: "Publication failed. No files were installed at the destination.",
+};
 
 export function LocalSitePublish({
   site,
@@ -28,6 +47,27 @@ export function LocalSitePublish({
 }) {
   const [review, setReview] = useState<Review | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [history, setHistory] = useState<Publication[]>([]);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void invoke<Publication[]>({ action: "listLocalPublications", site }).then(
+      (entries) => {
+        if (cancelled) return;
+        setHistory(entries);
+        setHistoryError(false);
+      },
+      () => {
+        if (cancelled) return;
+        setHistoryError(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [invoke, site, historyVersion]);
 
   function prepare(id?: string) {
     void run(async () => {
@@ -47,7 +87,11 @@ export function LocalSitePublish({
     void run(async () => {
       setReview(null);
       if (confirm) {
-        setReceipt(await invoke<Receipt>({ action: "confirmLocalPublish", site, confirmationId }));
+        try {
+          setReceipt(await invoke<Receipt>({ action: "confirmLocalPublish", site, confirmationId }));
+        } finally {
+          setHistoryVersion((version) => version + 1);
+        }
       } else {
         await invoke({ action: "cancelLocalPublish", site, confirmationId });
       }
@@ -133,8 +177,47 @@ export function LocalSitePublish({
           )}
           {" · "}
           {receipt.files} · <code translate="no">{receipt.destination}</code>
+          {receipt.historySaved === false && (
+            <span> · {t("Could not save the final publication result.")}</span>
+          )}
         </p>
       )}
+      <details className="blog-publication-history">
+        <summary>{t("Recent local publications")}</summary>
+        {historyError ? (
+          <p>{t("Could not read local publication history.")}</p>
+        ) : history.length === 0 ? (
+          <p>{t("No local publications recorded.")}</p>
+        ) : (
+          <ol>
+            {history.map((entry) => {
+              const timestamp = entry.completedAt ?? entry.startedAt;
+              return (
+                <li key={entry.id}>
+                  <details>
+                    <summary>
+                      <time dateTime={timestamp}>{new Date(timestamp).toLocaleString()}</time>
+                      {" · "}
+                      {t(outcomes[entry.outcome])}
+                    </summary>
+                    <dl>
+                      <dt>{t("Build output")}</dt>
+                      <dd><code translate="no">{entry.source}</code></dd>
+                      <dt>{t("Destination folder")}</dt>
+                      <dd><code translate="no">{entry.destination}</code></dd>
+                      <dt>{t("Build SHA-256")}</dt>
+                      <dd><code translate="no">{entry.digest}</code></dd>
+                      <dt>{t("Files reviewed")}</dt>
+                      <dd>{entry.files}</dd>
+                    </dl>
+                    {entry.error && <p>{t(messageForError(entry.error))}</p>}
+                  </details>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </details>
     </div>
   );
 }

@@ -159,6 +159,105 @@ fn stale_output_and_target_conflict_keep_the_source_and_other_files() {
 }
 
 #[test]
+fn records_confirmed_results_and_reopens_history_in_the_right_profile_and_site() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    let Site { root, parent, .. } = make_site(dir.path(), "blog", Layout::Astro);
+    let other = make_site(&dir.path().join("another"), "blog", Layout::Astro);
+    let owner = "history-test";
+    assert!(publish_history::recent(&profile, &root).unwrap().is_empty());
+    assert!(!profile.exists());
+
+    let preview = prepare(owner, &root, Some(&parent)).unwrap().unwrap();
+    cancel(owner, &root, &preview.confirmation_id).unwrap();
+    assert!(publish_history::recent(&profile, &root).unwrap().is_empty());
+    assert!(!preview.destination.exists());
+
+    let preview = prepare(owner, &root, Some(&parent)).unwrap().unwrap();
+    fs::write(
+        root.join("dist/index.html"),
+        "<h1>Changed after review</h1>",
+    )
+    .unwrap();
+    assert_eq!(
+        confirm(owner, &root, &preview.confirmation_id, &profile)
+            .err()
+            .as_deref(),
+        Some(CHANGED)
+    );
+    assert!(!preview.destination.exists());
+
+    let preview = prepare(owner, &root, Some(&parent)).unwrap().unwrap();
+    let artifact = Manifest::read(&root.join("dist")).unwrap().digest();
+    let receipt = confirm(owner, &root, &preview.confirmation_id, &profile).unwrap();
+    assert!(receipt.verified && receipt.history_saved);
+    assert_eq!(
+        fs::read(receipt.destination.join("index.html")).unwrap(),
+        b"<h1>Changed after review</h1>"
+    );
+
+    // Each read opens a new connection. No pending confirmation or live window is needed.
+    let recent = serde_json::to_value(publish_history::recent(&profile, &root).unwrap()).unwrap();
+    let records = recent.as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["outcome"], "verified");
+    assert_eq!(records[0]["files"], 2);
+    assert_eq!(records[0]["digest"], artifact);
+    assert_eq!(
+        records[0]["destination"],
+        preview.destination.to_str().unwrap()
+    );
+    assert!(records[0]["completedAt"].as_str().is_some());
+    assert_eq!(records[1]["outcome"], "failed");
+    assert_eq!(records[1]["error"], CHANGED);
+    assert_ne!(records[1]["digest"], artifact);
+    assert!(publish_history::recent(&profile, &other.root)
+        .unwrap()
+        .is_empty());
+    assert!(
+        publish_history::recent(&dir.path().join("second-profile"), &root)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn unavailable_history_prevents_publication_and_unfinished_records_remain_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    let Site { root, parent, .. } = make_site(dir.path(), "blog", Layout::Astro);
+    let owner = "history-storage-test";
+    let bad_profile = dir.path().join("not-a-directory");
+    fs::write(&bad_profile, b"preserve me").unwrap();
+    let preview = prepare(owner, &root, Some(&parent)).unwrap().unwrap();
+    assert_eq!(
+        confirm(owner, &root, &preview.confirmation_id, &bad_profile)
+            .err()
+            .as_deref(),
+        Some(publish_history::UNAVAILABLE)
+    );
+    assert!(!preview.destination.exists());
+    assert_eq!(fs::read(&bad_profile).unwrap(), b"preserve me");
+
+    let history = publish_history::History::open(&profile).unwrap();
+    let manifest = Manifest::read(&root.join("dist")).unwrap();
+    history
+        .start(
+            &root,
+            &preview.source,
+            &preview.destination,
+            &manifest.digest(),
+            2,
+        )
+        .unwrap();
+    drop(history);
+    let recent = serde_json::to_value(publish_history::recent(&profile, &root).unwrap()).unwrap();
+    assert_eq!(recent[0]["outcome"], "pending");
+    assert_eq!(recent[0]["completedAt"], serde_json::Value::Null);
+    assert!(!preview.destination.exists());
+}
+
+#[test]
 fn refuses_linked_output_and_missing_homepage() {
     let dir = tempfile::tempdir().unwrap();
     let Site { root, parent, .. } = make_site(dir.path(), "site", Layout::Astro);
@@ -245,7 +344,8 @@ fn real_generated_astro_and_hugo_outputs() {
         let review = prepare("fixture", &root, Some(parent.path()))
             .unwrap()
             .unwrap();
-        let report = confirm("fixture", &root, &review.confirmation_id).unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let report = confirm("fixture", &root, &review.confirmation_id, profile.path()).unwrap();
         assert!(report.verified);
         assert!(
             fs::read_to_string(report.destination.join("blog/entry/index.html"))

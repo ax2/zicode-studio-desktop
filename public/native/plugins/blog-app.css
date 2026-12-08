@@ -54,10 +54,19 @@
   margin: 0 0 0.45rem;
 }
 
-.blog-local-publish ul {
+.blog-local-publish ul,
+.blog-publication-history > ol {
   max-block-size: calc(var(--control-height-md) * 6);
   overflow: auto;
   padding-inline-start: var(--space-4);
+}
+
+.blog-publication-history {
+  margin-block-start: var(--space-2);
+}
+
+.blog-publication-history li + li {
+  margin-block-start: var(--space-2);
 }
 
 .blog-publish-actions {

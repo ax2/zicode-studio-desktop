@@ -1,3 +1,4 @@
+use super::publish_history;
 use super::site::{self, Layout};
 use crate::windows_directory;
 use serde::Serialize;
@@ -52,6 +53,7 @@ pub(super) struct Receipt {
     destination: PathBuf,
     files: usize,
     verified: bool,
+    history_saved: bool,
 }
 
 struct Publication {
@@ -153,12 +155,42 @@ pub(super) fn prepare_generated(
     )?)
 }
 
-pub(super) fn confirm(owner: &str, root: &Path, id: &str) -> Result<Receipt, String> {
+pub(super) fn confirm(
+    owner: &str,
+    root: &Path,
+    id: &str,
+    profile: &Path,
+) -> Result<Receipt, String> {
     let plan = PLANS
         .lock()
         .map_err(|_| "blog_busy")?
         .take(owner, root, id)?;
-    Ok(plan.commit()?)
+    let history = publish_history::History::open(profile)?;
+    let entry = history.start(
+        root,
+        &presented(&plan.source),
+        &presented(&plan.destination),
+        &plan.manifest.digest(),
+        plan.manifest.files.len(),
+    )?;
+
+    match plan.commit() {
+        Ok(mut receipt) => {
+            let outcome = if receipt.verified {
+                "verified"
+            } else {
+                "unverified"
+            };
+            receipt.history_saved = history.finish(entry, outcome, None).is_ok();
+            Ok(receipt)
+        }
+        Err(error) => {
+            history
+                .finish(entry, "failed", Some(error))
+                .map_err(|_| "blog_publish_failure_unrecorded")?;
+            Err(error.into())
+        }
+    }
 }
 
 pub(super) fn cancel(owner: &str, root: &Path, id: &str) -> Result<(), String> {
@@ -331,6 +363,7 @@ impl Publication {
             destination: presented(&self.destination),
             files: self.manifest.files.len(),
             verified,
+            history_saved: false,
         })
     }
 }

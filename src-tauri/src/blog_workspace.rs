@@ -9,6 +9,8 @@ mod homepage;
 mod hugo_build;
 #[cfg(windows)]
 mod local_publish;
+#[cfg(windows)]
+mod publish_history;
 mod site;
 
 use serde_json::{json, Value};
@@ -214,7 +216,13 @@ pub(crate) async fn blog_workspace(
             "confirmLocalPublish" => Ok(json!(local_publish::confirm(
                 window.label(),
                 &root,
-                confirmation_id.as_deref().ok_or("blog_publish_changed")?
+                confirmation_id.as_deref().ok_or("blog_publish_changed")?,
+                config.parent().ok_or(publish_history::UNAVAILABLE)?
+            )?)),
+            #[cfg(windows)]
+            "listLocalPublications" => Ok(json!(publish_history::recent(
+                config.parent().ok_or(publish_history::UNAVAILABLE)?,
+                &root
             )?)),
             #[cfg(windows)]
             "cancelLocalPublish" => {
