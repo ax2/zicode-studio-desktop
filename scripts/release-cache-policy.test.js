@@ -3,14 +3,15 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
-const platform = readFileSync(
-  new URL("../.github/workflows/developer-platform.yml", import.meta.url),
-  "utf8",
-).replace(/\r\n/g, "\n");
-const release = readFileSync(
-  new URL("../.github/workflows/release.yml", import.meta.url),
-  "utf8",
-).replace(/\r\n/g, "\n");
+function readWorkflow(file) {
+  return readFileSync(new URL(`../.github/workflows/${file}.yml`, import.meta.url), "utf8").replace(
+    /\r\n/g,
+    "\n",
+  );
+}
+
+const platform = readWorkflow("developer-platform");
+const release = readWorkflow("release");
 
 describe("release dependency cache reuse", () => {
   it("preserves the existing platform cache prefix and target directory", () => {
@@ -40,9 +41,7 @@ describe("release dependency cache reuse", () => {
   });
 
   it("gives Windows candidates the same cache identity while retaining Cargo download settings", () => {
-    const workflow = parse(
-      readFileSync(new URL("../.github/workflows/windows-candidate.yml", import.meta.url), "utf8"),
-    );
+    const workflow = parse(readWorkflow("windows-candidate"));
     const job = workflow.jobs.build;
     const restore = job.steps.find((step) => step.name === "Restore shared Windows Rust cache");
     const downloadSettings = { CARGO_HTTP_MULTIPLEXING: "false", CARGO_NET_RETRY: "10" };
@@ -56,6 +55,63 @@ describe("release dependency cache reuse", () => {
     }
     for (const name of ["Build one Windows installer", "Measure a warm Windows Rust rebuild"]) {
       expect(job.steps.find((step) => step.name === name).env).toMatchObject(downloadSettings);
+    }
+  });
+
+  it("shares the Windows runtime archives from main with the candidate and release", () => {
+    const platformSteps = parse(platform).jobs.platform.steps;
+    const restore = platformSteps.find((step) => step.id === "windows-runtimes");
+    const save = platformSteps.find((step) => step.uses === "actions/cache/save@v5");
+    const populate = platformSteps.find((step) => step.name === "Populate shared Windows runtime cache on main");
+    expect(save.if).toBe(populate.if);
+    expect(save.if).toContain("github.ref == 'refs/heads/main'");
+    expect(save.if).toContain("steps.windows-runtimes.outputs.cache-hit != 'true'");
+    expect(platformSteps.findIndex((step) => step.name === "Install frontend dependencies")).toBeLessThan(
+      platformSteps.indexOf(populate),
+    );
+    expect(platformSteps.indexOf(populate)).toBeLessThan(platformSteps.indexOf(save));
+    expect(save.with).toEqual(restore.with);
+
+    const candidate = parse(readWorkflow("windows-candidate")).jobs.build.steps.find(
+      (step) => step.name === "Restore embedded runtimes",
+    );
+    const releaseWindows = Object.values(parse(release).jobs)
+      .flatMap((job) => job.steps ?? [])
+      .find((step) => step.name === "Restore embedded Windows runtimes");
+    expect(candidate.with).toEqual(restore.with);
+    expect(releaseWindows.with).toEqual({
+      ...restore.with,
+      key: restore.with.key.replace("windows-x64", "${{ matrix.pi_target }}"),
+    });
+    for (const step of [restore, candidate, releaseWindows]) {
+      expect(step.uses).toBe("actions/cache/restore@v5");
+      expect(step.with).not.toHaveProperty("restore-keys");
+    }
+  });
+
+  it("uses the same Bun download cache without caching installed dependencies", () => {
+    const light = parse(readWorkflow("windows-light-checks")).jobs.platform.steps;
+    const restore = light.find((step) => step.id === "bun-packages");
+    const writer = light.find((step) => step.name === "Save Bun package downloads on main");
+    expect(restore.uses).toBe("actions/cache/restore@v5");
+    expect(writer.uses).toBe("actions/cache/save@v5");
+    expect(writer.if).toContain("github.ref == 'refs/heads/main'");
+    expect(writer.if).toContain("steps.bun-packages.outputs.cache-hit != 'true'");
+    expect(light.findIndex((step) => step.name === "Install frontend dependencies once")).toBeLessThan(
+      light.indexOf(writer),
+    );
+    expect(writer.with).toEqual({
+      path: restore.with.path,
+      key: "${{ steps.bun-packages.outputs.cache-primary-key }}",
+    });
+    expect(restore.with.path).toBe("~/.bun/install/cache");
+    expect(restore.with.key).toContain("hashFiles('bun.lock')");
+
+    for (const content of [platform, release, readWorkflow("windows-candidate")]) {
+      const steps = Object.values(parse(content).jobs).flatMap((job) => job.steps ?? []);
+      const reader = steps.find((step) => step.name === "Restore Bun package downloads");
+      expect(reader.uses).toBe("actions/cache/restore@v5");
+      expect(reader.with).toEqual(restore.with);
     }
   });
 });
