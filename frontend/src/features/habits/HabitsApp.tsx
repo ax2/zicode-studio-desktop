@@ -1,10 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import type { Root } from "react-dom/client";
 import { FirstRunGuide } from "../../shared/FirstRunGuide";
 import { t } from "../../shared/i18n";
 import { mountPluginSurface } from "../../shared/reactMount.js";
 import { currentStreak, lastDates, toDateKey } from "./habitsLogic";
-import { createHabitsStore, type HabitsOptions, type HabitsStore } from "./habitsStore";
+import {
+  createHabitsStore,
+  createHabitsStoreWithGateway,
+  type HabitsGateway,
+  type HabitsOptions,
+  type HabitsStore,
+} from "./habitsStore";
 
 export type HabitsAppApi = {
   renderNavigation(container: HTMLElement): void;
@@ -24,7 +30,15 @@ function HabitsNav() {
   return <nav className="habits-nav" aria-label={t("Habits")} />;
 }
 
-export function HabitsMain({ store }: { store: HabitsStore }) {
+export function HabitsMain({
+  store,
+  confirmDelete,
+  guideStorage,
+}: {
+  store: HabitsStore;
+  confirmDelete?: HabitsOptions["confirmDelete"];
+  guideStorage?: Storage | null;
+}) {
   const habits = store((state) => state.habits);
   const entries = store((state) => state.entries);
   const busy = store((state) => state.busy);
@@ -51,6 +65,15 @@ export function HabitsMain({ store }: { store: HabitsStore }) {
     return map;
   }, [entries]);
 
+  // Opaque plugin frames deliberately omit allow-forms. Dispatch from the
+  // user gesture instead of depending on browser form submission.
+  const enter = (event: KeyboardEvent<HTMLInputElement>, action: () => Promise<void>) => {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+      return;
+    event.preventDefault();
+    void action();
+  };
+
   return (
     <div className="habits-main">
       <header className="habits-header">
@@ -60,6 +83,7 @@ export function HabitsMain({ store }: { store: HabitsStore }) {
 
       <FirstRunGuide
         storageKey="habits"
+        storage={guideStorage}
         title={t("Build daily habits")}
         steps={[
           t("Add a habit with a name, emoji, and color."),
@@ -84,11 +108,16 @@ export function HabitsMain({ store }: { store: HabitsStore }) {
             placeholder={t("Habit name")}
             aria-label={t("Habit name")}
             onChange={(event) => store.getState().setDraft({ draftName: event.target.value })}
+            onKeyDown={(event) => enter(event, () => store.getState().addHabit())}
           />
           <button
             type="submit"
             className="ui-button ui-button--primary ui-button--sm"
             disabled={busy || !draftName.trim()}
+            onClick={(event) => {
+              event.preventDefault();
+              void store.getState().addHabit();
+            }}
           >
             {t("Add habit")}
           </button>
@@ -176,6 +205,7 @@ export function HabitsMain({ store }: { store: HabitsStore }) {
                           onChange={(event) =>
                             store.getState().setDraft({ draftName: event.target.value })
                           }
+                          onKeyDown={(event) => enter(event, () => store.getState().saveEdit())}
                         />
                         <div
                           className="habits-picker"
@@ -215,6 +245,10 @@ export function HabitsMain({ store }: { store: HabitsStore }) {
                             type="submit"
                             className="ui-button ui-button--primary ui-button--sm"
                             disabled={busy || !draftName.trim()}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              void store.getState().saveEdit();
+                            }}
                           >
                             {t("Save")}
                           </button>
@@ -250,7 +284,7 @@ export function HabitsMain({ store }: { store: HabitsStore }) {
                           aria-label={`${t("Delete")} ${habit.name}`}
                           onClick={async () => {
                             if (
-                              await globalThis.confirm?.(
+                              await (confirmDelete ?? globalThis.confirm?.bind(globalThis))?.(
                                 t("Delete this habit and its history? This cannot be undone."),
                               )
                             ) {
@@ -296,7 +330,16 @@ export function HabitsMain({ store }: { store: HabitsStore }) {
 }
 
 export function createHabitsApp(options: HabitsOptions): HabitsAppApi {
-  const store = createHabitsStore(options);
+  return createHabitsAppFromStore(options, createHabitsStore(options));
+}
+
+export function createHabitsAppWithGateway(
+  options: HabitsOptions & { gateway: HabitsGateway },
+): HabitsAppApi {
+  return createHabitsAppFromStore(options, createHabitsStoreWithGateway(options));
+}
+
+function createHabitsAppFromStore(options: HabitsOptions, store: HabitsStore): HabitsAppApi {
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
   let active = false;
@@ -306,7 +349,15 @@ export function createHabitsApp(options: HabitsOptions): HabitsAppApi {
     },
     renderContent(container) {
       active = true;
-      contentRoot = mountPluginSurface(container, <HabitsMain store={store} />, contentRoot);
+      contentRoot = mountPluginSurface(
+        container,
+        <HabitsMain
+          store={store}
+          confirmDelete={options.confirmDelete}
+          guideStorage={options.guideStorage}
+        />,
+        contentRoot,
+      );
     },
     deactivate() {
       active = false;

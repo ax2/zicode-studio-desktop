@@ -2,11 +2,14 @@
 
 use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use uuid::Uuid;
 
 const MAX_HABITS: usize = 200;
 const MAX_NAME_CHARS: usize = 120;
+static STORE_MUTATION: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,13 +55,35 @@ fn read_file(workspace_root: &Path) -> Result<HabitsFile, String> {
 
 fn write_file(workspace_root: &Path, file: &HabitsFile) -> Result<(), String> {
     let path = habits_path(workspace_root);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("Cannot create habits directory: {error}"))?;
-    }
+    let parent = path.parent().ok_or("Cannot find habits directory")?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("Cannot create habits directory: {error}"))?;
     let bytes = serde_json::to_vec_pretty(file)
         .map_err(|error| format!("Cannot serialize habits: {error}"))?;
-    std::fs::write(&path, bytes).map_err(|error| format!("Cannot save habits: {error}"))
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| format!("Cannot save habits: {error}"))?;
+    temporary
+        .write_all(&bytes)
+        .and_then(|_| temporary.as_file().sync_all())
+        .map_err(|error| format!("Cannot save habits: {error}"))?;
+    temporary
+        .persist(&path)
+        .map_err(|error| format!("Cannot save habits: {error}"))?;
+    Ok(())
+}
+
+fn update_file<T>(
+    workspace_root: &Path,
+    apply: impl FnOnce(&mut HabitsFile) -> Result<T, String>,
+) -> Result<T, String> {
+    // Both the old entry and the package broker use this workspace store.
+    let _guard = STORE_MUTATION
+        .lock()
+        .map_err(|_| "Habit data could not be locked".to_string())?;
+    let mut file = read_file(workspace_root)?;
+    let result = apply(&mut file)?;
+    write_file(workspace_root, &file)?;
+    Ok(result)
 }
 
 pub fn list(workspace_root: &Path) -> Result<(Vec<Habit>, Vec<HabitEntry>), String> {
@@ -82,18 +107,18 @@ pub fn upsert(
             "Habit name exceeds the {MAX_NAME_CHARS} character limit"
         ));
     }
-    let mut file = read_file(workspace_root)?;
-    let habit = if let Some(existing_id) = id {
-        let habit = file
-            .habits
-            .iter_mut()
-            .find(|habit| habit.id == existing_id)
-            .ok_or_else(|| "Habit not found".to_string())?;
-        habit.name = trimmed.to_string();
-        habit.emoji = emoji.trim().to_string();
-        habit.color = color.trim().to_string();
-        habit.clone()
-    } else {
+    update_file(workspace_root, |file| {
+        if let Some(existing_id) = id {
+            let habit = file
+                .habits
+                .iter_mut()
+                .find(|habit| habit.id == existing_id)
+                .ok_or_else(|| "Habit not found".to_string())?;
+            habit.name = trimmed.to_string();
+            habit.emoji = emoji.trim().to_string();
+            habit.color = color.trim().to_string();
+            return Ok(habit.clone());
+        }
         if file.habits.len() >= MAX_HABITS {
             return Err(format!(
                 "The maximum of {MAX_HABITS} habits has been reached"
@@ -108,10 +133,8 @@ pub fn upsert(
             archived: false,
         };
         file.habits.insert(0, habit.clone());
-        habit
-    };
-    write_file(workspace_root, &file)?;
-    Ok(habit)
+        Ok(habit)
+    })
 }
 
 pub fn toggle(
@@ -121,41 +144,35 @@ pub fn toggle(
 ) -> Result<Option<HabitEntry>, String> {
     NaiveDate::parse_from_str(date, "%Y-%m-%d")
         .map_err(|_| "Habit date must use YYYY-MM-DD format".to_string())?;
-    let mut file = read_file(workspace_root)?;
-    if !file.habits.iter().any(|habit| habit.id == habit_id) {
-        return Err("Habit not found".to_string());
-    }
-    let existing = file
-        .entries
-        .iter()
-        .position(|entry| entry.habit_id == habit_id && entry.date == date);
-    let result = match existing {
-        Some(index) => {
+    update_file(workspace_root, |file| {
+        if !file.habits.iter().any(|habit| habit.id == habit_id) {
+            return Err("Habit not found".to_string());
+        }
+        if let Some(index) = file
+            .entries
+            .iter()
+            .position(|entry| entry.habit_id == habit_id && entry.date == date)
+        {
             file.entries.remove(index);
-            None
+            return Ok(None);
         }
-        None => {
-            let entry = HabitEntry {
-                habit_id: habit_id.to_string(),
-                date: date.to_string(),
-                value: 1.0,
-            };
-            file.entries.push(entry.clone());
-            Some(entry)
-        }
-    };
-    write_file(workspace_root, &file)?;
-    Ok(result)
+        let entry = HabitEntry {
+            habit_id: habit_id.to_string(),
+            date: date.to_string(),
+            value: 1.0,
+        };
+        file.entries.push(entry.clone());
+        Ok(Some(entry))
+    })
 }
 
 pub fn remove(workspace_root: &Path, habit_id: &str) -> Result<bool, String> {
-    let mut file = read_file(workspace_root)?;
-    let before = file.habits.len();
-    file.habits.retain(|habit| habit.id != habit_id);
-    let removed = file.habits.len() < before;
-    file.entries.retain(|entry| entry.habit_id != habit_id);
-    write_file(workspace_root, &file)?;
-    Ok(removed)
+    update_file(workspace_root, |file| {
+        let before = file.habits.len();
+        file.habits.retain(|habit| habit.id != habit_id);
+        file.entries.retain(|entry| entry.habit_id != habit_id);
+        Ok(file.habits.len() < before)
+    })
 }
 
 #[cfg(test)]
@@ -232,6 +249,106 @@ mod tests {
         assert_eq!(habits[0].id, "old");
         assert_eq!(entries.len(), 2);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_mutations_preserve_all_workspace_records() {
+        use std::sync::Barrier;
+
+        const COUNT: usize = 8;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let tracked = upsert(root, None, "Track dates", "✅", "#4f8cff").unwrap();
+        let edited: Vec<_> = (0..COUNT)
+            .map(|index| upsert(root, None, &format!("Edit {index}"), "📖", "#4f8cff").unwrap())
+            .collect();
+        let deleted: Vec<_> = (0..COUNT)
+            .map(|index| {
+                let habit =
+                    upsert(root, None, &format!("Delete {index}"), "🚶", "#2bb673").unwrap();
+                toggle(root, &habit.id, "2026-12-01").unwrap();
+                habit
+            })
+            .collect();
+        let start = Barrier::new(4 * COUNT);
+
+        std::thread::scope(|scope| {
+            let start = &start;
+            let tracked_id = tracked.id.as_str();
+            for (index, (edit, delete)) in edited.iter().zip(&deleted).enumerate() {
+                scope.spawn(move || {
+                    start.wait();
+                    upsert(root, None, &format!("Added {index}"), "📚", "#4f8cff").unwrap();
+                });
+                scope.spawn(move || {
+                    start.wait();
+                    upsert(
+                        root,
+                        Some(&edit.id),
+                        &format!("Edited {index}"),
+                        "📖",
+                        "#4f8cff",
+                    )
+                    .unwrap();
+                });
+                scope.spawn(move || {
+                    start.wait();
+                    assert!(remove(root, &delete.id).unwrap());
+                });
+                scope.spawn(move || {
+                    start.wait();
+                    let day = format!("2026-12-{:02}", index + 2);
+                    assert!(toggle(root, tracked_id, &day).unwrap().is_some());
+                });
+            }
+        });
+
+        let (habits, entries) = list(root).unwrap();
+        assert_eq!(habits.len(), 2 * COUNT + 1);
+        assert_eq!(entries.len(), COUNT);
+        for (index, edit) in edited.iter().enumerate() {
+            assert!(habits
+                .iter()
+                .any(|habit| habit.name == format!("Added {index}")));
+            assert!(habits
+                .iter()
+                .any(|habit| habit.id == edit.id && habit.name == format!("Edited {index}")));
+            assert!(entries.iter().any(|entry| entry.habit_id == tracked.id
+                && entry.date == format!("2026-12-{:02}", index + 2)));
+        }
+        assert!(deleted
+            .iter()
+            .all(|delete| habits.iter().all(|habit| habit.id != delete.id)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_replacement_preserves_bytes_and_allows_retry() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let habit = upsert(root, None, "Existing", "📖", "#4f8cff").unwrap();
+        let path = habits_path(root);
+        let original = std::fs::read(&path).unwrap();
+        // An open Windows handle can permit read/write but refuse replacement.
+        const SHARE_READ_WRITE: u32 = 0x0000_0001 | 0x0000_0002;
+        let open = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ_WRITE)
+            .open(&path)
+            .unwrap();
+        let failure = upsert(root, Some(&habit.id), "Changed", "📖", "#4f8cff").unwrap_err();
+        assert!(failure.starts_with("Cannot save habits:"));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
+
+        drop(open);
+        upsert(root, Some(&habit.id), "Changed", "📖", "#4f8cff").unwrap();
+        assert_eq!(list(root).unwrap().0[0].name, "Changed");
     }
 
     #[test]

@@ -360,6 +360,36 @@ impl PluginRegistry {
                 .unwrap_or(plugin.origin == PluginOrigin::BuiltIn)
     }
 
+    /// A separately installed Habits package must match an explicitly trusted content digest.
+    pub(crate) fn approved_habits_source(
+        &self,
+        scene_id: &str,
+        plugin_id: &str,
+        approved: &[&str],
+    ) -> bool {
+        let Some(plugin) = self.plugins.get(plugin_id) else {
+            return false;
+        };
+        if plugin.origin != PluginOrigin::Developer
+            || approved.is_empty()
+            || !self.plugin_enabled(scene_id, plugin)
+            || !plugin
+                .manifest
+                .permissions
+                .required
+                .iter()
+                .any(|permission| permission.name == "storage.plugin")
+            || !self.plugin_permission_granted(scene_id, plugin, "storage.plugin")
+            || self.verify_current_integrity(plugin_id).is_err()
+        {
+            return false;
+        }
+        plugin.content_digest.as_ref().is_some_and(|digest| {
+            let actual = digest_hex(digest);
+            approved.iter().any(|expected| *expected == actual)
+        })
+    }
+
     pub(crate) fn plugin_origin(&self, plugin_id: &str) -> Option<PluginOrigin> {
         self.plugins.get(plugin_id).map(|plugin| plugin.origin)
     }
