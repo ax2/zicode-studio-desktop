@@ -40,6 +40,11 @@ impl Scope {
             && self.capability_id == "devtools.compare.text.diff"
     }
 
+    fn is_text_statistics(&self) -> bool {
+        self.plugin_id == "com.zicode.devtools.transforms"
+            && self.capability_id == "devtools.transforms.stats.inspect"
+    }
+
     fn is_json_schema_report(&self) -> bool {
         self.plugin_id == "com.zicode.devtools.json-schema"
             && self.capability_id == "devtools.json-schema.validate"

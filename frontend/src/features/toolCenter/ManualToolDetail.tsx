@@ -648,7 +648,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
           <WorkbenchDraftHandoff sourceId={tool.capabilityId} material={singleDraft.next} onOpen={onOpenWorkbenchDraft} />}
       </>}
       sectionRef={resultRef} onBackToInputs={supported ? () => jumpTo(formRef.current) : undefined} />}
-    {captured && supportsResultActions(api) && <ManualToolResultActions response={captured}
+    {captured && (!textStatistics || downloadableResult) && supportsResultActions(api) && <ManualToolResultActions response={captured}
       accessStore={accessStore} onRecentChange={onRecentChange}
       scope={{ ...scope, pluginId: tool.pluginId, capabilityId: tool.capabilityId }} gateway={api}
       onBusy={setActionBusy} />}

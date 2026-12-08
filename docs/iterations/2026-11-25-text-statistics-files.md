@@ -4,6 +4,8 @@
 
 点击「执行工具」后统计 UTF-8 字节数、Unicode 标量数、行数与空白分隔词段。空文件返回四项零值。点击「下载文本统计报告」获取本次完整 TXT，只包含这四项统计。修改输入后需要重新执行。
 
+v0.8.8 开发增量：在 Windows 工具中心也可点「将文本统计报告另存为 TXT…」，选择新文件并确认保存，默认建议名为 `text-statistics.txt`。另存使用 Host 捕获的完整报告字节；取消不写入，已有文件不覆盖。输入变化后需要重新执行才能另存。实际 Windows 系统对话框与文件回读随 [#28](https://github.com/ax2/zicode-studio-desktop/issues/28) 合批验收。
+
 ## Windows 验证
 
 - 使用冻结 Transforms 0.1.1 候选 01 和生产 Windows Worker，沿用同一候选的 804 文件核验及此前 Windows Host／本机 Pi 工具通道 23 项固定能力、十个权限阶段的实测。见[候选验收](2026-11-25-line-tool-files.md)。
