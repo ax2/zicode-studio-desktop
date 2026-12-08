@@ -49,7 +49,8 @@ pub(super) fn desktop_http_token_authorized(headers: &HeaderMap, desktop_token: 
 fn desktop_plugin_http_path(path: &str) -> bool {
     matches!(
         path,
-        "/v2/plugin-views/source"
+        "/v2/habits/implementation"
+            | "/v2/plugin-views/source"
             | "/v2/plugin-services/models"
             | "/v2/plugin-services/model-generation/prepare"
             | "/v2/plugin-services/model-generation/commit"
@@ -195,6 +196,19 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::{Arc, Mutex};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn habit_implementation_is_desktop_only_without_changing_legacy_routes() {
+        assert!(super::desktop_plugin_http_path("/v2/habits/implementation"));
+        for path in [
+            "/v2/habits",
+            "/v2/habits/upsert",
+            "/v2/habits/toggle",
+            "/v2/habits/remove",
+        ] {
+            assert!(!super::desktop_plugin_http_path(path));
+        }
+    }
 
     #[test]
     fn requires_a_paired_device_token_for_non_loopback_http_api_requests() {

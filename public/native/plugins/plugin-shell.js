@@ -14,6 +14,7 @@ import { MOBILE_HISTORY_LAYER_KEY, setupMobileHistoryLayer } from "../utils/mobi
 import { pluginCommandEntries } from "./plugin-command-entries.js";
 import { createBuiltinPluginRegistry } from "./plugin-registry.js";
 import { resourceViewTarget } from "./plugin-view-resource.js";
+import { createHabitsEntry, HABITS_APP_ID, HABITS_PACKAGE_ID } from "./habits-entry.js";
 
 const CHAT_PLUGIN_ID = "core.chat";
 const MANAGER_VIEW_ID = "core.pluginManager";
@@ -89,6 +90,14 @@ export function setupPluginShell({
       ...builtinApps,
     }).filter(([, app]) => app),
   );
+  const habitsApp = applicationViews.get(HABITS_APP_ID);
+  const habitsEntry = habitsApp && createHabitsEntry({
+    builtin: habitsApp,
+    getTarget,
+    getPackage: () => registry.get(HABITS_PACKAGE_ID),
+    gateway: canManagePlugins ? commandGateway : null,
+    viewHost: pluginViewHost,
+  });
 
   function toggleSurface(element, visible) {
     if (!visible) {
@@ -176,6 +185,7 @@ export function setupPluginShell({
   const mobileShellMedia = globalThis.matchMedia?.(MOBILE_SHELL_QUERY);
 
   function pluginAvailableOnClient(plugin) {
+    if (plugin?.id === HABITS_PACKAGE_ID) return false;
     return (
       canManagePlugins ||
       (plugin?.origin !== "developer" && plugin?.origin !== "signed")
@@ -322,6 +332,11 @@ export function setupPluginShell({
     ) {
       return;
     }
+    if (pluginId !== activePluginId && activePluginId === HABITS_APP_ID) {
+      if (habitsEntry?.packageActive() &&
+          (await pluginViewHost.canDeactivate?.(HABITS_PACKAGE_ID)) === false) return;
+      habitsEntry?.leave();
+    }
     if (pluginId !== activePluginId) activeApplication?.deactivate?.();
     const previousPlugin = registry.get(activePluginId);
     if (
@@ -457,7 +472,7 @@ export function setupPluginShell({
       return SETTINGS_VIEW_ID;
     }
     const requested = requestedAppPluginId();
-    if (!requested) return CHAT_PLUGIN_ID;
+    if (!requested || requested === HABITS_PACKAGE_ID) return CHAT_PLUGIN_ID;
     if (SHELL_VIEW_IDS.has(requested)) return requested;
     if (registry.isEnabled(requested)) {
       if (pluginAvailableOnClient(registry.get(requested))) return requested;
@@ -638,6 +653,10 @@ export function setupPluginShell({
     const wasHidden = pluginMain.classList.contains("plugin-surface-hidden");
     pluginMain.className = "plugin-main-view";
     pluginMain.classList.toggle("plugin-surface-hidden", wasHidden);
+    if (pluginId === HABITS_APP_ID && habitsEntry) {
+      habitsEntry.render(pluginMain);
+      return;
+    }
     if (pluginId !== MANAGER_VIEW_ID || !preserveState) pluginMain.replaceChildren();
     if (pluginId === TOOL_CENTER_ID) {
       const target = getTarget();
@@ -774,6 +793,8 @@ export function setupPluginShell({
 
   async function executeCommand(commandId, args = {}) {
     switch (commandId) {
+      case "habits.open":
+        return activate(HABITS_APP_ID, { historyMode: "push" });
       case "finance.openWorkbench":
         activate("com.zicode.finance", { focus: false });
         financeApp?.selectView?.("overview");
@@ -861,6 +882,7 @@ export function setupPluginShell({
   function setTarget(nextTarget = getTarget?.()) {
     toolCenter.setScope(nextTarget);
     window.dispatchEvent(new Event("zicode:tool-target-changed"));
+    if (activePluginId === HABITS_APP_ID) habitsEntry?.leave();
     for (const application of applicationViews.values()) application.setTarget?.(nextTarget);
     pluginViewHost?.setTarget?.(nextTarget);
     if (activePluginId !== CHAT_PLUGIN_ID) renderMain(activePluginId);
@@ -930,11 +952,13 @@ export function setupPluginShell({
     catalogRevision += 1;
     window.dispatchEvent(new Event("zicode:plugin-catalog-changed"));
     if (!SHELL_VIEW_IDS.has(activePluginId) && !registry.isEnabled(activePluginId)) {
+      if (activePluginId === HABITS_APP_ID) habitsEntry?.leave();
       activate(CHAT_PLUGIN_ID, { focus: false });
       return;
     }
     renderActivities();
-    if (activePluginId === MANAGER_VIEW_ID || activePluginId === TOOL_CENTER_ID) renderMain(activePluginId, true);
+    if (activePluginId === MANAGER_VIEW_ID || activePluginId === TOOL_CENTER_ID ||
+        activePluginId === HABITS_APP_ID) renderMain(activePluginId, true);
     updateActivitySelection(activePluginId);
   });
   const handleLocaleChange = () => {
@@ -942,7 +966,9 @@ export function setupPluginShell({
     if (activePluginId !== CHAT_PLUGIN_ID) {
       renderSidebar(activePluginId);
       // Views that update their own labels can keep their focused control mounted.
-      if (!applicationViews.get(activePluginId)?.handlesLocaleChange || !pluginMain.firstChild) {
+      if (activePluginId === HABITS_APP_ID && habitsEntry) {
+        habitsEntry.render(pluginMain, { force: true });
+      } else if (!applicationViews.get(activePluginId)?.handlesLocaleChange || !pluginMain.firstChild) {
         renderMain(activePluginId);
       }
     }
@@ -1052,6 +1078,7 @@ export function setupPluginShell({
     destroy() {
       toolCenter?.destroy();
       unsubscribe();
+      habitsEntry?.leave();
       for (const application of new Set(applicationViews.values())) application.destroy?.();
       pluginViewHost?.destroy?.();
       window.removeEventListener("zicode:locale-changed", handleLocaleChange);

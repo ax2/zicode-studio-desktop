@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "com.zicode.habits.studio-package",
+  "name": "Isolated habits fixture",
+  "description": "Synthetic Host selection test fixture",
+  "version": "1.0.0",
+  "publisher": "test",
+  "contributes": {
+    "activities": [{ "id": "habits-package", "title": "Habits" }],
+    "views": [{ "id": "habits.main", "activity": "habits-package", "location": "main", "title": "Habits", "entry": "view.html" }],
+    "capabilities": [
+      { "id": "habits.list", "title": "List", "inputSchema": { "type": "object" } },
+      { "id": "habits.upsert", "title": "Upsert", "inputSchema": { "type": "object" } },
+      { "id": "habits.toggle", "title": "Toggle", "inputSchema": { "type": "object" } },
+      { "id": "habits.remove", "title": "Remove", "inputSchema": { "type": "object" } }
+    ]
+  },
+  "permissions": { "required": [{ "name": "storage.plugin", "reason": "Test storage" }] }
+}

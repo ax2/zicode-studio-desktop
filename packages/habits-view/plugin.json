@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "com.zicode.habits.studio-package",
+  "name": "Habit Tracker",
+  "displayName": "习惯追踪",
+  "description": "Track habits using the approved workspace-scoped Habits service.",
+  "version": "1.0.0",
+  "publisher": "zicode",
+  "engines": { "zicode": ">=0.1.0 <1.0.0", "pluginApi": "^1.0.0" },
+  "activationEvents": ["onView:habits.main"],
+  "contributes": {
+    "activities": [{ "id": "habits-package", "title": "Habit Tracker", "order": 200 }],
+    "views": [
+      {
+        "id": "habits.main",
+        "activity": "habits-package",
+        "location": "main",
+        "title": "Habit Tracker",
+        "entry": "views/main.html",
+        "order": 100
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "habits.list",
+        "title": "List habits",
+        "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+      },
+      {
+        "id": "habits.upsert",
+        "title": "Create or edit a habit",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "maxLength": 100 },
+            "name": { "type": "string" },
+            "emoji": { "type": "string", "maxLength": 128 },
+            "color": { "type": "string", "maxLength": 128 }
+          },
+          "required": ["name", "emoji", "color"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "habits.toggle",
+        "title": "Toggle a habit day",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "habitId": { "type": "string" }, "date": { "type": "string" } },
+          "required": ["habitId", "date"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "habits.remove",
+        "title": "Remove a habit",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "habitId": { "type": "string" } },
+          "required": ["habitId"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "permissions": {
+    "required": [
+      { "name": "storage.plugin", "reason": "Read and update habits for the current workspace." }
+    ],
+    "optional": []
+  }
+}

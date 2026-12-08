@@ -2,6 +2,8 @@
 mod cache_authority;
 #[path = "plugin_detached_worker.rs"]
 pub(crate) mod detached_worker;
+#[path = "habits_host.rs"]
+pub(crate) mod habits_host;
 #[path = "plugin_output_contract.rs"]
 pub(crate) mod output_contract;
 #[path = "plugin_schema_constraints.rs"]
@@ -81,6 +83,8 @@ pub struct CapabilityBroker {
     pub(crate) worker_executable: Option<PathBuf>,
     #[cfg(test)]
     pub(crate) worker_observer: Option<WorkerObserver>,
+    #[cfg(test)]
+    pub(crate) habits_fixture_digest: Option<String>,
     data_root: PathBuf,
     notes: NotesVault,
     workspace_roots: Option<Arc<RwLock<HashMap<String, PathBuf>>>>,
@@ -108,6 +112,8 @@ impl CapabilityBroker {
             worker_executable: None,
             #[cfg(test)]
             worker_observer: None,
+            #[cfg(test)]
+            habits_fixture_digest: None,
             data_root,
             notes,
             workspace_roots: None,
@@ -370,6 +376,10 @@ impl CapabilityBroker {
             ("com.zicode.clipboard", "clipboard.list") => {
                 self.list_clipboard(&invocation.workspace_id)
             }
+            (
+                "com.zicode.habits.studio-package",
+                "habits.list" | "habits.upsert" | "habits.toggle" | "habits.remove",
+            ) => self.dispatch_habits_package(registry, invocation),
             ("com.zicode.habits", "habits.list") => self.list_habits(&invocation.workspace_id),
             ("com.zicode.habits", "habits.toggle") => {
                 self.toggle_habit(&invocation.workspace_id, &invocation.input)

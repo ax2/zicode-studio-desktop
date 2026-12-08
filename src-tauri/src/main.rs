@@ -50,7 +50,10 @@ mod desktop_notifications;
 use desktop_notifications::send_desktop_notification;
 mod desktop_window_controls;
 mod desktop_workspace_navigation;
-use desktop_workspace_navigation::{open_folder_as_workspace, open_new_session_in_workspace, switch_window_workspace, list_workspaces, open_session_in_project};
+use desktop_workspace_navigation::{
+    list_workspaces, open_folder_as_workspace, open_new_session_in_workspace, open_session_in_project,
+    switch_window_workspace,
+};
 mod desktop_workspace_storage;
 use desktop_workspace_storage::{
     create_workspace_backup, delete_workspace_backup, inspect_project_storage, list_workspace_backups,
