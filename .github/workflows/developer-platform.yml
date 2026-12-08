@@ -82,8 +82,43 @@ jobs:
           workspaces: "src-tauri -> ../target"
           key: developer-platform-${{ matrix.os }}
           cache-on-failure: true
+      - name: Restore embedded Windows runtimes
+        if: runner.os == 'Windows'
+        id: windows-runtimes
+        uses: actions/cache/restore@v5
+        with: &windows-runtime-cache
+          path: |
+            .cache/pi-binaries
+            .cache/portable-git
+            .cache/webview2
+            .cache/bun-runtime
+          key: windows-x64-runtimes-${{ hashFiles('scripts/pi-version.json', 'scripts/portable-git-version.json', 'scripts/webview2-version.json', 'scripts/bun-runtime-version.json') }}
+
+      - name: Restore Bun package downloads
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-1.3.14-packages-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-1.3.14-packages-
+
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
+
+      - name: Populate shared Windows runtime cache on main
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/main' && steps.windows-runtimes.outputs.cache-hit != 'true'
+        run: |
+          foreach ($task in 'fetch:pi', 'fetch:portable-git', 'fetch:webview2', 'fetch:bun-runtime') {
+            bun run $task
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+        shell: pwsh
+
+      - name: Save shared Windows runtimes on main
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/main' && steps.windows-runtimes.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with: *windows-runtime-cache
+
       - name: Check developer platform
         shell: bash
         run: |

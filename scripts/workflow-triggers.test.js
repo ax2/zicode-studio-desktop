@@ -39,7 +39,18 @@ describe("GitHub build triggers", () => {
     expect(yaml).toContain("package-manager-cache: false");
     expect(yaml).toMatch(/name: Check Rust on Windows\s+if: steps\.plan\.outputs\.rust == 'true'/);
     expect(yaml).toContain("cargo check --locked");
-    expect(yaml).not.toMatch(/actions\/cache|pull_request_target|cargo build|bun run (?:build|fetch:pi)/);
+    expect(yaml).not.toMatch(/pull_request_target|cargo build|bun run (?:build|fetch:pi)/);
+    const cacheSteps = parse(yaml).jobs.platform.steps.filter((step) =>
+      step.uses?.startsWith("actions/cache"),
+    );
+    expect(cacheSteps.map((step) => step.uses)).toEqual([
+      "actions/cache/restore@v5",
+      "actions/cache/save@v5",
+    ]);
+    expect(cacheSteps.map((step) => step.with.path)).toEqual([
+      "~/.bun/install/cache",
+      "~/.bun/install/cache",
+    ]);
   });
 
   it("resolves the check plan path inside both runner steps", () => {
