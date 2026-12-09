@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { hasWindowsReleaseTestCommand, runWindowsReleaseTestCommand } from "./windows-release-test-commands.mjs";
@@ -17,13 +18,19 @@ function git(cwd, args) {
   return result.status === 0 ? result.stdout.trimEnd() : null;
 }
 
-function checkoutProblem(cwd, candidateCommit) {
+function checkoutProblem(cwd, candidateCommit, releaseWorkflow) {
   if (git(cwd, ["rev-parse", "--show-prefix"]) !== "" ||
       git(cwd, ["rev-parse", "--verify", "HEAD^{commit}"]) !== candidateCommit) {
     return "candidate-head-mismatch";
   }
   const tracked = git(cwd, ["ls-files", "-v", "-z"]);
-  if (tracked === null || /(?:^|\0)[a-zS] /.test(tracked) ||
+  // The release job deliberately omits this developer mirror and uses crates.io.
+  const hidden = tracked?.split("\0").filter(entry => /^[a-zS] /.test(entry));
+  const cleanIndex = releaseWorkflow
+    ? hidden?.length === 1 && hidden[0] === "S .cargo/config.toml" &&
+      !lstatSync(join(cwd, ".cargo/config.toml"), { throwIfNoEntry: false })
+    : hidden?.length === 0;
+  if (!cleanIndex ||
       git(cwd, ["status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"]) !== "") {
     return "candidate-worktree-not-clean";
   }
@@ -32,9 +39,9 @@ function checkoutProblem(cwd, candidateCommit) {
 
 // Baseline and candidate are separate trusted inputs; the plan file is only a proposal.
 export function runWindowsReleaseTests(
-  { baseline, candidate, expectedPlatform, plan, cwd = process.cwd() },
+  { baseline, candidate, expectedPlatform, plan, cwd = process.cwd(), releaseWorkflow = false },
   { spawn, env = process.env, platform = process.platform, arch = process.arch,
-    log = text => process.stderr.write(text) } = {},
+    log = text => process.stderr.write(text), preflight = () => null } = {},
 ) {
   const started = performance.now();
   const actualPlatform = platform === "win32" ? `windows-${arch}` : `${platform}-${arch}`;
@@ -59,7 +66,7 @@ export function runWindowsReleaseTests(
 
   if (!receipt.expectedPlatform || receipt.expectedPlatform !== actualPlatform) return finish("target-platform-unavailable");
   if (!receipt.candidateCommit) return finish("invalid-candidate");
-  const initialProblem = checkoutProblem(cwd, candidate);
+  const initialProblem = checkoutProblem(cwd, candidate, releaseWorkflow);
   if (initialProblem) return finish(initialProblem);
   if (!plan) return finish("invalid-plan");
 
@@ -74,10 +81,12 @@ export function runWindowsReleaseTests(
   receipt.planSha256 = createHash("sha256").update(JSON.stringify(verified)).digest("hex");
   if (verified.mode !== "targeted") return finish("full-plan-required");
   if (!verified.tests.length || !verified.tests.every(hasWindowsReleaseTestCommand)) return finish("incomplete-test-mapping");
+  const unavailable = preflight(env);
+  if (unavailable) return finish(unavailable);
 
   receipt.rustTestThreads = env.RUST_TEST_THREADS || "2";
   const testEnv = { ...env, RUST_TEST_THREADS: receipt.rustTestThreads };
-  let problem = checkoutProblem(cwd, candidate);
+  let problem = checkoutProblem(cwd, candidate, releaseWorkflow);
   for (const id of verified.tests) {
     if (problem) {
       receipt.results.push({
@@ -86,7 +95,7 @@ export function runWindowsReleaseTests(
       continue;
     }
     receipt.results.push(runWindowsReleaseTestCommand(id, { cwd, env: testEnv, spawn, log }));
-    problem = checkoutProblem(cwd, candidate);
+    problem = checkoutProblem(cwd, candidate, releaseWorkflow);
   }
   if (problem) return finish(problem);
   if (receipt.results.some(result => result.status !== "passed")) return finish("targeted-tests-not-passed");

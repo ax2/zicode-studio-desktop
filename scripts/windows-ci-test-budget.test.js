@@ -44,7 +44,7 @@ it("only opts out of standalone Cargo check in a non-publishing Windows trial", 
   expect(steps[pin].run).toContain('cp scripts/check-rust.sh "$RUNNER_TEMP/studio-release-verifier/check-rust.sh"');
 
   const rust = steps[index("Check Rust on Windows")];
-  expect(rust.if).toBe("runner.os == 'Windows'");
+  expect(rust.if).toBe("runner.os == 'Windows' && steps.windows_test_trial.outputs.mode != 'targeted'");
   expect(rust.env.WINDOWS_RUST_WITHOUT_CHECK).toBe(
     "${{ github.event_name == 'workflow_dispatch' && inputs.windows_rust_without_check && !inputs.publish }}",
   );

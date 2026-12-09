@@ -35,6 +35,10 @@ on:
         description: Compare Windows Rust validation without standalone Cargo check (requires publish=false)
         type: boolean
         default: false
+      windows_targeted_tests:
+        description: Try scoped Windows source tests (requires publish=false; mutually exclusive with the Rust trial)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,6 +67,12 @@ jobs:
           echo "::error::The Windows Rust trial requires platform=windows and publish=false"
           exit 1
 
+      - name: Validate Windows targeted test trial scope
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_targeted_tests && (inputs.publish || inputs.platform != 'windows' || inputs.windows_rust_without_check) }}
+        run: |
+          echo "::error::The Windows targeted test trial requires platform=windows, publish=false and windows_rust_without_check=false"
+          exit 1
+
       - name: Checkout workflow matrix source
         uses: actions/checkout@v6
         with:
@@ -85,7 +95,7 @@ jobs:
         run: |
           cp scripts/observe-windows-release-tests.mjs scripts/windows-release-baseline.mjs \
             scripts/windows-release-test-plan.mjs scripts/windows-release-version-metadata.mjs \
-            scripts/release-repository.json "$RUNNER_TEMP/"
+            scripts/strict-json-keys.mjs scripts/release-repository.json "$RUNNER_TEMP/"
 
       - name: Checkout release tag
         uses: actions/checkout@v6
@@ -208,6 +218,17 @@ jobs:
         if: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.windows_rust_without_check && !inputs.publish }}
         shell: bash
         run: cp scripts/check-rust.sh "$RUNNER_TEMP/studio-release-verifier/check-rust.sh"
+
+      - name: Preserve pinned Windows targeted test trial tools
+        if: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.publish == false && inputs.windows_targeted_tests }}
+        shell: bash
+        run: |
+          cp scripts/run-windows-release-test-trial.mjs scripts/run-windows-release-tests.mjs \
+            scripts/windows-release-test-commands.mjs scripts/observe-windows-release-tests.mjs \
+            scripts/windows-release-baseline.mjs scripts/windows-release-test-plan.mjs \
+            scripts/windows-release-version-metadata.mjs scripts/strict-json-keys.mjs \
+            scripts/release-repository.json \
+            "$RUNNER_TEMP/studio-release-verifier/"
 
       - name: Checkout pinned release commit
         uses: actions/checkout@v6
@@ -420,8 +441,38 @@ jobs:
       - name: Check lint and design rules
         run: bun run check
 
+      - name: Run the opt-in Windows targeted test trial
+        id: windows_test_trial
+        if: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.publish == false && inputs.windows_targeted_tests }}
+        shell: pwsh
+        env:
+          RELEASE_SHA: ${{ needs.prepare-release.outputs.release_sha }}
+          APP_VERSION: ${{ needs.prepare-release.outputs.app_version }}
+          ZICODE_BLOG_OWNED_ASTRO_TOOLCHAIN: ${{ vars.ZICODE_BLOG_OWNED_ASTRO_TOOLCHAIN }}
+          RUST_TEST_THREADS: "2"
+          CARGO_HTTP_MULTIPLEXING: "false"
+          CARGO_NET_RETRY: "10"
+        run: |
+          node "$env:RUNNER_TEMP/studio-release-verifier/run-windows-release-test-trial.mjs" --release-workflow --receipt "$env:RUNNER_TEMP/windows-release-test-trial.json"
+          exit $LASTEXITCODE
+
       - name: Test frontend and packaging guards
+        id: release_frontend_tests
+        if: steps.windows_test_trial.outputs.mode != 'targeted'
         run: bun run test
+
+      - name: Keep packaging and i18n guards in the Windows targeted test trial
+        if: steps.windows_test_trial.outputs.mode == 'targeted'
+        shell: pwsh
+        run: |
+          bun run scripts/check-tauri-permissions.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun run scripts/check-windows-subprocesses.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun run scripts/check-windows-installer-safety.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-i18n-coverage.mjs
+          exit $LASTEXITCODE
 
       - name: Check Rust on Unix
         if: runner.os != 'Windows'
@@ -436,7 +487,8 @@ jobs:
           fi
 
       - name: Check Rust on Windows
-        if: runner.os == 'Windows'
+        id: release_windows_rust
+        if: runner.os == 'Windows' && steps.windows_test_trial.outputs.mode != 'targeted'
         env:
           RUST_TEST_THREADS: "2"
           CARGO_HTTP_MULTIPLEXING: "false"
@@ -452,6 +504,35 @@ jobs:
             & $bash scripts/check-rust.sh
           }
           exit $LASTEXITCODE
+
+      - name: Record Windows full test fallback outcome
+        if: ${{ always() && steps.windows_test_trial.outputs.mode == 'full' }}
+        shell: pwsh
+        env:
+          FRONTEND_OUTCOME: ${{ steps.release_frontend_tests.outcome }}
+          RUST_OUTCOME: ${{ steps.release_windows_rust.outcome }}
+        run: |
+          $trial = Get-Content -LiteralPath "$env:RUNNER_TEMP/windows-release-test-trial.json" -Raw | ConvertFrom-Json
+          [ordered]@{
+            schemaVersion = 1
+            candidateCommit = $trial.candidateCommit
+            planSha256 = $trial.planSha256
+            reason = $trial.reason
+            frontendAndPackaging = $env:FRONTEND_OUTCOME
+            rust = $env:RUST_OUTCOME
+            elapsedMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $trial.finishedAtUnixMs
+          } | ConvertTo-Json | Set-Content -LiteralPath "$env:RUNNER_TEMP/windows-release-full-fallback.json" -Encoding utf8NoBOM
+
+      - name: Retain Windows targeted test trial evidence
+        if: ${{ always() && (steps.windows_test_trial.outcome == 'success' || steps.windows_test_trial.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-test-trial-${{ env.RELEASE_TAG }}
+          path: |
+            ${{ runner.temp }}/windows-release-test-trial.json
+            ${{ runner.temp }}/windows-release-full-fallback.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Verify real Pi to Host plugin invocation
         env:

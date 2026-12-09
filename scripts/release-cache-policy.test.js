@@ -36,8 +36,19 @@ describe("release dependency cache reuse", () => {
     const globalSettings = release.split(/^jobs:/m)[0];
     expect(globalSettings).not.toContain("CARGO_HTTP_MULTIPLEXING");
     expect(globalSettings).not.toContain("CARGO_NET_RETRY");
-    expect(release.match(/CARGO_HTTP_MULTIPLEXING: "false"/g)).toHaveLength(5);
-    expect(release.match(/CARGO_NET_RETRY: "10"/g)).toHaveLength(5);
+    const { steps, env } = parse(release).jobs.build;
+    const downloadSettings = { CARGO_HTTP_MULTIPLEXING: "false", CARGO_NET_RETRY: "10" };
+    for (const key of Object.keys(downloadSettings)) expect(env).not.toHaveProperty(key);
+    const cargoSteps = steps.filter((step) => step.env?.CARGO_HTTP_MULTIPLEXING || step.env?.CARGO_NET_RETRY);
+    expect(cargoSteps.map((step) => step.name)).toEqual([
+      "Run the opt-in Windows targeted test trial",
+      "Check Rust on Unix",
+      "Check Rust on Windows",
+      "Verify real Pi to Host plugin invocation",
+      "Prepare Windows Explorer selection bridge",
+      "Build local platform bundles",
+    ]);
+    for (const step of cargoSteps) expect(step.env).toMatchObject(downloadSettings);
   });
 
   it("gives Windows candidates the same cache identity while retaining Cargo download settings", () => {

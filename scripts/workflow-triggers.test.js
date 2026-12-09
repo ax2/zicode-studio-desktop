@@ -1,5 +1,9 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -50,9 +54,67 @@ describe("GitHub build triggers", () => {
     expect(JSON.stringify(outputs)).not.toMatch(/obser|test_scope|proposedMode/);
     expect(jobs.build.steps).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "Test frontend and packaging guards", run: "bun run test" }),
-      expect.objectContaining({ name: "Check Rust on Windows", if: "runner.os == 'Windows'" }),
+      expect.objectContaining({
+        name: "Check Rust on Windows",
+        if: "runner.os == 'Windows' && steps.windows_test_trial.outputs.mode != 'targeted'",
+      }),
       expect.objectContaining({ name: "Verify actual Windows installer process guards and installation", if: "runner.os == 'Windows'" }),
     ]));
+  });
+
+  it("only changes the source test gates after a pinned non-publishing Windows trial passes", () => {
+    const release = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+    const workflow = parse(release);
+    expect(workflow.on.workflow_dispatch.inputs.windows_targeted_tests).toMatchObject({
+      type: "boolean", default: false,
+    });
+    const { jobs } = workflow;
+    const scope = jobs["prepare-release"].steps.find((step) => step.name === "Validate Windows targeted test trial scope");
+    expect(scope.if).toContain("(inputs.publish || inputs.platform != 'windows' || inputs.windows_rust_without_check)");
+    expect(scope.run).toContain("exit 1");
+    const { steps } = jobs.build;
+    const pin = steps.find((step) => step.name === "Preserve pinned Windows targeted test trial tools");
+    const trial = steps.find((step) => step.id === "windows_test_trial");
+    expect(trial.if).toContain(
+      "runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.publish == false && inputs.windows_targeted_tests",
+    );
+    expect(pin.if).toBe(trial.if);
+    expect(steps.indexOf(pin)).toBeLessThan(steps.findIndex((step) => step.name === "Checkout pinned release commit"));
+    expect(trial.env.RELEASE_SHA).toBe(`\${{ needs.prepare-release.outputs.release_sha }}`);
+    expect(trial.run).toContain('"$env:RUNNER_TEMP/studio-release-verifier/run-windows-release-test-trial.mjs"');
+    expect(trial["continue-on-error"]).toBeUndefined();
+    expect(steps.find((step) => step.id === "release_frontend_tests").if).toBe(
+      "steps.windows_test_trial.outputs.mode != 'targeted'",
+    );
+    const guards = steps.find((step) => step.name === "Keep packaging and i18n guards in the Windows targeted test trial");
+    const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    for (const guard of scripts.test.split(" && ").slice(1)) expect(guards.run).toContain(guard);
+    const install = steps.find((step) => step.id === "installer-acceptance");
+    expect(install.if).toBe("runner.os == 'Windows'");
+    const evidence = steps.find((step) => step.name === "Retain Windows targeted test trial evidence");
+    expect(evidence.if).toContain("steps.windows_test_trial.outcome == 'failure'");
+    expect(evidence.with.path).toContain("windows-release-full-fallback.json");
+  });
+
+  it("loads the pinned Windows observer and trial without the candidate's scripts", () => {
+    const release = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+    const { jobs } = parse(release);
+    for (const [steps, stepName, entry] of [
+      [jobs["prepare-release"].steps, "Preserve pinned Windows release observer", "observe-windows-release-tests.mjs"],
+      [jobs.build.steps, "Preserve pinned Windows targeted test trial tools", "run-windows-release-test-trial.mjs"],
+    ]) {
+      const directory = mkdtempSync(join(tmpdir(), "studio-release-verifier-"));
+      try {
+        const step = steps.find((step) => step.name === stepName);
+        for (const path of step.run.match(/scripts\/[\w.-]+/g)) {
+          copyFileSync(new URL(`../${path}`, import.meta.url), join(directory, basename(path)));
+        }
+        const moduleUrl = pathToFileURL(join(directory, entry)).href;
+        execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(moduleUrl)})`]);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
   });
 
   it("runs the single optional Windows check for PRs and pushes to main", () => {
