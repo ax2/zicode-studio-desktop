@@ -25,6 +25,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_input(&["text"])
+    }
+
+    fn with_input(input: &[&str]) -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.cache/task-scratch/visual-assets-model-archive")
             .join(format!("fixture-{}", Uuid::new_v4()));
@@ -50,7 +54,7 @@ impl Fixture {
             .collect();
         let config = root.join("scenes").join(scene).join("agent");
         std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(config.join("models.json"),json!({"providers":{"local":{"api":"openai-completions","authHeader":false,"baseUrl":"http://127.0.0.1:1/v1","models":[{"id":"fixture-model"}]}}}).to_string()).unwrap();
+        std::fs::write(config.join("models.json"),json!({"providers":{"local":{"api":"openai-completions","authHeader":false,"baseUrl":"http://127.0.0.1:1/v1","models":[{"id":"fixture-model","input":input}]}}}).to_string()).unwrap();
         let plan = model::preview(&db,&notes,WORKSPACE,SCENE,&root,serde_json::from_value(json!({
             "characterId":character,"facet":"identity","baseVersion":1,
             "evidence":chapter(&note,WORKSPACE).excerpts("绘光").unwrap()[0],"provider":"local","model":"fixture-model"
@@ -117,6 +121,25 @@ impl Fixture {
         drop(self);
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn archives_and_validates_text_draft_from_image_capable_model() {
+    let mut fixture = Fixture::with_input(&["text", "image"]);
+    assert_eq!(fixture.plan["model"]["supportsImages"], true);
+
+    let draft_id = Uuid::new_v4();
+    fixture
+        .save(draft_id, "作者审核后的设定", &|_| Ok(()))
+        .unwrap();
+    let draft = novel_drafts::get(&fixture.db, draft_id).unwrap().unwrap();
+    let source = archive::get(&fixture.db, draft_id).unwrap().unwrap();
+    source.validate(&fixture.db, &draft).unwrap();
+    assert_eq!(
+        serde_json::to_value(&source).unwrap()["plan"]["model"]["supportsImages"],
+        true
+    );
+    fixture.clean();
 }
 
 #[test]
