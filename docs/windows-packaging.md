@@ -104,6 +104,12 @@ ZiCodeStudioDesktop\
 8. 验证新版安装、运行中保护和安装后的启动，核对安装包清单与摘要。跨版本升级仅在明确要求的专项验收中运行。
 9. 通过验收后创建 GitHub Release，写入对应标签的发行说明。
 
+对照 Windows Rust 检查耗时时，在 [Desktop release](../.github/workflows/release.yml) 手动选择
+`platform=windows`、`publish=false`。两组使用同一工作流版本、冻结 tag 和候选批准回执，并记录
+工具链与缓存命中。基准组保持 `windows_rust_without_check=false`；试验组设为 `true`，
+只省略单独的 `cargo check --all-targets`，仍运行完整 `cargo test`、全目标严格 Clippy、
+真实 Pi Host 插件调用和本版安装验收。分别比较 `Check Rust on Windows` 步骤及整个验证作业耗时。
+
 正式分发还需要 Windows Authenticode 代码签名，以减少 SmartScreen 警告。
 仓库已公开，安装包可从 GitHub Releases 下载。当前尚未启用 Tauri 自动更新
 签名产物，新版本需要手动安装。
