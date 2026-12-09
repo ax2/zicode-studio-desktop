@@ -175,6 +175,37 @@ it("keeps an unconfirmed cancellation actionable until the original operation st
   expect(row("replacement").textContent).toContain(t("Download complete"));
 });
 
+it.each([
+  ["stalled", { stalled: true }],
+  ["unconfirmed cancellation", { error: "The browser has not confirmed that the download stopped. You can try cancelling again." }],
+])("returns to the original tab for %s without changing downloads", async (_, recovery) => {
+  const source = { id: "source-tab" };
+  const other = { id: "other-tab" };
+  const original = { ...item("original", "downloading", 25), tab: source.id, ...recovery };
+  const retry = { ...item("retry", "waiting", 25), tab: source.id, url: original.url };
+  const healthy = { ...item("healthy", "downloading", 25), tab: other.id, url: original.url };
+  const unavailable = { ...original, id: "unavailable", tab: "closed-tab" };
+  const invoke = vi.fn(async () => page([original, retry, healthy, unavailable]));
+  const onSwitchTab = vi.fn(async () => true);
+  const onClose = vi.fn();
+  const dialog = showBrowserDownloads({ invoke, getDownloadTab: id => [source, other].find(tab => tab.id === id), onSwitchTab, onClose });
+  await tick();
+  const row = id => dialog.querySelector(`[data-download-id="${id}"]`);
+  const label = t("Switch to download tab");
+  const switchTab = getByRole(row("original"), "button", { name: label });
+  const visibleSwitches = [...dialog.querySelectorAll("button")].filter(node => !node.hidden && node.textContent === label);
+  expect(visibleSwitches).toEqual([switchTab]);
+  const closeGuide = t("If it still won’t stop, switch to the download tab and close it.");
+  expect(row("unavailable").textContent).not.toContain(closeGuide);
+  if (recovery.error) expect(row("original").textContent).toContain(closeGuide);
+  expect(getByRole(row("retry"), "button", { name: t("Save to Downloads") })).toBeTruthy();
+  switchTab.click();
+  await tick();
+  expect(onSwitchTab).toHaveBeenCalledExactlyOnceWith(source);
+  expect(onClose).toHaveBeenCalledExactlyOnceWith(source.id);
+  expect(invoke.mock.calls.map(([, { request }]) => request.kind)).toEqual(["downloads"]);
+});
+
 it.each(["event", "poll"])("clears a cancel command error when the same download is confirmed cancelled by %s", async source => {
   const active = { ...item("original", "downloading", 25), name: "synthetic.txt", url: "https://fixture.invalid/file" };
   const replacement = { ...active, id: "replacement", state: "waiting" };

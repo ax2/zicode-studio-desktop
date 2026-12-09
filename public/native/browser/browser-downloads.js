@@ -121,17 +121,23 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
       row.path.textContent = record.partialPath && !transferring ? `${t("Partial file")}: ${record.partialPath}` : record.path ?? "";
       row.path.hidden = !row.path.textContent; row.path.title = row.path.textContent;
       const allBytesReceived = record.total > 0 && record.received >= record.total;
+      const stalled = record.state === "downloading" && record.stalled;
       const guidance = record.state === "waiting" && record.received > 0
         ? t("Confirm where to save this download, or cancel it.")
-        : record.state === "downloading" && record.stalled
+        : stalled
         ? t(allBytesReceived
           ? "Waiting for the browser to finish saving. You can cancel and try again."
           : "No recent progress. Cancel to try again.")
         : "";
       const lostOperation = record.state === "interrupted" && record.error === "Studio closed before this download finished";
+      const cancelUnconfirmed = transferring && record.error === "The browser has not confirmed that the download stopped. You can try cancelling again.";
+      row.downloadTab = (lostOperation || stalled || cancelUnconfirmed) && onSwitchTab ? getDownloadTab?.(record.tab) : undefined;
       let feedback = record.error ? t(record.error) : guidance;
       if (lostOperation) {
         feedback = t("This download can’t be resumed after Studio closes. Return to the page that started it, download again, and choose where to save when prompted.");
+      }
+      if (cancelUnconfirmed && row.downloadTab) {
+        feedback = `${feedback} ${t("If it still won’t stop, switch to the download tab and close it.")}`;
       }
       row.feedback.textContent = feedback;
       row.feedback.className = record.error ? "browser-downloads-error" : "browser-downloads-meta";
@@ -141,7 +147,6 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
       row.pause.textContent = t(paused ? "Continue download" : "Pause download");
       row.cancel.hidden = !transferring && record.state !== "waiting";
       row.reveal.hidden = record.state !== "completed" || !record.path;
-      row.downloadTab = lostOperation && onSwitchTab ? getDownloadTab?.(record.tab) : undefined;
       row.switchTab.hidden = !row.downloadTab;
       row.remove.hidden = !["completed", "cancelled", "failed", "interrupted"].includes(record.state);
       row.tools.hidden = row.cancel.hidden && row.reveal.hidden && row.remove.hidden;
