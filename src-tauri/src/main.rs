@@ -74,7 +74,9 @@ mod desktop_profile;
 mod desktop_single_instance;
 mod desktop_startup_gate;
 mod startup_sessions;
-use startup_sessions::{ensure_agent_inbox_placeholder_session, find_latest_session_boot_target, select_fresh_startup_target};
+use startup_sessions::{
+    ensure_agent_inbox_session, find_latest_session_boot_target, select_fresh_startup_target,
+};
 #[cfg(test)]
 use startup_sessions::session_dir_name;
 mod desktop_tool_shortcuts;
@@ -279,55 +281,6 @@ fn require_workspace_window(window: &WebviewWindow) -> Result<reqwest::Url, Stri
         return Err("Automation worker controls require the desktop host origin".into());
     }
     Ok(current)
-}
-
-/// Ensure the fixed Agent Inbox workspace exists, has a sidebar-visible saved
-/// session, and has a background runtime running. Unlike normal project opens,
-/// this command intentionally keeps the current window in place; the frontend
-/// decides whether to navigate after the refreshed session list is available.
-#[tauri::command]
-async fn ensure_agent_inbox_session(app: AppHandle) -> Result<(), String> {
-    let cwd = agent_inbox_path()?;
-    fs::create_dir_all(&cwd)
-        .map_err(|error| format!("Cannot create Agent Inbox folder: {error}"))?;
-    ensure_agent_inbox_placeholder_session(&cwd)?;
-
-    let launcher = app
-        .try_state::<WorkspaceLauncher>()
-        .ok_or_else(|| "Workspace launcher is not ready".to_string())?;
-    let host = app
-        .try_state::<HostServer>()
-        .ok_or_else(|| "Host server is not ready".to_string())?;
-    let runtimes = app
-        .try_state::<NativePiManagerState>()
-        .ok_or_else(|| "Native runtime manager is not ready".to_string())?;
-    let workspace_id = launcher
-        .metadata
-        .lock()
-        .map_err(|_| "ZiCode Studio Desktop metadata store is unavailable".to_string())?
-        .workspace_id_for_path(&cwd)?;
-
-    host.register_workspace(&workspace_id, cwd.clone())?;
-    if runtimes
-        .statuses()
-        .map(|statuses| {
-            statuses
-                .iter()
-                .any(|status| status.target.workspace_id == workspace_id)
-        })
-        .unwrap_or(false)
-    {
-        return Ok(());
-    }
-    let _ = spawn_fresh_runtime(
-        &runtimes,
-        &launcher.launch,
-        &host,
-        &cwd,
-        workspace_id,
-        Some("programming"),
-    )?;
-    Ok(())
 }
 
 fn spawn_fresh_runtime(
@@ -699,10 +652,6 @@ fn static_dir_for_resource(resource_dir: Option<PathBuf>) -> PathBuf {
 
 fn find_static_dir(app: &tauri::App) -> PathBuf {
     static_dir_for_resource(app.path().resource_dir().ok())
-}
-
-fn agent_inbox_path() -> Result<PathBuf, String> {
-    app_paths::agent_inbox_workspace()
 }
 
 fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(), String> {

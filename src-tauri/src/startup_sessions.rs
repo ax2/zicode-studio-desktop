@@ -1,8 +1,61 @@
-use crate::{app_paths, workspace_mode};
+use crate::{
+    app_paths, spawn_fresh_runtime, workspace_mode, HostServer, NativePiManagerState,
+    WorkspaceLauncher,
+};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager};
+
+/// Ensure the fixed Agent Inbox workspace exists, has a sidebar-visible saved
+/// session, and has a background runtime running. Unlike normal project opens,
+/// this command intentionally keeps the current window in place; the frontend
+/// decides whether to navigate after the refreshed session list is available.
+#[tauri::command]
+pub(super) async fn ensure_agent_inbox_session(app: AppHandle) -> Result<(), String> {
+    let cwd = app_paths::agent_inbox_workspace()?;
+    fs::create_dir_all(&cwd)
+        .map_err(|error| format!("Cannot create Agent Inbox folder: {error}"))?;
+    ensure_agent_inbox_placeholder_session(&cwd)?;
+
+    let launcher = app
+        .try_state::<WorkspaceLauncher>()
+        .ok_or_else(|| "Workspace launcher is not ready".to_string())?;
+    let host = app
+        .try_state::<HostServer>()
+        .ok_or_else(|| "Host server is not ready".to_string())?;
+    let runtimes = app
+        .try_state::<NativePiManagerState>()
+        .ok_or_else(|| "Native runtime manager is not ready".to_string())?;
+    let workspace_id = launcher
+        .metadata
+        .lock()
+        .map_err(|_| "ZiCode Studio Desktop metadata store is unavailable".to_string())?
+        .workspace_id_for_path(&cwd)?;
+
+    host.register_workspace(&workspace_id, cwd.clone())?;
+    if runtimes
+        .statuses()
+        .map(|statuses| {
+            statuses
+                .iter()
+                .any(|status| status.target.workspace_id == workspace_id)
+        })
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    let _ = spawn_fresh_runtime(
+        &runtimes,
+        &launcher.launch,
+        &host,
+        &cwd,
+        workspace_id,
+        Some("programming"),
+    )?;
+    Ok(())
+}
 
 pub(crate) fn session_dir_name(cwd: &Path) -> String {
     // Windows forbids `: * ? " < > |` and control characters in directory
@@ -39,7 +92,7 @@ fn now_iso_timestamp() -> String {
     format!("{seconds}.{sub_millis:03}Z")
 }
 
-pub(crate) fn ensure_agent_inbox_placeholder_session(cwd: &Path) -> Result<(), String> {
+fn ensure_agent_inbox_placeholder_session(cwd: &Path) -> Result<(), String> {
     if find_latest_session_for_cwd(cwd).is_some() {
         return Ok(());
     }
