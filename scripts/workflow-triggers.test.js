@@ -27,6 +27,33 @@ describe("GitHub build triggers", () => {
     expect(block).toMatch(/^\s+default: windows\r?$/m);
   });
 
+  it("observes Windows release scope without feeding advisory results into release jobs", () => {
+    const release = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+    const { jobs } = parse(release);
+    const { steps, outputs } = jobs["prepare-release"];
+    const observe = steps.find((step) => step.name === "Observe Windows release test scope");
+    expect(observe).toMatchObject({
+      "continue-on-error": true,
+      env: {
+        RELEASE_SHA: `\${{ steps.release-source.outputs.sha }}`,
+        APP_VERSION: `\${{ steps.release-source.outputs.version }}`,
+      },
+    });
+    expect(observe.run).toContain('node "$RUNNER_TEMP/observe-windows-release-tests.mjs"');
+    expect(observe.run).toContain("Observer failed to run; full release checks remain in effect.");
+    expect(observe.id).toBeUndefined();
+    const preserve = steps.find((step) => step.name === "Preserve pinned Windows release observer");
+    expect(preserve["continue-on-error"]).toBe(true);
+    expect(steps.indexOf(preserve)).toBeLessThan(steps.findIndex((step) => step.name === "Checkout release tag"));
+    expect(steps.indexOf(observe)).toBeGreaterThan(steps.findIndex((step) => step.name === "Verify tag matches application versions"));
+    expect(JSON.stringify(outputs)).not.toMatch(/obser|test_scope|proposedMode/);
+    expect(jobs.build.steps).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Test frontend and packaging guards", run: "bun run test" }),
+      expect.objectContaining({ name: "Check Rust on Windows", if: "runner.os == 'Windows'" }),
+      expect.objectContaining({ name: "Verify actual Windows installer process guards and installation", if: "runner.os == 'Windows'" }),
+    ]));
+  });
+
   it("runs the single optional Windows check for PRs and pushes to main", () => {
     const { block, events } = triggers("windows-light-checks");
     const yaml = readFileSync(new URL("../.github/workflows/windows-light-checks.yml", import.meta.url), "utf8");
