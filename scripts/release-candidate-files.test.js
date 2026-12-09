@@ -1,8 +1,10 @@
 // @vitest-environment node
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { collectBundles, stageBundles } from "./release-candidate-files.mjs";
 
@@ -96,4 +98,59 @@ it.each([
   if (problem === "wrong size") acceptance.installerBytes = 3;
   if (problem === "unfinished upgrade") acceptance.cases.upgradeAndData.status = "notRun";
   await expect(stage(acceptance)).rejects.toThrow("Windows installer acceptance");
+});
+
+it("stages a reused installer with its extracted executable and matching startup receipt", async () => {
+  const root = await mkdtemp(join(tmpdir(), "studio-reused-release-"));
+  roots.push(root);
+  const target = join(root, "target");
+  const bundle = join(target, "release", "bundle", "nsis");
+  const extracted = join(root, "studio-windows-candidate");
+  await mkdir(bundle, { recursive: true });
+  await mkdir(extracted);
+  const installer = Buffer.from("sealed installer fixture");
+  const file = "ZiCode Studio Desktop_0.8.7_x64-setup.exe";
+  await writeFile(join(bundle, file), installer);
+
+  const application = Buffer.alloc(96);
+  application.write("MZ");
+  application.writeUInt32LE(64, 0x3c);
+  application.write("PE\0\0", 64);
+  application.writeUInt16LE(0x8664, 68);
+  application.writeUInt16LE(0x20b, 88);
+  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const receipt = {
+    schemaVersion: 1,
+    version: "0.8.7",
+    installerSha256: digest(installer),
+    installerBytes: installer.length,
+    cases: { cleanInstall: { status: "passed" }, installedStartup: { status: "passed" } },
+    startup: { executableSha256: digest(application).toUpperCase() },
+  };
+  const executable = join(extracted, "zicode-studio-desktop.exe");
+  await writeFile(executable, application);
+  await writeFile(join(root, "studio-installer-acceptance.json"), JSON.stringify(receipt));
+  const verifier = fileURLToPath(new URL("./verify-release-artifacts.mjs", import.meta.url));
+  const run = (reuse) => spawnSync(process.execPath, [verifier, "nsis"], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      CARGO_TARGET_DIR: target,
+      CARGO_BUILD_TARGET: "",
+      PI_TARGET_PLATFORM: "windows-x64",
+      RELEASE_TAG: "v0.8.7",
+      RELEASE_SHA: config.sha,
+      RUNNER_TEMP: root,
+      STUDIO_RELEASE_REUSED_WINDOWS_CANDIDATE: reuse,
+    },
+  });
+  expect(run("false").stderr).toContain("Release executable missing");
+  await writeFile(executable, Buffer.concat([application, Buffer.from("changed")]));
+  expect(run("true").stderr).toContain("differs from the startup receipt");
+  await writeFile(executable, application);
+  const result = run("true");
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
+  expect(await readFile(join(root, "studio-verified-bundles", file.replaceAll(" ", ".")))).toEqual(installer);
 });

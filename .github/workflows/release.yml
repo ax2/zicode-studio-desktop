@@ -639,6 +639,7 @@ jobs:
         shell: bash
         env:
           RELEASE_SHA: ${{ needs.prepare-release.outputs.release_sha }}
+          STUDIO_RELEASE_REUSED_WINDOWS_CANDIDATE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
         run: bun "$RUNNER_TEMP/studio-release-verifier/verify-release-artifacts.mjs" "${{ matrix.bundles }}"
 
       - name: Retain verified platform bundles

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { verifyExecutableTarget } from "./executable-architecture.mjs";
@@ -28,10 +29,36 @@ const bundleDirectory = releaseBundleDirectory(
   process.env.CARGO_BUILD_TARGET,
 );
 
+const windows = process.env.PI_TARGET_PLATFORM === "windows-x64";
+const reuse = process.env.STUDIO_RELEASE_REUSED_WINDOWS_CANDIDATE === "true";
+if (reuse && !windows) throw Error("Only Windows installers can be reused");
+const installerAcceptance = windows
+  ? JSON.parse(
+      fs.readFileSync(path.join(process.env.RUNNER_TEMP, "studio-installer-acceptance.json"), "utf8"),
+    )
+  : undefined;
+
 const files = [];
-const executableName = `zicode-studio-desktop${process.env.PI_TARGET_PLATFORM === "windows-x64" ? ".exe" : ""}`;
-const executable = path.join(path.dirname(bundleDirectory), executableName);
+const executableName = `zicode-studio-desktop${windows ? ".exe" : ""}`;
+// The prior extraction step reads the attested installer, not a new build.
+const executable = reuse
+  ? path.join(process.env.RUNNER_TEMP, "studio-windows-candidate", executableName)
+  : path.join(path.dirname(bundleDirectory), executableName);
 if (!fs.existsSync(executable)) throw new Error(`Release executable missing: ${executable}`);
+if (reuse) {
+  const installed = installerAcceptance?.startup?.executableSha256;
+  if (
+    !fs.lstatSync(executable).isFile() ||
+    installerAcceptance?.cases?.installedStartup?.status !== "passed" ||
+    typeof installed !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(installed)
+  ) throw Error("Missing verified Windows executable startup receipt");
+  const hash = createHash("sha256");
+  for await (const chunk of fs.createReadStream(executable)) hash.update(chunk);
+  if (hash.digest("hex") !== installed.toLowerCase()) {
+    throw Error("Extracted Windows executable differs from the startup receipt");
+  }
+}
 verifyExecutableTarget(executable, process.env.PI_TARGET_PLATFORM);
 for (const type of requested) {
   const bundle = bundleTypes[type];
@@ -52,16 +79,6 @@ for (const type of requested) {
   if (fs.statSync(filePath).size === 0) throw new Error(`Empty release bundle: ${filePath}`);
   files.push(filePath);
 }
-
-const installerAcceptance =
-  process.env.PI_TARGET_PLATFORM === "windows-x64"
-    ? JSON.parse(
-        fs.readFileSync(
-          path.join(process.env.RUNNER_TEMP, "studio-installer-acceptance.json"),
-          "utf8",
-        ),
-      )
-    : undefined;
 
 await stageBundles(files, path.join(process.env.RUNNER_TEMP, "studio-verified-bundles"), {
   tag,
