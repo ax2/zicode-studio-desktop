@@ -27,6 +27,8 @@ bun run check:rust:static
 
 完整 Windows 候选按验收批次手动触发一次。工作流按选定提交构建一个 NSIS 安装包，并单独上传小型 `receipt.json`，便于先确认批次。日常改动和短检查继续复用本机缓存。[Windows candidate](../.github/workflows/windows-candidate.yml)
 
+计划启动候选前，如果 `main` 尚未保存当前锁文件对应的 Windows 运行时缓存，可从 `main` 手动运行 [Developer platform](../.github/workflows/developer-platform.yml)，选择 `platform=windows` 和 `warm_windows_runtime_cache_only=true`。这个模式只填充共享下载缓存，不编译、不跑平台测试；候选和发布仍各自按锁校验运行时摘要。
+
 下载同一次作业的回执和安装包后，在该批次的源码提交上执行以下命令。安装包和回执可以存放在不同目录。
 
 ```powershell
