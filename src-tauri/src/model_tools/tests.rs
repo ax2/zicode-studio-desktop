@@ -65,6 +65,43 @@ fn local_endpoint(base: &str, auth: bool) -> ModelEndpoint {
 }
 
 #[test]
+fn proxy_lookup_bypasses_loopback_and_preserves_the_unset_route() {
+    let local = local_endpoint("http://127.0.0.1:1234/v1", false);
+    assert!(explicit_proxy(&local, || panic!("loopback must not read proxy settings"))
+        .unwrap()
+        .is_none());
+    let remote = local_endpoint("https://model.example.invalid/v1", false);
+    assert!(explicit_proxy(&remote, || Ok(None)).unwrap().is_none());
+    assert_eq!(
+        explicit_proxy(&remote, || Err("model_proxy_invalid".into())).err(),
+        Some("model_proxy_invalid".to_string())
+    );
+}
+
+#[test]
+fn sends_external_model_traffic_through_the_explicit_proxy() {
+    let (proxy_url, worker) = mock_server(vec![(200, "{}".into(), String::new())]);
+    let endpoint = local_endpoint("http://model.example.invalid/v1", false);
+    let proxy = explicit_proxy(&endpoint, || {
+        Ok(Some(proxy_url.trim_end_matches("/v1").to_string()))
+    })
+    .unwrap()
+    .unwrap();
+    let response = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .proxy(proxy)
+        .build()
+        .unwrap()
+        .post(endpoint.url)
+        .json(&json!({"model": "local-model"}))
+        .send()
+        .unwrap();
+    assert!(response.status().is_success());
+    let requests = worker.join().unwrap();
+    assert!(requests[0].starts_with("POST http://model.example.invalid/v1/chat/completions"));
+}
+
+#[test]
 fn translates_and_summarizes_through_an_explicit_local_service_without_credentials() {
     let payload = json!({"choices":[{"message":{"content":"本地结果"}}]}).to_string();
     let (url, worker) = mock_server(vec![

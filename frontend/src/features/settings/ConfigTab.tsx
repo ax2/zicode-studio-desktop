@@ -6,6 +6,7 @@ import type {
   ConfigStore,
   ProviderChannel,
 } from "./configStore";
+import { ModelProxySettings } from "./ModelProxySettings";
 import type { SettingsWidgetsStore } from "./settingsWidgetsStore";
 
 export function ConfigTab({
@@ -29,6 +30,7 @@ export function ConfigTab({
           <ApiKeysPanel store={store} />
         </div>
       </div>
+      <ModelProxySettings />
       <div className="settings-section" id="settings-auth-section" style={{ display: "none" }}>
         <div className="settings-section-title">{t("Protection")}</div>
         <div className="settings-row">

@@ -40,6 +40,16 @@ description = "Allow verified workspace and clipboard popup windows to configure
 commands.allow = ["clipboard_translation"]
 
 [[permission]]
+identifier = "allow-desktop-model-proxy-get"
+description = "Allow trusted local Settings to read and save the profile model proxy."
+commands.allow = ["desktop_model_proxy_get"]
+
+[[permission]]
+identifier = "allow-desktop-model-proxy-set"
+description = "Allow trusted local Settings to save the profile model proxy."
+commands.allow = ["desktop_model_proxy_set"]
+
+[[permission]]
 identifier = "allow-set-desktop-tool-shortcuts"
 description = "Allow a trusted workspace to project up to eight navigation-only tool shortcuts into the native tray."
 commands.allow = ["set_desktop_tool_shortcuts"]
@@ -404,6 +414,8 @@ permissions = [
   "allow-set-desktop-tool-shortcuts",
   "allow-mail-gmail",
   "allow-clipboard-translation",
+  "allow-desktop-model-proxy-get",
+  "allow-desktop-model-proxy-set",
   "allow-get-project-resource-entry",
   "allow-get-project-resource-entries",
   "allow-get-project-directory-entry",

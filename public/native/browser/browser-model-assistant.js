@@ -24,6 +24,8 @@ export function browserModelError(reason) {
   if (code === "browser_model_context_changed") return t("Page or conversation changed. Read the page again.");
   if (code === "module_model_request_cancelled") return t("Model request cancelled.");
   if (code === "module_model_request_timeout") return t("The model request timed out. It was not retried.");
+  if (code === "module_model_proxy_unreachable") return t("The model proxy could not connect. Check the proxy in model settings.");
+  if (code === "module_model_provider_rejected") return t("The model provider rejected the request. Check the API key, model access, or usage limits.");
   if (code === "module_model_config_changed") return t("Model configuration changed. Reload the models before sending.");
   if (code === "module_model_selection_unavailable") return t("The selected model is unavailable. Choose another model or configure Pi.");
   if (code === "module_model_prompt_invalid") return t("This request exceeds the model input limit. Use less text or fewer attachments.");

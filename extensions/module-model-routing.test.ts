@@ -115,7 +115,7 @@ it("routes through real Pi registry authentication with module override, inherit
     expect(requests[1].authorization).toBe("Bearer fixture-only-a");
     const beforeRejected = requests.length;
     await expect(call("browser_model_request", { ...request, requestId: "fixture-rejected", prompt: "fixture-reject",
-      expectedRevision: inherited.revision, expectedModelFingerprint: inherited.effectiveBrowserModel.fingerprint })).rejects.toThrow("module_model_request_failed");
+      expectedRevision: inherited.revision, expectedModelFingerprint: inherited.effectiveBrowserModel.fingerprint })).rejects.toThrow("module_model_provider_rejected");
     expect(requests).toHaveLength(beforeRejected + 1);
     hold = true;
     const started = new Promise<void>(resolve => { observed = resolve; });
