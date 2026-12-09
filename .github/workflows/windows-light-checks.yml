@@ -44,9 +44,25 @@ jobs:
         with:
           bun-version: 1.3.14
 
+      - name: Restore Bun package downloads
+        if: steps.plan.outputs.dependencies == 'true'
+        id: bun-packages
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-1.3.14-packages-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-1.3.14-packages-
+
       - name: Install frontend dependencies once
         if: steps.plan.outputs.dependencies == 'true'
         run: bun install --frozen-lockfile
+
+      - name: Save Bun package downloads on main
+        if: steps.plan.outputs.dependencies == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bun-packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ steps.bun-packages.outputs.cache-primary-key }}
 
       - name: Run selected source checks and tests
         shell: pwsh

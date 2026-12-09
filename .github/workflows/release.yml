@@ -67,6 +67,16 @@ jobs:
       - name: Preserve fixed matrix tool
         shell: bash
         run: cp scripts/release-build-matrix.mjs scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs "$RUNNER_TEMP/"
+
+      - name: Preserve pinned Windows release observer
+        if: ${{ (inputs.platform || 'windows') != 'macos-intel' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          cp scripts/observe-windows-release-tests.mjs scripts/windows-release-baseline.mjs \
+            scripts/windows-release-test-plan.mjs scripts/windows-release-version-metadata.mjs \
+            scripts/release-repository.json "$RUNNER_TEMP/"
+
       - name: Checkout release tag
         uses: actions/checkout@v6
         with:
@@ -126,6 +136,19 @@ jobs:
             }
           '
 
+      - name: Observe Windows release test scope
+        if: ${{ (inputs.platform || 'windows') != 'macos-intel' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ steps.release-source.outputs.sha }}
+          APP_VERSION: ${{ steps.release-source.outputs.version }}
+        run: |
+          if ! node "$RUNNER_TEMP/observe-windows-release-tests.mjs"; then
+            printf '## Windows release test scope (observation only)\n\nObserver failed to run; full release checks remain in effect.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   build:
     needs: prepare-release
     strategy:
@@ -139,7 +162,6 @@ jobs:
       contents: read
     env:
       PI_TARGET_PLATFORM: ${{ matrix.pi_target }}
-      CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
 
     steps:
       # Verification infrastructure is pinned independently of the immutable
@@ -286,15 +308,29 @@ jobs:
           save-if: ${{ runner.os != 'Windows' || github.event_name != 'push' || github.ref_type != 'tag' }}
           cache-on-failure: true
 
-      - name: Cache embedded runtimes
-        uses: actions/cache@v5
-        with:
+      - name: Restore embedded Windows runtimes
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@v5
+        with: &runtime-cache
           path: |
             .cache/pi-binaries
             .cache/portable-git
             .cache/webview2
             .cache/bun-runtime
           key: ${{ matrix.pi_target }}-runtimes-${{ hashFiles('scripts/pi-version.json', 'scripts/portable-git-version.json', 'scripts/webview2-version.json', 'scripts/bun-runtime-version.json') }}
+
+      - name: Cache embedded Unix runtimes
+        if: runner.os != 'Windows'
+        uses: actions/cache@v5
+        with: *runtime-cache
+
+      - name: Restore Bun package downloads
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-1.3.14-packages-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-1.3.14-packages-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -442,6 +478,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.notes_replay && runner.os == 'Windows' }}
         shell: pwsh
         env:
+          CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           RELEASE_SHA: ${{ needs.prepare-release.outputs.release_sha }}
           APP_VERSION: ${{ needs.prepare-release.outputs.app_version }}
@@ -499,6 +536,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
+          CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           PUBLISHING: ${{ github.event_name == 'push' || inputs.publish == true }}
           WINDOWS_BASELINE_VERSION: ${{ needs.prepare-release.outputs.windows_baseline_version }}
@@ -588,6 +626,8 @@ jobs:
       - name: Extract Windows candidate for local acceptance
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
         run: |
           if ($env:CANDIDATE_REUSE -ceq 'true') {
             $verified = Get-Content -LiteralPath "$env:RUNNER_TEMP/verified-candidate-reuse.json" -Raw | ConvertFrom-Json
@@ -622,6 +662,7 @@ jobs:
         shell: bash
         env:
           RELEASE_SHA: ${{ needs.prepare-release.outputs.release_sha }}
+          STUDIO_RELEASE_REUSED_WINDOWS_CANDIDATE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
         run: bun "$RUNNER_TEMP/studio-release-verifier/verify-release-artifacts.mjs" "${{ matrix.bundles }}"
 
       - name: Retain verified platform bundles

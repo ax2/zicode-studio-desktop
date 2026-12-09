@@ -204,6 +204,26 @@ ${rebuild.run}`);
   }
 });
 
+it("scopes candidate reuse to the release steps that consume the verified receipt", () => {
+  const workflow = parse(read("../.github/workflows/release.yml"));
+  const job = workflow.jobs.build;
+  expect(workflow.env ?? {}).not.toHaveProperty("CANDIDATE_REUSE");
+  expect(job.env ?? {}).not.toHaveProperty("CANDIDATE_REUSE");
+  const consumers = job.steps.filter((step) => step.run?.includes("$env:CANDIDATE_REUSE"));
+  expect(consumers.map((step) => step.id ?? step.name)).toEqual([
+    "release-notes-replay",
+    "installer-acceptance",
+    "Extract Windows candidate for local acceptance",
+  ]);
+  for (const step of job.steps) {
+    if (consumers.includes(step)) {
+      expect(step.env.CANDIDATE_REUSE).toBe(`\${{ needs.prepare-release.outputs.windows_candidate != '' }}`);
+    } else {
+      expect(step.env ?? {}).not.toHaveProperty("CANDIDATE_REUSE");
+    }
+  }
+});
+
 it.skipIf(process.platform !== "win32")("binds the release replay to its frozen commit, installer and built EXE", async () => {
   const root = await mkdtemp(join(tmpdir(), "release-notes-binding-"));
   try {
@@ -231,7 +251,13 @@ if ($env:TEST_NOTE_MISMATCH -eq 'exe') { $exeHash='0'*64 }
 if ($env:TEST_NOTE_MISMATCH -eq 'installer') { Add-Content -LiteralPath (Join-Path (Split-Path $InstallerReceipt) $inputReceipt.file) -Value 'changed' }
 @{status='passed';candidate=@{executableSha256=$exeHash}} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $Receipt
 `);
-    const env = { ...process.env, RUNNER_TEMP: root, RELEASE_SHA: "a".repeat(40), APP_VERSION: "0.8.1" };
+    const env = {
+      ...process.env,
+      RUNNER_TEMP: root,
+      RELEASE_SHA: "a".repeat(40),
+      APP_VERSION: "0.8.1",
+      CANDIDATE_REUSE: "false",
+    };
     const run = mismatch => launch("pwsh", ["-NoProfile", "-File", script], {
       cwd: root, windowsHide: true, timeout: 12_000, env: { ...env, TEST_NOTE_MISMATCH: mismatch },
     });

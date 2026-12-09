@@ -12,7 +12,7 @@ use tauri_plugin_dialog::DialogExt;
 /// the focused ZiCode Studio Desktop window to that workspace. Returns the chosen path, or
 /// `None` if cancelled.
 #[tauri::command]
-pub(crate) async fn open_folder_as_workspace(
+pub async fn open_folder_as_workspace(
     app: AppHandle,
     window: WebviewWindow,
     plugin_id: Option<String>,
@@ -46,7 +46,7 @@ pub(crate) async fn open_folder_as_workspace(
 /// runtime and navigate that window to the new temporary session; otherwise
 /// open a new workspace window at the fresh session.
 #[tauri::command]
-pub(crate) async fn open_new_session_in_workspace(
+pub async fn open_new_session_in_workspace(
     app: AppHandle,
     window: WebviewWindow,
     project_path: String,
@@ -75,7 +75,7 @@ pub(crate) async fn open_new_session_in_workspace(
 /// project and the window navigates to the same app route (`?app=` preserves
 /// the active plugin) instead of always landing on a new Chat session.
 #[tauri::command]
-pub(crate) async fn switch_window_workspace(
+pub async fn switch_window_workspace(
     app: AppHandle,
     window: WebviewWindow,
     project_path: String,
@@ -92,7 +92,7 @@ pub(crate) async fn switch_window_workspace(
 }
 
 #[derive(serde::Serialize)]
-pub(crate) struct WorkspaceInfo {
+pub struct WorkspaceInfo {
     id: String,
     path: String,
 }
@@ -100,7 +100,7 @@ pub(crate) struct WorkspaceInfo {
 /// List every workspace registered in the metadata store so the desktop
 /// workspace switcher can offer one-click navigation between opened projects.
 #[tauri::command]
-pub(crate) fn list_workspaces(app: AppHandle) -> Result<Vec<WorkspaceInfo>, String> {
+pub fn list_workspaces(app: AppHandle) -> Result<Vec<WorkspaceInfo>, String> {
     let launcher = app
         .try_state::<WorkspaceLauncher>()
         .ok_or_else(|| "Workspace launcher is not ready".to_string())?;
@@ -120,7 +120,7 @@ pub(crate) fn list_workspaces(app: AppHandle) -> Result<Vec<WorkspaceInfo>, Stri
 /// session in it. Used by the sidebar to jump to a session that belongs to a
 /// different project without opening a second project window.
 #[tauri::command]
-pub(crate) async fn open_session_in_project(
+pub async fn open_session_in_project(
     app: AppHandle,
     window: WebviewWindow,
     project_path: String,

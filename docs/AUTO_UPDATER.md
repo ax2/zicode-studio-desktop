@@ -46,6 +46,38 @@ bun run release VERSION
 
 发版前，本地脚本要求 `origin` 与 `scripts/release-repository.json` 一致；CI 要求 `GITHUB_REPOSITORY` 与该配置一致。`upstream` 仅用于跟踪上游，不是发布目标。不提前手工创建公开 Release。
 
+## Windows 发布测试范围预览
+
+[#1065](https://github.com/ax2/zicode-studio-desktop/issues/1065) 的只读规划器接受两个已存在于本地 Git 对象库的完整提交 SHA。由调用方确认上一公开版本的 Release 标签并解析到提交（不是 tag 对象），以及本次冻结候选的精确提交。不确定基线时省略 `--baseline`；`--full` 可手动扩大测试范围。
+
+```powershell
+bun scripts/windows-release-test-plan.mjs --baseline $publicReleaseSha --candidate $frozenCandidateSha
+```
+
+标准输出为版本化 JSON，记录提交、变更路径及状态、覆盖到的模块、范围原因和固定测试 ID。规划器直接比较两棵源码树，重命名按删除和新增处理。首批仅映射博客前端和工作区实现；共享代码、依赖、构建、未知路径、缺少测试文件或无法读取的差异均回退全量。
+
+| 测试 ID | 对应验证 |
+| --- | --- |
+| `release.full` | 现有正式 Windows 全量验证 |
+| `blog.frontend` | `frontend/src/features/blog/` 的 `Blog.test.tsx`、`LocalSiteBuild.test.tsx` 和 `article.test.ts` |
+| `blog.rust` | 桌面二进制测试中的 `blog_workspace::` 测试组 |
+| `blog.windows-astro-publication` | `blog_workspace::astro_build::tests::real_verified_windows_astro_build_and_local_publication`，需要已固定版本的离线 Astro 工具链与普通 Windows 账号 |
+
+正式发布在固定候选提交并核对版本后，将观察结果写到 `prepare-release` 的作业摘要。上一版按小于目标版本的最高稳定版本选择，只接受匿名可读的 GitHub Release、已完成的发布记录和带 SHA-256 的 Windows x64 安装包元数据。观察步骤只拉取该标签的源码，不下载安装包，并核对标签对象、发布记录中的提交和源码版本。元数据不完整、标签不符或网络出错时，摘要记录原因并保留全量范围。
+
+预览不执行测试、不提供通过回执。候选和正式发布沿用现有门槛，常规发布仍验收本版 Windows 安装和启动，不回放旧版升级。
+
+### 独立执行定向测试
+
+在已准备 Bun、前端依赖、Windows Rust 工具链及共享 Cargo 缓存的干净 Windows x64 候选 checkout 根目录执行。`ZICODE_BLOG_OWNED_ASTRO_TOOLCHAIN` 指向已有的固定版本离线 Astro 工具链，并使用普通 Windows 账号。基线和候选 SHA 由调用方独立核实；`$planFile` 和 `$receiptFile` 应位于 checkout 外。
+
+```powershell
+node scripts/windows-release-test-plan.mjs --baseline $publicReleaseSha --candidate $frozenCandidateSha > $planFile
+node scripts/run-windows-release-tests.mjs --baseline $publicReleaseSha --candidate $frozenCandidateSha --platform windows-x64 --plan $planFile > $receiptFile
+```
+
+执行器重算并核对计划，仅按固定 ID 启动命令，从标准错误输出测试日志，从标准输出生成 JSON 回执。回执包含源码 SHA、预期和实际平台、核对过的计划及其 SHA-256、每项结果与耗时。只有三个固定测试组都实际通过才退出 0；不可执行、未覆盖或失败时退出 1 并建议全量。独立回执不用于当前正式发布放行。
+
 ## 相关文件
 
 | 文件 | 职责 |

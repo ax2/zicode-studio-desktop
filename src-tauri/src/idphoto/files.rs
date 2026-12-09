@@ -52,14 +52,64 @@ pub(super) fn read_regular(dir: &Dir, name: &str) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[cfg(windows)]
+fn local_drive(path: &Path) -> Option<u8> {
+    use std::path::Prefix;
+
+    match path.components().next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => Some(drive),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn relative_source_path<'a>(root: &Path, path: &'a Path) -> io::Result<&'a Path> {
+    if let Ok(relative) = path.strip_prefix(root) {
+        return Ok(relative);
+    }
+
+    // Windows can spell the same directory differently (for example, using a
+    // different case or an 8.3 name). Resolve only the workspace-sized prefix;
+    // the photo and every directory below the workspace are opened by handle.
+    let drive = local_drive(root).ok_or(ErrorKind::InvalidInput)?;
+    if local_drive(path) != Some(drive) {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let mut suffix = path.components();
+    for _ in root.components() {
+        match suffix.next() {
+            Some(Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {}
+            _ => return Err(ErrorKind::InvalidInput.into()),
+        }
+    }
+    let relative = suffix.as_path();
+    if relative.as_os_str().is_empty() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let prefix = path
+        .ancestors()
+        .nth(relative.components().count())
+        .ok_or(ErrorKind::InvalidInput)?;
+    if prefix.canonicalize()? != root.canonicalize()? {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    Ok(relative)
+}
+
+#[cfg(not(windows))]
+fn relative_source_path<'a>(root: &Path, path: &'a Path) -> io::Result<&'a Path> {
+    path.strip_prefix(root)
+        .map_err(|_| ErrorKind::InvalidInput.into())
+}
+
 pub(super) fn read_source(root: &Path, path: &Path) -> io::Result<Vec<u8>> {
-    // Match ordinary user-supplied Windows paths against canonical verbatim roots
-    // without resolving the supplied path or opening it with ambient authority.
     #[cfg(windows)]
     let (root, path) = (dunce::simplified(root), dunce::simplified(path));
     let relative = if path.is_absolute() {
-        path.strip_prefix(root)
-            .map_err(|_| ErrorKind::InvalidInput)?
+        relative_source_path(root, path)?
     } else {
         path
     };
@@ -84,4 +134,29 @@ pub(super) fn read_source(root: &Path, path: &Path) -> io::Result<Vec<u8>> {
         dir = child(&dir, name)?;
     }
     Err(ErrorKind::InvalidInput.into())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_absolute_source_when_windows_uses_another_workspace_spelling() {
+        let parent = tempfile::tempdir().unwrap();
+        let workspace = parent.path().join("MixedCase");
+        std::fs::create_dir(&workspace).unwrap();
+        std::fs::write(workspace.join("photo.png"), b"photo").unwrap();
+
+        let root = workspace.canonicalize().unwrap();
+        let aliased = dunce::simplified(&root)
+            .with_file_name("MIXEDCASE")
+            .join("photo.png");
+        assert!(aliased.strip_prefix(dunce::simplified(&root)).is_err());
+        assert_eq!(read_source(&root, &aliased).unwrap(), b"photo");
+
+        let outside = parent.path().join("other");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("photo.png"), b"other").unwrap();
+        assert!(read_source(&root, &outside.join("photo.png")).is_err());
+    }
 }
