@@ -358,6 +358,27 @@ it("keeps keyboard focus reachable when a print menu request fails", async () =>
   expect(document.activeElement).toBe(trigger);
 });
 
+it("coalesces print requests pending across chrome and the active native page", async () => {
+  const h = await mount();
+  const first = Promise.withResolvers();
+  h.hooks.printPage = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+  const press = () => h.root.querySelector(".browser-address").dispatchEvent(new KeyboardEvent("keydown", {
+    key: "p", ctrlKey: true, bubbles: true, cancelable: true,
+  }));
+  press();
+  h.emit({ kind: "shortcut", action: "print", tab: "a" });
+  await waitFor(() => expect(h.hooks.printPage).toHaveBeenCalledOnce());
+  press();
+  first.resolve();
+  h.select("b");
+  await waitFor(() => expect(h.visible()).toBe("b"));
+  expect(h.requests.filter(request => request.kind === "printPage").map(request => request.tab)).toEqual(["a"]);
+
+  press();
+  await waitFor(() => expect(h.hooks.printPage).toHaveBeenCalledTimes(2));
+  expect(h.requests.filter(request => request.kind === "printPage").at(-1)?.tab).toBe("b");
+});
+
 it("rechecks the document before dispatching either print shortcut", async () => {
   const h = await mount();
   h.root.querySelector(".browser-address").dispatchEvent(new KeyboardEvent("keydown", { key: "p", ctrlKey: true, bubbles: true }));
