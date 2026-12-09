@@ -19,12 +19,18 @@ use windows_sys::Win32::Storage::FileSystem::{
 /// Keep a directory and its ancestors from being renamed until the handles are dropped.
 pub(crate) fn hold(path: &Path) -> io::Result<(PathBuf, Vec<File>)> {
     let path = fs::canonicalize(path)?;
+    let handles = hold_exact(&path)?;
+    Ok((path, handles))
+}
+
+/// Pin a previously authorized canonical path without following a replacement link.
+pub(crate) fn hold_exact(path: &Path) -> io::Result<Vec<File>> {
     let ancestors: Vec<_> = path.ancestors().collect();
     let mut handles = Vec::new();
     for ancestor in ancestors.into_iter().rev() {
         handles.push(open(ancestor, false)?);
     }
-    Ok((path, handles))
+    Ok(handles)
 }
 
 pub(crate) fn open(path: &Path, for_rename: bool) -> io::Result<File> {
@@ -44,7 +50,7 @@ pub(crate) fn open(path: &Path, for_rename: bool) -> io::Result<File> {
     Ok(handle)
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DirectoryId {
     serial: u64,
     file: [u8; 16],
@@ -79,10 +85,11 @@ pub(crate) fn publish_open(source: &File, destination: &Path) -> io::Result<()> 
     let name: Vec<u16> = destination.as_os_str().encode_wide().collect();
     let name_bytes = name.len() * size_of::<u16>();
     let name_offset = offset_of!(FILE_RENAME_INFO, FileName);
-    let size = name_offset + name_bytes;
+    // The name buffer ends in a UTF-16 NUL; FileNameLength excludes it.
+    let size = name_offset + name_bytes + size_of::<u16>();
     let mut buffer = vec![0_u64; size.div_ceil(size_of::<u64>())];
     let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-    // FILE_RENAME_INFO is aligned and the remaining buffer holds precisely this UTF-16 name.
+    // FILE_RENAME_INFO is aligned and the zero-filled buffer holds the terminated name.
     // Zero flags prohibit replacing an occupied destination.
     let renamed = unsafe {
         (*info).Anonymous.Flags = 0;

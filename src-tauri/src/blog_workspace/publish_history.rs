@@ -1,5 +1,6 @@
+use super::local_publish::recheck::Baseline;
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
 use std::{fs, io::ErrorKind, path::Path, time::Duration};
 
@@ -41,7 +42,11 @@ impl History {
                 outcome TEXT NOT NULL DEFAULT 'pending',
                 error TEXT
             );
-            CREATE INDEX IF NOT EXISTS publications_by_site ON publications (site, id DESC);",
+             CREATE INDEX IF NOT EXISTS publications_by_site ON publications (site, id DESC);
+             CREATE TABLE IF NOT EXISTS publication_baselines (
+                 publication_id INTEGER PRIMARY KEY REFERENCES publications(id),
+                 baseline TEXT NOT NULL
+             );",
         )
         .map_err(|_| UNAVAILABLE)?;
         Ok(Self(db))
@@ -77,9 +82,10 @@ impl History {
         id: i64,
         outcome: &str,
         error: Option<&str>,
+        baseline: Option<&Baseline>,
     ) -> Result<(), &'static str> {
-        let updated = self
-            .0
+        let tx = self.0.unchecked_transaction().map_err(|_| UNAVAILABLE)?;
+        let updated = tx
             .execute(
                 "UPDATE publications SET completed_at = ?1, outcome = ?2, error = ?3
              WHERE id = ?4 AND completed_at IS NULL",
@@ -89,14 +95,24 @@ impl History {
         if updated != 1 {
             return Err(UNAVAILABLE);
         }
-        Ok(())
+        if let Some(baseline) = baseline {
+            tx.execute(
+                "INSERT INTO publication_baselines (publication_id, baseline) VALUES (?1, ?2)",
+                params![
+                    id,
+                    serde_json::to_string(baseline).map_err(|_| UNAVAILABLE)?
+                ],
+            )
+            .map_err(|_| UNAVAILABLE)?;
+        }
+        tx.commit().map_err(|_| UNAVAILABLE)
     }
 }
 
-pub(super) fn recent(profile: &Path, site: &Path) -> Result<Vec<Entry>, &'static str> {
+fn open_read_only(profile: &Path) -> Result<Option<Connection>, &'static str> {
     let path = profile.join(NAME);
     match path.metadata() {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(UNAVAILABLE),
         Ok(_) => {}
     }
@@ -104,6 +120,60 @@ pub(super) fn recent(profile: &Path, site: &Path) -> Result<Vec<Entry>, &'static
         .map_err(|_| UNAVAILABLE)?;
     db.busy_timeout(Duration::from_secs(3))
         .map_err(|_| UNAVAILABLE)?;
+    Ok(Some(db))
+}
+
+pub(super) fn baseline(
+    profile: &Path,
+    site: &Path,
+    id: i64,
+) -> Result<Option<Baseline>, &'static str> {
+    const NOT_FOUND: &str = "blog_publish_record_unavailable";
+    let db = open_read_only(profile)?.ok_or(NOT_FOUND)?;
+    let receipt: Option<(String, String, u32)> = db
+        .query_row(
+            "SELECT destination, digest, files FROM publications
+             WHERE site = ?1 AND id = ?2 AND outcome IN ('verified', 'unverified')",
+            params![site.to_str().ok_or(UNAVAILABLE)?, id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|_| UNAVAILABLE)?;
+    let (destination, digest, files) = receipt.ok_or(NOT_FOUND)?;
+    let has_baselines: bool = db
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master
+             WHERE type = 'table' AND name = 'publication_baselines')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|_| UNAVAILABLE)?;
+    if !has_baselines {
+        return Ok(None);
+    }
+    let proof: Option<String> = db
+        .query_row(
+            "SELECT baseline FROM publication_baselines WHERE publication_id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|_| UNAVAILABLE)?;
+    proof
+        .map(|json| {
+            let baseline = serde_json::from_str::<Baseline>(&json).map_err(|_| UNAVAILABLE)?;
+            if !baseline.matches_receipt(&destination, &digest, files) {
+                return Err(UNAVAILABLE);
+            }
+            Ok(baseline)
+        })
+        .transpose()
+}
+
+pub(super) fn recent(profile: &Path, site: &Path) -> Result<Vec<Entry>, &'static str> {
+    let Some(db) = open_read_only(profile)? else {
+        return Ok(Vec::new());
+    };
     let mut query = db.prepare(
         "SELECT id, source, destination, digest, files, started_at, completed_at, outcome, error
          FROM publications WHERE site = ?1 ORDER BY id DESC LIMIT 25",
