@@ -3,10 +3,11 @@ const MAX_SIDE = 4096;
 const MAX_PIXELS = 4 * 1024 * 1024;
 const fail = () => { throw new Error("preview_image_invalid"); };
 const tag = (bytes, offset, length) => String.fromCharCode(...bytes.subarray(offset, offset + length));
-export function imageDimensions(bytes, mime, sourceCoordinates) {
+function inspectImage(bytes, mime, sourceCoordinates) {
   if (sourceCoordinates && mime !== "image/png" && mime !== "image/webp") fail();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let width = 0, height = 0;
+  let previewParts = [bytes];
   if (mime === "image/png") {
     if (bytes.length < 45 || tag(bytes, 0, 8) !== "\x89PNG\r\n\x1a\n") fail();
     let cursor = 8, chunks = 0, ended = false, pixels = false;
@@ -45,14 +46,13 @@ export function imageDimensions(bytes, mime, sourceCoordinates) {
     if (bytes.length < 20 || tag(bytes, 0, 4) !== "RIFF" || tag(bytes, 8, 4) !== "WEBP" ||
       view.getUint32(4, true) !== bytes.length - 8) fail();
     let cursor = 12, frames = 0, chunks = 0, canvas = null;
+    const kept = [];
+    let adjusted = false, previewSize = 12;
     while (cursor + 8 <= bytes.length && ++chunks <= 4096) {
       const type = tag(bytes, cursor, 4), size = view.getUint32(cursor + 4, true), start = cursor + 8;
       if (size > bytes.length - start || type === "ANIM" || type === "ANMF") fail();
-      // RFC 9649: Exif and XMP may appear out of order or carry orientation.
-      if (sourceCoordinates && (type === "EXIF" || type === "XMP ")) fail();
       if (type === "VP8X") {
         if (size !== 10 || canvas || (bytes[start] & 2)) fail();
-        if (sourceCoordinates && (bytes[start] & 0x0c)) fail();
         const u24 = (offset) => bytes[offset] + bytes[offset + 1] * 256 + bytes[offset + 2] * 65536;
         canvas = [u24(start + 4) + 1, u24(start + 7) + 1];
       } else if (type === "VP8 ") {
@@ -63,17 +63,44 @@ export function imageDimensions(bytes, mime, sourceCoordinates) {
         const bits = view.getUint32(start + 1, true);
         width = (bits & 16383) + 1; height = ((bits >>> 14) & 16383) + 1;
       }
-      cursor = start + size + (size % 2);
+      const next = start + size + (size % 2);
+      if (next > bytes.length) fail();
+      if (sourceCoordinates) {
+        // Keep the bitstream in stored pixel order, as used by the crop worker.
+        if (type === "EXIF" || type === "XMP ") {
+          adjusted = true;
+        } else {
+          let chunk = bytes.subarray(cursor, next);
+          if (type === "VP8X" && (bytes[start] & 0x0c)) {
+            chunk = chunk.slice();
+            chunk[8] &= ~0x0c;
+            adjusted = true;
+          }
+          kept.push(chunk);
+          previewSize += chunk.length;
+        }
+      }
+      cursor = next;
     }
     if (cursor !== bytes.length || frames !== 1 || (canvas && (canvas[0] !== width || canvas[1] !== height))) fail();
+    if (adjusted) {
+      const header = bytes.slice(0, 12);
+      new DataView(header.buffer).setUint32(4, previewSize - 8, true);
+      previewParts = [header, ...kept];
+    }
   } else fail();
   if (!width || !height || width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS) fail();
+  return { width, height, previewParts };
+}
+
+export function imageDimensions(bytes, mime, sourceCoordinates) {
+  const { width, height } = inspectImage(bytes, mime, sourceCoordinates);
   return { width, height };
 }
 
 export async function decodeResourceImage(bytes, mime, isCurrent, sourceCoordinates) {
-  const dimensions = imageDimensions(bytes, mime, sourceCoordinates);
-  const bitmap = await createImageBitmap(new Blob([bytes], { type: mime }));
+  const dimensions = inspectImage(bytes, mime, sourceCoordinates);
+  const bitmap = await createImageBitmap(new Blob(dimensions.previewParts, { type: mime }));
   let canvas;
   try {
     if (!isCurrent() || !bitmap.width || !bitmap.height || bitmap.width > MAX_SIDE || bitmap.height > MAX_SIDE ||

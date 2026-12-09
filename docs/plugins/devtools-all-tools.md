@@ -224,7 +224,7 @@ Inspect 0.1.4 双向转换拒绝重复键和无法精确写出的数字。已在
 
 审核并启用独立 Image Crop 0.1.0 候选后，在工具中心按像素裁剪一张本机静态 PNG、JPEG 或 WebP。确认提供文件并手动执行后，可预览无损 PNG，或按现有确认流程另存新文件。原件和同名目标保留。见[资源边界和 Windows 验收](../iterations/2026-11-25-image-crop.md)。确认本机静态 PNG 后也可预览原图、拖动并明确应用选区，复核像素数值后手动执行。超出预览范围和其他图片格式继续使用数值输入。标注等余项见 [#29](https://github.com/ax2/zicode-studio-desktop/issues/29)。
 
-静态 WebP 同样可预览原图并应用选区。带 Exif 或 XMP 元数据的 WebP 继续使用原图像素数值。见[WebP 可视选区](../iterations/2026-11-25-image-crop.md)。
+静态 WebP 同样可预览原图并应用选区。带 Exif 或 XMP 元数据的静态 WebP 也可拖选裁剪，预览副本使用与 Worker 一致的原始像素方向。原文件继续作为执行输入。见[WebP 可视选区](../iterations/2026-11-25-image-crop.md)。
 
 ## 2026-11-24 开发补充：JSON Schema 离线校验
 
