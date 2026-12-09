@@ -1,5 +1,6 @@
 import { t } from "../../shared/i18n";
 import { Select } from "../../shared/Select";
+import { modelChannelPresets, type ModelChannelPresetId } from "../../../../contracts/model-channel-presets";
 import type {
   ConfigModel,
   ConfigProvider,
@@ -67,6 +68,7 @@ export function ConfigTab({
             "models.json",
           )}
         </p>
+        <ModelChannelPresets store={store} />
         <div className="provider-channel-list" id="provider-channel-list">
           <ProviderChannelsPanel store={store} />
         </div>
@@ -536,6 +538,27 @@ function ChannelRow({ store, channel }: { store: ConfigStore; channel: ProviderC
   );
 }
 
+function ModelChannelPresets({ store }: { store: ConfigStore }) {
+  const status = store((state) => state.channelStatus);
+  const saving = store((state) => state.channelSaving);
+  const open = store((state) => state.openChannelPreset);
+  return (
+    <div className="settings-config-actions" role="group" aria-label={t("Model channel presets")}>
+      {(Object.keys(modelChannelPresets) as ModelChannelPresetId[]).map((id) => (
+        <button
+          key={id}
+          type="button"
+          className="ui-button ui-button--secondary"
+          disabled={status !== "ready" || saving}
+          onClick={() => open(id)}
+        >
+          {t("Set up {provider}").replace("{provider}", modelChannelPresets[id].displayName)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function ChannelEditorForm({ store }: { store: ConfigStore }) {
   const form = store((state) => state.channelEditor);
   const saving = store((state) => state.channelSaving);
@@ -545,6 +568,42 @@ function ChannelEditorForm({ store }: { store: ConfigStore }) {
   const close = store((state) => state.closeChannelEditor);
   const save = store((state) => state.saveChannel);
   if (!form) return null;
+  if (form.preset) {
+    return (
+      <form
+        className="provider-channel-editor"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <label className="provider-channel-wide">
+          <span>{form.displayName} · {t("API key")}</span>
+          <input
+            className="ui-input"
+            type="password"
+            autoComplete="new-password"
+            spellCheck={false}
+            required
+            disabled={saving}
+            value={form.apiKey}
+            onChange={(event) => setForm({ apiKey: event.target.value })}
+          />
+        </label>
+        <div className="settings-save-status provider-channel-wide" role="status" data-tone={error ? "error" : undefined}>
+          {error}
+        </div>
+        <div className="settings-config-actions provider-channel-wide">
+          <button type="button" className="ui-button ui-button--secondary" disabled={saving} onClick={close}>
+            {t("Cancel")}
+          </button>
+          <button type="submit" className="ui-button" disabled={saving}>
+            {t(saving ? "Loading models…" : "Save and load models")}
+          </button>
+        </div>
+      </form>
+    );
+  }
   return (
     <form
       className="provider-channel-editor"

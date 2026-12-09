@@ -8,6 +8,7 @@ export async function fetchOpenAIModelIds(
   baseUrl: string,
   apiKey?: string,
   fetchImpl: typeof fetch = globalThis.fetch,
+  options: { maxModels?: number; redirect?: RequestRedirect } = {},
 ): Promise<string[]> {
   let url: URL;
   try {
@@ -36,7 +37,9 @@ export async function fetchOpenAIModelIds(
       method: "GET",
       headers,
       signal: controller.signal,
+      ...(options.redirect ? { redirect: options.redirect } : {}),
     });
+    if (response.status === 407) throw new CatalogError("model_catalog_proxy_unreachable");
     if (!response.ok) throw new CatalogError(`Model catalog request failed (${response.status}).`);
     const length = Number(response.headers?.get("content-length"));
     if (Number.isFinite(length) && length > MAX_RESPONSE_BYTES) {
@@ -51,7 +54,7 @@ export async function fetchOpenAIModelIds(
     }
     const data = (payload as { data?: unknown } | null)?.data;
     if (!Array.isArray(data)) throw new CatalogError("Model catalog response is missing data.");
-    if (data.length > MAX_MODELS) throw new CatalogError("Model catalog contains too many models.");
+    if (data.length > (options.maxModels ?? MAX_MODELS)) throw new CatalogError("Model catalog contains too many models.");
     const ids = new Set<string>();
     for (const entry of data) {
       const id: string = typeof entry?.id === "string" ? entry.id.trim() : "";
@@ -70,6 +73,13 @@ export async function fetchOpenAIModelIds(
   } catch (error) {
     if (controller.signal.aborted) throw new Error("Model catalog request timed out.");
     if (error instanceof CatalogError) throw error;
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    const isLocal = host === "localhost" || host.endsWith(".localhost") || host.startsWith("127.") || host === "[::1]";
+    const message = error instanceof Error ? error.message : "";
+    if (process.env.PI_DESKTOP_MODEL_PROXY_CONFIGURED === "1" && !isLocal &&
+        /\b(?:proxy|ECONNREFUSED|Unable to connect|Connection error|fetch failed)\b/i.test(message)) {
+      throw new Error("model_catalog_proxy_unreachable");
+    }
     throw new Error("Model catalog request failed.");
   } finally {
     clearTimeout(timeout);

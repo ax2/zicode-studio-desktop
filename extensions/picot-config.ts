@@ -8,6 +8,7 @@ import {
   safeModelHealthError,
 } from "./model-health-response";
 import { fetchOpenAIModelIds } from "./openai-model-catalog";
+import { matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId } from "../contracts/model-channel-presets";
 // Configuration data plane for the native ZiCode Studio Desktop Settings → Configuration tab.
 //
 // The legacy `embedded-server.ts` served these operations over its own HTTP/WS
@@ -1193,6 +1194,61 @@ export async function handlePicotConfig(
       case "sync_qveris_models": {
         const modelSync = await syncQVerisModelCatalog(registry);
         return { ok: true, data: { provider: QVERIS_PROVIDER_ID, modelSync } };
+      }
+
+      case "configure_provider_preset": {
+        const providerId = validateProviderId(params.provider);
+        if (!Object.hasOwn(modelChannelPresets, providerId)) throw new Error("Unknown model channel preset.");
+        const provider = providerId as ModelChannelPresetId;
+        const preset = modelChannelPresets[provider];
+        const apiKey = asString(params.apiKey);
+        if (!apiKey) throw new Error("Enter the API key for this model channel.");
+        const expectedRevision = asString(params.expectedRevision);
+        const current = readModelsDocument().providers[provider];
+        if (current && !matchesModelChannelPreset(provider, current)) {
+          throw new Error("This channel ID uses a custom endpoint or protocol. Edit it in custom channels.");
+        }
+        if ((current ? channelRevision(current) : "") !== expectedRevision) {
+          throw new Error("Model channel changed while syncing. Refresh and try again.");
+        }
+        const found = await fetchOpenAIModelIds(preset.baseUrl, apiKey, globalThis.fetch, {
+          redirect: "error",
+          ...(provider === "openrouter-studio" ? { maxModels: 1200 } : {}),
+        });
+        // OpenAI's general models endpoint also lists non-conversational products.
+        const modelIds = provider === "openai-studio" ? found.filter((id) =>
+          /^(?:gpt-(?:[0-9]|oss)|chatgpt-|o[1-9])/i.test(id)
+          && !/-(?:audio|realtime|transcrib[a-z]*|tts|image|instruct|search-preview)(?:[-_.]|$)/i.test(id)
+        ) : found;
+        if (!modelIds.length) throw new Error("Model catalog has no usable model IDs.");
+        withModelsDocumentLock(() => {
+          const document = readModelsDocument();
+          const latest = document.providers[provider];
+          if ((latest ? channelRevision(latest) : "") !== expectedRevision) {
+            throw new Error("Model channel changed while syncing. Refresh and try again.");
+          }
+          const existing = Array.isArray(latest?.models) ? latest.models : [];
+          const ids = new Set(existing.map((model) => asString(model?.id)));
+          document.providers[provider] = {
+            ...preset,
+            ...latest,
+            authHeader: true,
+            apiKey: providerKeyReference(provider),
+            models: [...existing, ...modelIds.filter((id) => !ids.has(id)).map((id) => ({ id }))],
+          };
+          writeModelsDocument(document);
+        });
+        let refreshed = false;
+        let credentialPending = false;
+        try {
+          await setStoredApiKey(registry, provider, apiKey);
+          preferences.rotateCredential(provider);
+          refreshed = await refreshRegistry(registry);
+          await sealBrokerAuthConfig(registry);
+        } catch {
+          credentialPending = true;
+        }
+        return { ok: true, data: { provider, refreshed, credentialPending } };
       }
 
       case "discover_provider_models": {

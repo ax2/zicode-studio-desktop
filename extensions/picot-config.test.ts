@@ -75,6 +75,83 @@ afterEach(() => {
   }
 });
 
+describe("standard model channel presets", () => {
+  it("uses the official GET, appends only chat IDs, and preserves the existing model and other channels", async () => {
+    const { root, handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
+    await handle("save_provider_channel", {
+      provider: "openai-studio",
+      baseUrl: "https://api.openai.com/v1",
+      api: "openai-completions",
+      displayName: "My OpenAI",
+      models: [{ id: "gpt-5.2", contextWindow: 200000 }],
+    }, {});
+    await handle("save_provider_channel", {
+      provider: "separate",
+      baseUrl: "https://example.invalid/v1",
+      api: "openai-completions",
+      models: [{ id: "other" }],
+    }, {});
+    const listed = await handle("list_provider_channels", {}, {});
+    const { revision } = (listed.data as { channels: Array<{ provider: string; revision: string }> })
+      .channels.find(({ provider }) => provider === "openai-studio")!;
+    const catalog = vi.fn(async () => Response.json({
+      data: [ "gpt-5.2", "gpt-5.3", "text-embedding-3-small", "gpt-image-1", "gpt-4o-transcribe" ].map((id) => ({ id })),
+    }));
+    vi.stubGlobal("fetch", catalog);
+    const settings = join(root, "scene-agent", "settings.json");
+    const serialized = '{"defaultProvider":"separate","defaultModel":"other"}';
+    writeFileSync(settings, serialized);
+    expect(await handle("configure_provider_preset", {
+      provider: "openai-studio", expectedRevision: revision, apiKey: "synthetic-preset-key",
+    }, {})).toMatchObject({ ok: true, data: { provider: "openai-studio" } });
+    expect(catalog).toHaveBeenCalledExactlyOnceWith("https://api.openai.com/v1/models", expect.objectContaining({
+      method: "GET", headers: { Accept: "application/json", Authorization: "Bearer synthetic-preset-key" },
+      redirect: "error",
+    }));
+    const config = JSON.parse(readFileSync(join(root, "scene-agent", "models.json"), "utf8"));
+    expect(config.providers["openai-studio"]).toMatchObject({
+      displayName: "My OpenAI", api: "openai-completions", apiKey: "$OPENAI_STUDIO_API_KEY",
+      models: [{ id: "gpt-5.2", contextWindow: 200000 }, { id: "gpt-5.3" }],
+    });
+    expect(config.providers.separate.models).toEqual([{ id: "other" }]);
+    expect(readFileSync(settings, "utf8")).toBe(serialized);
+  });
+
+  it("reports a proxy failure without exposing upstream messages or saving the key", async () => {
+    const { root, handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
+    vi.stubEnv("PI_DESKTOP_MODEL_PROXY_CONFIGURED", "1");
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new Error("Proxy refused Bearer synthetic-do-not-disclose");
+    }));
+    expect(await handle("configure_provider_preset", {
+      provider: "openai-studio", apiKey: "synthetic-do-not-disclose",
+    }, {})).toEqual({ ok: false, error: "model_catalog_proxy_unreachable" });
+    expect(existsSync(join(root, "scene-agent", "models.json"))).toBe(false);
+    expect(existsSync(join(root, "scene-agent", "auth.json"))).toBe(false);
+  });
+
+  it("refuses a custom alias, and leaves a new channel untouched on failed discovery", async () => {
+    const { root, handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
+    await handle("save_provider_channel", {
+      provider: "openai-studio", baseUrl: "https://example.invalid/v1",
+      api: "openai-completions", models: [{ id: "custom" }],
+    }, {});
+    const names = join(root, "scene-agent", "models.json");
+    const before = readFileSync(names, "utf8");
+    const catalog = vi.fn(async () => new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", catalog);
+    expect(await handle("configure_provider_preset", {
+      provider: "openai-studio", apiKey: "synthetic-preset-key",
+    }, {})).toMatchObject({ ok: false, error: expect.stringContaining("custom endpoint") });
+    expect(catalog).not.toHaveBeenCalled();
+    expect(await handle("configure_provider_preset", {
+      provider: "deepseek-studio", apiKey: "synthetic-preset-key",
+    }, {})).toMatchObject({ ok: false, error: expect.stringContaining("401") });
+    expect(catalog).toHaveBeenCalledExactlyOnceWith("https://api.deepseek.com/models", expect.anything());
+    expect(readFileSync(names, "utf8")).toBe(before);
+  });
+});
+
 describe("picot config auth operations", () => {
   it("persists a readable project profile inside the active workspace", async () => {
     const { handlePicotConfig } = await loadConfigWithTempHome();
