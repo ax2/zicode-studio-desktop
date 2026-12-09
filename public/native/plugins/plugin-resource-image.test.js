@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { imageDimensions } from "./plugin-resource-image.js";
+// @vitest-environment node
+import { describe, expect, it, vi } from "vitest";
+import { decodeResourceImage, imageDimensions } from "./plugin-resource-image.js";
 function png(width = 10, height = 20) {
   const bytes = new Uint8Array(57), view = new DataView(bytes.buffer);
   bytes.set([137,80,78,71,13,10,26,10]); view.setUint32(8,13); bytes.set(new TextEncoder().encode("IHDR"),12);
@@ -58,7 +59,28 @@ describe("predecode raster dimension bounds", () => {
     bytes.set(new TextEncoder().encode("ANIM"),12);expect(()=>imageDimensions(bytes,"image/webp")).toThrow();
     view.setUint32(4,30,true);expect(()=>imageDimensions(bytes,"image/webp")).toThrow();
   });
-  it("allows static WebP in source coordinates with no possible orientation metadata", () => {
+  it("gives the crop decoder a WebP copy in stored pixel order and preserves the original", async () => {
+    const plain = webp({ flags: 0x10 });
+    const tagged = webp({
+      flags: 0x1c,
+      chunks: [["EXIF", [1, 2, 3]], ["XMP ", [4, 5]]],
+    });
+    const original = tagged.slice();
+    const decode = vi.fn(async (blob) => {
+      expect(blob.type).toBe("image/webp");
+      expect(new Uint8Array(await blob.arrayBuffer())).toEqual(plain);
+      throw new Error("codec_reached");
+    });
+    vi.stubGlobal("createImageBitmap", decode);
+    try {
+      await expect(decodeResourceImage(tagged, "image/webp", () => true, true)).rejects.toThrow("codec_reached");
+      expect(decode).toHaveBeenCalledTimes(1);
+      expect(tagged).toEqual(original);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("allows static WebP crop previews and still rejects animation", () => {
     const dimensions = { width: 10, height: 20 };
     expect(imageDimensions(webp(), "image/webp", true)).toEqual(dimensions);
     expect(imageDimensions(webp({ flags: 0x10 }), "image/webp", true)).toEqual(dimensions);
@@ -69,7 +91,7 @@ describe("predecode raster dimension bounds", () => {
       webp({ chunks: [["XMP ", [1]]] }),
     ]) {
       expect(imageDimensions(file, "image/webp")).toEqual(dimensions);
-      expect(() => imageDimensions(file, "image/webp", true)).toThrow("preview_image_invalid");
+      expect(imageDimensions(file, "image/webp", true)).toEqual(dimensions);
     }
     expect(() => imageDimensions(webp({ flags: 0x02 }), "image/webp", true)).toThrow("preview_image_invalid");
   });

@@ -52,6 +52,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   let shortcutSurface, openingLocalPdf = false;
   let developerToolsPending = false, developerToolsError = "", refreshDeveloperTools;
   let actionTail = Promise.resolve(), restoreError = "", statusMessage = "";
+  const pendingPrints = new Set();
   let requestedBlankTab = null, openingBlankTab = null;
   const enqueue = work => { const result = actionTail.then(work); actionTail = result.catch(report); return result; };
   const act = work => enqueue(work).catch(() => {});
@@ -347,15 +348,21 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       return;
     }
     const generation = panelGeneration;
+    const printKey = JSON.stringify([generation, expected.tab, expected.expectedUrl, expected.expectedDocumentRevision]);
+    if (pendingPrints.has(printKey)) return;
+    pendingPrints.add(printKey);
     const current = () => generation === panelGeneration && outputIsCurrent(expected);
     return act(async () => {
-      if (!current()) return;
-      await syncSurface();
-      await surface.settled();
-      if (!current()) return;
-      try { await control({ kind: "printPage", ...expected }); }
-      catch (error) {
+      try {
+        if (!current()) return;
+        await syncSurface();
+        await surface.settled();
+        if (!current()) return;
+        await control({ kind: "printPage", ...expected });
+      } catch (error) {
         if (generation === panelGeneration) report(t(String(error?.message ?? error)));
+      } finally {
+        pendingPrints.delete(printKey);
       }
     });
   }

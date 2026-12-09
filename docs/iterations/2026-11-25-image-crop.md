@@ -37,3 +37,9 @@
 - 在独立 Windows 桌面使用 v0.8.5 Host 和本次前端模块，通过正常工具中心确认分享合成 WebP。40×30 原图选区产生 12×10 PNG。取消保存后再次明确确认，磁盘仅产生一份 245 字节 PNG，120 个 RGBA 像素逐一匹配。三个合成原件摘要保持，撤权清空原图预览和派生预览。Exif 旋转文件回退到手填，动画由真实 Worker 拒绝。桌面回执 SHA-256 为 `9712a9421bd9b05ab24ef9cbc19d31d903d4c585cc93082738735bc2575e1cab`。
 
 本次使用 WebView 文件输入及已有 Studio 保存确认，Windows 系统文件对话框继续由 [#28](https://github.com/ax2/zicode-studio-desktop/issues/28) 跟踪。
+
+## 接续 · 带方向元数据的 WebP
+
+裁剪预览在临时副本中忽略 WebP 的 Exif 和 XMP 块，保持色彩、透明度及编码像素。裁剪仍读取原文件并按原有像素坐标执行。动画、原图大小限制和保存确认沿用原有规则。[WebP 容器格式](https://www.rfc-editor.org/rfc/rfc9649.html#section-2.7)
+
+隔离 Windows Studio 使用实际 v0.8.5 Host、WebView2、同一冻结 Worker 插件和本次前端预览模块。含 Exif 方向 6 和 XMP 块的 40×30 合成图能拖选并明确应用 (10,8,12,10)，手动执行后生成 12×10 PNG。取消保存后明确确认，只写入一份 PNG，120 个像素与原 WebP 的原始选区一致。原件摘要保持，动画被 Worker 拒绝，撤权清除原图和结果。桌面回执 SHA-256 为 `edbf2347e2a6156791d05ff4ff7d543a1be2b9ffec2fa358d8d7e48271468d53`，PNG 为 `f8c542c51386e987c01f26ce0391af20f13d5528ea0e9cf8f425a9afcf2cf16d`。

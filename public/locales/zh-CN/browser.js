@@ -92,6 +92,7 @@ export default {
     "正在等待浏览器确认保存。可取消后重试。",
   "The browser has not confirmed that the download stopped. You can try cancelling again.":
     "浏览器尚未确认下载已停止。你可以再次尝试取消。",
+  "If it still won’t stop, switch to the download tab and close it.": "如果下载仍未停止，可以切换到发起下载的标签并关闭它。",
   "The tab was closed before the browser confirmed that the download stopped.":
     "标签页已关闭，浏览器未确认下载已停止。",
   Downloading: "正在下载",
