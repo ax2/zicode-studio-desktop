@@ -36,10 +36,11 @@ use desktop_scene_credentials::{delete_scene_credential, scene_credential_status
 mod desktop_automation;
 use desktop_automation::{
     background_automation_login_start_enabled, background_automation_worker_status,
-    finish_background_automation_worker_update, prepare_background_automation_worker_for_update,
-    release_background_worker_update_lease, reserve_background_worker_for_update,
-    set_background_automation_login_start, start_background_automation_worker,
-    stop_background_automation_worker, BackgroundWorkerUpdateLease,
+    finish_background_automation_worker_update, list_automation_workspaces,
+    prepare_background_automation_worker_for_update, release_background_worker_update_lease,
+    reserve_background_worker_for_update, set_background_automation_login_start,
+    start_background_automation_worker, stop_background_automation_worker,
+    BackgroundWorkerUpdateLease,
 };
 mod desktop_plugin_packages;
 use desktop_plugin_packages::{
@@ -243,27 +244,6 @@ struct WorkspaceLauncher {
 
 struct FocusedWorkspaceState(Mutex<Option<String>>);
 struct WindowWorkspaceState(Mutex<HashMap<String, String>>);
-
-/// Read-only visibility into automation rules in all registered workspaces.
-/// Scanning is bounded and runs off the UI thread; it never dispatches tasks.
-#[tauri::command]
-async fn list_automation_workspaces(
-    app: AppHandle,
-) -> Result<Vec<automation_inventory::AutomationWorkspaceStatus>, String> {
-    let launcher = app
-        .try_state::<WorkspaceLauncher>()
-        .ok_or_else(|| "Workspace launcher is not ready".to_string())?;
-    let workspaces = launcher
-        .metadata
-        .lock()
-        .map_err(|_| "ZiCode Studio Desktop metadata store is unavailable".to_string())?
-        .list_workspaces()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        automation_inventory::scan_registered_workspaces(workspaces)
-    })
-    .await
-    .map_err(|error| format!("Automation inventory stopped unexpectedly: {error}"))
-}
 
 fn require_workspace_window(window: &WebviewWindow) -> Result<reqwest::Url, String> {
     if !window.label().starts_with("native-workspace-") {

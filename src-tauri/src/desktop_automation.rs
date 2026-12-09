@@ -1,9 +1,31 @@
-//! Native commands for the automation worker and its update lease.
+//! Native commands for automation inventory and worker controls, including the update lease.
 
 use crate::{
-    automation_login_start, automation_worker, require_workspace_window, static_dir_for_resource,
+    automation_inventory, automation_login_start, automation_worker, require_workspace_window,
+    static_dir_for_resource, WorkspaceLauncher,
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
+
+/// Read-only visibility into automation rules in all registered workspaces.
+/// Scanning is bounded and runs off the UI thread; it never dispatches tasks.
+#[tauri::command]
+pub(crate) async fn list_automation_workspaces(
+    app: AppHandle,
+) -> Result<Vec<automation_inventory::AutomationWorkspaceStatus>, String> {
+    let launcher = app
+        .try_state::<WorkspaceLauncher>()
+        .ok_or_else(|| "Workspace launcher is not ready".to_string())?;
+    let workspaces = launcher
+        .metadata
+        .lock()
+        .map_err(|_| "ZiCode Studio Desktop metadata store is unavailable".to_string())?
+        .list_workspaces()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        automation_inventory::scan_registered_workspaces(workspaces)
+    })
+    .await
+    .map_err(|error| format!("Automation inventory stopped unexpectedly: {error}"))
+}
 
 #[derive(Default)]
 pub(crate) struct BackgroundWorkerUpdateLease(
