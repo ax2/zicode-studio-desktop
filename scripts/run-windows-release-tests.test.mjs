@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { runWindowsReleaseTests } from "./run-windows-release-tests.mjs";
+import { blogFrontendTestFiles, planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
+
+const astro = "blog_workspace::astro_build::tests::real_verified_windows_astro_build_and_local_publication";
+const cargo = [
+  "test", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--bin", "zicode-studio-desktop",
+  "--target", "x86_64-pc-windows-msvc", "--color", "never",
+];
+const outputFileOption = "--outputFile.json=";
+const ids = ["blog.frontend", "blog.rust", "blog.windows-astro-publication"];
+const success = "test result: ok. 1 passed; 0 failed; 0 ignored; 99 filtered out; finished in 0.00s";
+
+function fixture(t) {
+  const cwd = mkdtempSync(join(tmpdir(), "studio-release-runner-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => {
+    const child = spawnSync("git", [
+      "-c", "user.name=Release fixture", "-c", "user.email=release@example.invalid",
+      "-c", "commit.gpgsign=false", ...args,
+    ], { cwd, encoding: "utf8", windowsHide: true });
+    assert.equal(child.status, 0, child.stderr);
+    return child.stdout.trim();
+  };
+  const write = (path, contents = path) => {
+    const destination = join(cwd, path);
+    mkdirSync(dirname(destination), { recursive: true });
+    writeFileSync(destination, contents);
+  };
+  const commit = () => {
+    git("add", "-A");
+    git("commit", "-qm", "Test source");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q");
+  write(".gitignore", ".cache/\n");
+  for (const file of [
+    ...blogFrontendTestFiles, "src-tauri/src/blog_workspace.rs", "src-tauri/src/blog_workspace/astro_build/tests.rs",
+  ]) write(file);
+  const baseline = commit();
+  write("frontend/src/features/blog/Article.tsx");
+  const candidate = commit();
+  const plan = planWindowsReleaseTests({ cwd, baseline, candidate });
+  const inputs = { cwd, baseline, candidate, expectedPlatform: "windows-x64", plan };
+  const calls = [];
+  const run = (input = {}, deps = {}) => runWindowsReleaseTests({ ...inputs, ...input }, {
+    env: { ZICODE_BLOG_OWNED_ASTRO_TOOLCHAIN: "fixture-toolchain" },
+    platform: "win32", arch: "x64", log: () => {},
+    spawn(executable, args, options) {
+      calls.push({ executable, args, options });
+      const output = args.find(arg => arg.startsWith(outputFileOption));
+      if (output) writeFrontendReport(output.slice(outputFileOption.length), cwd);
+      const stdout = args.includes(astro) ? `test ${astro} ... ok\n${success}` : success;
+      return spawnSync(process.execPath, ["-e", "console.log(process.argv[1])", stdout], {
+        cwd, encoding: "utf8", windowsHide: true,
+      });
+    },
+    ...deps,
+  });
+  return { ...inputs, run, calls, write, git, commit };
+}
+
+function writeFrontendReport(reportPath, cwd, files = blogFrontendTestFiles) {
+  writeFileSync(reportPath, JSON.stringify({
+    success: true,
+    testResults: files.map(file => ({
+      name: join(cwd, file), status: "passed", assertionResults: [{ status: "passed" }],
+    })),
+  }));
+}
+
+test("executes all fixed argument lists and binds a passing receipt to the exact plan, HEAD and platform", t => {
+  const { run, calls, plan, candidate, baseline, cwd } = fixture(t);
+  const receipt = run();
+  assert.equal(receipt.status, "passed");
+  assert.equal(receipt.recommendedMode, "targeted");
+  assert.equal(receipt.candidateCommit, candidate);
+  assert.equal(receipt.baselineCommit, baseline);
+  assert.equal(receipt.actualPlatform, "windows-x64");
+  assert.equal(receipt.expectedPlatform, "windows-x64");
+  assert.deepEqual(receipt.plan, plan);
+  assert.equal(receipt.planSha256, createHash("sha256").update(JSON.stringify(plan)).digest("hex"));
+  assert.deepEqual(receipt.results.map(r => [r.id, r.status, r.passedTests]), ids.map((id, i) => [id, "passed", i === 0 ? 3 : 1]));
+  for (const row of receipt.results) assert.ok(Number.isInteger(row.elapsedMs) && row.elapsedMs >= 0);
+  assert.ok(receipt.elapsedMs >= receipt.results[0].elapsedMs);
+  assert.deepEqual(calls.map(call => call.executable), [process.execPath, "cargo", "cargo"]);
+  assert.deepEqual(calls[0].args.slice(0, -1), [
+    "./node_modules/vitest/vitest.mjs", "run", ...blogFrontendTestFiles, "--reporter=default", "--reporter=json",
+  ]);
+  assert.deepEqual(calls[1].args, [...cargo, "blog_workspace::", "--", "--format", "pretty"]);
+  assert.deepEqual(calls[2].args, [...cargo, astro, "--", "--ignored", "--exact", "--format", "pretty"]);
+  assert.ok(calls.every(call => call.options.cwd === cwd && !call.options.shell && call.options.env.RUST_TEST_THREADS === "2"));
+});
+
+test("refuses an altered or incomplete plan, a different candidate or baseline, and unavailable platforms", t => {
+  const { run, calls, plan, baseline, candidate } = fixture(t);
+  for (const [change, deps, reason] of [
+    [{ plan: { ...plan, tests: [...ids, "echo user-supplied"] } }, {}, "plan-mismatch"],
+    [{ plan: { ...plan, tests: ids.slice(0, 2) } }, {}, "plan-mismatch"],
+    [{ plan: { ...plan, args: ["user-supplied"] } }, {}, "plan-mismatch"],
+    [{ plan: undefined }, {}, "invalid-plan"],
+    [{ candidate: baseline }, {}, "candidate-head-mismatch"],
+    [{ baseline: candidate }, {}, "plan-mismatch"],
+    [{ expectedPlatform: "linux-x64" }, {}, "target-platform-unavailable"],
+    [{}, { arch: "arm64" }, "target-platform-unavailable"],
+  ]) {
+    const receipt = run(change, deps);
+    assert.equal(receipt.reason, reason);
+    assert.equal(receipt.status, "failed");
+    assert.equal(receipt.recommendedMode, "full");
+    assert.deepEqual(receipt.results, []);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("a verified full plan recommends the existing full gate without executing commands", t => {
+  const { run, calls, cwd, candidate, baseline } = fixture(t);
+  const plan = planWindowsReleaseTests({ cwd, candidate, baseline, forceFull: true });
+  const receipt = run({ plan });
+  assert.deepEqual(receipt.plan, plan);
+  assert.equal(receipt.reason, "full-plan-required");
+  assert.equal(receipt.recommendedMode, "full");
+  assert.deepEqual(calls, []);
+});
+
+test("rejects dirty, hidden-index and changed-during-run checkouts", t => {
+  const { run, calls, write, git } = fixture(t);
+  const testFile = blogFrontendTestFiles[0];
+  write(testFile, "edited test");
+  assert.equal(run().reason, "candidate-worktree-not-clean");
+  git("update-index", "--assume-unchanged", testFile);
+  assert.equal(run().reason, "candidate-worktree-not-clean");
+  assert.deepEqual(calls, []);
+  git("update-index", "--no-assume-unchanged", testFile);
+  git("restore", testFile);
+  const receipt = run({}, {
+    spawn() {
+      write(testFile, "edited by test");
+      return { status: 1, signal: null };
+    },
+  });
+  assert.equal(receipt.reason, "candidate-worktree-not-clean");
+  assert.deepEqual(receipt.results.map(r => r.status), ["failed", "not-run", "not-run"]);
+  assert.equal(receipt.recommendedMode, "full");
+});
+
+test("zero tests, a missing frontend file result and an unavailable Astro fixture cannot pass", t => {
+  const { run, cwd } = fixture(t);
+  const receipt = run({}, {
+    env: { RUST_TEST_THREADS: "3" },
+    spawn(_executable, args) {
+      const output = args.find(arg => arg.startsWith(outputFileOption));
+      if (output) writeFrontendReport(output.slice(outputFileOption.length), cwd, blogFrontendTestFiles.slice(1));
+      return { status: 0, stdout: success.replace("1 passed", "0 passed") };
+    },
+  });
+  assert.deepEqual(receipt.results.map(r => r.reason), [
+    "incomplete-test-result", "incomplete-test-result", "astro-toolchain-unavailable",
+  ]);
+  assert.equal(receipt.rustTestThreads, "3");
+  assert.equal(receipt.recommendedMode, "full");
+});
+
+test("preserves failure codes and rejects zero-exit Astro output without the exact native test", t => {
+  const { run } = fixture(t);
+  const receipt = run({}, {
+    spawn(executable, args) {
+      if (executable !== "cargo") return { error: { code: "ENOENT" } };
+      if (args.includes(astro)) return { status: 0, stdout: success };
+      return { status: 101, signal: null };
+    },
+  });
+  assert.equal(receipt.status, "failed");
+  assert.deepEqual(receipt.results.map(r => [r.reason, r.exitCode]), [
+    ["command-unavailable", null], ["command-failed", 101], ["incomplete-test-result", 0],
+  ]);
+});
+
+test("the CLI emits JSON and exits nonzero when its plan file cannot be read", t => {
+  const { cwd, candidate, baseline } = fixture(t);
+  const script = fileURLToPath(new URL("./run-windows-release-tests.mjs", import.meta.url));
+  const child = spawnSync(process.execPath, [
+    script, "--candidate", candidate, "--baseline", baseline, "--platform", "windows-x64", "--plan", "missing.json",
+  ], { cwd, encoding: "utf8", windowsHide: true });
+  assert.equal(child.status, 1, child.stderr);
+  const expected = process.platform === "win32" && process.arch === "x64" ? "invalid-plan" : "target-platform-unavailable";
+  const receipt = JSON.parse(child.stdout);
+  assert.equal(receipt.reason, expected);
+  assert.equal(receipt.recommendedMode, "full");
+});

@@ -6,10 +6,13 @@ import { verifiedReleaseVersionPaths } from "./windows-release-version-metadata.
 const commitSha = /^(?!0{40}$)[0-9a-f]{40}$/i;
 const rawHeader = /^:(\d{6}) (\d{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADMT])$/;
 const regularModes = new Set(["100644", "100755"]);
-const blogTestFiles = [
+export const blogFrontendTestFiles = Object.freeze([
   "frontend/src/features/blog/Blog.test.tsx",
   "frontend/src/features/blog/LocalSiteBuild.test.tsx",
   "frontend/src/features/blog/article.test.ts",
+]);
+const blogTestFiles = [
+  ...blogFrontendTestFiles,
   "src-tauri/src/blog_workspace/astro_build/tests.rs",
   "src-tauri/src/blog_workspace.rs",
 ];

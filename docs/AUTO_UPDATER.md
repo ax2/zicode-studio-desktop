@@ -67,6 +67,17 @@ bun scripts/windows-release-test-plan.mjs --baseline $publicReleaseSha --candida
 
 预览不执行测试、不提供通过回执。候选和正式发布沿用现有门槛，常规发布仍验收本版 Windows 安装和启动，不回放旧版升级。
 
+### 独立执行定向测试
+
+在已准备 Bun、前端依赖、Windows Rust 工具链及共享 Cargo 缓存的干净 Windows x64 候选 checkout 根目录执行。`ZICODE_BLOG_OWNED_ASTRO_TOOLCHAIN` 指向已有的固定版本离线 Astro 工具链，并使用普通 Windows 账号。基线和候选 SHA 由调用方独立核实；`$planFile` 和 `$receiptFile` 应位于 checkout 外。
+
+```powershell
+node scripts/windows-release-test-plan.mjs --baseline $publicReleaseSha --candidate $frozenCandidateSha > $planFile
+node scripts/run-windows-release-tests.mjs --baseline $publicReleaseSha --candidate $frozenCandidateSha --platform windows-x64 --plan $planFile > $receiptFile
+```
+
+执行器重算并核对计划，仅按固定 ID 启动命令，从标准错误输出测试日志，从标准输出生成 JSON 回执。回执包含源码 SHA、预期和实际平台、核对过的计划及其 SHA-256、每项结果与耗时。只有三个固定测试组都实际通过才退出 0；不可执行、未覆盖或失败时退出 1 并建议全量。独立回执不用于当前正式发布放行。
+
 ## 相关文件
 
 | 文件 | 职责 |
