@@ -68,6 +68,14 @@ export class PluginHostGateway {
     return this.#request(url);
   }
 
+  habitsImplementation({ sceneId, workspaceId }, revision) {
+    const url = this.#url("/v2/habits/implementation");
+    url.searchParams.set("sceneId", sceneId);
+    url.searchParams.set("workspaceId", workspaceId);
+    if (revision) url.searchParams.set("revision", revision);
+    return this.#request(url);
+  }
+
   invokeCommand(sceneId, commandId, args = {}) {
     return this.#request(this.#url("/v2/plugin-commands/invoke"), {
       method: "POST",

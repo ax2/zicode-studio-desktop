@@ -62,7 +62,9 @@ describe("habits store", () => {
   it("adds a habit and reloads", async () => {
     const gateway = stubGateway();
     const { store, notify } = createStore(gateway);
-    store.getState().setDraft({ draftName: "  Meditate  ", draftEmoji: "🧘", draftColor: "#c15f9f" });
+    store
+      .getState()
+      .setDraft({ draftName: "  Meditate  ", draftEmoji: "🧘", draftColor: "#c15f9f" });
     await store.getState().addHabit();
     expect(gateway.upsert).toHaveBeenCalledWith(
       { sceneId: "programming", workspaceId: "ws-1" },
@@ -100,4 +102,23 @@ describe("habits store", () => {
     );
     expect(notify).toHaveBeenCalledWith("Habit removed");
   });
+});
+
+it("keeps the built-in store default HTTP gateway when none is injected", async () => {
+  const fetchMock = vi.fn(async (_url: string) => ({
+    ok: true,
+    json: async () => ({ habits: [HABIT], entries: [] }),
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const store = createHabitsStore({
+      getTarget: () => ({ sceneId: "programming", workspaceId: "ws-1" }),
+      notify: vi.fn(),
+    });
+    await store.getState().load();
+    expect(store.getState().habits).toEqual([HABIT]);
+    expect(fetchMock.mock.calls[0][0]).toContain("/v2/habits?");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

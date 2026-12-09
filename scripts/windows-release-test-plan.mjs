@@ -1,0 +1,139 @@
+import { spawnSync } from "node:child_process";
+import { TextDecoder, parseArgs } from "node:util";
+import { pathToFileURL } from "node:url";
+import { verifiedReleaseVersionPaths } from "./windows-release-version-metadata.mjs";
+
+const commitSha = /^(?!0{40}$)[0-9a-f]{40}$/i;
+const rawHeader = /^:(\d{6}) (\d{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADMT])$/;
+const regularModes = new Set(["100644", "100755"]);
+export const blogFrontendTestFiles = Object.freeze([
+  "frontend/src/features/blog/Blog.test.tsx",
+  "frontend/src/features/blog/LocalSiteBuild.test.tsx",
+  "frontend/src/features/blog/article.test.ts",
+]);
+const blogTestFiles = [
+  ...blogFrontendTestFiles,
+  "src-tauri/src/blog_workspace/astro_build/tests.rs",
+  "src-tauri/src/blog_workspace.rs",
+];
+const blogTests = ["blog.frontend", "blog.rust", "blog.windows-astro-publication"];
+const blogPath =
+  /^(?:frontend\/src\/features\/blog\/.+\.(?:[jt]sx?|css)|src-tauri\/src\/blog_workspace(?:\.rs|\/.+\.(?:rs|mjs))|public\/native\/plugins\/blog-app\.css)$/;
+const sharedPath =
+  /^(?:\.github\/|\.cargo\/|package\.json$|bun\.lock$|tsconfig[^/]*\.json$|vitest\.config\.|extensions\/|public\/native\/(?:app\.js$|transport\/)|frontend\/src\/shared\/|src-tauri\/(?:resources\/|permissions\/|Cargo\.(?:toml|lock)$|tauri[^/]*\.json$|build\.rs$|src\/(?:main\.rs$|host_[^/]+|native_pi_manager[^/]*)))/;
+
+function git(cwd, args) {
+  const result = spawnSync("git", ["--no-replace-objects", "--no-lazy-fetch", ...args], {
+    cwd,
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.status !== 0) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.stdout);
+  } catch {
+    return null;
+  }
+}
+
+function readChanges(cwd, baselineCommit, candidateCommit) {
+  // Compare the two shipped trees even when releases were cut from diverged branches.
+  // Disable rename detection so both endpoints of any move are always classified.
+  const diff = git(cwd, [
+    "diff", "--raw", "--no-abbrev", "--no-ext-diff", "--no-renames", "--no-relative", "--ignore-submodules=none",
+    "-z", baselineCommit, candidateCommit, "--",
+  ]);
+  if (diff === null) return null;
+  if (diff === "") return [];
+  const parts = diff.split("\0");
+  if (parts.pop() !== "" || parts.length % 2 !== 0) return null;
+
+  const changes = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const header = parts[i].match(rawHeader);
+    const path = parts[i + 1];
+    if (!header || !path) return null;
+    const [, oldMode, newMode, oldBlob, newBlob, status] = header;
+    const regular = (status === "A" || regularModes.has(oldMode)) &&
+      (status === "D" || regularModes.has(newMode));
+    changes.push({ path, status, regular, modeChanged: status === "M" && oldMode !== newMode, oldBlob, newBlob });
+  }
+  return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+function exactCommit(cwd, value) {
+  if (typeof value !== "string" || !commitSha.test(value)) return null;
+  const sha = value.toLowerCase();
+  return git(cwd, ["cat-file", "-t", sha])?.trim() === "commit" ? sha : null;
+}
+
+// The caller obtains the last public release commit and the frozen candidate commit.
+// This observer only uses local Git objects and emits fixed test identities, not commands.
+export function planWindowsReleaseTests({ baseline, candidate, forceFull = false, cwd = process.cwd() }) {
+  const baselineCommit = exactCommit(cwd, baseline);
+  const candidateCommit = exactCommit(cwd, candidate);
+  const reasons = [];
+  const modules = new Set();
+  if (forceFull) reasons.push({ code: "forced-full" });
+  if (!baselineCommit) reasons.push({ code: "unverified-baseline" });
+  if (!candidateCommit) reasons.push({ code: "unverified-candidate" });
+
+  const changes = baselineCommit && candidateCommit ? readChanges(cwd, baselineCommit, candidateCommit) : null;
+  if (baselineCommit && candidateCommit && changes === null) reasons.push({ code: "unreadable-diff" });
+  if (changes?.length === 0) reasons.push({ code: "empty-diff" });
+  const versionPaths = new Set(verifiedReleaseVersionPaths(
+    changes ?? [],
+    sha => git(cwd, ["cat-file", "blob", sha]),
+  ));
+  for (const { path, regular, modeChanged } of changes ?? []) {
+    if (versionPaths.has(path)) continue;
+    if (!regular || modeChanged) reasons.push({ code: "file-type-or-mode-change", path });
+    else if (sharedPath.test(path)) reasons.push({ code: "shared-or-platform-change", path });
+    else if (blogPath.test(path)) modules.add("blog");
+    else reasons.push({ code: "unmapped-change", path });
+  }
+  if (versionPaths.size > 0 && modules.size === 0) reasons.push({ code: "no-mapped-product-change" });
+  if (reasons.length === 0) {
+    const tree = git(cwd, ["ls-tree", "-r", "-z", candidateCommit, "--", ...blogTestFiles]);
+    if (tree === null) reasons.push({ code: "unreadable-test-inventory" });
+    else {
+      const paths = new Set(tree.split("\0").flatMap(entry => {
+        const match = entry.match(/^100(?:644|755) blob [0-9a-f]{40}\t(.+)$/);
+        return match ? [match[1]] : [];
+      }));
+      for (const path of blogTestFiles) {
+        if (!paths.has(path)) reasons.push({ code: "missing-mapped-test-source", path });
+      }
+    }
+  }
+
+  const full = reasons.length > 0;
+  if (!full) reasons.push({ code: "mapped-module-only" });
+  for (const path of versionPaths) reasons.push({ code: "release-version-metadata-only", path });
+  return {
+    schemaVersion: 1,
+    baselineCommit,
+    candidateCommit,
+    mode: full ? "full" : "targeted",
+    reasons,
+    changes: changes?.map(({ path, status }) => ({ path, status })) ?? null,
+    modules: [...modules],
+    tests: full ? ["release.full"] : blogTests.slice(),
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { values } = parseArgs({
+    options: {
+      baseline: { type: "string" },
+      candidate: { type: "string" },
+      full: { type: "boolean" },
+    },
+  });
+  const plan = planWindowsReleaseTests({
+    baseline: values.baseline,
+    candidate: values.candidate,
+    forceFull: values.full,
+  });
+  console.log(JSON.stringify(plan, null, 2));
+}

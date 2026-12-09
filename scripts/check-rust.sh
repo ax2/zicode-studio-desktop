@@ -5,12 +5,17 @@
 set -euo pipefail
 
 STATIC_ONLY=0
+SKIP_CHECK=0
+MANIFEST=""
 if [[ "$#" -eq 0 ]]; then
   :
 elif [[ "$#" -eq 1 && "$1" == "--static-only" ]]; then
   STATIC_ONLY=1
+elif [[ "$#" -eq 2 && "$1" == "--without-check" && -n "$2" ]]; then
+  SKIP_CHECK=1
+  MANIFEST="$2"
 else
-  echo "usage: check-rust.sh [--static-only]" >&2
+  echo "usage: check-rust.sh [--static-only | --without-check MANIFEST]" >&2
   exit 2
 fi
 
@@ -31,7 +36,7 @@ if ! command -v cargo >/dev/null 2>&1 && command -v powershell.exe >/dev/null 2>
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MANIFEST="$SCRIPT_DIR/../src-tauri/Cargo.toml"
+MANIFEST="${MANIFEST:-$SCRIPT_DIR/../src-tauri/Cargo.toml}"
 if command -v cargo.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1; then
   MANIFEST="$(wslpath -w "$MANIFEST")"
 fi
@@ -41,10 +46,12 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 127
 fi
 
-if [[ "$STATIC_ONLY" -eq 0 ]]; then
+if [[ "$STATIC_ONLY" -eq 0 && "$SKIP_CHECK" -eq 0 ]]; then
   echo "==> cargo check (all targets)"
   cargo check --manifest-path "$MANIFEST" --all-targets
+fi
 
+if [[ "$STATIC_ONLY" -eq 0 ]]; then
   echo "==> cargo test"
   cargo test --manifest-path "$MANIFEST"
 fi

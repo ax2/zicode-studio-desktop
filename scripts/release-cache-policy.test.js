@@ -89,6 +89,26 @@ describe("release dependency cache reuse", () => {
     }
   });
 
+  it("can prewarm the shared Windows runtimes without running a development build", () => {
+    const workflow = parse(platform);
+    expect(workflow.on.workflow_dispatch.inputs.warm_windows_runtime_cache_only).toMatchObject({
+      type: "boolean",
+      default: false,
+    });
+    const job = workflow.jobs.platform;
+    const guard = job.steps.find((step) => step.name === "Require main and Windows for cache-only runs");
+    expect(guard.if).toContain("github.ref != 'refs/heads/main' || inputs.platform != 'windows'");
+    expect(job.strategy.matrix.include).toContain("!inputs.warm_windows_runtime_cache_only && inputs.platform == 'all'");
+    for (const step of job.steps.filter(
+      (entry) => entry.name === "Check developer platform" || entry.name === "Preserve check results" ||
+        /rust-toolchain|rust-cache|setup-go|setup-python/.test(entry.uses ?? ""),
+    )) {
+      expect(step.if).toContain("!inputs.warm_windows_runtime_cache_only");
+    }
+    const install = job.steps.find((step) => step.name === "Install frontend dependencies");
+    expect(install.if).toContain("steps.windows-runtimes.outputs.cache-hit != 'true'");
+  });
+
   it("uses the same Bun download cache without caching installed dependencies", () => {
     const light = parse(readWorkflow("windows-light-checks")).jobs.platform.steps;
     const restore = light.find((step) => step.id === "bun-packages");

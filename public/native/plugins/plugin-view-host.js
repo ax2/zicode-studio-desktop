@@ -144,7 +144,7 @@ export function setupPluginViewHost({
     renderLocation(container, plugin, "sidebar");
   }
 
-  function renderContent(container, plugin, viewId = null) {
+  function renderContent(container, plugin, viewId = null, guard = null) {
     if (container) container.scrollTop = 0;
     if (viewId) {
       for (const [key, instance] of instances) {
@@ -152,10 +152,10 @@ export function setupPluginViewHost({
       }
       container?.replaceChildren();
     }
-    renderLocation(container, plugin, "main", viewId);
+    renderLocation(container, plugin, "main", viewId, guard);
   }
 
-  function renderLocation(container, plugin, location, requestedViewId = null) {
+  function renderLocation(container, plugin, location, requestedViewId = null, guard = null) {
     if (!container || (plugin?.origin !== "developer" && plugin?.origin !== "signed")) return;
     if (!allowExternalViews) {
       const notice = document.createElement("p");
@@ -194,11 +194,11 @@ export function setupPluginViewHost({
       loading.textContent = t("Loading plugin view…");
       frameContainer.append(loading);
       container.append(frameContainer);
-      void mount(frameContainer, plugin, view, location);
+      void mount(frameContainer, plugin, view, location, guard);
     }
   }
 
-  async function mount(container, plugin, view, location) {
+  async function mount(container, plugin, view, location, guard) {
     const instanceKey = `${plugin.id}:${view.id}:${location}`;
     disposeInstance(instanceKey);
     const mountGeneration = generation;
@@ -223,6 +223,8 @@ export function setupPluginViewHost({
       if (inert.content.querySelector("script[src], link[rel~='stylesheet'][href]")) {
         throw new Error(t("Plugin view must include its scripts and styles in the HTML file."));
       }
+      if (guard && !(await guard.verify())) return;
+      if (mountGeneration !== generation || !container.isConnected) return;
       const channel = crypto.randomUUID();
       const iframe = globalThis.document.createElement("iframe");
       iframe.className = "plugin-view-frame";
@@ -237,6 +239,7 @@ export function setupPluginViewHost({
         instanceKey,
         location,
         plugin,
+        guard,
         catalogRevision: response.catalogRevision,
         requests: 0,
         sceneId: getTarget()?.sceneId ?? "programming",
@@ -320,6 +323,11 @@ export function setupPluginViewHost({
       }
     } catch (error) {
       if (mountGeneration !== generation || !container.isConnected) return;
+      if (guard) {
+        disposeInstance(instanceKey);
+        guard.onFailure();
+        return;
+      }
       if (location === "main") {
         const intent = toolOpenIntents.get(plugin.id);
         if (intent?.sceneId === (getTarget()?.sceneId ?? "programming") &&
@@ -669,6 +677,8 @@ export function setupPluginViewHost({
         instance.invocation = invocation;
         instance.resultActions?.clear();
         try {
+          if (instance.guard && !(await instance.guard.verify())) throw new Error("Plugin runtime changed");
+          if (!isCurrent()) throw new Error("Plugin runtime changed");
           const response = await invokeViewCapability({
             gateway: capabilityGateway,
             scope,
@@ -683,6 +693,7 @@ export function setupPluginViewHost({
             onDelivered: (call) => instance.callRecovery?.delivered(call),
             onUncertain: (call) => instance.callRecovery?.uncertain(call),
           });
+          if (instance.guard && !(await instance.guard.verify())) throw new Error("Plugin runtime changed");
           if (!isCurrent()) throw new Error("Plugin runtime changed");
           if (instance.invocation === invocation) instance.resultActions?.show(response, scope);
           return response?.result;

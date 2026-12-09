@@ -31,6 +31,10 @@ on:
         description: Verify Notes migration using this Windows release installer
         type: boolean
         default: false
+      windows_rust_without_check:
+        description: Compare Windows Rust validation without standalone Cargo check (requires publish=false)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,6 +57,12 @@ jobs:
       windows_baseline_version: ${{ steps.release-inputs.outputs.windows_baseline_version }}
       windows_baseline_sha256: ${{ steps.release-inputs.outputs.windows_baseline_sha256 }}
     steps:
+      - name: Validate Windows Rust trial scope
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_rust_without_check && (inputs.publish || inputs.platform != 'windows') }}
+        run: |
+          echo "::error::The Windows Rust trial requires platform=windows and publish=false"
+          exit 1
+
       - name: Checkout workflow matrix source
         uses: actions/checkout@v6
         with:
@@ -67,6 +77,16 @@ jobs:
       - name: Preserve fixed matrix tool
         shell: bash
         run: cp scripts/release-build-matrix.mjs scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs "$RUNNER_TEMP/"
+
+      - name: Preserve pinned Windows release observer
+        if: ${{ (inputs.platform || 'windows') != 'macos-intel' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          cp scripts/observe-windows-release-tests.mjs scripts/windows-release-baseline.mjs \
+            scripts/windows-release-test-plan.mjs scripts/windows-release-version-metadata.mjs \
+            scripts/release-repository.json "$RUNNER_TEMP/"
+
       - name: Checkout release tag
         uses: actions/checkout@v6
         with:
@@ -126,6 +146,19 @@ jobs:
             }
           '
 
+      - name: Observe Windows release test scope
+        if: ${{ (inputs.platform || 'windows') != 'macos-intel' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ steps.release-source.outputs.sha }}
+          APP_VERSION: ${{ steps.release-source.outputs.version }}
+        run: |
+          if ! node "$RUNNER_TEMP/observe-windows-release-tests.mjs"; then
+            printf '## Windows release test scope (observation only)\n\nObserver failed to run; full release checks remain in effect.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   build:
     needs: prepare-release
     strategy:
@@ -139,7 +172,6 @@ jobs:
       contents: read
     env:
       PI_TARGET_PLATFORM: ${{ matrix.pi_target }}
-      CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
 
     steps:
       # Verification infrastructure is pinned independently of the immutable
@@ -171,6 +203,11 @@ jobs:
             scripts/verify-windows-candidate-provenance.mjs scripts/verify-windows-candidate-frozen-source.mjs \
             scripts/verify-windows-candidate-attestations.mjs "$RUNNER_TEMP/studio-release-verifier/"
           echo "Verification workflow source: ${{ github.workflow_sha }}"
+
+      - name: Preserve pinned Windows Rust trial script
+        if: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.windows_rust_without_check && !inputs.publish }}
+        shell: bash
+        run: cp scripts/check-rust.sh "$RUNNER_TEMP/studio-release-verifier/check-rust.sh"
 
       - name: Checkout pinned release commit
         uses: actions/checkout@v6
@@ -404,8 +441,17 @@ jobs:
           RUST_TEST_THREADS: "2"
           CARGO_HTTP_MULTIPLEXING: "false"
           CARGO_NET_RETRY: "10"
+          WINDOWS_RUST_WITHOUT_CHECK: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_rust_without_check && !inputs.publish }}
         shell: pwsh
-        run: .\src-tauri\resources\portable-git\bin\bash.exe scripts/check-rust.sh
+        run: |
+          $bash = '.\src-tauri\resources\portable-git\bin\bash.exe'
+          if ($env:WINDOWS_RUST_WITHOUT_CHECK -ceq 'true') {
+            Write-Host 'Windows Rust trial: skipping standalone Cargo check'
+            & $bash "$env:RUNNER_TEMP/studio-release-verifier/check-rust.sh" --without-check src-tauri/Cargo.toml
+          } else {
+            & $bash scripts/check-rust.sh
+          }
+          exit $LASTEXITCODE
 
       - name: Verify real Pi to Host plugin invocation
         env:
@@ -456,6 +502,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.notes_replay && runner.os == 'Windows' }}
         shell: pwsh
         env:
+          CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           RELEASE_SHA: ${{ needs.prepare-release.outputs.release_sha }}
           APP_VERSION: ${{ needs.prepare-release.outputs.app_version }}
@@ -513,6 +560,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
+          CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           PUBLISHING: ${{ github.event_name == 'push' || inputs.publish == true }}
           WINDOWS_BASELINE_VERSION: ${{ needs.prepare-release.outputs.windows_baseline_version }}
@@ -602,6 +650,8 @@ jobs:
       - name: Extract Windows candidate for local acceptance
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          CANDIDATE_REUSE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
         run: |
           if ($env:CANDIDATE_REUSE -ceq 'true') {
             $verified = Get-Content -LiteralPath "$env:RUNNER_TEMP/verified-candidate-reuse.json" -Raw | ConvertFrom-Json
@@ -636,6 +686,7 @@ jobs:
         shell: bash
         env:
           RELEASE_SHA: ${{ needs.prepare-release.outputs.release_sha }}
+          STUDIO_RELEASE_REUSED_WINDOWS_CANDIDATE: ${{ needs.prepare-release.outputs.windows_candidate != '' }}
         run: bun "$RUNNER_TEMP/studio-release-verifier/verify-release-artifacts.mjs" "${{ matrix.bundles }}"
 
       - name: Retain verified platform bundles
