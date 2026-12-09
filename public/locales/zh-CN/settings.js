@@ -502,6 +502,14 @@ export default {
   "Most downloads": "下载量最多",
   "Name (A–Z)": "名称（A–Z）",
   "Recently updated": "最近更新",
+  "Model proxy": "模型代理",
+  "Leave blank to use the existing connection settings. Changes apply to new Pi sessions and the next direct model request.":
+    "留空时使用原有连接设置。更改将在新建 Pi 会话和下一次直接模型请求时生效。",
+  "Could not read the model proxy setting.": "无法读取模型代理设置。",
+  "Model proxy saved.": "已保存模型代理。",
+  "Enter a plain HTTP proxy address such as http://127.0.0.1:1080.":
+    "请输入 HTTP 代理地址，例如 http://127.0.0.1:1080。",
+  "Could not save the model proxy setting.": "无法保存模型代理设置。",
   Authentication: "身份验证",
   "Loading providers…": "正在加载模型渠道…",
   "Search providers…": "搜索模型渠道…",

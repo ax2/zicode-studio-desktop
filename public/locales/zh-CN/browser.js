@@ -37,6 +37,8 @@ export default {
   "Cancelling model request…": "正在取消模型请求…",
   "Model request cancelled.": "模型请求已取消。",
   "The model request timed out. It was not retried.": "模型请求已超时，没有自动重试。",
+  "The model proxy could not connect. Check the proxy in model settings.": "无法通过模型代理连接，请检查模型设置中的代理。",
+  "The model provider rejected the request. Check the API key, model access, or usage limits.": "模型服务拒绝了请求，请检查 API 密钥、模型权限或用量限制。",
   "Model configuration changed. Reload the models before sending.": "模型配置已变化，请重新读取模型后再发送。",
   "The selected model is unavailable. Choose another model or configure Pi.": "所选模型不可用，请选择其他模型或配置 Pi。",
   "The model request could not be completed. Check the selected model and credentials.": "模型请求未能完成，请检查所选模型和凭据。",

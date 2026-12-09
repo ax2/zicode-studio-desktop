@@ -17,6 +17,52 @@ use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
 const MAX_RPC_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const MODEL_PROXY_BYPASS: &str = "localhost,.localhost,127.0.0.1,::1,[::1]";
+
+fn model_proxy_bypass(agent_dir: Option<&str>) -> String {
+    use std::io::Read;
+
+    // Bun requires exact IPv4 loopback entries; it does not support CIDR or
+    // wildcard prefixes here. Include any such addresses in the scene channel.
+    let mut hosts: Vec<String> = MODEL_PROXY_BYPASS.split(',').map(str::to_owned).collect();
+    let models = agent_dir
+        .map(|directory| PathBuf::from(directory).join("models.json"))
+        .and_then(|file| std::fs::File::open(file).ok())
+        .and_then(|file| serde_json::from_reader::<_, Value>(file.take(1024 * 1024)).ok());
+    let providers = models.as_ref().and_then(|value| value.get("providers")).and_then(Value::as_object);
+    if let Some(providers) = providers {
+        for provider in providers.values() {
+            let endpoints = std::iter::once(provider).chain(
+                provider.get("models").and_then(Value::as_array).into_iter().flatten(),
+            );
+            for entry in endpoints {
+                let Some(url) = entry.get("baseUrl").and_then(Value::as_str).and_then(|value| reqwest::Url::parse(value).ok()) else { continue };
+                let Some(host) = url.host_str() else { continue };
+                if host.parse::<std::net::Ipv4Addr>().is_ok_and(|address| address.is_loopback())
+                    && !hosts.iter().any(|known| known == host)
+                {
+                    hosts.push(host.to_owned());
+                }
+            }
+        }
+    }
+    hosts.join(",")
+}
+
+fn apply_model_proxy(command: &mut std::process::Command, proxy: Option<&str>, agent_dir: Option<&str>) {
+    command.env_remove("PI_DESKTOP_MODEL_PROXY_CONFIGURED");
+    let Some(proxy) = proxy else { return };
+    // Pi's OpenAI SDK delegates HTTP to Bun's fetch. Set proxy variables only
+    // on this launched Pi process, after the fixed-profile environment reset.
+    for key in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"] {
+        command.env(key, proxy);
+    }
+    let bypass = model_proxy_bypass(agent_dir);
+    command
+        .env("NO_PROXY", &bypass)
+        .env("no_proxy", &bypass)
+        .env("PI_DESKTOP_MODEL_PROXY_CONFIGURED", "1");
+}
 /// Runtimes for abandoned `temporary-*` sessions (created by the host for
 /// new-session probes and QA) are reaped after this idle grace period so they
 /// do not accumulate on the user's machine.
@@ -157,6 +203,12 @@ impl NativePiManager {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let model_proxy = crate::model_proxy::configured()?;
+        apply_model_proxy(
+            &mut command,
+            model_proxy.as_deref(),
+            launch.environment.get("PI_CODING_AGENT_DIR").map(String::as_str),
+        );
         let launch_spec = spec.clone();
         let child = command
             .spawn()

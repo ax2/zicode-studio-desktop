@@ -113,6 +113,8 @@ mod host_server;
 mod idphoto;
 mod image_tools;
 mod metadata_store;
+mod model_proxy;
+use model_proxy::{desktop_model_proxy_get, desktop_model_proxy_set};
 mod model_tools;
 mod native_pi_manager;
 #[cfg_attr(not(test), allow(dead_code))] // Some conflict-resolution APIs remain staged for a later UI.
@@ -994,6 +996,8 @@ fn main() {
             store_scene_credential,
             delete_scene_credential,
             scene_credential_status,
+            desktop_model_proxy_get,
+            desktop_model_proxy_set,
             send_desktop_notification,
             publish_notes_notebook,
             notes_sync_settings,

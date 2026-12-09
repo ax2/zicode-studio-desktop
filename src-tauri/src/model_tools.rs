@@ -200,6 +200,28 @@ pub(crate) async fn complete_thumbnail(endpoint:&ModelEndpoint,key:Option<&str>,
     complete_content(endpoint,key,content,Duration::from_secs(60),256,cancellation).await
 }
 
+fn explicit_proxy(
+    endpoint: &ModelEndpoint,
+    configured: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<Option<reqwest::Proxy>, String> {
+    if endpoint.is_loopback() {
+        return Ok(None);
+    }
+    configured()?
+        .map(|proxy| reqwest::Proxy::all(proxy).map_err(|_| "model_proxy_invalid".into()))
+        .transpose()
+}
+
+fn request_error(error: reqwest::Error, proxy_configured: bool) -> &'static str {
+    if error.is_timeout() {
+        "model_request_timeout"
+    } else if proxy_configured && error.is_connect() {
+        "model_proxy_unreachable"
+    } else {
+        "model_request_unavailable"
+    }
+}
+
 fn completion_body(endpoint: &ModelEndpoint, content: Value, limit: Option<u32>) -> Value {
     let model = &endpoint.choice.model;
     let use_completion_limit = endpoint.url.origin().ascii_serialization() == "https://api.openai.com"
@@ -225,8 +247,12 @@ async fn complete_content(endpoint:&ModelEndpoint,key:Option<&str>,content:Value
     let mut builder = reqwest::Client::builder()
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none());
+    let proxy = explicit_proxy(endpoint, crate::model_proxy::configured)?;
+    let proxy_configured = proxy.is_some();
     if endpoint.is_loopback() {
         builder = builder.no_proxy();
+    } else if let Some(proxy) = proxy {
+        builder = builder.proxy(proxy);
     }
     let client = builder.build().map_err(|_| "model_client_unavailable")?;
     let body = completion_body(endpoint, content, Some(max_output_tokens));
@@ -238,7 +264,7 @@ async fn complete_content(endpoint:&ModelEndpoint,key:Option<&str>,content:Value
         let response = request
             .send()
             .await
-            .map_err(|_| "model_request_unavailable")?;
+            .map_err(|error| request_error(error, proxy_configured))?;
         if !response.status().is_success() {
             return Err(format!(
                 "model_request_failed:{}",
@@ -276,8 +302,12 @@ fn complete_inner(
     let mut builder = reqwest::blocking::Client::builder()
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none());
+    let proxy = explicit_proxy(endpoint, crate::model_proxy::configured)?;
+    let proxy_configured = proxy.is_some();
     if endpoint.is_loopback() {
         builder = builder.no_proxy();
+    } else if let Some(proxy) = proxy {
+        builder = builder.proxy(proxy);
     }
     let client = builder.build().map_err(|_| "model_client_unavailable")?;
     let body = completion_body(endpoint, Value::String(prompt), max_output_tokens);
@@ -285,7 +315,7 @@ fn complete_inner(
     if endpoint.choice.requires_key {
         request = request.bearer_auth(key.unwrap_or_default());
     }
-    let response = request.send().map_err(|_| "model_request_unavailable")?;
+    let response = request.send().map_err(|error| request_error(error, proxy_configured))?;
     if !response.status().is_success() {
         return Err(format!(
             "model_request_failed:{}",
