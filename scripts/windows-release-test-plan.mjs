@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { TextDecoder, parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
+import { verifiedReleaseVersionPaths } from "./windows-release-version-metadata.mjs";
 
 const commitSha = /^(?!0{40}$)[0-9a-f]{40}$/i;
-const rawHeader = /^:(\d{6}) (\d{6}) [0-9a-f]{40} [0-9a-f]{40} ([ADMT])$/;
+const rawHeader = /^:(\d{6}) (\d{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADMT])$/;
 const regularModes = new Set(["100644", "100755"]);
 const blogTestFiles = [
   "frontend/src/features/blog/Blog.test.tsx",
@@ -49,10 +50,10 @@ function readChanges(cwd, baselineCommit, candidateCommit) {
     const header = parts[i].match(rawHeader);
     const path = parts[i + 1];
     if (!header || !path) return null;
-    const [, oldMode, newMode, status] = header;
+    const [, oldMode, newMode, oldBlob, newBlob, status] = header;
     const regular = (status === "A" || regularModes.has(oldMode)) &&
       (status === "D" || regularModes.has(newMode));
-    changes.push({ path, status, regular, modeChanged: status === "M" && oldMode !== newMode });
+    changes.push({ path, status, regular, modeChanged: status === "M" && oldMode !== newMode, oldBlob, newBlob });
   }
   return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
@@ -77,12 +78,18 @@ export function planWindowsReleaseTests({ baseline, candidate, forceFull = false
   const changes = baselineCommit && candidateCommit ? readChanges(cwd, baselineCommit, candidateCommit) : null;
   if (baselineCommit && candidateCommit && changes === null) reasons.push({ code: "unreadable-diff" });
   if (changes?.length === 0) reasons.push({ code: "empty-diff" });
+  const versionPaths = new Set(verifiedReleaseVersionPaths(
+    changes ?? [],
+    sha => git(cwd, ["cat-file", "blob", sha]),
+  ));
   for (const { path, regular, modeChanged } of changes ?? []) {
+    if (versionPaths.has(path)) continue;
     if (!regular || modeChanged) reasons.push({ code: "file-type-or-mode-change", path });
     else if (sharedPath.test(path)) reasons.push({ code: "shared-or-platform-change", path });
     else if (blogPath.test(path)) modules.add("blog");
     else reasons.push({ code: "unmapped-change", path });
   }
+  if (versionPaths.size > 0 && modules.size === 0) reasons.push({ code: "no-mapped-product-change" });
   if (reasons.length === 0) {
     const tree = git(cwd, ["ls-tree", "-r", "-z", candidateCommit, "--", ...blogTestFiles]);
     if (tree === null) reasons.push({ code: "unreadable-test-inventory" });
@@ -98,12 +105,14 @@ export function planWindowsReleaseTests({ baseline, candidate, forceFull = false
   }
 
   const full = reasons.length > 0;
+  if (!full) reasons.push({ code: "mapped-module-only" });
+  for (const path of versionPaths) reasons.push({ code: "release-version-metadata-only", path });
   return {
     schemaVersion: 1,
     baselineCommit,
     candidateCommit,
     mode: full ? "full" : "targeted",
-    reasons: full ? reasons : [{ code: "mapped-module-only" }],
+    reasons,
     changes: changes?.map(({ path, status }) => ({ path, status })) ?? null,
     modules: [...modules],
     tests: full ? ["release.full"] : blogTests.slice(),

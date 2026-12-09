@@ -74,7 +74,8 @@ jobs:
         shell: bash
         run: |
           cp scripts/observe-windows-release-tests.mjs scripts/windows-release-baseline.mjs \
-            scripts/windows-release-test-plan.mjs scripts/release-repository.json "$RUNNER_TEMP/"
+            scripts/windows-release-test-plan.mjs scripts/windows-release-version-metadata.mjs \
+            scripts/release-repository.json "$RUNNER_TEMP/"
 
       - name: Checkout release tag
         uses: actions/checkout@v6

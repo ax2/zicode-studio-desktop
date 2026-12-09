@@ -44,6 +44,7 @@ describe("GitHub build triggers", () => {
     expect(observe.id).toBeUndefined();
     const preserve = steps.find((step) => step.name === "Preserve pinned Windows release observer");
     expect(preserve["continue-on-error"]).toBe(true);
+    expect(preserve.run).toContain("scripts/windows-release-version-metadata.mjs");
     expect(steps.indexOf(preserve)).toBeLessThan(steps.findIndex((step) => step.name === "Checkout release tag"));
     expect(steps.indexOf(observe)).toBeGreaterThan(steps.findIndex((step) => step.name === "Verify tag matches application versions"));
     expect(JSON.stringify(outputs)).not.toMatch(/obser|test_scope|proposedMode/);
