@@ -37,6 +37,7 @@ type Request = {
   expected?: string | null;
   confirmationId?: string;
   buildId?: string;
+  publicationId?: number;
   paths?: string[];
   owners?: string[];
   deletions?: string[];

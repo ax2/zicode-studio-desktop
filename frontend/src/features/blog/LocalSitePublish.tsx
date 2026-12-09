@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 import { messageForError } from "./messages";
+import { PublicationRecheck } from "./PublicationRecheck";
 
 type Review = {
   confirmationId: string;
@@ -11,6 +12,9 @@ type Review = {
   totalBytes: number;
 };
 type Receipt = { destination: string; files: number; verified: boolean; historySaved: boolean };
+type PublishRequest =
+  | { action: "prepareLocalPublish"; buildId?: string }
+  | { action: "prepareHistoricalPublish"; publicationId: number };
 type Publication = {
   id: number;
   source: string;
@@ -45,11 +49,19 @@ export function LocalSitePublish({
   invoke: Invoke;
   run: (action: () => Promise<void>) => Promise<void>;
 }) {
-  const [review, setReview] = useState<Review | null>(null);
+  const [pending, setPending] = useState<{ review: Review; request: PublishRequest } | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [history, setHistory] = useState<{ version: number; entries: Publication[] | null } | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
   const recent = history?.version === historyVersion ? history.entries : undefined;
+  const review = pending?.review;
+  const historical = pending?.request.action === "prepareHistoricalPublish";
+  const reviewPanel = useRef<HTMLElement>(null);
+  const origin = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (pending) reviewPanel.current?.focus();
+  }, [pending]);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,23 +80,21 @@ export function LocalSitePublish({
     };
   }, [invoke, site, historyVersion]);
 
-  function prepare(id?: string) {
+  function prepare(request: PublishRequest, button: HTMLButtonElement) {
     void run(async () => {
       setReceipt(null);
-      setReview(
-        await invoke<Review | null>({
-          action: "prepareLocalPublish",
-          site,
-          ...(id ? { buildId: id } : {}),
-        }),
-      );
+      const next = await invoke<Review | null>({ ...request, site });
+      if (next) {
+        origin.current = button;
+        setPending({ review: next, request });
+      }
     });
   }
   function finish(confirm: boolean) {
     if (!review) return;
     const confirmationId = review.confirmationId;
     void run(async () => {
-      setReview(null);
+      setPending(null);
       if (confirm) {
         try {
           setReceipt(await invoke<Receipt>({ action: "confirmLocalPublish", site, confirmationId }));
@@ -93,6 +103,7 @@ export function LocalSitePublish({
         }
       } else {
         await invoke({ action: "cancelLocalPublish", site, confirmationId });
+        origin.current?.focus();
       }
     });
   }
@@ -106,7 +117,9 @@ export function LocalSitePublish({
               type="button"
               className="ui-button"
               disabled={disabled || dirty}
-              onClick={() => prepare(buildId)}
+              onClick={(event) =>
+                prepare({ action: "prepareLocalPublish", buildId }, event.currentTarget)
+              }
             >
               {t("Publish this build to a folder")}
             </button>
@@ -115,16 +128,16 @@ export function LocalSitePublish({
             type="button"
             className="ui-button"
             disabled={disabled || dirty}
-            onClick={() => prepare()}
+            onClick={(event) => prepare({ action: "prepareLocalPublish" }, event.currentTarget)}
           >
             {t("Publish built site to a folder")}
           </button>
         </div>
       )}
       {review && (
-        <section aria-label={t("Review local site publication")}>
+        <section ref={reviewPanel} tabIndex={-1} aria-label={t("Review local site publication")}>
           <dl>
-            <dt>{t("Build output")}</dt>
+            <dt>{t(historical ? "Historical publication artifact" : "Build output")}</dt>
             <dd>
               <code translate="no">{review.source}</code>
             </dd>
@@ -133,7 +146,7 @@ export function LocalSitePublish({
               <code translate="no">{review.destination}</code>
             </dd>
           </dl>
-          <p>{t("The existing build may be older than the saved articles.")}</p>
+          {!historical && <p>{t("The existing build may be older than the saved articles.")}</p>}
           <details>
             <summary>
               {t("Files to publish")} · {review.files.length} ·{" "}
@@ -159,10 +172,10 @@ export function LocalSitePublish({
             <button
               type="button"
               className="ui-button ui-button--primary"
-              disabled={disabled || dirty}
+              disabled={disabled || (dirty && !historical)}
               onClick={() => finish(true)}
             >
-              {t("Confirm local publication")}
+              {t(historical ? "Confirm republishing" : "Confirm local publication")}
             </button>
           </div>
         </section>
@@ -212,6 +225,33 @@ export function LocalSitePublish({
                       <dd>{entry.files}</dd>
                     </dl>
                     {entry.error && <p>{t(messageForError(entry.error))}</p>}
+                    {(entry.outcome === "verified" || entry.outcome === "unverified") && (
+                      <>
+                        <PublicationRecheck
+                          publicationId={entry.id}
+                          site={site}
+                          disabled={disabled}
+                          invoke={invoke}
+                          run={run}
+                        />
+                        <div className="blog-publish-actions">
+                          <button
+                            type="button"
+                            className="ui-button"
+                            aria-disabled={disabled || !!review || undefined}
+                            onClick={(event) => {
+                              if (disabled || review) return;
+                              prepare(
+                                { action: "prepareHistoricalPublish", publicationId: entry.id },
+                                event.currentTarget,
+                              );
+                            }}
+                          >
+                            {t("Republish to a new folder")}
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </details>
                 </li>
               );

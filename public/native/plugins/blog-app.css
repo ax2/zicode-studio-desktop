@@ -65,6 +65,20 @@
   margin-block-start: var(--space-2);
 }
 
+.blog-publication-history > ol:has(details[open]) {
+  max-block-size: none;
+  overflow: visible;
+}
+
+.blog-publication-review-status p {
+  margin-block: var(--space-2);
+}
+
+.blog-publication-review-status code {
+  display: block;
+  margin-block-start: var(--space-1);
+}
+
 .blog-publication-history li + li {
   margin-block-start: var(--space-2);
 }
@@ -193,6 +207,10 @@
   .blog-layout aside {
     max-height: 30vh;
     flex-shrink: 0;
+  }
+  .blog-layout:not(:has(.blog-editor)) aside:has(.blog-publication-history details[open]) {
+    max-height: none;
+    overflow: visible;
   }
   .blog-editor {
     flex: 1;

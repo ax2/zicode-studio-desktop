@@ -1,13 +1,13 @@
 use super::*;
 use std::env;
 
-struct Site {
-    root: PathBuf,
-    parent: PathBuf,
-    source_article: PathBuf,
+pub(super) struct Site {
+    pub(super) root: PathBuf,
+    pub(super) parent: PathBuf,
+    pub(super) source_article: PathBuf,
 }
 
-fn make_site(base: &Path, name: &str, layout: Layout) -> Site {
+pub(super) fn make_site(base: &Path, name: &str, layout: Layout) -> Site {
     let root = base.join(name);
     let collection = root.join(local_path(layout.collection()));
     let dist = root
@@ -257,6 +257,164 @@ fn unavailable_history_prevents_publication_and_unfinished_records_remain_unknow
     assert!(!preview.destination.exists());
 }
 
+fn review_destination_changes(
+    profile: &Path,
+    root: &Path,
+    destination: &Path,
+    article: &str,
+    source: &Path,
+    media: &Path,
+) {
+    let original_source = fs::read(source).unwrap();
+    let original_media = fs::read(media).unwrap();
+    let db = profile.join("blog-publish-history.sqlite3");
+    let receipt = fs::read(&db).unwrap();
+    let records = serde_json::to_value(publish_history::recent(profile, root).unwrap()).unwrap();
+    let id = records[0]["id"].as_i64().unwrap();
+    let read = |picked: Option<&Path>| {
+        serde_json::to_value(recheck::review(profile, root, id, picked).unwrap()).unwrap()
+    };
+    assert_eq!(read(None)["changes"], serde_json::json!({}));
+    assert_eq!(read(None)["complete"], true);
+
+    // Change the bytes without changing the file size.
+    let mut changed = fs::read(destination.join(article)).unwrap();
+    changed[0] ^= 1;
+    fs::write(destination.join(article), &changed).unwrap();
+    fs::remove_file(destination.join("assets/theme.css")).unwrap();
+    fs::write(destination.join("extra.txt"), b"new file").unwrap();
+    fs::hard_link(source, destination.join("linked.txt")).unwrap();
+    let locked = OpenOptions::new()
+        .write(true)
+        .share_mode(0)
+        .open(destination.join("index.html"))
+        .unwrap();
+    let checked = read(None);
+    assert_eq!(checked["status"], "compared");
+    assert_eq!(checked["complete"], false);
+    assert_eq!(
+        checked["changes"],
+        serde_json::json!({
+            (article): "changed",
+            "assets/theme.css": "missing",
+            "extra.txt": "added",
+            "index.html": "unreadable",
+            "linked.txt": "unreadable"
+        })
+    );
+    drop(locked);
+    assert_eq!(fs::read(destination.join(article)).unwrap(), changed);
+    assert!(!destination.join("assets/theme.css").exists());
+    assert_eq!(
+        fs::read(destination.join("extra.txt")).unwrap(),
+        b"new file"
+    );
+
+    let assets = destination.join("assets");
+    fs::remove_dir(&assets).unwrap();
+    let junction = crate::process_command::new_command("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J", "assets"])
+        .arg(presented(media.parent().unwrap()))
+        .current_dir(destination)
+        .output()
+        .unwrap();
+    assert!(junction.status.success(), "{junction:?}");
+    let checked = read(None);
+    assert_eq!(checked["complete"], false);
+    assert_eq!(checked["changes"]["assets"], "unreadable");
+    assert!(checked["changes"].get("assets/theme.css").is_none());
+    fs::remove_dir(&assets).unwrap();
+
+    let moved = destination.with_file_name("renamed-local-output");
+    fs::rename(destination, &moved).unwrap();
+    assert_eq!(read(None)["status"], "targetUnavailable");
+    fs::create_dir(destination).unwrap();
+    assert_eq!(read(None)["status"], "targetUnavailable");
+    assert_eq!(read(Some(destination))["status"], "targetUnavailable");
+    assert_eq!(
+        read(Some(&presented(root)))["status"],
+        "outsideAuthorizedFolder"
+    );
+    let located = read(Some(&moved));
+    assert_eq!(located["status"], "compared");
+    assert_eq!(located["destination"], moved.to_str().unwrap());
+    assert_eq!(read(None)["status"], "targetUnavailable");
+    let parent = destination.parent().unwrap();
+    fs::rename(parent, parent.with_file_name("moved-parent")).unwrap();
+    fs::create_dir(parent).unwrap();
+    assert_eq!(read(Some(&moved))["status"], "targetUnavailable");
+    assert_eq!(fs::read(source).unwrap(), original_source);
+    assert_eq!(fs::read(media).unwrap(), original_media);
+    assert_eq!(fs::read(db).unwrap(), receipt);
+}
+
+#[test]
+fn rechecks_synthetic_astro_and_hugo_outputs_without_writing() {
+    for (name, layout) in [
+        ("Astro站点", Layout::Astro),
+        ("Hugo", Layout::Hugo("content/posts")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("profile");
+        let Site {
+            root,
+            parent,
+            source_article,
+        } = make_site(dir.path(), name, layout);
+        let output = root.join(local_path(layout.default_homepage()));
+        let output = output.parent().unwrap();
+        fs::write(output.join("entry.html"), "<p>Article body</p>").unwrap();
+        let preview = prepare("review-fixture", &root, Some(&parent))
+            .unwrap()
+            .unwrap();
+        let report = confirm("review-fixture", &root, &preview.confirmation_id, &profile).unwrap();
+        assert!(report.verified && report.history_saved);
+        review_destination_changes(
+            &profile,
+            &root,
+            &report.destination,
+            "entry.html",
+            &source_article,
+            &output.join("assets/theme.css"),
+        );
+    }
+}
+
+#[test]
+fn legacy_receipts_are_read_only_and_not_used_as_file_authorization() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path();
+    let Site { root, parent, .. } = make_site(dir.path(), "old-blog", Layout::Astro);
+    let preview = prepare("legacy-fixture", &root, Some(&parent))
+        .unwrap()
+        .unwrap();
+    let history = publish_history::History::open(profile).unwrap();
+    let id = history
+        .start(&root, &preview.source, &preview.destination, "digest", 2)
+        .unwrap();
+    history.finish(id, "verified", None, None).unwrap();
+    drop(history);
+    cancel("legacy-fixture", &root, &preview.confirmation_id).unwrap();
+    let db = profile.join("blog-publish-history.sqlite3");
+    let connection = rusqlite::Connection::open(&db).unwrap();
+    connection
+        .execute_batch("DROP TABLE publication_baselines")
+        .unwrap();
+    drop(connection);
+    let before = fs::read(&db).unwrap();
+    let other = make_site(&dir.path().join("other"), "old-blog", Layout::Astro);
+    for picked in [None, Some(other.parent.as_path())] {
+        assert!(matches!(
+            recheck::review(profile, &root, id, picked).unwrap(),
+            recheck::Report::BaselineUnavailable
+        ));
+    }
+    assert!(recheck::review(profile, &other.root, id, None).is_err());
+    assert!(recheck::review(&dir.path().join("other-profile"), &root, id, None).is_err());
+    assert_eq!(publish_history::recent(profile, &root).unwrap().len(), 1);
+    assert_eq!(fs::read(db).unwrap(), before);
+}
+
 #[test]
 fn refuses_linked_output_and_missing_homepage() {
     let dir = tempfile::tempdir().unwrap();
@@ -335,7 +493,7 @@ fn real_generated_astro_and_hugo_outputs() {
             .parent()
             .unwrap()
             .join("assets/theme.css");
-        let original_css = fs::read(css).unwrap();
+        let original_css = fs::read(&css).unwrap();
         let first = prepare("fixture", &root, Some(parent.path()))
             .unwrap()
             .unwrap();
@@ -356,7 +514,15 @@ fn real_generated_astro_and_hugo_outputs() {
             fs::read(report.destination.join("assets/theme.css")).unwrap(),
             original_css
         );
-        assert_eq!(fs::read(article).unwrap(), original_source);
+        assert_eq!(fs::read(&article).unwrap(), original_source);
+        review_destination_changes(
+            profile.path(),
+            &root,
+            &report.destination,
+            "blog/entry/index.html",
+            &article,
+            &css,
+        );
         println!(
             "{}: {} verified files and zero cancellation writes",
             layout.framework(),
