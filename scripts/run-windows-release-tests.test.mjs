@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runWindowsReleaseTestTrial } from "./run-windows-release-test-trial.mjs";
 import { runWindowsReleaseTests } from "./run-windows-release-tests.mjs";
 import { blogFrontendTestFiles, planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
 
@@ -41,6 +42,7 @@ function fixture(t) {
   };
   git("init", "-q");
   write(".gitignore", ".cache/\n");
+  write(".cargo/config.toml");
   for (const file of [
     ...blogFrontendTestFiles, "src-tauri/src/blog_workspace.rs", "src-tauri/src/blog_workspace/astro_build/tests.rs",
   ]) write(file);
@@ -149,6 +151,74 @@ test("rejects dirty, hidden-index and changed-during-run checkouts", t => {
   assert.equal(receipt.reason, "candidate-worktree-not-clean");
   assert.deepEqual(receipt.results.map(r => r.status), ["failed", "not-run", "not-run"]);
   assert.equal(receipt.recommendedMode, "full");
+});
+
+test("the release workflow allows only its exact sparse mirror omission", t => {
+  const { run, git, write, cwd } = fixture(t);
+  git("sparse-checkout", "set", "--no-cone", "/*", "!/.cargo/config.toml");
+  assert.equal(run().reason, "candidate-worktree-not-clean");
+  assert.equal(run({ releaseWorkflow: true }).status, "passed");
+  rmSync(join(cwd, blogFrontendTestFiles[0]));
+  git("update-index", "--skip-worktree", blogFrontendTestFiles[0]);
+  assert.equal(run({ releaseWorkflow: true }).reason, "candidate-worktree-not-clean");
+  git("update-index", "--no-skip-worktree", blogFrontendTestFiles[0]);
+  git("restore", blogFrontendTestFiles[0]);
+  write(".cargo/config.toml", "unapproved mirror");
+  assert.equal(run({ releaseWorkflow: true }).reason, "candidate-worktree-not-clean");
+});
+
+test("the trial binds trusted observation and verified execution, allowing no fallback after a real failure", async t => {
+  const { run, baseline, candidate, plan, calls, git } = fixture(t);
+  git("sparse-checkout", "set", "--no-cone", "/*", "!/.cargo/config.toml");
+  const cwd = mkdtempSync(join(tmpdir(), "studio-release-astro-fixture-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  for (const file of [
+    "bun.exe", "bun.lock", "node_modules/astro/astro.js", "node_modules/@esbuild/win32-x64/esbuild.exe",
+  ]) {
+    const path = join(cwd, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "");
+  }
+  const inputs = {
+    repository: "ax2/zicode-studio-desktop", targetTag: "v0.8.8",
+    candidateCommit: candidate, candidateVersion: "0.8.8", workflowCommit: baseline, releaseWorkflow: true,
+  };
+  const observation = { baseline: { commit: baseline, tag: "v0.8.7" }, plan, reason: "plan-recorded" };
+  const trial = (env, overrides = {}, report = observation) => runWindowsReleaseTestTrial(inputs, {
+    observe: async args => {
+      assert.equal(args.candidateCommit, candidate);
+      return report;
+    },
+    execute: (args, options) => run(args, { ...options, log: () => {}, ...overrides }),
+    env,
+  });
+  const fullPlan = { ...plan, mode: "full", reasons: [{ code: "shared-or-platform-change", path: ".github/a.yml" }] };
+  const full = await trial({}, {}, { ...observation, plan: fullPlan });
+  assert.equal(full.mode, "full");
+  assert.equal(full.reason, "full-plan-required");
+  assert.deepEqual(full.observation.plan.reasons, fullPlan.reasons);
+  assert.equal(full.planSha256, createHash("sha256").update(JSON.stringify(fullPlan)).digest("hex"));
+  const noBaseline = await trial({}, {}, { baseline: null, plan: null, reason: "baseline-ref-fetch-failed" });
+  assert.equal(noBaseline.mode, "full");
+  assert.equal(noBaseline.reason, "baseline-ref-fetch-failed");
+  const mismatch = await trial({}, {}, { baseline: null, plan: null, reason: "candidate-source-mismatch" });
+  assert.equal(mismatch.mode, "failed");
+  const unavailable = await trial({ ZICODE_BLOG_OWNED_ASTRO_TOOLCHAIN: join(cwd, "missing") });
+  assert.equal(unavailable.mode, "full");
+  assert.equal(unavailable.reason, "astro-toolchain-unavailable");
+  assert.deepEqual(unavailable.execution.results, []);
+  assert.deepEqual(calls, []);
+  const env = { ZICODE_BLOG_OWNED_ASTRO_TOOLCHAIN: cwd, GITHUB_OUTPUT: "do-not-expose" };
+  const pass = await trial(env);
+  assert.equal(pass.mode, "targeted");
+  assert.equal(pass.candidateCommit, candidate);
+  assert.equal(pass.planSha256, pass.execution.planSha256);
+  assert.equal(pass.execution.results.length, 3);
+  assert.ok(calls.every(call => !Object.hasOwn(call.options.env, "GITHUB_OUTPUT")));
+  const failure = await trial(env, { spawn: () => ({ status: 101, signal: null }) });
+  assert.equal(failure.mode, "failed");
+  assert.equal(failure.reason, "targeted-tests-not-passed");
+  assert.ok(failure.execution.results.every(result => result.exitCode === 101));
 });
 
 test("zero tests, a missing frontend file result and an unavailable Astro fixture cannot pass", t => {

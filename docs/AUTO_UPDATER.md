@@ -67,6 +67,14 @@ bun scripts/windows-release-test-plan.mjs --baseline $publicReleaseSha --candida
 
 预览不执行测试、不提供通过回执。候选和正式发布沿用现有门槛，常规发布仍验收本版 Windows 安装和启动，不回放旧版升级。
 
+### 非发布定向试验
+
+在 Desktop release 手动选择 `platform=windows`、`publish=false`、`windows_targeted_tests=true` 和冻结候选标签。该试验与 `windows_rust_without_check` 分开运行。验证工具从工作流提交固定，在 Windows 构建作业重新核验公开基线和冻结候选。只有全部固定测试实际通过才替换前端全量测试和 Rust 全量检查；打包与 i18n 守卫、真实 Pi 插件调用、安装启动、来源证明和产物核验仍执行。
+
+可用的离线 Astro 工具链由运行环境预置；Actions 仓库变量 `ZICODE_BLOG_OWNED_ASTRO_TOOLCHAIN` 仅提供该目录在 runner 上的绝对路径，不提供文件。无法分类、不能核对公开基线或缺少工具链时，保留全量门槛并记录原因。任何已启动的定向测试失败（含未产生有效测试结果）都会使试验失败。Actions artifact `windows-release-test-trial-<tag>` 保留 `windows-release-test-trial.json`，包含冻结提交、基线、完整计划与摘要、结果和耗时；执行全量回退时还包含带同一提交和计划摘要的 `windows-release-full-fallback.json`，记录两项全量门槛结果和从定向决策至回退完成的耗时。
+
+在已有工具链的 Windows 机器上可以复用试验入口而不走 Actions：设置 `GITHUB_REPOSITORY=ax2/zicode-studio-desktop`、`RELEASE_TAG`（含 `v`）、`RELEASE_SHA`、`APP_VERSION`（不含 `v`）和工具链路径；从干净冻结候选运行 `node <固定验证源码目录>/scripts/run-windows-release-test-trial.mjs --receipt <checkout 外的绝对路径>`。退出码 `0` 为定向实际通过，`1` 为失败，`2` 为需要全量；本地入口不会代为运行全量。
+
 ### 独立执行定向测试
 
 在已准备 Bun、前端依赖、Windows Rust 工具链及共享 Cargo 缓存的干净 Windows x64 候选 checkout 根目录执行。`ZICODE_BLOG_OWNED_ASTRO_TOOLCHAIN` 指向已有的固定版本离线 Astro 工具链，并使用普通 Windows 账号。基线和候选 SHA 由调用方独立核实；`$planFile` 和 `$receiptFile` 应位于 checkout 外。
