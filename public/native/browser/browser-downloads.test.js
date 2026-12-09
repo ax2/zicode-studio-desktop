@@ -175,6 +175,54 @@ it("keeps an unconfirmed cancellation actionable until the original operation st
   expect(row("replacement").textContent).toContain(t("Download complete"));
 });
 
+it.each(["event", "poll"])("clears a cancel command error when the same download is confirmed cancelled by %s", async source => {
+  const active = { ...item("original", "downloading", 25), name: "synthetic.txt", url: "https://fixture.invalid/file" };
+  const replacement = { ...active, id: "replacement", state: "waiting" };
+  const cancelled = { ...active, state: "cancelled" };
+  let original = active;
+  let other = { ...active, id: "other" };
+  let emit, rejectCancel;
+  const invoke = vi.fn(async (_, { request }) => {
+    if (request.kind === "downloadCancel") return new Promise((_, reject) => { rejectCancel = reject; });
+    return page([original, replacement, other]);
+  });
+  const dialog = showBrowserDownloads({ invoke, subscribe: listener => { emit = listener; } });
+  await tick();
+  const originalRow = dialog.querySelector('[data-download-id="original"]');
+  const replacementRow = dialog.querySelector('[data-download-id="replacement"]');
+  const cancel = getByRole(originalRow, "button", { name: t("Cancel download") });
+  const status = getByRole(dialog, "status");
+
+  cancel.focus();
+  cancel.click();
+  if (source === "event") {
+    original = cancelled;
+    emit(cancelled);
+  }
+  rejectCancel(Error("Could not cancel download"));
+  await tick();
+
+  if (source === "poll") {
+    expect(status.textContent).toBe("Could not cancel download");
+    other = { ...other, state: "cancelled" };
+    emit(other);
+    expect(status.textContent).toBe("Could not cancel download");
+    expect(getByRole(originalRow, "button", { name: t("Cancel download") })).toBe(cancel);
+    original = cancelled;
+    await vi.advanceTimersByTimeAsync(500);
+  }
+
+  expect(originalRow.textContent).toContain(t("Download cancelled"));
+  expect(status.textContent).toBe("");
+  expect(document.activeElement).toBe(getByRole(originalRow, "button", { name: t("Remove from list") }));
+  getByRole(replacementRow, "button", { name: t("Save to Downloads") }).click();
+  await tick();
+  expect(invoke.mock.calls.map(([, { request }]) => request).filter(request => request.kind !== "downloads")).toEqual([
+    { kind: "downloadCancel", id: "original" },
+    { kind: "downloadSave", id: "replacement" },
+  ]);
+});
+
 it("shows a closed tab download as interrupted and preserves the separately completed download", async () => {
   const warning = "The tab was closed before the browser confirmed that the download stopped.";
   const partialPath = "C:/fixture/old.partial";

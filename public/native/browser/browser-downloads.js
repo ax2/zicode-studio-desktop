@@ -60,7 +60,7 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
       }
     }
     catch (error) {
-      if (!closed) actionError = { id, text: t(String(error?.message ?? error)) };
+      if (!closed) actionError = { kind, id, text: t(String(error?.message ?? error)) };
     }
     finally {
       acting = null;
@@ -95,6 +95,10 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
     const row = { element, title, url, status, progress, path, feedback, tools, save, choose, pause, cancel, reveal, switchTab, remove }; rows.set(id, row); return row;
   }
   function render() {
+    // A host-confirmed cancellation can arrive before the command rejects or in a later refresh.
+    if (actionError?.kind === "downloadCancel" && records.get(actionError.id)?.state === "cancelled") {
+      actionError = null;
+    }
     const text = actionError && records.has(actionError.id) ? actionError.text : loadError;
     if (message.textContent !== text) message.textContent = text;
     empty.hidden = records.size > 0 || Boolean(loadError);
