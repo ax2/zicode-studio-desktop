@@ -29,7 +29,7 @@ pub(super) async fn apply(
     };
     let mut receipt = ManagementReceipt::default();
     let mut remaining = ids.into_iter();
-    while let Some(id) = remaining.next() {
+    for id in remaining.by_ref() {
         if let Err(error) = current() {
             receipt.error = Some(error);
             receipt.incomplete.push(id);
