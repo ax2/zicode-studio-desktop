@@ -90,9 +90,14 @@ function Copy-ArchiveRange($OutputStream, [long]$ExpectedSize, [long]$ArtifactId
     }
 }
 
+function Get-ArchivePath($Artifact, [string]$Directory) {
+    $digest = $Artifact.digest.Substring('sha256:'.Length)
+    Join-Path $Directory "$($Artifact.id)-$digest.zip"
+}
+
 function Receive-Archive($Artifact, [string]$Directory) {
     $digest = $Artifact.digest.Substring('sha256:'.Length)
-    $path = Join-Path $Directory "$($Artifact.id)-$digest.zip"
+    $path = Get-ArchivePath $Artifact $Directory
     $existing = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
     if ($existing -and ($existing.PSIsContainer -or $existing.LinkType -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
         throw 'The candidate archive cache entry is not a regular file.'
@@ -117,6 +122,31 @@ function Receive-Archive($Artifact, [string]$Directory) {
             resumedAt = $offset; downloadedBytes = $expectedSize - $offset; downloadMs = $downloadMs; verifyMs = $timer.ElapsedMilliseconds }
     } finally {
         $file.Dispose()
+    }
+}
+
+function Clear-VerifiedCandidateArchive($Artifact, [string]$Directory, [switch]$RecheckDigest) {
+    $path = Get-ArchivePath $Artifact $Directory
+    try {
+        $cached = Get-Item -LiteralPath $path -Force
+        if ($cached.PSIsContainer -or $cached.LinkType -or ($cached.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Write-Warning 'The verified installer is ready. The candidate archive cache entry is not a regular file.'
+            return $false
+        }
+        # A reused installer is attested independently of the cached ZIP.
+        # Only remove a leftover archive matching the same approved artifact.
+        if ($RecheckDigest -and ($cached.Length -ne [long]$Artifact.size_in_bytes -or
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $Artifact.digest.Substring('sha256:'.Length))) {
+            Write-Warning 'The verified installer is ready. The cached archive does not match the approved artifact.'
+            return $false
+        }
+        [IO.File]::Delete($path)
+        return $true
+    } catch [Management.Automation.ItemNotFoundException] {
+        return $true
+    } catch {
+        Write-Warning 'The verified installer is ready. Retry with the same approval and directory to clean up the cached archive.'
+        return $false
     }
 }
 
@@ -243,12 +273,14 @@ if ($preparedInstallers.Count -eq 1) {
     if (!$ReceiptOnly) { $report.candidate = Receive-Archive $metadata.artifacts.candidate $destination.FullName }
     if ($Version) {
         $report.installation = Get-VerifiedInstaller $metadata $report $destination.FullName $Version $PSScriptRoot
-        try {
-            [IO.File]::Delete($report.candidate.path)
-            $report.candidate.Remove('path')
-        } catch [IO.IOException],[UnauthorizedAccessException] {
-            Write-Warning 'The verified installer is ready. The cached archive could not be removed.'
-        }
+    }
+}
+if ($report.installation) {
+    if (Clear-VerifiedCandidateArchive $metadata.artifacts.candidate $destination.FullName `
+            -RecheckDigest:([bool]$report.reusedInstaller)) {
+        if ($report.candidate) { $report.candidate.Remove('path') }
+    } else {
+        $report.archiveCleanupPending = $true
     }
 }
 $report | ConvertTo-Json -Depth 5
