@@ -394,10 +394,12 @@ $jobs = @($metadata.jobs | ForEach-Object {
 })
 $report = [ordered]@{ runId = $metadata.run.id; sourceCommit = $metadata.approved.sourceCommit; jobs = $jobs; metadataMs = $metadataMs }
 $packageDir = Join-Path $destination.FullName 'package'
-$preparedInstallers = if ($Version -and (Test-Path -LiteralPath (Join-Path $packageDir 'receipt.json') -PathType Leaf) -and
-    (Test-Path -LiteralPath (Join-Path $destination.FullName 'receipt/receipt.json') -PathType Leaf)) {
-    @(Get-ChildItem -LiteralPath $packageDir -File -Filter "*_${Version}_x64-setup.exe")
-}
+$preparedInstallers = @(
+    if ($Version -and (Test-Path -LiteralPath (Join-Path $packageDir 'receipt.json') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $destination.FullName 'receipt/receipt.json') -PathType Leaf)) {
+        Get-ChildItem -LiteralPath $packageDir -File -Filter "*_${Version}_x64-setup.exe"
+    }
+)
 if ($preparedInstallers.Count -eq 1) {
     $report.installation = Get-VerifiedInstaller $metadata $null $destination.FullName $Version $PSScriptRoot
     $report.reusedInstaller = $true
