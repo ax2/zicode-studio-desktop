@@ -2,8 +2,8 @@ import { useMemo, useRef, useState, useEffect } from "react";
 import { t } from "../../shared/i18n";
 import { resultTextFields } from "./tool-result-text";
 
-export function ToolResultText({ text }: { text: string }) {
-  const fields = useMemo(() => resultTextFields(text), [text]);
+export function ToolResultText({ text, fixedColumns = false }: { text: string; fixedColumns?: boolean }) {
+  const fields = useMemo(() => fixedColumns ? [] : resultTextFields(text), [text, fixedColumns]);
   const [selected, setSelected] = useState("");
   const [notice, setNotice] = useState("");
   const [copying, setCopying] = useState(false);
@@ -37,7 +37,7 @@ export function ToolResultText({ text }: { text: string }) {
       </select>
     </label>}
     {selected !== "" && <p className="tool-center-source">{t("This view changes display and copying only. Save and send actions use the complete result.")}</p>}
-    <textarea ref={output} data-tool-result className="ui-textarea tool-result" readOnly rows={8}
+    <textarea ref={output} data-tool-result className={fixedColumns ? "ui-textarea tool-result tool-result--fixed-columns" : "ui-textarea tool-result"} readOnly rows={8} wrap={fixedColumns ? "off" : undefined}
       aria-label={t("Tool result")} value={value} spellCheck={false} />
     <div className="ui-toolbar">
       <button type="button" className="ui-button ui-button--secondary" disabled={copying}

@@ -70,6 +70,50 @@ it("shows exact readable text, collapsed original response and records successfu
   expect(store.mutate).toHaveBeenCalledWith({ sceneId: "programming", workspaceId: "workspace" }, { kind: "recentRecord", id: "access" });
 });
 
+const asciiBannerTool = { ...tool, pluginId: "com.zicode.devtools.compute", capabilityId: "devtools.compute.art.banner" };
+const asciiBannerSchema = { ...boundedTextSchema, properties: {
+  ...boundedTextSchema.properties, options: { type: "string", maxLength: 16384 },
+} };
+const bannerArt = ["#   #  ", "##  #  ", "# # #  ", "#  ##  ", "#   #  ", "#   #  ", "#   #  ", ""].join("\n");
+
+it.each(["0.1.0", "0.2.0"])("reads and downloads the fixed columns of the Compute %s title banner", async version => {
+  const download = vi.spyOn(downloads, "downloadFile").mockImplementation(() => {});
+  try {
+    const { container, api, submit } = await mount({ ...asciiBannerTool, version }, undefined, asciiBannerSchema);
+    const response = envelope(JSON.stringify({ art: bannerArt, unsupported: 1 }));
+    vi.mocked(api.invoke).mockResolvedValue({ result: response });
+    await submit();
+
+    const ui = within(container);
+    const result = container.querySelector<HTMLTextAreaElement>("[data-tool-result]");
+    expect(result?.value).toBe(bannerArt);
+    expect(result?.getAttribute("wrap")).toBe("off");
+    expect(container.textContent).toContain("不支持的字符：1");
+    expect((ui.getByLabelText("原始响应") as HTMLTextAreaElement).value).toBe(JSON.stringify(response, null, 2));
+    expect(download).not.toHaveBeenCalled();
+    fireEvent.click(ui.getByRole("button", { name: "下载字符画文本" }));
+    expect(download).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^ascii-art-\d+\.txt$/), bannerArt, "text/plain;charset=utf-8");
+
+    const draft = container.querySelector("form textarea");
+    if (!draft) throw Error("missing banner title");
+    await act(async () => fireEvent.change(draft, { target: { value: "Updated title" } }));
+    expect(ui.queryByRole("button", { name: "下载字符画文本" })).toBeNull();
+  } finally {
+    download.mockRestore();
+  }
+});
+
+it("keeps unrecognized banner schemas and malformed replies in the ordinary result format", async () => {
+  for (const [schema, unsupported] of [[asciiBannerSchema, "1"], [boundedTextSchema, 1]] as const) {
+    const { container, api, submit } = await mount({ ...asciiBannerTool, version: "0.2.0" }, undefined, schema);
+    const wireText = JSON.stringify({ art: bannerArt, unsupported });
+    vi.mocked(api.invoke).mockResolvedValue({ result: envelope(wireText) });
+    await submit();
+    expect(container.querySelector<HTMLTextAreaElement>("[data-tool-result]")?.value).toBe(wireText);
+    expect(within(container).queryByRole("button", { name: "下载字符画文本" })).toBeNull();
+  }
+});
+
 it("downloads an empty successful URL decode only after the imported text is run", async () => {
   const download = vi.spyOn(downloads, "downloadFile").mockImplementation(() => {});
   try {

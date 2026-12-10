@@ -65,6 +65,7 @@ body[data-active-plugin="core.tools"] #sidebar-overlay { display: none; }
 .file-digest-result h4, .file-digest-result p { margin: 0; overflow-wrap: anywhere; }
 .file-digest-result dl { margin: var(--space-2) 0; }
 .file-digest-result dl > div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: var(--space-2); }
+.tool-result--fixed-columns { white-space: pre; overflow-wrap: normal; font-family: var(--font-mono); }
 .file-digest-result dd { margin: 0; overflow-wrap: anywhere; font-family: var(--font-mono); user-select: text; }
 @media (max-width: 720px) {
   .tool-open-switcher--compact { flex-wrap: wrap; }
