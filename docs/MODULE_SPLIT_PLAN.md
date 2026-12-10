@@ -215,6 +215,8 @@ Desktop plugin package commands live in `src-tauri/src/desktop_plugin_packages.r
 
 Built-in manifests and default flags live in `plugin_registry/builtin_catalog.rs`.
 `plugin_registry/manifest.rs` reads `plugin.json` and validates declarations and package paths. The registry uses that admission contract for installation, registration, and rollback.
+`plugin_registry/signed_metadata.rs` owns active and rollback installation metadata.
+The registry and execution integrity checks share its bounded active metadata reader.
 
 ### `src-tauri/src/backup_store.rs`
 

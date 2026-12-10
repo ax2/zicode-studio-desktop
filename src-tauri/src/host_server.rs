@@ -6429,9 +6429,10 @@ mod tests {
         };
         use crate::plugin_task_store::{Owner, State, Store};
 
-        let temp = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../.cache/task-scratch")
-            .join(format!("host-signed-reload-{}", uuid::Uuid::new_v4()));
+        if !enter_isolated_host_test() {
+            return;
+        }
+        let temp = std::env::temp_dir().join("host-signed-reload");
         let public = temp.join("public");
         fs::create_dir_all(&public).unwrap();
         fs::write(

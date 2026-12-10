@@ -241,7 +241,7 @@ fn failed_signed_archive_preparation_preserves_the_previous_install_and_authorit
     let mut registry = PluginRegistry::open(root.clone()).unwrap();
     registry.install_signed(&first, true).unwrap();
     approve(&mut registry, SCENE, id, &[STORAGE]);
-    let before_metadata = fs::read(registry.signed_metadata_path(id)).unwrap();
+    let before_metadata = fs::read(signed_metadata::active_path(&registry.root, id)).unwrap();
     let before_manifest = fs::read(root.join("signed").join(id).join("plugin.json")).unwrap();
     let before_state = fs::read(root.join("registry.json")).unwrap();
 
@@ -258,7 +258,7 @@ fn failed_signed_archive_preparation_preserves_the_previous_install_and_authorit
     assert!(!registry.preview_signed(&update).unwrap().trusted);
     assert!(state(&registry, SCENE, id).enabled);
     assert_eq!(
-        fs::read(registry.signed_metadata_path(id)).unwrap(),
+        fs::read(signed_metadata::active_path(&registry.root, id)).unwrap(),
         before_metadata
     );
     assert_eq!(
