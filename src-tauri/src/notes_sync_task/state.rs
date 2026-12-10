@@ -16,6 +16,8 @@ pub(crate) struct Status {
     pub retry_after_seconds: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_at_unix_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_revision: Option<String>,
     pub conflict_count: usize,
     #[serde(skip_serializing_if = "disabled")]
     pub conflicts_available: bool,
@@ -161,6 +163,12 @@ impl Run {
             record.status.state = state.into();
             record.status.retry_after_seconds = retry.map(|(seconds, _)| seconds);
             record.status.retry_at_unix_seconds = retry.and_then(|(_, deadline)| deadline);
+            record.status.retry_revision = record.status.retry_at_unix_seconds.and_then(|_| {
+                record
+                    .context
+                    .as_ref()
+                    .map(|context| context.revision.clone())
+            });
             record.status.conflict_count = conflicts;
             record.pending = None;
             record.status.conflicts_available = false;
@@ -264,6 +272,7 @@ mod tests {
         assert_eq!(value["state"], "rateLimited");
         assert_eq!(value["retryAfterSeconds"], 42);
         assert_eq!(value["retryAtUnixSeconds"], 1_800_000_042);
+        assert!(value.get("retryRevision").is_none());
         assert!(!value["running"].as_bool().unwrap());
         runs.begin("a").unwrap().finish(Err(SyncError::Http(503)));
         assert_eq!(runs.status("a").unwrap().state, "failed");
@@ -302,5 +311,15 @@ mod contract_tests {
             .unwrap()
             .finish(Err(SyncError::Cancelled));
         assert_response("cancelled", runs.status("workspace-a").unwrap());
+        let limited = runs.begin("workspace-a").unwrap();
+        limited.review_context(ReviewContext {
+            scene: "programming".into(),
+            revision: "revision-a".into(),
+        });
+        limited.finish(Err(SyncError::RateLimited {
+            retry_after_seconds: 42,
+            retry_at_unix_seconds: Some(1_800_000_042),
+        }));
+        assert_response("rateLimited", runs.status("workspace-a").unwrap());
     }
 }

@@ -199,28 +199,74 @@ it("ignores a previous scope's late status and blocks an unrendered workspace sw
   expect(view.getByRole("alert").textContent).toContain("Workspace or scene changed"); expect(invoke).toHaveBeenCalledTimes(2);
 });
 
-it("stops showing the expired WebDAV wait without automatically syncing", async () => {
+it("blocks manual sync until the saved connection retry deadline, including settings reopen", async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-12-10T00:00:00Z"));
+  vi.setSystemTime(new Date("2026-12-10T00:00:00.250Z"));
   const invoke = vi.fn().mockResolvedValue({
     ...idle, runId: "limited", state: "rateLimited", retryAfterSeconds: 42,
-    retryAtUnixSeconds: Date.now() / 1000 + 3,
+    retryAtUnixSeconds: Math.floor(Date.now() / 1000) + 3, retryRevision: base.revision,
   });
   const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
   await act(async () => {});
   expect(view.getByText(/3 s\./)).toBeTruthy();
-  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-  expect(view.getByText(/1 s\./)).toBeTruthy();
-  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-  expect(view.getByText("The server wait has ended. You can sync again manually.")).toBeTruthy();
-  expect((view.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(false);
+  const sync = () => view.getByRole("button", { name: "Sync now" }) as HTMLButtonElement;
+  expect(sync().disabled).toBe(true);
+  fireEvent.click(sync());
+  expect(view.queryByRole("button", { name: "Confirm and sync" })).toBeNull();
   expect(invoke).toHaveBeenCalledTimes(1);
-
   view.unmount();
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
   const reopened = render(<NotesSyncRunControl {...base} invoke={invoke} />);
   await act(async () => {});
+  const retry = reopened.getByRole("button", { name: "Sync now" }) as HTMLButtonElement;
+  expect(reopened.getByText(/1 s\./)).toBeTruthy();
+  expect(retry.disabled).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(749); });
+  expect(retry.disabled).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(reopened.getByText("The server wait has ended. You can sync again manually.")).toBeTruthy();
+  expect(retry.disabled).toBe(false);
   expect(invoke).toHaveBeenCalledTimes(2);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("does not carry a previous WebDAV connection wait to a new saved revision", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-10T00:00:00Z"));
+  const invoke = vi.fn().mockResolvedValue({
+    ...idle, runId: "limited", state: "rateLimited", retryAfterSeconds: 42,
+    retryAtUnixSeconds: Date.now() / 1000 + 42, retryRevision: base.revision,
+  });
+  const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
+  await act(async () => {});
+  expect(view.getByText(/42 s\./)).toBeTruthy();
+  expect((view.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(true);
+  const next = { ...connection, endpoint: "https://other-fixture.invalid/dav/" };
+  view.rerender(<NotesSyncRunControl {...base} revision="changed-revision" connection={next} invoke={invoke} />);
+  expect(view.queryByText(/42 s\./)).toBeNull();
+  const retry = view.getByRole("button", { name: "Sync now" }) as HTMLButtonElement;
+  expect(retry.disabled).toBe(false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(42000); });
+  expect(invoke).toHaveBeenCalledTimes(1);
+  fireEvent.click(retry);
+  expect(view.getByText(next.endpoint)).toBeTruthy();
+  expect(view.queryByText(connection.endpoint)).toBeNull();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("reads an older absolute deadline without associating it with a saved connection", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-10T00:00:00Z"));
+  const legacy = { ...idle, runId: "limited", state: "rateLimited", retryAfterSeconds: 42,
+    retryAtUnixSeconds: Date.now() / 1000 + 3 };
+  expect(parseNotesSyncRunStatus(legacy)).toEqual(legacy);
+  const invoke = vi.fn().mockResolvedValue(legacy);
+  const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
+  await act(async () => {});
+  expect(view.getByText(/3 s\./)).toBeTruthy();
+  expect((view.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(invoke).toHaveBeenCalledTimes(1);
 });
 
 it.each(["authentication", "network", "rateLimited", "settingsChanged", "localChanged", "conflicts", "remoteReset", "unsupportedServer", "invalidKey", "tooLarge"])("shows the actual %s result without claiming success", async state => {
@@ -228,7 +274,10 @@ it.each(["authentication", "network", "rateLimited", "settingsChanged", "localCh
   const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
   await view.findByText(notesSyncMessages[state]);
   expect(view.queryByText(notesSyncMessages.synced)).toBeNull(); expect(view.getByText("Last sync result")).toBeTruthy();
-  if (state === "rateLimited") expect(view.getByText(/42 seconds/)).toBeTruthy();
+  if (state === "rateLimited") {
+    expect(view.getByText(/42 seconds/)).toBeTruthy();
+    expect((view.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(false);
+  }
   if (state === "conflicts") expect(view.getByText("Conflicting records: 3")).toBeTruthy();
 });
 
@@ -257,7 +306,7 @@ it("wires the real settings component to task status and explicit start, disabli
 });
 
 it("rejects malformed Host results and safely handles unknown state names", async () => {
-  for (const value of [null, {}, { ...idle, running: true }, { ...idle, conflictCount: -1 }, { ...idle, retryAfterSeconds: 0.5 }, { ...idle, retryAtUnixSeconds: -1 }]) expect(() => parseNotesSyncRunStatus(value)).toThrow();
+  for (const value of [null, {}, { ...idle, running: true }, { ...idle, conflictCount: -1 }, { ...idle, retryAfterSeconds: 0.5 }, { ...idle, retryAtUnixSeconds: -1 }, { ...idle, retryRevision: "" }, { ...idle, retryRevision: 42 }]) expect(() => parseNotesSyncRunStatus(value)).toThrow();
   expect(notesSyncMessage("toString")).toBe(notesSyncMessages.failed);
   const invoke = vi.fn().mockResolvedValue({ ...idle, running: true });
   const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
