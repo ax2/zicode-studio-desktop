@@ -412,10 +412,10 @@ if ($preparedInstallers.Count -eq 1) {
         $report.installation = Get-VerifiedInstaller $metadata $report $destination.FullName $Version $PSScriptRoot
     }
 }
-if ($report.installation) {
+if ($report['installation']) {
     if (Clear-VerifiedCandidateArchive $metadata.artifacts.candidate $destination.FullName `
-            -RecheckDigest:([bool]$report.reusedInstaller)) {
-        if ($report.candidate) { $report.candidate.Remove('path') }
+            -RecheckDigest:([bool]$report['reusedInstaller'])) {
+        if ($report['candidate']) { $report['candidate'].Remove('path') }
     } else {
         $report.archiveCleanupPending = $true
     }
