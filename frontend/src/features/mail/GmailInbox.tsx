@@ -457,7 +457,11 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   }
   function manage(action: MailManagementAction, ids: string[]) {
     if (!grant.modify || operation.current) return;
-    const target = { accountId: id, label, cursor: null, limit: 20 };
+    async function readManagedPage(kind: "list" | "cachedPage") {
+      const limit = activePageSize.current;
+      const next = await invoke<Page | null>({ kind, accountId: id, label, cursor: null, limit });
+      return { next, limit };
+    }
     const write = action.kind === "trash" ? { kind: "trashMessages", ids }
       : {
         kind: "modifyMessages", ids,
@@ -466,18 +470,19 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       };
     void run("manage", active => reconcileMailMutation(
       () => invoke<MailManagementReceipt | null>({ ...write, accountId: id }),
-      () => invoke<Page | null>({ kind: "list", ...target }),
-      () => invoke<Page | null>({ kind: "cachedPage", ...target }),
+      () => readManagedPage("list"),
+      () => readManagedPage("cachedPage"),
       () => active() && activeLabel.current === label,
-      (next, server) => {
+      ({ next, limit }, server) => {
+        managementSelection.clear();
+        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
+        if (limit !== activePageSize.current) return;
         setPage(next);
         setServerPage(server);
         setPageRecovery(null);
         const retained = next?.items.find(item => item.id === message?.id);
         setMessage(retained ?? null);
         if (!retained) setBody(null);
-        managementSelection.clear();
-        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
       },
     ), () => {});
   }
