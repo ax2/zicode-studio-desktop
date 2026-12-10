@@ -1,9 +1,7 @@
 //! Readable backups and scoped imports of stored Pi sessions.
 
-use super::{
-    same_dir, session_line_identity, HostDataError, HostDataPlane, SessionBackup,
-    SessionBackupEntry, SessionImportResult,
-};
+use super::session_paths::{same_dir, session_line_identity};
+use super::{HostDataError, HostDataPlane, SessionBackup, SessionBackupEntry, SessionImportResult};
 use chrono::{SecondsFormat, Utc};
 use std::io::Write;
 use std::path::Path;

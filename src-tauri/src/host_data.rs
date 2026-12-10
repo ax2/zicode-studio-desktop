@@ -18,7 +18,7 @@ mod session_search;
 mod session_summary;
 mod workspace;
 
-use session_paths::{collect_session_files, same_dir, session_line_identity};
+use session_paths::same_dir;
 use session_summary::{message_text, metadata_modified_at_ms, parse_session_summary_with_metadata};
 use workspace::safe_join;
 
@@ -28,8 +28,7 @@ pub(crate) fn mise_config_names() -> &'static [&'static str] {
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone)]
@@ -209,87 +208,6 @@ impl HostDataPlane {
     pub fn workspace_roots(&self) -> Arc<RwLock<HashMap<String, PathBuf>>> {
         self.workspace_roots.clone()
     }
-
-    fn session_files(&self) -> Result<Vec<PathBuf>, HostDataError> {
-        let mut files = Vec::new();
-        for root in &self.session_roots {
-            collect_session_files(root, &mut files)?;
-        }
-        for workspace in self
-            .workspace_roots
-            .read()
-            .map_err(|_| HostDataError::Io("workspace registry poisoned".into()))?
-            .values()
-        {
-            let app_dir = crate::app_paths::workspace_app_dir(
-                workspace,
-                &crate::app_paths::system_root().unwrap_or_default(),
-            )
-            .join("sessions");
-            if app_dir.is_dir() {
-                collect_session_files(&app_dir, &mut files)?;
-            }
-        }
-        files.sort();
-        files.dedup();
-        Ok(files)
-    }
-
-    /// One-time migration: move legacy session files (kept under the app data
-    /// `instances`/`sessions` roots) into the owning workspace's
-    /// `.zicode/sessions` directory. Guarded by a marker file so it only runs
-    /// once; legacy files stay untouched when the target already exists.
-    pub fn migrate_legacy_sessions(&self, marker: &Path) -> Result<usize, HostDataError> {
-        if marker.exists() {
-            return Ok(0);
-        }
-        let system_root = crate::app_paths::system_root().unwrap_or_default();
-        let workspace_roots = self
-            .workspace_roots
-            .read()
-            .map_err(|_| HostDataError::Io("workspace registry poisoned".into()))?;
-        let mut candidates = Vec::new();
-        for root in &self.session_roots {
-            collect_session_files(root, &mut candidates)?;
-        }
-        let mut moved = 0usize;
-        for path in candidates {
-            let content =
-                fs::read_to_string(&path).map_err(|error| HostDataError::Io(error.to_string()))?;
-            let Some((_, cwd)) = session_line_identity(&content)? else {
-                continue;
-            };
-            let Ok(cwd) = PathBuf::from(&cwd).canonicalize() else {
-                continue;
-            };
-            let Some((_, workspace_root)) = workspace_roots
-                .iter()
-                .find(|(_, root)| root.as_path() == cwd.as_path())
-            else {
-                continue;
-            };
-            let app_dir =
-                crate::app_paths::workspace_app_dir(workspace_root, &system_root).join("sessions");
-            let destination = app_dir.join(
-                path.file_name()
-                    .ok_or_else(|| HostDataError::Io("session file has no name".into()))?,
-            );
-            if destination.exists() {
-                continue;
-            }
-            fs::create_dir_all(&app_dir).map_err(|error| HostDataError::Io(error.to_string()))?;
-            fs::rename(&path, &destination)
-                .map_err(|error| HostDataError::Io(error.to_string()))?;
-            moved += 1;
-        }
-        if let Some(parent) = marker.parent() {
-            fs::create_dir_all(parent).map_err(|error| HostDataError::Io(error.to_string()))?;
-        }
-        fs::write(marker, "migrated").map_err(|error| HostDataError::Io(error.to_string()))?;
-        Ok(moved)
-    }
-
-
 }
 
 #[cfg(test)]
@@ -483,44 +401,6 @@ mod tests {
     }
 
     #[test]
-    fn migrates_legacy_session_files_into_the_workspace_zicode_directory() {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let temp = std::env::temp_dir().join(format!("picot-host-session-migrate-{nonce}"));
-        let workspace = temp.join("workspace");
-        let legacy = temp.join("instances/legacy/sessions");
-        fs::create_dir_all(&workspace).unwrap();
-        fs::create_dir_all(&legacy).unwrap();
-        let session = legacy.join("session-a.jsonl");
-        fs::write(
-            &session,
-            format!(
-                "{{\"type\":\"session\",\"id\":\"session-a\",\"timestamp\":\"2026-01-01\",\"cwd\":{}}}\n{{\"type\":\"message\",\"message\":{{\"role\":\"user\",\"content\":\"hello\"}}}}\n",
-                serde_json::to_string(&workspace.to_string_lossy()).unwrap()
-            ),
-        )
-        .unwrap();
-        let data = HostDataPlane::new(HashMap::from([("workspace-a".into(), workspace.clone())]))
-            .unwrap()
-            .with_session_root(temp.join("instances"));
-        let marker = temp.join("sessions/.legacy-migrated");
-
-        let moved = data.migrate_legacy_sessions(&marker).unwrap();
-        assert_eq!(moved, 1);
-        let destination = workspace.join(".zicode/sessions/session-a.jsonl");
-        assert!(destination.is_file());
-        assert!(!session.exists());
-        assert_eq!(data.migrate_legacy_sessions(&marker).unwrap(), 0);
-
-        let listed = data.list_sessions("workspace-a").unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "session-a");
-        fs::remove_dir_all(temp).unwrap();
-    }
-
-    #[test]
     fn resolves_the_file_path_for_a_saved_session_in_the_workspace() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -664,56 +544,4 @@ mod tests {
         fs::remove_dir_all(temp).unwrap();
     }
 
-    #[test]
-    fn discovers_sessions_recursively_across_isolated_and_legacy_roots() {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let temp = std::env::temp_dir().join(format!("pi-desktop-multi-root-{nonce}"));
-        let workspace = temp.join("workspace");
-        let isolated = temp.join("instances/hash-a/sessions/project");
-        let legacy = temp.join("legacy/project");
-        fs::create_dir_all(&workspace).unwrap();
-        fs::create_dir_all(&isolated).unwrap();
-        fs::create_dir_all(&legacy).unwrap();
-        fs::write(
-            temp.join("instances/hash-a/runtime.json"),
-            r#"{"sceneId":"finance"}"#,
-        )
-        .unwrap();
-        for (directory, id) in [(&isolated, "isolated-a"), (&legacy, "legacy-a")] {
-            fs::write(
-                directory.join(format!("{id}.jsonl")),
-                format!(
-                    "{{\"type\":\"session\",\"id\":\"{id}\",\"timestamp\":\"2026-01-01\",\"cwd\":{}}}\n\
-                     {{\"type\":\"message\",\"message\":{{\"role\":\"user\",\"content\":\"hello\"}}}}\n",
-                    serde_json::to_string(&workspace.to_string_lossy()).unwrap()
-                ),
-            )
-            .unwrap();
-        }
-        let data = HostDataPlane::new(HashMap::from([("workspace-a".into(), workspace)]))
-            .unwrap()
-            .with_session_root(temp.join("instances"))
-            .with_session_root(temp.join("legacy"));
-
-        let sessions = data.list_sessions("workspace-a").unwrap();
-
-        assert_eq!(sessions.len(), 2);
-        assert!(sessions.iter().any(|session| session.id == "isolated-a"));
-        assert!(sessions.iter().any(|session| session.id == "legacy-a"));
-        assert_eq!(
-            data.scene_id_for_session("workspace-a", "isolated-a")
-                .unwrap()
-                .as_deref(),
-            Some("finance")
-        );
-        assert_eq!(
-            data.scene_id_for_session("workspace-a", "legacy-a")
-                .unwrap(),
-            None
-        );
-        fs::remove_dir_all(temp).unwrap();
-    }
 }
