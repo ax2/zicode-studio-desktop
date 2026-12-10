@@ -14,6 +14,7 @@ import { createResourceExport } from "./plugin-resource-export.js";
 import { readPluginViewResource, resourceViewTarget } from "./plugin-view-resource.js";
 import { resourceCallRecoveryMessage } from "./resource-call-recovery-message.js";
 import { createResourceInputModes } from "./plugin-resource-input-modes.js";
+import { jsonFileWorkflow, mountJsonFileWorkflow } from "./json-file-workflow.js";
 import { createImageMetadataResult } from "./image-metadata-result.js";
 import { createMarkdownResultDetails } from "./markdown-result-details.js";
 import { loadImageReportNoteMaterial } from "./image-report-note-material.js";
@@ -39,6 +40,7 @@ function button(text, action) { const el = node("button", text, "ui-button ui-bu
 // The directory owns the trusted resource UI; no provider view, path, or owner override.
 export function createDirectoryResourceRunner({ container, tool, detail, gateway, getTarget, onBusy = () => {}, onSuccess = () => {}, onReceiverExecuted, receiveNoteDraft, mountInputs = inputs }) {
   const target = getTarget?.(), original = resourceViewTarget(target);
+  const jsonWorkflow = jsonFileWorkflow(tool, detail.capability?.executionProfile);
   let active = true, reference = null, executionAccess = null, form = null, running = false, reviewBusy = false, folderBusy = false, directoryPreparing = false, callId = null, timer = null, invoking = false, cancelRequested = false;
   let streamedReport = null, liveStream = null, openingReport = null;
   const valid = () => active && original === resourceViewTarget(getTarget?.());
@@ -49,7 +51,8 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
   const directoryAnalysis = diskInspector || duplicates || compare;
   const result = directoryAnalysis ? node("div", null, compare ? "directory-compare-result" : duplicates ? "duplicate-files-result" : "disk-inspector-result") : node("pre", null, "tool-result");
   const parameters = node("div"), controls = node("div", null, "ui-toolbar"), outputs = node("div");
-  const run = button("Execute tool", () => void execute()), cancel = button("Cancel tool", () => void stop());
+  const run = button(jsonWorkflow?.action ?? "Execute tool", () => void execute()), cancel = button("Cancel tool", () => void stop());
+  if (jsonWorkflow) run.className = "ui-button ui-button--primary";
   const check = button("Stop and recover call", () => void checkStatus()); check.hidden = true;
   run.disabled = true; cancel.disabled = true; controls.append(run, cancel, check); container.append(parameters, controls, status, result, outputs);
   const required = ["loadTool", "prepareResource", "appendResource", "commitResource", "revokeResource", "invokeResource", "cancelResource", "readResource"];
@@ -177,6 +180,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
   }) : null;
   const preview = createResourcePreview({ container: outputs, plugin: { capabilities: [{ id: tool.capabilityId, title: tool.title }] }, executionProfile: detail.capability.executionProfile, isCurrent: valid, read,
     onSave: save ? (...args) => save.open(...args) : undefined, onTransfer: transfer ? (...args) => transfer.open(...args) : undefined,
+    ...(jsonWorkflow ? { saveLabel: "Save a copy…" } : {}),
     onClear: () => {
       save?.clear(); transfer?.clear();
       directoryReport = null;
@@ -189,7 +193,8 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
       return;
     }
     metadataResult?.setReportResource?.(reportResource, owner);
-    if (fileDigest && reportResource) preview.show([reportResource], owner, ["File digest results"]);
+    if (jsonWorkflow) preview.show(items, owner, items.map(() => jsonWorkflow.output));
+    else if (fileDigest && reportResource) preview.show([reportResource], owner, ["File digest results"]);
     else if (["resource.wasi.image.metadata.v1", "resource.wasi.markdown.v1"].includes(detail.capability.executionProfile)) preview.show(items, owner, items.map(item => item.outputLabel));
     else if (detail.capability.executionProfile === "resource.wasi.regex.review.v1") preview.show(items, owner, labels);
     else preview.show(items, owner);
@@ -200,7 +205,8 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
     const types = node("p");
     types.textContent = detail.capability.executionProfile === "resource.wasi.file-digest.v1" && tool.capabilityId === "devtools.files.hash"
       ? t("Any file type") : t("Accepted file types: {types}").replace("{types}", acceptedTypes.join(", "));
-    selectionContainer.before(types);
+    if (jsonWorkflow) selectionContainer.append(types);
+    else selectionContainer.before(types);
   }
   const maxResources = detail.capability.resourceInputMax;
   const markdownDraftMode = detail.capability.executionProfile === "resource.wasi.markdown.v1" &&
@@ -215,7 +221,8 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
   );
   const jsonFile = (tool.pluginId === "com.zicode.devtools.compare-json-file" &&
     detail.capability.executionProfile === "resource.wasi.json-file-compare.v1") ||
-    (tool.pluginId === "com.zicode.devtools.json-file" && detail.capability.executionProfile === "resource.wasi.json-file-transform.v1");
+    (tool.pluginId === "com.zicode.devtools.json-file" &&
+      detail.capability.executionProfile === "resource.wasi.json-file-transform.v1");
   const crop = tool.pluginId === "com.zicode.devtools.image-crop" && tool.capabilityId === "devtools.image.crop" &&
     detail.capability.executionProfile === "resource.wasi.image.crop.v1"
     ? createImageCropSelection({ container: container.insertBefore(node("div"), parameters),
@@ -225,7 +232,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
     }) : null;
   crop?.setDisabled(true);
   const selectionOptions = { container: selectionContainer, plugin, target, gateway, catalogRevision: detail.revision, maxResources,
-    markdownDraftMode, allowOriginalFile: fileDigest, nativeStream, includePreviewSource: Boolean(crop),
+    markdownDraftMode, allowOriginalFile: fileDigest, nativeStream, includePreviewSource: Boolean(crop), showConfirmedSource: Boolean(jsonWorkflow),
     ...(fullFileEncoding ? { maxBytes: 8 * 1024 * 1024 } : {}),
     ...(jsonFile ? { maxBytes: 1024 * 1024 } : {}),
     ...(detail.capability.executionProfile === "resource.wasi.image.ascii.v1" ? { maxBytes: 10 * 1024 * 1024 } : {}),
@@ -242,6 +249,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
     ...selectionOptions, directoryUsage: true,
     onExplorerPreparing(value) { directoryPreparing = value; refreshReviewControls(); },
   }) : selectInputs(selectionOptions);
+  if (jsonWorkflow) mountJsonFileWorkflow({ container, source: selectionContainer, parameters, controls, status, result, outputs });
   if (!directoryAnalysis && directoryAvailable) {
     const mode = node("div", null, "ui-toolbar");
     const files = button("Files", () => switchMode("files"));
@@ -378,7 +386,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
           });
           result.append(exportButton);
         }
-      } else {
+      } else if (!jsonWorkflow || response.result?.ok !== true || response.result.material !== "json-file-result") {
         const text = response.result?.data?.text ?? response.result?.text;
         result.textContent = typeof text === "string" ? text : JSON.stringify(response.result, null, 2);
       }

@@ -53,6 +53,8 @@ body[data-active-plugin="core.tools"] #sidebar-overlay { display: none; }
 .directory-resource-tool .plugin-resource-selection, .directory-resource-session .plugin-resource-selection { max-height: none; padding: 0; }
 .directory-resource-tool .plugin-resource-selection > *, .directory-resource-session .plugin-resource-selection > * { margin-inline: 0; box-sizing: border-box; }
 .directory-resource-tool :is(input, select, textarea), .directory-resource-session :is(input, select, textarea) { box-sizing: border-box; max-width: 100%; min-width: 0; }
+.json-file-step { min-width: 0; overflow-wrap: anywhere; }
+.json-file-step > :is(.tool-result, [role="status"]):empty { display: none; }
 .tool-input-description { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-input-field .tool-input-short-text { min-height: var(--control-height-md); }
 .tool-execution-result { display: flex; flex-direction: column; gap: var(--space-3); }

@@ -619,6 +619,17 @@ export default {
   "All output files have confirmed saved copies.": "全部输出已另存副本。",
   "Saved {saved} of {total} output files. Other results remain temporary.":
     "已另存 {saved}/{total} 项输出；其余输出仍为临时结果。",
+  "Source file": "源文件",
+  "JSON file operation": "JSON 文件操作",
+  "Result and save": "结果与另存",
+  "Format JSON file": "格式化 JSON 文件",
+  "Minify JSON file": "压缩 JSON 文件",
+  "Validate JSON file": "校验 JSON 文件",
+  "Formatted JSON": "格式化后的 JSON",
+  "Minified JSON": "压缩后的 JSON",
+  "JSON validation report": "JSON 校验报告",
+  "Confirmed source file: {name}": "已确认源文件：{name}",
+  "Save a copy…": "另存副本…",
   "Tool finished. Review the result and save any output files explicitly.":
     "工具已完成，可查看结果并按需另存输出文件。",
   "Preview locally. These results have not been saved.": "仅在本机预览，结果尚未保存。",

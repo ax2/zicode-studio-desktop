@@ -4,7 +4,7 @@ import { isTextOutput } from "./plugin-output-formats.js";
 import { textPreviewLimit } from "./plugin-text-preview-policy.js";
 import { createMarkdownOutputPreview } from "./markdown-output-preview.js";
 
-export function createResourcePreview({ container, read, isCurrent, plugin, executionProfile, onTransfer, onSave, onClear = () => {} }) {
+export function createResourcePreview({ container, read, isCurrent, plugin, executionProfile, onTransfer, onSave, saveLabel = "Preview save", onClear = () => {} }) {
   const panel = document.createElement("section");
   panel.className = "plugin-resource-preview";
   panel.setAttribute("aria-label", t("Studio output preview"));
@@ -75,7 +75,7 @@ export function createResourcePreview({ container, read, isCurrent, plugin, exec
       if (onSave) {
         const savedStatus = node("span", t("Not saved"), "plugin-resource-saved-status");
         savedStatus.setAttribute("role", "status");
-        row.append(savedStatus, button(t("Preview save"), () => {
+        row.append(savedStatus, button(t(saveLabel), () => {
           if (!active || token !== revision || !isCurrent()) return;
           onSave(resource, owner, transferSlot, (receipt) => {
             if (!active || token !== revision || !isCurrent()) return;

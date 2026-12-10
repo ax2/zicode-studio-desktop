@@ -713,7 +713,11 @@ describe("directory-owned resource execution", () => {
     };
     f.gateway.appendResource.mockRejectedValueOnce(new Error("upload interrupted"));
     const confirm = f.button("Confirm file sharing");
-    const execute = f.button("Execute tool");
+    const execute = f.button("Format JSON file");
+    expect(document.querySelector('[aria-label="Source file"]').contains(input)).toBe(true);
+    expect(document.querySelector('[aria-label="JSON file operation"]').contains(execute)).toBe(true);
+    expect(document.querySelector('[aria-label="Result and save"]').querySelector("button")).toBeNull();
+    expect(execute.disabled).toBe(true);
 
     pick();
     expect(file.arrayBuffer).not.toHaveBeenCalled();
@@ -728,6 +732,7 @@ describe("directory-owned resource execution", () => {
     expect(f.gateway.prepareResource).toHaveBeenCalledTimes(1);
     confirm.click();
     await vi.waitFor(() => expect(execute.disabled).toBe(false));
+    expect(document.querySelector('[aria-label="Source file"]').textContent).toContain("Confirmed source file: input.json");
     expect(file.arrayBuffer).toHaveBeenCalledTimes(2);
     expect(f.gateway.prepareResource).toHaveBeenCalledTimes(2);
     expect(f.gateway.invokeResource).not.toHaveBeenCalled();
@@ -738,6 +743,55 @@ describe("directory-owned resource execution", () => {
       expect.objectContaining({ resourceId: id, contentVersion: createHash("sha256").update("{}\n").digest("hex") }),
       expect.objectContaining({ callId: expect.any(String) }),
     );
+  });
+
+  it("shows the named JSON result and creates a copy only after save confirmation", async () => {
+    const bytes = Buffer.from('{\n  "demo": true\n}\n');
+    const contentVersion = createHash("sha256").update(bytes).digest("hex");
+    const copyId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const receiver = { pluginId: "com.zicode.devtools.json-file", capabilityId: "devtools.json-file.format",
+      executionProfile: "resource.wasi.json-file-transform.v1", resourceInputMimeTypes: ["application/json"] };
+    const relativePath = `.zicode/outputs/${copyId}/result.json`;
+    const receipt = { schemaVersion: 1, profile: "resource.save.draft1", saveId: copyId, workspaceId: "workspace",
+      relativePath, mimeType: "application/json", byteLength: bytes.length, contentVersion,
+      source: { pluginId: receiver.pluginId, capabilityId: receiver.capabilityId, resourceId: copyId } };
+    const f = fixture({
+      invokeResource: vi.fn(async (owner, request) => ({ schemaVersion: 1, operationId: id,
+        source: { ...owner, contentVersion: request.contentVersion, packageVersion: "1", profile: "resource.wasi.input.draft2" },
+        result: { ok: true, schemaVersion: 1, material: "json-file-result", sourceByteCounts: [3], outputByteCount: bytes.length },
+        outputProfile: "resource.wasi.output.draft1", resources: [{ index: 0, resourceId: copyId, contentVersion,
+          mimeType: "application/json", byteLength: bytes.length, expiresInSeconds: 600, origin: "worker-output", saved: false,
+          derivedFrom: { resourceId: request.resourceId, contentVersion: request.contentVersion } }],
+      })),
+      readResource: vi.fn(async (_owner, request) => {
+        const data = bytes.subarray(request.offset, request.offset + request.length);
+        return { schemaVersion: 1, ...request, byteLength: data.length, eof: request.offset + data.length === bytes.length,
+          dataBase64: data.toString("base64") };
+      }),
+      prepareResourceSave: vi.fn(async () => ({ schemaVersion: 1, profile: "resource.save.draft1", grantId: copyId,
+        requiresConfirmation: true, saved: false, expiresInSeconds: 60, operation: "create_new_file", preview: receipt })),
+      commitResourceSave: vi.fn(async () => ({ schemaVersion: 1, profile: "resource.save.draft1", status: "saved", saved: true, replayed: false, receipt })),
+    }, 1, false, receiver);
+    const input = document.querySelector('input[type="file"]');
+    Object.defineProperty(input, "files", { value: [{ name: "example.json", size: 3, type: "application/json",
+      arrayBuffer: async () => new TextEncoder().encode("{}\n").buffer }] });
+    input.dispatchEvent(new Event("change"));
+    f.button("Confirm file sharing").click();
+    await vi.waitFor(() => expect(f.button("Format JSON file").disabled).toBe(false));
+    f.button("Format JSON file").click();
+    await vi.waitFor(() => expect(f.button("Preview Formatted JSON")).toBeTruthy());
+    const output = document.querySelector('[aria-label="Result and save"]');
+    expect(output.textContent).not.toContain("sourceByteCounts");
+    expect(f.gateway.readResource).not.toHaveBeenCalled();
+    expect(f.gateway.prepareResourceSave).not.toHaveBeenCalled();
+    f.button("Preview Formatted JSON").click();
+    await vi.waitFor(() => expect(output.querySelector('textarea[aria-label="Tool output preview"]')?.value).toBe(bytes.toString()));
+    f.button("Save a copy…").click();
+    await vi.waitFor(() => expect(f.button("Confirm save file")).toBeTruthy());
+    expect(f.gateway.commitResourceSave).not.toHaveBeenCalled();
+    f.button("Confirm save file").click();
+    await vi.waitFor(() => expect(output.textContent).toContain(`Saved copy: ${relativePath}`));
+    expect(f.gateway.commitResourceSave).toHaveBeenCalledOnce();
   });
 
   it("shows declared input MIME types and explains a mismatched file without losing recovery", async () => {
