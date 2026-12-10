@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$CacheDirectory,
     [ValidatePattern('^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$')][string]$Version,
     [switch]$ReceiptOnly,
-    [switch]$ParallelCandidateDownload
+    [switch]$ParallelCandidateDownload,
+    [switch]$ParallelCandidateProgress
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,9 +19,17 @@ function Read-DownloadBytes($InputStream, [byte[]]$Buffer) {
     }
 }
 
+function Write-CandidateRangeProgress([long]$ArtifactId, [int]$Part, [long]$Written, [long]$Length) {
+    try {
+        [Console]::Error.WriteLine("Candidate artifact $ArtifactId range $Part/2: $Written / $Length bytes written")
+    } catch [IO.IOException] {
+        # Closing the diagnostic stream must not interrupt the range.
+    }
+}
+
 function Copy-ArchiveRange(
     $OutputStream, [long]$ExpectedSize, [long]$ArtifactId,
-    [long]$RangeStart = 0, [long]$RangeEnd = -1, [switch]$Quiet
+    [long]$RangeStart = 0, [long]$RangeEnd = -1, [switch]$Quiet, [int]$ProgressPart
 ) {
     $start = $RangeStart + $OutputStream.Length
     $end = if ($RangeEnd -eq -1) { $ExpectedSize - 1 } else { $RangeEnd }
@@ -80,8 +89,12 @@ function Copy-ArchiveRange(
             $bodyCount = $count - $bodyOffset
             if ($OutputStream.Position + $bodyCount -gt $rangeLength) { throw 'Artifact response exceeds the approved size.' }
             $OutputStream.Write($buffer, $bodyOffset, $bodyCount)
-            if (!$Quiet -and $progress.ElapsedMilliseconds -ge 5000) {
-                Write-Progress -Activity "Receiving candidate artifact $ArtifactId" -Status "$($OutputStream.Position) / $ExpectedSize bytes" -PercentComplete ([int](100 * $OutputStream.Position / $ExpectedSize))
+            if (($ProgressPart -or !$Quiet) -and $progress.ElapsedMilliseconds -ge 5000) {
+                if ($ProgressPart) {
+                    Write-CandidateRangeProgress $ArtifactId $ProgressPart $OutputStream.Position $rangeLength
+                } else {
+                    Write-Progress -Activity "Receiving candidate artifact $ArtifactId" -Status "$($OutputStream.Position) / $ExpectedSize bytes" -PercentComplete ([int](100 * $OutputStream.Position / $ExpectedSize))
+                }
                 $progress.Restart()
             }
             $bodyOffset = 0
@@ -135,7 +148,7 @@ function Add-CandidateRangeDigest($Hash, $Stream, [long]$Remaining) {
 }
 
 function Copy-ParallelCandidateRanges(
-    $OutputStream, [long]$ExpectedSize, [long]$ArtifactId, [string]$StagePath, [string]$Digest
+    $OutputStream, [long]$ExpectedSize, [long]$ArtifactId, [string]$StagePath, [string]$Digest, [switch]$ShowProgress
 ) {
     # The archive stays exclusively open while resuming its own ranges.
     $stage = Get-CandidateRangeStage $StagePath -Create
@@ -155,12 +168,13 @@ function Copy-ParallelCandidateRanges(
     }
     $middle = $offset + [long][Math]::Floor(($ExpectedSize - $offset) / 2)
     $ranges = @(
-        @{ start = $offset; end = $middle - 1; path = Join-Path $stage.FullName 'first.part' }
-        @{ start = $middle; end = $ExpectedSize - 1; path = Join-Path $stage.FullName 'second.part' }
+        @{ number = 1; start = $offset; end = $middle - 1; path = Join-Path $stage.FullName 'first.part' }
+        @{ number = 2; start = $middle; end = $ExpectedSize - 1; path = Join-Path $stage.FullName 'second.part' }
     )
     $definitions = @(
         'function Read-DownloadBytes {', ${function:Read-DownloadBytes}.ToString(), '}',
-        'function Copy-ArchiveRange {', ${function:Copy-ArchiveRange}.ToString(), '}'
+        'function Copy-ArchiveRange {', ${function:Copy-ArchiveRange}.ToString(), '}',
+        'function Write-CandidateRangeProgress {', ${function:Write-CandidateRangeProgress}.ToString(), '}'
     ) -join [Environment]::NewLine
     $results = @($ranges | ForEach-Object -ThrottleLimit 2 -Parallel {
         $ErrorActionPreference = 'Stop'
@@ -170,8 +184,11 @@ function Copy-ParallelCandidateRanges(
             try {
                 $length = $_.end - $_.start + 1
                 if ($part.Length -gt $length) { throw 'Candidate range exceeds its expected length.' }
+                $progressPart = if ($using:ShowProgress) { $_.number } else { 0 }
+                if ($progressPart) { Write-CandidateRangeProgress $using:ArtifactId $progressPart $part.Length $length }
                 if ($part.Length -lt $length) {
-                    Copy-ArchiveRange $part $using:ExpectedSize $using:ArtifactId -RangeStart $_.start -RangeEnd $_.end -Quiet
+                    Copy-ArchiveRange $part $using:ExpectedSize $using:ArtifactId -RangeStart $_.start -RangeEnd $_.end -Quiet -ProgressPart $progressPart
+                    if ($progressPart) { Write-CandidateRangeProgress $using:ArtifactId $progressPart $part.Length $length }
                 }
             } finally {
                 try { $part.Flush($true) } finally { $part.Dispose() }
@@ -220,7 +237,7 @@ function Get-ArchivePath($Artifact, [string]$Directory) {
     Join-Path $Directory "$($Artifact.id)-$digest.zip"
 }
 
-function Receive-Archive($Artifact, [string]$Directory, [switch]$Parallel) {
+function Receive-Archive($Artifact, [string]$Directory, [switch]$Parallel, [switch]$ShowProgress) {
     $digest = $Artifact.digest.Substring('sha256:'.Length)
     $path = Get-ArchivePath $Artifact $Directory
     $existing = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
@@ -237,7 +254,7 @@ function Receive-Archive($Artifact, [string]$Directory, [switch]$Parallel) {
         $stagePath = "$path.ranges"
         if ($Parallel -and $offset -lt $expectedSize -and
             ($expectedSize - $offset -ge 8MB -or (Test-Path -LiteralPath $stagePath))) {
-            Copy-ParallelCandidateRanges $file $expectedSize $Artifact.id $stagePath $digest
+            Copy-ParallelCandidateRanges $file $expectedSize $Artifact.id $stagePath $digest -ShowProgress:$ShowProgress
         } elseif ($offset -lt $expectedSize) {
             Copy-ArchiveRange $file $expectedSize $Artifact.id
         }
@@ -406,7 +423,7 @@ if ($preparedInstallers.Count -eq 1) {
 } else {
     $report.receipt = Receive-Archive $metadata.artifacts.receipt $destination.FullName
     if (!$ReceiptOnly) {
-        $report.candidate = Receive-Archive $metadata.artifacts.candidate $destination.FullName -Parallel:$ParallelCandidateDownload
+        $report.candidate = Receive-Archive $metadata.artifacts.candidate $destination.FullName -Parallel:$ParallelCandidateDownload -ShowProgress:$ParallelCandidateProgress
     }
     if ($Version) {
         $report.installation = Get-VerifiedInstaller $metadata $report $destination.FullName $Version $PSScriptRoot
