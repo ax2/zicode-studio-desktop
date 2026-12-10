@@ -2,7 +2,7 @@ vi.mock("./workspace-mode.js", async (actual) => ({ ...await actual(), MULTI_PRO
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSessionInApp,
-  findFinanceSession,
+  openFinanceSession,
   setupNewSessionButton,
   setupWorkspaceSwitcher,
 } from "./workspace-actions.js";
@@ -106,40 +106,151 @@ describe("workspace actions", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("finds the finance session a user should be taken back to", () => {
-    const sessions = [
-      { id: "current", target: { sceneId: "programming" }, isCurrentWorkspace: true },
-      { id: "finance-1", target: { sceneId: "finance" }, isCurrentWorkspace: true },
-      { id: "finance-other", target: { sceneId: "finance" }, isCurrentWorkspace: false },
-    ];
-    expect(findFinanceSession(sessions, "current")?.id).toBe("finance-1");
-    expect(findFinanceSession(sessions, "finance-1")).toBeNull();
-    expect(findFinanceSession([], "current")).toBeNull();
-    expect(
-      findFinanceSession(
-        [{ id: "other", target: { sceneId: "finance" }, isCurrentWorkspace: false }],
-        "current",
-      ),
-    ).toBeNull();
-    expect(
-      findFinanceSession(
-        [
-          {
-            id: "finance-old",
-            target: { sceneId: "finance" },
-            isCurrentWorkspace: true,
-            modifiedAtMs: 1000,
-          },
-          {
-            id: "finance-new",
-            target: { sceneId: "finance" },
-            isCurrentWorkspace: true,
-            modifiedAtMs: 2000,
-          },
-        ],
-        "current",
-      )?.id,
-    ).toBe("finance-new");
+  describe("opening the Finance Workbench", () => {
+    const left = { workspaceId: "workspace-a", sessionId: "session-a", instanceId: "instance-a", sceneId: "programming" };
+    const right = { workspaceId: "workspace-b", sessionId: "session-b", instanceId: "instance-b", sceneId: "programming" };
+    const homeFinance = {
+      id: "finance-a",
+      workspaceId: left.workspaceId,
+      projectPath: "C:/fixtures/workspace-a",
+      isCurrentWorkspace: true,
+      modifiedAtMs: 1000,
+      target: { workspaceId: left.workspaceId, sessionId: "finance-a", instanceId: "finance-instance-a", sceneId: "finance" },
+    };
+    const otherFinance = {
+      ...homeFinance,
+      id: "finance-b",
+      workspaceId: "",
+      projectPath: "C:/fixtures/workspace-b",
+      isCurrentWorkspace: false,
+      modifiedAtMs: 2000,
+      target: { workspaceId: right.workspaceId, sessionId: "finance-b", instanceId: "finance-instance-b", sceneId: "finance" },
+    };
+    const list = (...sessions) => ({ ok: true, json: async () => ({ sessions }) });
+
+    function prepare(fetchImpl) {
+      let active = left;
+      const data = {
+        workspaceInfo: vi.fn(async (workspaceId) => ({ info: { path: `C:/fixtures/${workspaceId}` } })),
+      };
+      const openSession = vi.fn();
+      const onCreate = vi.fn();
+      const onError = vi.fn();
+      return {
+        data, openSession, onCreate, onError,
+        switchWorkspace: () => { active = right; },
+        open: () => {
+          const target = active;
+          return openFinanceSession({
+            data, target, isCurrent: () => active === target, fetchImpl, openSession, onCreate, onError,
+          });
+        },
+      };
+    }
+
+    it("reopens the newest matching saved session and leaves the default scene alone", async () => {
+      const another = {
+        ...homeFinance,
+        id: "finance-older",
+        target: { ...homeFinance.target, sessionId: "finance-older" },
+        modifiedAtMs: 500,
+      };
+      const current = {
+        ...homeFinance,
+        id: left.sessionId,
+        target: { ...homeFinance.target, sessionId: left.sessionId },
+        modifiedAtMs: 9000,
+      };
+      const mismatched = { ...homeFinance, id: "mismatched", target: otherFinance.target, modifiedAtMs: 3000 };
+      const fetchImpl = vi.fn().mockResolvedValue(list(otherFinance, another, current, mismatched, homeFinance));
+      const entry = prepare(fetchImpl);
+      await entry.open();
+
+      expect(fetchImpl).toHaveBeenCalledWith("/v2/sessions?workspaceId=workspace-a", { signal: expect.any(AbortSignal) });
+      expect(entry.openSession).toHaveBeenCalledExactlyOnceWith({
+        id: homeFinance.id, workspaceId: left.workspaceId, projectPath: homeFinance.projectPath,
+      });
+      expect(entry.data.workspaceInfo).not.toHaveBeenCalled();
+      expect(entry.onCreate).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])("discards a delayed listing after switching workspaces (existing: %s)", async (hasExisting) => {
+      let resolve;
+      const fetchImpl = vi.fn(() => new Promise((done) => { resolve = done; }));
+      const entry = prepare(fetchImpl);
+      const opening = entry.open();
+      entry.switchWorkspace();
+      resolve(hasExisting ? list(homeFinance, otherFinance) : list(otherFinance));
+      await opening;
+
+      expect(entry.openSession).not.toHaveBeenCalled();
+      expect(entry.data.workspaceInfo).not.toHaveBeenCalled();
+      expect(entry.onCreate).not.toHaveBeenCalled();
+    });
+
+    it("does not create a native session when the original workspace lookup returns after a switch", async () => {
+      const invoke = vi.fn();
+      installTauriInvoke(invoke);
+      const entry = prepare(vi.fn().mockResolvedValue(list(otherFinance)));
+      let resolve;
+      entry.data.workspaceInfo.mockImplementation(() => new Promise((done) => { resolve = done; }));
+      const opening = entry.open();
+      await vi.waitFor(() => expect(entry.data.workspaceInfo).toHaveBeenCalledExactlyOnceWith(left.workspaceId));
+      entry.switchWorkspace();
+      resolve({ info: { path: homeFinance.projectPath } });
+      await opening;
+      expect(invoke).not.toHaveBeenCalled();
+      expect(entry.onCreate).not.toHaveBeenCalled();
+    });
+
+    it("creates a native Finance session in the workspace the user chose", async () => {
+      const invoke = vi.fn();
+      installTauriInvoke(invoke);
+      const entry = prepare(vi.fn().mockResolvedValue(list(otherFinance)));
+      await entry.open();
+
+      expect(entry.data.workspaceInfo).toHaveBeenCalledExactlyOnceWith(left.workspaceId);
+      expect(entry.onCreate).toHaveBeenCalledTimes(1);
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("open_new_session_in_workspace", {
+        projectPath: homeFinance.projectPath,
+        sceneId: "finance",
+        pluginId: "com.zicode.finance",
+      });
+    });
+
+    it("keeps a successful remote creation bound to its original workspace without navigating after a switch", async () => {
+      const originalUrl = window.location.href;
+      let resolve;
+      const fetchImpl = vi.fn()
+        .mockResolvedValueOnce(list(otherFinance))
+        .mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+      const entry = prepare(fetchImpl);
+      const opening = entry.open();
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledWith("/v2/new-session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ workspaceId: left.workspaceId, sceneId: "finance" }),
+      }));
+      entry.switchWorkspace();
+      resolve({ ok: true, json: async () => homeFinance.target });
+      await opening;
+      expect(window.location.href).toBe(originalUrl);
+      expect(entry.onError).not.toHaveBeenCalled();
+    });
+
+    it("ignores an original native reopen error after changing workspaces", async () => {
+      const entry = prepare(vi.fn().mockResolvedValue(list(homeFinance)));
+      let reject;
+      entry.openSession.mockImplementation(() => new Promise((_, fail) => { reject = fail; }));
+      const opening = entry.open();
+      await vi.waitFor(() => expect(entry.openSession).toHaveBeenCalledTimes(1));
+      entry.switchWorkspace();
+      reject(new Error("original session closed"));
+      await opening;
+      expect(entry.data.workspaceInfo).not.toHaveBeenCalled();
+      expect(entry.onError).not.toHaveBeenCalled();
+      expect(entry.onCreate).not.toHaveBeenCalled();
+    });
   });
 
   it("opens a new session in a requested plugin", async () => {
