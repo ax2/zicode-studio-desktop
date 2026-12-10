@@ -9,27 +9,23 @@ export interface SavedSyncConnection { endpoint: string; username: string; vault
 type Invoke = (command: string, args: { request: Record<string, unknown> }) => Promise<unknown>;
 type Confirmation = { workspaceId: string; sceneId: string; revision: string; endpoint: string; username: string; vaultId: string };
 
-function RetryWait({ deadline }: { deadline: number }) {
+function useRetrySeconds(deadline: number | undefined) {
   const [now, setNow] = useState(Date.now);
-  const deadlineMs = deadline * 1000;
-  const seconds = Math.ceil((deadlineMs - now) / 1000);
+  const deadlineMs = deadline === undefined ? undefined : deadline * 1000;
 
   useEffect(() => {
-    if (deadlineMs <= Date.now()) {
-      setNow(Date.now());
-      return;
-    }
-    const timer = setInterval(() => {
+    if (deadlineMs === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
       const current = Date.now();
       setNow(current);
-      if (current >= deadlineMs) clearInterval(timer);
-    }, 1000);
-    return () => clearInterval(timer);
+      if (current < deadlineMs) timer = setTimeout(update, Math.min(1000, deadlineMs - current));
+    };
+    update();
+    return () => clearTimeout(timer);
   }, [deadlineMs]);
 
-  return <p>{seconds > 0
-    ? t("Wait before retrying: {seconds} s.").replace("{seconds}", String(seconds))
-    : t("The server wait has ended. You can sync again manually.")}</p>;
+  return deadlineMs === undefined ? undefined : Math.max(0, Math.ceil((deadlineMs - now) / 1000));
 }
 
 export function NotesSyncRunControl({ workspaceId, revision, connection, ready, getWorkspaceId, getSceneId, onRefreshSettings, invoke }: {
@@ -85,7 +81,11 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
   const matchesConfirmation = () => confirmation && confirmation.workspaceId === workspaceId && confirmation.sceneId === sceneId
     && confirmation.revision === revision && confirmation.endpoint === connection.endpoint
     && confirmation.username === connection.username && confirmation.vaultId === connection.vaultId;
-  const startAllowed = ready && native && revision && status && !status.running && !busy && !error && current();
+  const staleRetry = status?.state === "rateLimited" && status.retryRevision !== undefined && status.retryRevision !== revision;
+  const currentState = staleRetry ? "idle" : status?.state;
+  const retrySeconds = useRetrySeconds(currentState === "rateLimited" ? status?.retryAtUnixSeconds : undefined);
+  const retryBlocked = retrySeconds !== undefined && retrySeconds > 0 && status?.retryRevision === revision;
+  const startAllowed = ready && native && revision && status && !status.running && !busy && !error && !retryBlocked && current();
   const cancelAllowed = status?.running && status.runId && !error && current()
     && busy !== "start" && busy !== "cancel";
   const unconfirmedAction = unconfirmed && status?.runId === unconfirmed.runId && status.running === unconfirmed.running;
@@ -129,10 +129,12 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
   }
   const proofIsCurrent = Boolean(localProof && localProof.runId === status?.runId && localProof.revision === revision && current());
   return <section className="settings-section" aria-label={t("Manual notes sync")}>
-    {status && !status.running && status.state !== "idle" && <h3 className="settings-section-title">{t("Last sync result")}</h3>}
-    <p role="status">{error ? t("Sync status is unavailable.") : status ? t(status.state === "conflicts" && status.conflictsAvailable ? "Conflicting changes are kept. Review each version to choose what to save." : notesSyncMessage(status.state)) : t("Loading...")}</p>
-    {status?.state === "rateLimited" && (status.retryAtUnixSeconds !== undefined
-      ? <RetryWait key={status.retryAtUnixSeconds} deadline={status.retryAtUnixSeconds} />
+    {status && !status.running && currentState !== "idle" && <h3 className="settings-section-title">{t("Last sync result")}</h3>}
+    <p role="status">{error ? t("Sync status is unavailable.") : currentState ? t(currentState === "conflicts" && status?.conflictsAvailable ? "Conflicting changes are kept. Review each version to choose what to save." : notesSyncMessage(currentState)) : t("Loading...")}</p>
+    {status && currentState === "rateLimited" && (retrySeconds !== undefined
+      ? <p>{retrySeconds > 0
+        ? t("Wait before retrying: {seconds} s.").replace("{seconds}", String(retrySeconds))
+        : t("The server wait has ended. You can sync again manually.")}</p>
       : status.retryAfterSeconds !== null && <p>{t("Server requested a wait of {seconds} seconds. Retry manually after the wait.").replace("{seconds}", String(status.retryAfterSeconds))}</p>)}
     {status?.state === "conflicts" && <p>{t("Conflicting records: {count}").replace("{count}", String(status.conflictCount))}</p>}
     {error ? <p role="alert">{error}</p> : unconfirmedAction && <p role="alert">{t("Could not confirm the sync action. Check the current status before trying again.")}</p>}
@@ -155,7 +157,7 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
         scope={{ workspaceId, sceneId, runId: status.runId, revision }} enabled={ready && !busy} current={current} invoke={native} libraryId={connection.vaultId}
         onClose={() => setReviewOpen(false)} onApplied={setLocalProof} />}
     </>}
-    {confirmation && ready && matchesConfirmation() && !status?.running && <div className="ui-panel">
+    {confirmation && ready && matchesConfirmation() && !status?.running && !retryBlocked && <div className="ui-panel">
       <p>{t("Sync saved notes with this WebDAV destination?")}</p>
       <dl><dt>{t("WebDAV address")}</dt><dd translate="no">{connection.endpoint}</dd>
         <dt>{t("WebDAV username")}</dt><dd translate="no">{connection.username}</dd>
