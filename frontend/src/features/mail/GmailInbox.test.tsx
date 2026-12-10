@@ -1062,17 +1062,17 @@ it.each(["cancel", "denied", "moved"] as const)("keeps the Gmail authorization k
   const stop = await screen.findByRole("button", { name: "Cancel sign-in" });
   expect(document.activeElement).toBe(stop);
 
-  const address = screen.getByRole("textbox", { name: "Email address" });
+  const subject = screen.getByRole("textbox", { name: "Mail subject" });
   if (outcome === "cancel") {
     fireEvent.click(stop);
     await screen.findByText("Sign-in canceled.");
   } else {
-    if (outcome === "moved") address.focus();
+    if (outcome === "moved") subject.focus();
     await act(async () => deny(Error("gmail_authorization_denied")));
     await screen.findByText("Google authorization was declined. Your drafts are unchanged.");
   }
   expect(signIn.matches(":disabled")).toBe(false);
-  expect(document.activeElement).toBe(outcome === "moved" ? address : signIn);
+  expect(document.activeElement).toBe(outcome === "moved" ? subject : signIn);
   expect(v.calls.mock.calls.some(([request]) => request.kind === "send")).toBe(false);
   if (outcome !== "moved") {
     fireEvent.click(signIn);

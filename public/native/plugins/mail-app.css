@@ -12,7 +12,15 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-local label:has(>input[type=checkbox]){display:flex;align-items:center;gap:var(--space-2)}
 .mail-local label>input[type=checkbox]{width:auto;flex:none}
 
-.mail-local > h2 { margin: 0; font-size: var(--font-size-2xl); }
-.mail-local > p { color: var(--text-secondary); }
+.mail-header { justify-content: space-between; flex-wrap: wrap; }
+.mail-header > h2 { margin: 0; font-size: var(--font-size-2xl); }
+.mail-local > div > p { color: var(--text-secondary); }
+.mail-account-management { margin-block-start: var(--space-4); }
+.mail-account-management > h3 { margin: 0; font-size: var(--font-size-lg); }
+.mail-account-list { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
+.mail-account-entry, .mail-account-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.mail-account-entry { padding: var(--space-3); justify-content: space-between; }
+.mail-account-identity { display: grid; gap: var(--space-1); min-inline-size: 0; }
+.mail-account-identity > span { color: var(--text-secondary); }
 .mail-local legend { padding-inline: var(--space-2); font-size: var(--font-size-lg); font-weight: 600; }
 .mail-local .mail-inbox-list button { align-items: start; justify-items: start; }
