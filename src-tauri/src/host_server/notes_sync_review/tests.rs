@@ -104,6 +104,7 @@ impl App {
                     scene: "programming".into(),
                     revision: self.revision.clone(),
                 }),
+                |_| {},
             )
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -269,8 +270,9 @@ async fn real_host_review_applies_explicit_both_locally_and_rejects_stale_duplic
                 repository(),
                 Some(ReviewContext {
                     scene: "programming".into(),
-                    revision: local.revision.clone()
-                })
+                    revision: local.revision.clone(),
+                }),
+                |_| {},
             )
             .is_err());
         assert_eq!(

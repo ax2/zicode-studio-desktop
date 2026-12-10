@@ -944,6 +944,10 @@ const notesApp = setupNotesApp({
   invoke: globalThis.__TAURI__?.core?.invoke
     ? (command, params) => globalThis.__TAURI__.core.invoke(command, params)
     : undefined,
+  listenToSyncChanges: globalThis.__TAURI__?.webviewWindow?.getCurrentWebviewWindow
+    ? (onChange) => globalThis.__TAURI__.webviewWindow.getCurrentWebviewWindow()
+      .listen("notes-sync-local-change", ({ payload }) => onChange(payload))
+    : undefined,
   onOpenSource: openBrowserSource,
   onUseInChat: createNotesChatHandoff({
     activate: () => pluginShell?.activate("core.chat"),

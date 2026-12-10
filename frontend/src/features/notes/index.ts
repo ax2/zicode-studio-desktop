@@ -1,4 +1,4 @@
-import { watchNotesSyncLocalChanges } from "../../shared/notes-sync-refresh";
+import { notifyNotesSyncLocalChange, watchNotesSyncLocalChanges } from "../../shared/notes-sync-refresh";
 import { createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createDesktopNoteDraftRepository } from "./desktop-draft-repository";
@@ -26,7 +26,11 @@ export interface NotesAppHandle {
   destroy(): void;
 }
 
-export function setupNotesApp(options: NotesStoreOptions): NotesAppHandle | null {
+type NotesAppOptions = NotesStoreOptions & {
+  listenToSyncChanges?: (onChange: (workspaceId: unknown) => void) => Promise<() => void>;
+};
+
+export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
   if (!options.gateway) return null;
   const draftRepository = options.draftRepository ?? (
     options.invoke && navigator.platform.startsWith("Win")
@@ -34,7 +38,19 @@ export function setupNotesApp(options: NotesStoreOptions): NotesAppHandle | null
       : undefined
   );
   const store = createNotesStore({ ...options, draftRepository });
-  const stopSyncRefresh = watchNotesSyncLocalChanges(() => options.getTarget?.()?.workspaceId, () => store.getState().load({ preserveSelection: true, refreshOpenNote: true }));
+  const getWorkspaceId = () => options.getTarget?.()?.workspaceId;
+  const refreshSyncedNotes = () => store.getState().load({ preserveSelection: true, refreshOpenNote: true });
+  const stopSyncRefresh = watchNotesSyncLocalChanges(getWorkspaceId, refreshSyncedNotes);
+  let destroyed = false;
+  let unlistenSyncChanges: (() => void) | undefined;
+  void options.listenToSyncChanges?.((workspaceId) => {
+    if (!destroyed && typeof workspaceId === "string" && workspaceId && workspaceId === getWorkspaceId()) {
+      notifyNotesSyncLocalChange(workspaceId);
+    }
+  }).then((unlisten) => {
+    if (destroyed) unlisten();
+    else unlistenSyncChanges = unlisten;
+  }).catch((error) => console.warn("Could not listen for Notes sync changes", error));
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
 
@@ -180,7 +196,9 @@ export function setupNotesApp(options: NotesStoreOptions): NotesAppHandle | null
       return store.getState().canDeactivate();
     },
     destroy() {
+      destroyed = true;
       stopSyncRefresh();
+      unlistenSyncChanges?.();
       document.removeEventListener("keydown", handleKeydown);
       store.getState().destroy();
       navRoot?.unmount();

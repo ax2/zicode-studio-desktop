@@ -8,6 +8,7 @@ impl HostServer {
         root: PathBuf,
         test_name: Option<String>,
         enabled: bool,
+        on_local_change: impl FnOnce(&str) + Send + 'static,
     ) -> Result<Status, String> {
         let (workspace, _) = request.scope();
         if self.state.lifecycle.stopping() {
@@ -63,6 +64,7 @@ impl HostServer {
                     &scene_id,
                     repository,
                     Some(review_context),
+                    on_local_change,
                 )
             }
         }
@@ -75,7 +77,7 @@ impl HostServer {
         scene: &str,
         repository: crate::notes_sync::repository::SyncRepository,
     ) -> Result<Status, String> {
-        self.launch_notes_sync_with_context(workspace, scene, repository, None)
+        self.launch_notes_sync_with_context(workspace, scene, repository, None, |_| {})
     }
 
     pub(super) fn launch_notes_sync_with_context(
@@ -84,6 +86,7 @@ impl HostServer {
         scene: &str,
         repository: crate::notes_sync::repository::SyncRepository,
         context: Option<crate::notes_sync_task::ReviewContext>,
+        on_local_change: impl FnOnce(&str) + Send + 'static,
     ) -> Result<Status, String> {
         ensure_notes_authorized(&self.state, scene, true)
             .map_err(|_| "notes_sync_permission_denied".to_owned())?;
@@ -117,7 +120,17 @@ impl HostServer {
                 () = shutdown.cancelled() => Err(crate::notes_sync::SyncError::Cancelled),
                 result = repository.synchronize_saved(&storage, &scope, &cancel) => result,
             };
+            let local_changed = matches!(
+                &outcome,
+                Ok(crate::notes_sync::SyncOutcome::Synced {
+                    local_changed: true,
+                    ..
+                })
+            );
             run.finish(outcome);
+            if local_changed {
+                on_local_change(&scope);
+            }
         });
         Ok(receipt)
     }

@@ -4,7 +4,7 @@ mod state;
 pub(crate) use reviews::ReviewContext;
 use serde::{Deserialize, Serialize};
 pub(crate) use state::{Runs, Status};
-use tauri::{Manager, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -76,11 +76,29 @@ pub(crate) async fn notes_sync_task(
     let host = window
         .try_state::<crate::host_server::HostServer>()
         .ok_or("notes_sync_workspace_unavailable")?;
+    let app = window.app_handle().clone();
     host.notes_sync_task(
         request,
         crate::app_paths::system_root()?,
         crate::desktop_profile::test_profile_name().map(str::to_owned),
         crate::desktop_profile::system_credentials_enabled(),
+        move |workspace| {
+            let labels: Vec<_> = app
+                .try_state::<crate::WindowWorkspaceState>()
+                .and_then(|state| {
+                    state.0.lock().ok().map(|windows| {
+                        windows
+                            .iter()
+                            .filter(|(_, active)| active.as_str() == workspace)
+                            .map(|(label, _)| label.clone())
+                            .collect()
+                    })
+                })
+                .unwrap_or_default();
+            for label in labels {
+                let _ = app.emit_to(label.as_str(), "notes-sync-local-change", workspace);
+            }
+        },
     )
     .await
 }

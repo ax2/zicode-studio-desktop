@@ -105,15 +105,25 @@ async fn manual_host_job_transfers_real_saved_notes_to_fresh_local_vault_without
     assert!(!serialized.contains("fixture-password"));
 
     let (other_root, other, other_workspace) = fixture().await;
+    let (changed, changes) = tokio::sync::oneshot::channel();
     other
-        .launch_notes_sync(
+        .launch_notes_sync_with_context(
             &other_workspace,
             "programming",
             server
                 .configured(SyncKey::from_recovery(&recovery).unwrap())
                 .unwrap(),
+            None,
+            move |workspace| changed.send(workspace.to_owned()).unwrap(),
         )
         .unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), changes)
+            .await
+            .unwrap()
+            .unwrap(),
+        other_workspace
+    );
     assert_eq!(completed(&other, &other_workspace).await.state, "synced");
     let fetched: Value = client
         .get(format!("{}/v2/notes/note", other.origin()))
@@ -133,6 +143,24 @@ async fn manual_host_job_transfers_real_saved_notes_to_fresh_local_vault_without
         .unwrap();
     assert_eq!(fetched["note"]["content"], body);
     assert_eq!(fetched["note"]["title"], "synthetic title");
+
+    let (unexpected, changes) = tokio::sync::oneshot::channel();
+    other
+        .launch_notes_sync_with_context(
+            &other_workspace,
+            "programming",
+            server
+                .configured(SyncKey::from_recovery(&recovery).unwrap())
+                .unwrap(),
+            None,
+            move |workspace| unexpected.send(workspace.to_owned()).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(completed(&other, &other_workspace).await.state, "synced");
+    assert!(tokio::time::timeout(Duration::from_secs(5), changes)
+        .await
+        .unwrap()
+        .is_err());
     dispose(other_root, other).await;
     dispose(root, host).await;
 }
@@ -153,7 +181,8 @@ async fn explicit_cancel_duplicate_start_permission_and_shutdown_preserve_the_re
             },
             root.clone(),
             Some("fixture".into()),
-            true
+            true,
+            |_| panic!("unconfirmed sync announced a change"),
         )
         .await
         .is_err());
