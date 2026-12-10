@@ -30,13 +30,6 @@ fn directory_for(root: &Path, system: &Path, mode: WorkspaceMode) -> PathBuf {
         WorkspaceMode::Multiple => root.join(".zicode"),
     }
 }
-pub(crate) fn default_startup(
-    home: String,
-    latest: Option<(String, String)>,
-) -> (String, Option<String>) {
-    let _ = latest;
-    (home, None)
-}
 pub(crate) fn application_visible(id: &str) -> bool {
     !single_default() || id.split(':').next() != Some("com.zicode.projects")
 }
@@ -93,16 +86,6 @@ mod tests {
                 WorkspaceMode::Multiple
             ),
             Path::new("/project/.zicode")
-        );
-    }
-    #[test]
-    fn startup_ignores_old_project_and_session_selection() {
-        assert_eq!(
-            default_startup(
-                "/fixed/system".into(),
-                Some(("/old/project".into(), "/old/session".into()))
-            ),
-            ("/fixed/system".into(), None)
         );
     }
 }

@@ -76,9 +76,7 @@ mod desktop_single_instance;
 mod desktop_startup_gate;
 mod desktop_startup_timing;
 mod startup_sessions;
-use startup_sessions::{
-    ensure_agent_inbox_session, find_latest_session_boot_target, select_fresh_startup_target,
-};
+use startup_sessions::ensure_agent_inbox_session;
 #[cfg(test)]
 use startup_sessions::session_dir_name;
 mod desktop_tool_shortcuts;
@@ -713,27 +711,10 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
         .list_workspaces()?;
     restore_startup::apply(app.handle(), &restore_workspaces)?;
     desktop_startup_timing::mark("restore_checked");
-    // Include every registered workspace's `.zicode/sessions` when resuming
-    // the most recently used session (legacy app-data roots still apply).
     let initial_app = browser::startup::initial_app()?;
     let tools_only = matches!(initial_app, Some("core.tools" | "com.zicode.browser"));
-    let workspace_session_roots: Vec<PathBuf> = if tools_only {
-        Vec::new()
-    } else {
-        let metadata = metadata
-            .lock()
-            .map_err(|_| "ZiCode Studio Desktop metadata store is unavailable".to_string())?;
-        let mut roots = Vec::new();
-        for (_, path) in metadata.list_workspaces()? {
-            let root = PathBuf::from(&path);
-            if root.is_dir() {
-                roots.push(app_paths::workspace_app_dir(&root, &system_root).join("sessions"));
-            }
-        }
-        roots
-    };
-    let (cwd, session_path) = if tools_only {
-        let root = explorer_entry::file()
+    let entry_root = if tools_only {
+        explorer_entry::file()
             .and_then(Path::parent)
             .or_else(|| {
                 explorer_entry::selection()
@@ -741,17 +722,14 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
                     .and_then(|file| file.parent())
             })
             .or_else(|| explorer_entry::folder().filter(|_| !explorer_entry::drive_root_folder()))
-            .unwrap_or(&default_cwd);
-        (root.to_string_lossy().into_owned(), None)
     } else {
-        match explorer_entry::folder() {
-            Some(folder) => (folder.to_string_lossy().into_owned(), None),
-            None => select_fresh_startup_target(
-                default_cwd.to_string_lossy().into_owned(),
-                find_latest_session_boot_target(&workspace_session_roots),
-            ),
-        }
+        explorer_entry::folder()
     };
+    // A normal launch starts a fresh session in the default workspace.
+    let cwd = entry_root
+        .unwrap_or(&default_cwd)
+        .to_string_lossy()
+        .into_owned();
     let workspace_id = metadata
         .lock()
         .map_err(|_| "ZiCode Studio Desktop metadata store is unavailable".to_string())?
@@ -828,8 +806,7 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
             host.start_tool_session(target.clone())?;
             desktop_startup_timing::mark("tools_session_initialized");
         } else {
-            let mut launch =
-                launch_resolver.native_launch_spec(&cwd, session_path.as_deref(), &target)?;
+            let mut launch = launch_resolver.native_launch_spec(&cwd, None, &target)?;
             host.configure_plugin_broker(&target, &mut launch)?;
             runtimes.spawn(target.clone(), launch)?;
             desktop_startup_timing::mark("pi_process_spawned");
@@ -1298,7 +1275,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{select_fresh_startup_target, session_dir_name};
+    use super::session_dir_name;
     use std::path::PathBuf;
 
     #[test]
@@ -1312,17 +1289,5 @@ mod tests {
         let long = PathBuf::from(format!("C:\\{}\\workspace", "a".repeat(300)));
         let long_name = session_dir_name(&long);
         assert!(long_name.chars().count() <= 124);
-    }
-
-    #[test]
-    fn always_starts_in_default_workspace_without_resuming_a_session() {
-        let selected = select_fresh_startup_target(
-            "/home/user".to_string(),
-            Some((
-                "/work/project".to_string(),
-                "/sessions/old-session.jsonl".to_string(),
-            )),
-        );
-        assert_eq!(selected, ("/home/user".to_string(), None));
     }
 }
