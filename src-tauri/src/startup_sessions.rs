@@ -1,7 +1,4 @@
-use crate::{
-    app_paths, spawn_fresh_runtime, workspace_mode, HostServer, NativePiManagerState,
-    WorkspaceLauncher,
-};
+use crate::{app_paths, spawn_fresh_runtime, HostServer, NativePiManagerState, WorkspaceLauncher};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
@@ -188,60 +185,4 @@ fn extract_session_cwd(session_path: &Path) -> Option<String> {
         return Some(cwd.to_string());
     }
     None
-}
-
-/// Collect every `.jsonl` session file below a directory (recursive). Works
-/// for both the legacy app-data layout (`instances/<key>/sessions/*.jsonl`)
-/// and the workspace `.zicode/sessions` layout.
-fn collect_jsonl_files(root: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_jsonl_files(&path, files);
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
-            files.push(path);
-        }
-    }
-}
-
-pub(crate) fn find_latest_session_boot_target(extra_roots: &[PathBuf]) -> Option<(String, String)> {
-    let sessions_root = app_paths::sessions_root().ok()?;
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if sessions_root.exists() {
-        collect_jsonl_files(&sessions_root, &mut candidates);
-    } else {
-        log::info!(
-            "[picot-native] startup target skipped: sessions dir not found at {}",
-            sessions_root.display()
-        );
-    }
-    if let Ok(instances_root) = app_paths::data_root().map(|root| root.join("instances")) {
-        if instances_root.is_dir() {
-            collect_jsonl_files(&instances_root, &mut candidates);
-        }
-    }
-    for root in extra_roots {
-        collect_jsonl_files(root, &mut candidates);
-    }
-
-    let latest = candidates
-        .into_iter()
-        .filter_map(|path| {
-            let mtime = fs::metadata(&path).ok()?.modified().ok()?;
-            Some((mtime, path))
-        })
-        .max_by_key(|(mtime, _)| *mtime)?;
-    let session_path = latest.1;
-    let cwd = extract_session_cwd(&session_path)?;
-    Some((cwd, session_path.to_string_lossy().to_string()))
-}
-
-pub(crate) fn select_fresh_startup_target(
-    home_cwd: String,
-    latest_session: Option<(String, String)>,
-) -> (String, Option<String>) {
-    workspace_mode::default_startup(home_cwd, latest_session)
 }
