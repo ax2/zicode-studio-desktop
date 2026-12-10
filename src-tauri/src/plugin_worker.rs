@@ -23,6 +23,9 @@ pub(crate) mod resource_output;
 #[cfg(test)]
 #[path = "plugin_worker_resource_process_tests.rs"]
 mod resource_process_tests;
+#[cfg(test)]
+#[path = "plugin_worker_table_merge_tests.rs"]
+mod table_merge_tests;
 #[path = "plugin_worker_resource_reads.rs"]
 mod resource_reads;
 #[path = "plugin_worker_resource_writes.rs"]
@@ -280,14 +283,15 @@ fn execute_wasi_bundle_with_reads(
     let markdown_profile = crate::plugin_resource_execution::markdown::selected(request.execution_profile.as_deref());
     let digest_profile = crate::plugin_resource_execution::file_digest::selected(request.execution_profile.as_deref());
     let encoding_profile = crate::plugin_resource_execution::encoding::operation(request.execution_profile.as_deref());
-    use crate::plugin_resource_execution::{json_compare, shortcut_profile};
+    use crate::plugin_resource_execution::{json_compare, shortcut_profile, table_merge};
+    let table_merge_profile = table_merge::selected(request.execution_profile.as_deref());
     let shortcut_profile_selected = shortcut_profile::selected(request.execution_profile.as_deref());
     let json_compare_profile = crate::plugin_resource_execution::json_file_selected(request.execution_profile.as_deref());
     let output_profile = resource_output::Profile::negotiate(
         binary.then_some(if metadata_profile { resource_output::Profile::METADATA_NAME } else { resource_output::PROFILE }),
         request.execution_profile.as_deref(),
     )?.unwrap_or(resource_output::Profile::Draft1);
-    if request.execution_profile.is_some() && !image_resize_profile && !regex_replace_profile && !metadata_profile && !markdown_profile && !digest_profile && !digest_stream && !json_compare_profile && !shortcut_profile_selected && encoding_profile.is_none() {
+    if request.execution_profile.is_some() && !image_resize_profile && !regex_replace_profile && !metadata_profile && !markdown_profile && !digest_profile && !digest_stream && !json_compare_profile && !shortcut_profile_selected && !table_merge_profile && encoding_profile.is_none() {
         return Err("Unsupported resource execution profile".into());
     }
     if image_resize_profile && (!resource_mode || !binary) {
@@ -321,6 +325,14 @@ fn execute_wasi_bundle_with_reads(
         shortcut_profile::validate_inputs(&request.plugin_id, request.capability_id.as_deref(),
             descriptors.iter().map(|(resource, length)| (resource.mime_type.as_str(), *length)))?;
         shortcut_profile::validate_parameters(&request.input)?;
+    }
+    if table_merge_profile {
+        if !binary || module_snapshot.is_none() || request.command_id.is_some() {
+            return Err("Table merge requires authorized resources".into());
+        }
+        table_merge::validate_inputs(&request.plugin_id, request.capability_id.as_deref(),
+            descriptors.iter().map(|(resource, length)| (resource.mime_type.as_str(), *length)))?;
+        table_merge::validate_parameters(&request.input)?;
     }
     if json_compare_profile {
         let count = crate::plugin_resource_execution::json_file_input_count(request.execution_profile.as_deref(), &request.plugin_id, request.capability_id.as_deref());
@@ -364,7 +376,7 @@ fn execute_wasi_bundle_with_reads(
     let input = serde_json::to_vec(&envelope)
         .map_err(|error| format!("Cannot encode WASI input: {error}"))?;
     let stdin = MemoryInputPipe::new(input);
-    let stdout = MemoryOutputPipe::new(1024 * 1024);
+    let stdout = MemoryOutputPipe::new(if table_merge_profile { table_merge::MAX_METADATA } else { 1024 * 1024 });
     let stderr = MemoryOutputPipe::new(64 * 1024);
     let mut config = Config::new();
     // These command workers are freshly compiled per invocation. Prefer cold
@@ -427,7 +439,7 @@ fn execute_wasi_bundle_with_reads(
                 crate::plugin_resource_execution::IMAGE_RESIZE_MEMORY_MIB
             } else if encoding_profile.is_some() {
                 crate::plugin_resource_execution::encoding::MEMORY_MIB
-            } else if digest_stream || json_compare_profile || shortcut_profile_selected {
+            } else if digest_stream || json_compare_profile || shortcut_profile_selected || table_merge_profile {
                 64
             } else if resource_mode {
                 256
@@ -437,7 +449,7 @@ fn execute_wasi_bundle_with_reads(
                 * 1024,
         )
         .instances(1)
-        .memories(if image_resize_profile || metadata_profile || markdown_profile || json_compare_profile || shortcut_profile_selected { 1 } else { 2 })
+        .memories(if image_resize_profile || metadata_profile || markdown_profile || json_compare_profile || shortcut_profile_selected || table_merge_profile { 1 } else { 2 })
         .tables(4)
         .build();
     let mut store = Store::new(
@@ -465,6 +477,8 @@ fn execute_wasi_bundle_with_reads(
             crate::plugin_resource_execution::file_digest::FUEL
         } else if json_compare_profile {
             json_compare::FUEL
+        } else if table_merge_profile {
+            table_merge::FUEL
         } else if let Some(encoding) = encoding_profile {
             encoding.fuel()
         } else {
@@ -513,8 +527,11 @@ fn execute_wasi_bundle_with_reads(
         compiled.as_millis(),
         started.elapsed().as_millis()
     );
-    let result = serde_json::from_slice(&bytes)
-        .map_err(|_| "WASI module stdout must be one JSON value".to_string())?;
+    let result = if table_merge_profile {
+        crate::plugin_json_decode::parse(&bytes)
+    } else {
+        serde_json::from_slice(&bytes)
+    }.map_err(|_| "WASI module stdout must be one JSON value".to_string())?;
     let mut state = store.into_data();
     state.reads.finish()?;
     let resources = state.writes.finish()?;

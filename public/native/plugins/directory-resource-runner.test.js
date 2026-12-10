@@ -11,6 +11,7 @@ function fixture(overrides = {}, maxResources = 1, directory = false, receiver =
   const tool = { pluginId: "receiver", capabilityId: "consume", title: "Consume", applicationName: "Receiver", version: "1", runtime: "wasi", ...receiver };
   const profile = receiver?.resourceInputProfile ?? "resource.wasi.input.draft2";
   const detail = { pluginId: tool.pluginId, version: "1", revision: "a".repeat(64), enabled: true, resourceInputProfile: profile, capability: { id: tool.capabilityId, inputSchema: {}, ...(receiver?.executionProfile ? { executionProfile: receiver.executionProfile } : {}), ...(receiver?.resourceInputMimeTypes ? { resourceInputMimeTypes: receiver.resourceInputMimeTypes } : {}), ...(maxResources > 1 ? { resourceInputMax: maxResources } : {}) }, permissions: [{ name: "resource.read", granted: true }, ...(directory ? [{ name: "resource.directory.read", granted: true }] : [])] };
+  if (receiver?.resourceInputMin) detail.capability.resourceInputMin = receiver.resourceInputMin;
   if (receiver?.nativeDigestStream) detail.nativeDigestStream = true;
   if (receiver?.directoryUsage === true) detail.permissions.push({ name: "resource.directory.usage.read", granted: true });
   if (receiver?.duplicateFiles === true) detail.permissions.push({ name: "resource.directory.duplicates.read", granted: true });
@@ -813,6 +814,39 @@ describe("directory-owned resource execution", () => {
     expect(document.body.textContent).toContain("Execution outcome is unknown");
     expect(document.body.textContent).not.toContain("E:\\secret");
     expect(f.button("Execute tool").disabled).toBe(true);
+  });
+  it.each([
+    ["worker_fuel_exhausted", "This merge exceeded its computation limit"],
+    ["resource_input_too_large", "Each table file must be 64 KiB or smaller"],
+  ])("explains table file limit %s without exposing Worker details", async (code, expected) => {
+    const f = fixture({}, 1, false, {
+      pluginId: "com.zicode.devtools.table-merge-file",
+      capabilityId: "devtools.table-merge-file.left",
+      executionProfile: "resource.wasi.table-merge.v1",
+    });
+    await f.share();
+    f.gateway.invokeResource.mockRejectedValue({ code, message: "private report" });
+    f.button("Execute tool").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain(expected));
+    expect(document.body.textContent).not.toContain("private report");
+    expect(f.onSuccess).not.toHaveBeenCalled();
+  });
+  it("cannot run the two-table tool with only one selected file", () => {
+    const f = fixture({}, 2, false, {
+      pluginId: "com.zicode.devtools.table-merge-file",
+      capabilityId: "devtools.table-merge-file.left",
+      executionProfile: "resource.wasi.table-merge.v1",
+      resourceInputMin: 2,
+    });
+    const input = document.querySelector('input[type="file"]');
+    Object.defineProperty(input, "files", { value: [{
+      name: "left.csv", size: 3, type: "text/csv", arrayBuffer: vi.fn(),
+    }] });
+    input.dispatchEvent(new Event("change"));
+    expect(f.button("Confirm file sharing").disabled).toBe(true);
+    expect(f.button("Execute tool").disabled).toBe(true);
+    expect(f.gateway.prepareResource).not.toHaveBeenCalled();
+    expect(f.gateway.invokeResource).not.toHaveBeenCalled();
   });
   it("runs only the fixed built-in Host image, OCR and text receivers after explicit file confirmation", async () => {
     for (const receiver of [

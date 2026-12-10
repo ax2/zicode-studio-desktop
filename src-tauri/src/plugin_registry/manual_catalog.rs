@@ -475,6 +475,13 @@ impl PluginRegistry {
         {
             capability["resourceInputMin"] = json!(2);
         }
+        use crate::plugin_resource_execution::table_merge;
+        if capability["executionProfile"] == table_merge::PROFILE
+            && table_merge::matches_capability(&request.plugin_id, Some(&request.capability_id))
+        {
+            capability["resourceInputMin"] = json!(2);
+            capability["resourceInputLabels"] = json!(["Left table file", "Right table file"]);
+        }
         let permissions: Vec<_> = plugin.manifest.permissions.required.iter()
             .chain(plugin.manifest.permissions.optional.iter()).map(|permission| {
                 let granted = self.plugin_permission_granted(&request.scene_id, plugin, &permission.name);
