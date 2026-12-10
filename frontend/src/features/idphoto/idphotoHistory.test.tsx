@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
-import { createIdPhotoApp } from "./IdPhotoApp";
+import { setupIdPhotoApp } from "./index";
 import { type HistoryPreview, IdPhotoHistory } from "./IdPhotoHistory";
 
 const first = "idphoto-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png";
@@ -22,7 +22,7 @@ it("loads saved layouts from the existing app and downloads only the selected ou
   });
   const root = document.createElement("div");
   document.body.append(root);
-  const app = createIdPhotoApp({
+  const app = setupIdPhotoApp({
     gateway: { layout: vi.fn() },
     history: { fetch },
     getTarget: () => scope,
@@ -69,7 +69,7 @@ it("ignores an earlier PNG preview after selecting another saved layout", async 
 it("keeps the saved-layout entry out of clients without a desktop history transport", async () => {
   const root = document.createElement("div");
   document.body.append(root);
-  const app = createIdPhotoApp({
+  const app = setupIdPhotoApp({
     gateway: { layout: vi.fn() },
     getTarget: () => scope,
     notify: vi.fn(),

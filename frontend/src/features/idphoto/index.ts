@@ -15,8 +15,7 @@ export { IdPhotoHttpGateway } from "./idphotoStore";
 // Keep the setupXxxApp contract used by the vanilla plugin shell.
 export function setupIdPhotoApp(options: IdPhotoAppOptions) {
   return createIdPhotoApp({
+    ...options,
     gateway: options.gateway ?? new IdPhotoHttpGateway(),
-    getTarget: options.getTarget,
-    notify: options.notify,
   });
 }
