@@ -49,9 +49,18 @@ function Read-Candidate([string]$Path, [string]$ExecutableSha256, [string]$Notes
 
 function Wait-QuietProfile([string]$Profile) {
   $lock = Join-Path $Profile 'profile.lock'
-  if (!(Test-Path -LiteralPath $lock -PathType Leaf)) { return }
-  $handle = [IO.File]::Open($lock, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-  $handle.Dispose()
+  $deadline = [DateTime]::UtcNow.AddSeconds(6)
+  while (Test-Path -LiteralPath $lock -PathType Leaf) {
+    try {
+      $handle = [IO.File]::Open($lock, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+      $handle.Dispose()
+      return
+    } catch {
+      $cause = $_.Exception.GetBaseException()
+      if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 0xFFFF) -notin 32, 33 -or [DateTime]::UtcNow -ge $deadline) { throw }
+      Start-Sleep -Milliseconds 100
+    }
+  }
 }
 
 $old = $null

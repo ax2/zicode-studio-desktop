@@ -33,9 +33,9 @@ function Get-NotesCandidateEnvironment([string]$Root) {
   }
   $variables['TEMP'] = [IO.Directory]::CreateDirectory((Join-Path $Root 'temp')).FullName
   $variables['TMP'] = $variables['TEMP']
-  $variables['APPDATA'] = [IO.Directory]::CreateDirectory((Join-Path $Root 'roaming')).FullName
-  $variables['LOCALAPPDATA'] = [IO.Directory]::CreateDirectory((Join-Path $Root 'local')).FullName
   $variables['USERPROFILE'] = [IO.Directory]::CreateDirectory((Join-Path $Root 'home')).FullName
+  $variables['APPDATA'] = [IO.Directory]::CreateDirectory((Join-Path $variables['USERPROFILE'] 'AppData/Roaming')).FullName
+  $variables['LOCALAPPDATA'] = [IO.Directory]::CreateDirectory((Join-Path $variables['USERPROFILE'] 'AppData/Local')).FullName
   $variables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1'
   return [string[]]@($variables.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
 }
@@ -136,9 +136,18 @@ function Remove-NotesCandidateFiles([string]$Root) {
   $directory = Get-Item -LiteralPath $Root
   $expectedParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')
   if (!$directory.PSIsContainer -or $directory.Parent.FullName.TrimEnd('\','/') -ine $expectedParent -or
-      $directory.Name -cnotlike 'studio-notes-restart-*' -or $directory.Attributes -band [IO.FileAttributes]::ReparsePoint -or
-      (Get-ChildItem -LiteralPath $directory.FullName -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1)) {
-    throw 'Refusing to remove a directory outside the unlinked Notes verification fixture'
+      $directory.Name -cnotlike 'studio-notes-restart-*' -or $directory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw 'Refusing to remove a directory outside the Notes verification fixture'
+  }
+  $links = @(Get-ChildItem -LiteralPath $directory.FullName -Recurse -Force -Attributes ReparsePoint)
+  if ($links.Count) {
+    # Windows may create this compatibility junction inside the fake user home.
+    $cache = Join-Path $directory.FullName 'home/AppData/Local/Microsoft/Windows/INetCache'
+    if ($links.Count -ne 1 -or $links[0].FullName -ine (Join-Path $cache 'Content.IE5') -or
+        $links[0].LinkType -cne 'Junction' -or $links[0].Target -ine (Join-Path $cache 'IE')) {
+      throw 'Refusing to recurse through an unexpected link in the Notes verification fixture'
+    }
+    [IO.Directory]::Delete($links[0].FullName, $false)
   }
   Remove-Item -LiteralPath $directory.FullName -Recurse -Force
 }
