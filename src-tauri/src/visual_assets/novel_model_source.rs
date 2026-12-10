@@ -27,6 +27,8 @@ pub(super) struct Model {
     name: String,
     endpoint: String,
     requires_key: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    supports_images: bool,
 }
 
 #[derive(Deserialize, Serialize)]
