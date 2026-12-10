@@ -4,7 +4,7 @@ use crate::plugin_capabilities::detached_worker::Invocation;
 use crate::web_watch;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const WATCH_PLUGIN_ID: &str = "com.zicode.watch";
+pub(super) const WATCH_PLUGIN_ID: &str = "com.zicode.watch";
 type WatchApiError = (StatusCode, Json<Value>);
 
 #[derive(Deserialize)]
@@ -157,11 +157,16 @@ pub(super) async fn check_watch_http(
     State(state): State<Arc<HostState>>,
     Json(request): Json<WatchIdRequest>,
 ) -> Result<Json<Value>, WatchApiError> {
-    run_watch_check(state, request, web_watch::fetch_page).await
+    let fetch_state = state.clone();
+    run_watch_check(state, request, move |url| {
+        fetch_watch_page(&fetch_state, url)
+    })
+    .await
 }
 
 struct WatchCheckScope {
     root: PathBuf,
+    workspace_generation: uuid::Uuid,
     execution_revision: (uuid::Uuid, uuid::Uuid),
 }
 
@@ -173,6 +178,30 @@ fn watch_scope_changed() -> WatchApiError {
     )
 }
 
+pub(super) fn watch_workspace_gate(
+    state: &HostState,
+    workspace_id: &str,
+) -> Result<Arc<Mutex<WorkspaceWriteState>>, WatchApiError> {
+    // A request for an unregistered ID must not reserve a write gate.
+    watch_workspace_root(state, workspace_id)?;
+    state
+        .workspace_write_gates
+        .gate(workspace_id)
+        .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "workspace_unavailable"))
+}
+
+pub(super) fn lock_watch_workspace(
+    gate: &Mutex<WorkspaceWriteState>,
+) -> Result<std::sync::MutexGuard<'_, WorkspaceWriteState>, WatchApiError> {
+    let workspace = gate
+        .lock()
+        .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "workspace_unavailable"))?;
+    if workspace.closed {
+        return Err(watch_scope_changed());
+    }
+    Ok(workspace)
+}
+
 fn with_current_watch_scope<T>(
     state: &HostState,
     request: &WatchIdRequest,
@@ -180,13 +209,14 @@ fn with_current_watch_scope<T>(
     action: impl FnOnce(&PluginRegistry) -> Result<T, WatchApiError>,
 ) -> Result<T, WatchApiError> {
     let unavailable = || api_error(StatusCode::SERVICE_UNAVAILABLE, "workspace_unavailable");
-    // Closing or re-registering a workspace uses the same write gate first.
+    // The captured workspace already has a gate, even after it is closed or removed.
+    // Keep the gate through the commit so the same workspace cannot reopen.
     let gate = state
         .workspace_write_gates
         .gate(&request.workspace_id)
         .map_err(|_| unavailable())?;
-    let closed = gate.lock().map_err(|_| unavailable())?;
-    if *closed {
+    let workspace = lock_watch_workspace(&gate)?;
+    if workspace.generation != scope.workspace_generation {
         return Err(watch_scope_changed());
     }
     let registry = watch_registry(state)?;
@@ -212,10 +242,13 @@ async fn run_watch_check(
     fetch: impl FnOnce(&reqwest::Url) -> Result<(Vec<u8>, Option<String>), String> + Send + 'static,
 ) -> Result<Json<Value>, WatchApiError> {
     let scope = {
+        let gate = watch_workspace_gate(&state, &request.workspace_id)?;
+        let workspace = lock_watch_workspace(&gate)?;
         let registry = watch_registry(&state)?;
         watch_registry_access(&registry, &request.scene_id, WatchAccess::Network)?;
         WatchCheckScope {
             root: watch_workspace_root(&state, &request.workspace_id)?,
+            workspace_generation: workspace.generation,
             execution_revision: registry.execution_revision(&request.scene_id, WATCH_PLUGIN_ID),
         }
     };
@@ -242,16 +275,16 @@ async fn run_watch_check(
 }
 
 #[cfg(test)]
-pub(super) type CapabilityWatchFetch =
+pub(super) type WatchFetch =
     Arc<dyn Fn(&reqwest::Url) -> Result<(Vec<u8>, Option<String>), String> + Send + Sync>;
 
-fn fetch_for_capability(
+fn fetch_watch_page(
     _state: &HostState,
     url: &reqwest::Url,
 ) -> Result<(Vec<u8>, Option<String>), String> {
     #[cfg(test)]
     {
-        let fetch = _state.capability_watch_fetch.lock().unwrap().clone();
+        let fetch = _state.watch_fetch.lock().unwrap().clone();
         if let Some(fetch) = fetch {
             return fetch(url);
         }
@@ -265,7 +298,7 @@ pub(super) fn run_watch_capability(
     cancelled: &AtomicBool,
     authorize: impl Fn(&PluginRegistry) -> Result<(), WatchApiError>,
 ) -> Result<Value, WatchApiError> {
-    let (call, root, execution_revision) = job.watch_scope();
+    let (call, root, workspace_generation, execution_revision) = job.watch_scope();
     let request = WatchIdRequest {
         scene_id: call.scene_id.clone(),
         workspace_id: call.workspace_id.clone(),
@@ -276,6 +309,7 @@ pub(super) fn run_watch_capability(
     };
     let scope = WatchCheckScope {
         root: root.to_path_buf(),
+        workspace_generation,
         execution_revision,
     };
     let check_failed = |message| {
@@ -297,7 +331,7 @@ pub(super) fn run_watch_capability(
             web_watch::prepare_check(&scope.root, &request.id).map_err(check_failed)
         })?;
         let url = web_watch::validate_url(&before.url).map_err(check_failed)?;
-        let (bytes, title) = fetch_for_capability(state, &url).map_err(check_failed)?;
+        let (bytes, title) = fetch_watch_page(state, &url).map_err(check_failed)?;
         with_current_watch_scope(state, &request, &scope, |registry| {
             let mut broker = state.capability_broker.lock().map_err(|_| {
                 api_error(

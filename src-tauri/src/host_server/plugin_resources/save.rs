@@ -88,7 +88,7 @@ pub(in crate::host_server) async fn prepare(
         let write_guard = write_gate
             .lock()
             .map_err(|_| rejected("resource_store_unavailable"))?;
-        if *write_guard {
+        if write_guard.closed {
             return Err(rejected("resource_workspace_closed"));
         }
         let root = save_files::location(&workspace, false)?;
@@ -129,7 +129,7 @@ pub(in crate::host_server) async fn commit(
             .map_err(|_| rejected("resource_store_unavailable"))?;
         let write_guard = write_gate.lock()
             .map_err(|_| rejected("resource_store_unavailable"))?;
-        if *write_guard { return Err(rejected("resource_workspace_closed")); }
+        if write_guard.closed { return Err(rejected("resource_workspace_closed")); }
         let (grant, chunks) = {
             let mut store = state.plugin_resources.lock().map_err(|_| rejected("resource_store_unavailable"))?;
             let grant = store.save_grant(&request.source, &request.grant_id, &proof, &destination_proof)?;

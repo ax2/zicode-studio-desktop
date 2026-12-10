@@ -159,7 +159,7 @@ impl CapabilityBroker {
         registry: &PluginRegistry,
         invocation: CapabilityInvocation,
     ) -> Result<Value, CapabilityError> {
-        self.invoke_cancellable(registry, invocation, None)
+        self.invoke_cancellable(registry, invocation, None, None)
     }
 
     pub fn invoke_cancellable(
@@ -167,6 +167,7 @@ impl CapabilityBroker {
         registry: &PluginRegistry,
         invocation: CapabilityInvocation,
         cancelled: Option<&AtomicBool>,
+        watch_generation: Option<uuid::Uuid>,
     ) -> Result<Value, CapabilityError> {
         let started = Instant::now();
         let input_bytes = serde_json::to_vec(&invocation.input).map_err(|_| {
@@ -223,7 +224,7 @@ impl CapabilityBroker {
                 "This invocation is already running",
             ))
         } else if let Some(key) = &cache_key {
-            self.invoke_cached(registry, &invocation, key, &request_hash, cancelled)
+            self.invoke_cached(registry, &invocation, key, &request_hash, cancelled, watch_generation)
         } else {
             self.invoke_uncached(registry, &invocation, cancelled)
         };
@@ -1035,7 +1036,7 @@ mod tests {
         let flag = std::sync::atomic::AtomicBool::new(true);
         assert_eq!(
             broker
-                .invoke_cancellable(&registry, invocation.clone(), Some(&flag))
+                .invoke_cancellable(&registry, invocation.clone(), Some(&flag), None)
                 .unwrap_err()
                 .code,
             "worker_cancelled"
@@ -1046,7 +1047,7 @@ mod tests {
         assert!(!audit.contains("private-cancel-test-input"));
         flag.store(false, std::sync::atomic::Ordering::Release);
         assert!(broker
-            .invoke_cancellable(&registry, invocation, Some(&flag))
+            .invoke_cancellable(&registry, invocation, Some(&flag), None)
             .is_ok());
         assert_eq!(broker.idempotency.len(), 1);
         drop(broker);

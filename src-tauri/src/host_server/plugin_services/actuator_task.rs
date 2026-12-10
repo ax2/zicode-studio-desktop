@@ -36,7 +36,7 @@ impl ActuatorTask {
                 .gate(&workspace_id)
                 .map_err(|_| "task_workspace_unavailable")?;
             let closed = gate.lock().map_err(|_| "task_workspace_unavailable")?;
-            if *closed {
+            if closed.closed {
                 return Ok(None);
             }
             let registry = state.plugins.lock().map_err(|_| "registry_unavailable")?;
@@ -124,7 +124,7 @@ impl ActuatorTask {
                     .http_get_grants
                     .lock()
                     .map_err(|_| "http_service_unavailable")?;
-                let next = if *closed {
+                let next = if closed.closed {
                     State::Interrupted
                 } else if grant_version
                     != (grants.revision_for(&owner.plugin_id), grants.generation)

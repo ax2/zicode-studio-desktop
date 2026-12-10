@@ -39,8 +39,13 @@ pub(crate) struct Invocation {
 }
 
 enum InvocationTarget {
-    Worker { module_hash: String },
-    Watch { root: PathBuf },
+    Worker {
+        module_hash: String,
+    },
+    Watch {
+        root: PathBuf,
+        generation: uuid::Uuid,
+    },
 }
 
 pub(super) fn is_watch_check(registry: &PluginRegistry, request: &CapabilityInvocation) -> bool {
@@ -62,12 +67,13 @@ impl Invocation {
     ) -> (
         &CapabilityInvocation,
         &std::path::Path,
+        uuid::Uuid,
         (uuid::Uuid, uuid::Uuid),
     ) {
-        let InvocationTarget::Watch { root } = &self.target else {
+        let InvocationTarget::Watch { root, generation } = &self.target else {
             unreachable!("Only Watch jobs have a workspace scope");
         };
-        (&self.request, root, self.epoch)
+        (&self.request, root, *generation, self.epoch)
     }
 
     fn authority(&self) -> cache_authority::Authority {
@@ -77,9 +83,9 @@ impl Invocation {
                 &self.capability,
                 Some(module_hash.clone()),
             ),
-            InvocationTarget::Watch { root } => {
+            InvocationTarget::Watch { root, generation } => {
                 cache_authority::Authority::new(self.epoch, &self.capability, None)
-                    .with_workspace_root(root.clone())
+                    .with_workspace_scope(root.clone(), *generation)
             }
         }
     }
@@ -91,9 +97,17 @@ impl CapabilityBroker {
         registry: &PluginRegistry,
         request: CapabilityInvocation,
         cancelled: &AtomicBool,
+        watch_generation: Option<uuid::Uuid>,
     ) -> Dispatch {
         // Web Watch releases the locks while it reads the public page.
         let watch = is_watch_check(registry, &request);
+        if watch && watch_generation.is_none() {
+            return Dispatch::Complete(Err(CapabilityError::new(
+                "workspace_unavailable",
+                "Web Watch requires an open workspace scope",
+            )));
+        }
+        let watch_generation = watch_generation.filter(|_| watch);
         let external = registry
             .plugin_origin(&request.plugin_id)
             .is_some_and(|origin| origin != PluginOrigin::BuiltIn);
@@ -115,7 +129,12 @@ impl CapabilityBroker {
                     || (!watch && self.worker_reservations.contains_key(key))
             })
         {
-            return Dispatch::Complete(self.invoke_cancellable(registry, request, Some(cancelled)));
+            return Dispatch::Complete(self.invoke_cancellable(
+                registry,
+                request,
+                Some(cancelled),
+                watch_generation,
+            ));
         }
         let started = Instant::now();
         let input = match serde_json::to_vec(&request.input) {
@@ -170,10 +189,11 @@ impl CapabilityBroker {
             }
             let capability = self.current_capability(registry, &request)?;
             validate_value(&capability.input_schema, &request.input, "$")?;
-            let (target, launch) = if watch {
+            let (target, launch) = if let Some(generation) = watch_generation {
                 (
                     InvocationTarget::Watch {
                         root: self.workspace_root(&request.workspace_id)?,
+                        generation,
                     },
                     None,
                 )

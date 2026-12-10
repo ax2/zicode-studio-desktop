@@ -6,7 +6,7 @@ pub(super) struct Authority {
     revision: (uuid::Uuid, uuid::Uuid),
     capability: String,
     module_hash: Option<String>,
-    workspace_root: Option<PathBuf>,
+    workspace: Option<(PathBuf, uuid::Uuid)>,
 }
 
 impl Authority {
@@ -21,12 +21,12 @@ impl Authority {
                 &serde_json::to_vec(capability).expect("Capability is serializable"),
             ),
             module_hash,
-            workspace_root: None,
+            workspace: None,
         }
     }
 
-    pub(super) fn with_workspace_root(mut self, root: PathBuf) -> Self {
-        self.workspace_root = Some(root);
+    pub(super) fn with_workspace_scope(mut self, root: PathBuf, generation: uuid::Uuid) -> Self {
+        self.workspace = Some((root, generation));
         self
     }
 
@@ -35,6 +35,7 @@ impl Authority {
         registry: &PluginRegistry,
         request: &CapabilityInvocation,
         capability: &PluginCapabilityDescriptor,
+        watch_generation: Option<uuid::Uuid>,
     ) -> Result<Self, CapabilityError> {
         let external = registry
             .plugin_origin(&request.plugin_id)
@@ -49,7 +50,14 @@ impl Authority {
             },
         );
         Ok(if detached_worker::is_watch_check(registry, request) {
-            authority.with_workspace_root(broker.workspace_root(&request.workspace_id)?)
+            let generation = watch_generation.ok_or_else(|| {
+                CapabilityError::new(
+                    "workspace_unavailable",
+                    "Web Watch requires an open workspace scope",
+                )
+            })?;
+            authority
+                .with_workspace_scope(broker.workspace_root(&request.workspace_id)?, generation)
         } else {
             authority
         })
@@ -64,6 +72,7 @@ impl CapabilityBroker {
         key: &str,
         request_hash: &str,
         cancelled: Option<&AtomicBool>,
+        watch_generation: Option<uuid::Uuid>,
     ) -> Result<Value, CapabilityError> {
         let capability = self.current_capability(registry, request)?;
         if let Some(cached) = self.idempotency.get(key) {
@@ -74,17 +83,18 @@ impl CapabilityBroker {
                 ));
             }
             validate_value(&capability.input_schema, &request.input, "$")?;
-            let authority = Authority::current(self, registry, request, &capability)?;
+            let authority =
+                Authority::current(self, registry, request, &capability, watch_generation)?;
             if authority != cached.authority {
                 return Err(CapabilityError::new("idempotency_authority_changed", "Previous call cannot be replayed after plugin or permission changes; review its effect before a new call"));
             }
             output_contract::validate_result(&capability, &cached.result)?;
             return Ok(cached.result.clone());
         }
-        let authority = Authority::current(self, registry, request, &capability)?;
+        let authority = Authority::current(self, registry, request, &capability, watch_generation)?;
         let result = self.invoke_uncached(registry, request, cancelled)?;
         let current = self.current_capability(registry, request)?;
-        if Authority::current(self, registry, request, &current)? != authority {
+        if Authority::current(self, registry, request, &current, watch_generation)? != authority {
             return Err(CapabilityError::new(
                 "capability_changed",
                 "Plugin changed during execution; review its effect before a new call",

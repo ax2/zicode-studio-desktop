@@ -86,7 +86,8 @@ fn prepare(
     registry: &PluginRegistry,
     request: &CapabilityInvocation,
 ) -> Box<Invocation> {
-    match broker.prepare_worker_invocation(registry, request.clone(), &AtomicBool::new(false)) {
+    match broker.prepare_worker_invocation(registry, request.clone(), &AtomicBool::new(false), None)
+    {
         Dispatch::Worker(job) => job,
         Dispatch::Complete(result) => panic!("Expected prepared Worker: {result:?}"),
         Dispatch::Watch(_) => panic!("Expected prepared Worker"),
@@ -112,13 +113,13 @@ fn reservations_replay_conflict_drop_and_audit_preserve_single_broker_state() {
             .unwrap(),
         value
     );
-    match broker.prepare_worker_invocation(&registry, request.clone(), &flag) {
+    match broker.prepare_worker_invocation(&registry, request.clone(), &flag, None) {
         Dispatch::Complete(Ok(cached)) => assert_eq!(cached, value),
         _ => panic!("Replay must not create another Worker"),
     }
     let mut changed = request;
     changed.input = json!({"text":"other"});
-    match broker.prepare_worker_invocation(&registry, changed, &flag) {
+    match broker.prepare_worker_invocation(&registry, changed, &flag, None) {
         Dispatch::Complete(Err(error)) => assert_eq!(error.code, "idempotency_conflict"),
         _ => panic!("Conflicting replay must be rejected"),
     }

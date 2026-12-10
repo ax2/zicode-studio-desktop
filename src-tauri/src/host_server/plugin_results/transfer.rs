@@ -365,6 +365,7 @@ fn commit_blocking(state: Arc<HostState>, request: Commit) -> Result<Json<Value>
                 input: mapped,
             },
             &cancelled,
+            None,
         );
         (
             result_id,

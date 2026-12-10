@@ -205,7 +205,7 @@ impl DelayedCapability {
         let (entered, waiting) = tokio::sync::oneshot::channel();
         let (release, allow_result) = std::sync::mpsc::channel();
         let channels = Mutex::new(Some((entered, allow_result)));
-        *state.capability_watch_fetch.lock().unwrap() = Some(Arc::new(move |url| {
+        *state.watch_fetch.lock().unwrap() = Some(Arc::new(move |url| {
             assert_eq!(url.as_str(), ORIGINAL_URL);
             let (entered, allow_result) =
                 channels.lock().unwrap().take().expect("One fetch per call");
@@ -339,6 +339,31 @@ async fn desktop_and_pi_watch_capabilities_revalidate_before_saving_and_replay_o
     response_json(permission("network.fetch", true), StatusCode::OK).await;
     response_json(permission("pi.tools.register", true), StatusCode::OK).await;
 
+    let unknown = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    for (path, request) in [
+        (
+            "/v2/watch/check",
+            json!({"sceneId":SCENE, "workspaceId":unknown, "id":WATCH_ID}),
+        ),
+        (
+            "/v2/plugin-capabilities/invoke",
+            json!({
+                "sceneId":SCENE, "workspaceId":unknown, "pluginId":WATCH_PLUGIN_ID,
+                "capabilityId":"watch.check", "input":{"id":WATCH_ID}
+            }),
+        ),
+    ] {
+        let rejected = response_json(desktop(path, request), StatusCode::BAD_REQUEST).await;
+        assert_eq!(rejected["error"]["code"], "workspace_unavailable");
+    }
+    assert!(!host
+        .state
+        .workspace_write_gates
+        .0
+        .lock()
+        .unwrap()
+        .contains_key(unknown));
+
     let stale = DelayedCapability::begin(&host.state, capability()).await;
     assert!(host.state.capability_broker.try_lock().is_ok());
     response_json(permission("network.fetch", false), StatusCode::OK).await;
@@ -384,6 +409,29 @@ async fn desktop_and_pi_watch_capabilities_revalidate_before_saving_and_replay_o
     host.register_workspace(WORKSPACE, workspace.clone())
         .unwrap();
 
+    let reopened_cache =
+        DelayedCapability::begin(&host.state, pi_tool("same-root-cache", WATCH_ID)).await;
+    let new_receipt = reopened_cache.finish(StatusCode::OK).await;
+    let checked = fs::read(&file).unwrap();
+    assert_eq!(
+        response_json(pi_tool("same-root-cache", WATCH_ID), StatusCode::OK).await,
+        new_receipt
+    );
+    let registered_root = host.state.data.workspace_root_path(WORKSPACE).unwrap();
+    host.register_workspace(WORKSPACE, workspace.clone())
+        .unwrap();
+    assert_eq!(
+        host.state.data.workspace_root_path(WORKSPACE).unwrap(),
+        registered_root
+    );
+    let stale_receipt =
+        response_json(pi_tool("same-root-cache", WATCH_ID), StatusCode::CONFLICT).await;
+    assert_eq!(
+        stale_receipt["error"]["code"],
+        "idempotency_authority_changed"
+    );
+    assert_eq!(fs::read(&file).unwrap(), checked);
+
     let changed_session =
         DelayedCapability::begin(&host.state, pi_tool("changed-session", WATCH_ID)).await;
     let bound = host
@@ -402,6 +450,43 @@ async fn desktop_and_pi_watch_capabilities_revalidate_before_saving_and_replay_o
     let desktop_result = desktop_check.finish(StatusCode::OK).await;
     assert_eq!(desktop_result["result"]["hash"], saved["result"]["hash"]);
     assert_eq!(desktop_result["result"]["changed"], false);
+
+    let check_http = || {
+        desktop(
+            "/v2/watch/check",
+            json!({
+                "sceneId":SCENE, "workspaceId":WORKSPACE, "id":WATCH_ID
+            }),
+        )
+    };
+    let checked = fs::read(&file).unwrap();
+    for request in [capability(), check_http()] {
+        let previous_workspace = DelayedCapability::begin(&host.state, request).await;
+        host.close_workspace(WORKSPACE).unwrap();
+        host.register_workspace(WORKSPACE, workspace.clone())
+            .unwrap();
+        assert_eq!(
+            host.state.data.workspace_root_path(WORKSPACE).unwrap(),
+            registered_root
+        );
+        let stale = previous_workspace.finish(StatusCode::CONFLICT).await;
+        assert_eq!(stale["error"]["code"], "watch_scope_changed");
+        assert_eq!(fs::read(&file).unwrap(), checked);
+    }
+    let reopened_capability = DelayedCapability::begin(&host.state, capability()).await;
+    let current_capability = reopened_capability.finish(StatusCode::OK).await;
+    assert_eq!(
+        current_capability["result"]["hash"],
+        saved["result"]["hash"]
+    );
+    let reopened_direct = DelayedCapability::begin(&host.state, check_http()).await;
+    let current_direct = reopened_direct.finish(StatusCode::OK).await;
+    assert_eq!(current_direct["hash"], saved["result"]["hash"]);
+    let final_history: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        final_history["items"][0]["lastCheckedAt"],
+        current_direct["checkedAt"]
+    );
 
     host.stop_and_wait().await.unwrap();
     temp.close().unwrap();

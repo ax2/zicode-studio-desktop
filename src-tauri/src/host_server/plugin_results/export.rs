@@ -289,7 +289,7 @@ impl HostServer {
             let source = source(&context,value)?; let record = record(&self.state,&source)?;
             let gate = self.state.workspace_write_gates.gate(&context.workspace).map_err(|_| rejected("result_store_unavailable"))?;
             let closed = gate.lock().map_err(|_| rejected("result_store_unavailable"))?;
-            if *closed { return Err(rejected("result_workspace_closed")); }
+            if closed.closed { return Err(rejected("result_workspace_closed")); }
             let bytes = source.format.bytes(&record)?;
             let (destination, version) = {
                 let store = self.state.plugin_results.lock().map_err(|_| rejected("result_store_unavailable"))?;

@@ -29,6 +29,14 @@ pub(super) async fn invoke(
             .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
         let result = (|| {
             let (dispatch, result_proof) = {
+                let watch_gate = (request.plugin_id == watch_routes::WATCH_PLUGIN_ID
+                    && request.capability_id == "watch.check")
+                    .then(|| watch_routes::watch_workspace_gate(&state, &request.workspace_id))
+                    .transpose()?;
+                let watch_workspace = watch_gate
+                    .as_deref()
+                    .map(watch_routes::lock_watch_workspace)
+                    .transpose()?;
                 let registry = state.plugins.lock().map_err(|_| registry_unavailable())?;
                 let desktop = desktop_http_token_authorized(&headers, &state.desktop_token);
                 if !desktop
@@ -60,6 +68,9 @@ pub(super) async fn invoke(
                         input: request.input.clone(),
                     },
                     &cancelled,
+                    watch_workspace
+                        .as_ref()
+                        .map(|workspace| workspace.generation),
                 );
                 (dispatch, proof)
             };

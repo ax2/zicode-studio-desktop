@@ -35,7 +35,7 @@ pub(super) fn resolve(
                 .workspace_write_gates
                 .gate(&context.workspace)
                 .map_err(|_| SyncError::ConfigurationChanged)?;
-            if *gate.lock().map_err(|_| SyncError::ConfigurationChanged)? {
+            if gate.lock().map_err(|_| SyncError::ConfigurationChanged)?.closed {
                 return Err(SyncError::ConfigurationChanged);
             }
             let lease = crate::notes_sync_settings::lock_current_config(
