@@ -219,6 +219,7 @@ it.each([
   { format: "tsv", capabilityId: "devtools.compute.table.query", mimeType: "text/tab-separated-values", label: "Save TSV as…" },
   { format: "text", capabilityId: "devtools.compare.text.diff", mimeType: "text/plain", label: "Save diff report as text…" },
   { format: "text", capabilityId: "devtools.compare.regex.matches", mimeType: "text/plain", label: "Save matches as text…" },
+  { format: "text", capabilityId: "devtools.transforms.stats.inspect", mimeType: "text/plain", label: "Save text statistics as TXT…" },
 ] as const)("saves only a Host-verified $format after choosing and confirming a destination", async ({
   format, capabilityId, mimeType, label,
 }) => {

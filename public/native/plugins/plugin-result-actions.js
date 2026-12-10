@@ -166,7 +166,10 @@ export function createPluginResultActions({ container, gateway, isCurrent, onRec
     const regexReport = response?.result?.ok === true &&
       response.result.contractVersion === "1.0.0-rc.1" &&
       scope?.pluginId === "com.zicode.devtools.compare" && scope.capabilityId === "devtools.compare.regex.matches";
-    const reportReference = diffReport || jsonSchemaReport || regexReport ? exportReference(reference, reference, "text/plain")
+    const statisticsReport = response?.result?.ok === true &&
+      response.result.contractVersion === "1.0.0-rc.1" &&
+      scope?.pluginId === "com.zicode.devtools.transforms" && scope.capabilityId === "devtools.transforms.stats.inspect";
+    const reportReference = diffReport || jsonSchemaReport || regexReport || statisticsReport ? exportReference(reference, reference, "text/plain")
       : httpResult && reference?.schemaVersion === 1 &&
       reference.mimeType === "text/plain" && uuidPattern.test(reference.resultId ?? "") &&
       /^[0-9a-f]{64}$/.test(reference.contentVersion ?? "") &&
@@ -200,7 +203,8 @@ export function createPluginResultActions({ container, gateway, isCurrent, onRec
           reportReference,
           reportExportLabel: diffReport ? "Save diff report as text…" :
             jsonSchemaReport ? "Save validation report as text…" :
-              regexReport ? "Save matches as text…" : "Save diagnostic JSON as…",
+              regexReport ? "Save matches as text…" :
+                statisticsReport ? "Save text statistics as TXT…" : "Save diagnostic JSON as…",
           pngReference,
           csvReference,
           tsvReference,
