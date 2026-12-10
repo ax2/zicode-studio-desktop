@@ -201,6 +201,11 @@ fn scope_in_workspace(state: &HostState, owner: &Owner, workspace: Option<&str>)
         .map_err(|_| rejected("workspace_unavailable"))?;
     Ok((root, proof))
 }
+fn json_format_owner(owner: &Owner) -> bool {
+    owner.plugin_id == crate::plugin_resource_execution::json_transform::PLUGIN
+        && owner.capability_id == "devtools.json-file.format"
+}
+
 fn schema(version: u32) -> Result<(), ApiError> {
     if version != 1 {
         return Err(rejected("resource_schema_unsupported"));
@@ -266,7 +271,7 @@ async fn commit_grant(state: Arc<HostState>, request: FileGrant, context: Option
         check_scope()?;
         let original = file_reference::OriginalFile::new(grant.root, grant.relative, grant.stamp,
             grant.picked.map(|file| file.directory));
-        let json_source = context.is_none()
+        let json_source = (context.is_none() || json_format_owner(&request.owner))
             && crate::plugin_resource_execution::json_transform::input_count(
                 &request.owner.plugin_id,
                 Some(&request.owner.capability_id),

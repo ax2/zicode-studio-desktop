@@ -325,6 +325,21 @@ description = "Prepare the local folder selected in Explorer for explicit direct
 commands.allow = ["prepare_explorer_directory_usage"]
 
 [[permission]]
+identifier = "allow-select-json-original"
+description = "Select one local original for the JSON format tool without reading its contents."
+commands.allow = ["select_json_original"]
+
+[[permission]]
+identifier = "allow-commit-json-original"
+description = "Read one previously selected JSON original after explicit confirmation."
+commands.allow = ["commit_json_original"]
+
+[[permission]]
+identifier = "allow-cancel-json-original"
+description = "Cancel this window’s JSON original selection or read."
+commands.allow = ["cancel_json_original"]
+
+[[permission]]
 identifier = "allow-generate-idphoto-from-original"
 description = "Confirm one native image before generating an ID Photo sheet in the current workspace."
 commands.allow = ["generate_idphoto_from_original"]
@@ -435,6 +450,9 @@ permissions = [
   "allow-select-checksum-files",
   "allow-select-digest-files",
   "allow-generate-idphoto-from-original",
+  "allow-select-json-original",
+  "allow-commit-json-original",
+  "allow-cancel-json-original",
   "allow-commit-digest-file",
   "allow-cancel-digest-file",
   "allow-select-digest-stream-files",

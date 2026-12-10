@@ -419,6 +419,9 @@ export default {
     "选择当前文件位置内的文件夹，确认后才会提供条目名称。",
   "Directory picker could not use this selection. Check the file location and retry.":
     "无法使用所选文件夹，请检查文件位置后重试。",
+  "Choose original JSON file…": "选择 JSON 原件…",
+  "Choose an original JSON file. It will only be shared after confirmation.": "请选择 JSON 原件，确认后才会共享。",
+  "Could not select the original JSON file. Choose the file again.": "无法选择 JSON 原件，请重新选择。",
   "Choose from Studio files": "从 Studio 文件中选择",
   "Choose a Studio file. It will only be shared after confirmation.":
     "选择 Studio 文件，确认后才会提供给工具。",

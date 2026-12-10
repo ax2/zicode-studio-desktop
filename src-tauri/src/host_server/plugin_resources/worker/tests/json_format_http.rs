@@ -218,6 +218,47 @@ async fn json_file_transform_frozen_host_http_and_explicit_export() {
         // Unconfirmed save cannot alter the source or create another output.
         assert_eq!(std::fs::read(&path).unwrap(), expected);
     }
+    #[cfg(windows)]
+    {
+        let external = root.join("outside-workspace.json");
+        let input = br#"{"z":2,"a":1}"#;
+        std::fs::write(&external, input).unwrap();
+        let owner = owner(PATH);
+        let context = ResourceExportContext { window: "native-fixture".into(), workspace: target.workspace_id.clone(),
+            route: format!("/app/workspaces/{}/sessions/{}", target.workspace_id, target.session_id) };
+        let mut wrong_session = owner.clone();
+        wrong_session["sessionId"] = json!("wrong-session");
+        assert_eq!(host.json_original_scope(&context, wrong_session).unwrap_err(), "resource_scope_invalid");
+        let mut wrong_tool = owner.clone();
+        wrong_tool["capabilityId"] = json!("devtools.json-file.minify");
+        assert_eq!(host.json_original_scope(&context, wrong_tool).unwrap_err(), "resource_scope_invalid");
+        let scope = host.json_original_scope(&context, owner.clone()).unwrap();
+        let prepare = || host.prepare_native_json_original(context.clone(), owner.clone(), scope.clone(), external.clone());
+        let preview = prepare().await.unwrap();
+        assert_eq!(preview["contentRead"], false);
+        assert_eq!(preview["files"][0]["name"], "outside-workspace.json");
+        let grant = preview["files"][0]["grantId"].as_str().unwrap().to_owned();
+        assert_eq!(host.commit_native_json_original(context.clone(), owner.clone(), grant.clone(), false).await.unwrap_err(), "resource_confirmation_required");
+        let (status, _) = response(request("cancel-local-file", json!({"schemaVersion":1,"owner":owner,"grantId":grant,"confirmed":false})).await).await;
+        assert!(!status.is_success());
+        let cancelled = host.cancel_native_json_original(&context, owner.clone(), grant.clone()).unwrap();
+        assert_eq!(cancelled["contentRead"], false);
+        assert!(host.commit_native_json_original(context.clone(), owner.clone(), grant, true).await.is_err());
+        let preview = prepare().await.unwrap();
+        let grant = preview["files"][0]["grantId"].as_str().unwrap().to_owned();
+        let resource = host.commit_native_json_original(context.clone(), owner.clone(), grant.clone(), true).await.unwrap();
+        assert!(resource.get("originalFile").is_none());
+        assert!(host.commit_native_json_original(context.clone(), owner.clone(), grant, true).await.is_err());
+        let (status, formatted) = invoke(&host, &client, &resource["access"], &[], json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{formatted}");
+        let output = &formatted["resources"][0];
+        let derived = json!({"schemaVersion":1,"owner":owner,"resourceId":output["resourceId"],"contentVersion":output["contentVersion"]});
+        let alias = root.join("outside-alias.json");
+        std::fs::hard_link(&external, &alias).unwrap();
+        assert_eq!(host.prepare_resource_export(context, derived, alias.clone()).unwrap_err(), "resource_export_source_conflict");
+        assert_eq!(std::fs::read(alias).unwrap(), input);
+        assert_eq!(std::fs::read(external).unwrap(), input);
+    }
     let fixtures = PathBuf::from(std::env::var_os("ZICODE_TEST_JSON_FORMAT_BOUNDARY").unwrap());
     let input = std::fs::read(fixtures.join("input.json")).unwrap();
     let expected = std::fs::read(fixtures.join("expected.json")).unwrap();

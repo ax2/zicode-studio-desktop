@@ -2,6 +2,8 @@
 use super::{export::Context, *};
 use std::collections::HashSet;
 
+mod json;
+
 const PROFILE: &str = "resource.local-file.native-selection.draft1";
 
 pub(super) struct PickedFile {
@@ -111,12 +113,9 @@ impl HostServer {
         grant_id: String,
         confirmed: bool,
     ) -> Result<Value, String> {
-        let request = FileGrant {
-            schema_version: 1,
-            owner: owner(owner_value)?,
-            grant_id,
-            confirmed,
-        };
+        let owner = owner(owner_value)?;
+        if !file_reference::is_source(&owner) { return Err("resource_scope_invalid".into()); }
+        let request = FileGrant { schema_version: 1, owner, grant_id, confirmed };
         commit_grant(self.state.clone(), request, Some(context))
             .await
             .map(|Json(value)| value)
@@ -129,12 +128,9 @@ impl HostServer {
         owner_value: Value,
         grant_id: String,
     ) -> Result<Value, String> {
-        let request = FileGrant {
-            schema_version: 1,
-            owner: owner(owner_value)?,
-            grant_id,
-            confirmed: false,
-        };
+        let owner = owner(owner_value)?;
+        if !file_reference::is_source(&owner) { return Err("resource_scope_invalid".into()); }
+        let request = FileGrant { schema_version: 1, owner, grant_id, confirmed: false };
         self.state
             .plugin_resources
             .lock()
