@@ -32,8 +32,8 @@ export function SymbolSearchResult({ symbols }: { symbols: ToolSymbol[] }) {
   if (!symbols.length) return <p>{t("No symbols matched.")}</p>;
   return <>
     <ul className="tool-symbol-list" aria-label={t("Matching symbols")}>
-      {symbols.map(({ category, name, value }, index) => (
-        <li key={index} className="tool-symbol-item">
+      {symbols.map(({ category, name, value }) => (
+        <li key={JSON.stringify([category, name, value])} className="tool-symbol-item">
           <bdi className="tool-symbol-value">{value}</bdi>
           <div>
             <strong>{name}</strong>
