@@ -40,6 +40,22 @@ impl Store {
         }
     }
 
+    // Private to the Host and only used by desktop export. This is not a Worker file reference.
+    pub(in crate::host_server::plugin_resources) fn attach_export_original(&mut self, resource: &Value, identity: local_file::files::FileObjectId) {
+        if let Some(record) = resource["resourceId"].as_str().and_then(|id| self.records.get_mut(id)) {
+            record.original = Some(FileBinding::ExportOriginal(identity));
+        }
+    }
+
+    pub(in crate::host_server::plugin_resources) fn export_originals(&mut self, access: &Access, proof: &str) -> Result<Vec<local_file::files::FileObjectId>, ApiError> {
+        Ok(self.lineage(access, proof)?.iter().filter_map(|(source, _)| {
+            match self.records.get(&source.resource_id)?.original.as_ref()? {
+                FileBinding::ExportOriginal(identity) => Some(*identity),
+                _ => None,
+            }
+        }).collect())
+    }
+
     pub(in crate::host_server::plugin_resources) fn file_digest_names<'a>(
         &mut self,
         accesses: impl Iterator<Item = &'a Access>,

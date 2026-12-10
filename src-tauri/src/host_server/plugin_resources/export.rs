@@ -120,7 +120,13 @@ impl HostServer {
         (|| {
             let access = source(value)?;
             let proof = authority(&self.state, &context, &access)?;
-            let destination = export_files::Destination::prepare(path)?;
+            let originals = self
+                .state
+                .plugin_resources
+                .lock()
+                .map_err(|_| rejected("resource_store_unavailable"))?
+                .export_originals(&access, &proof)?;
+            let destination = export_files::Destination::prepare_with_sources(path, &originals)?;
             let mut store = self
                 .state
                 .plugin_resources

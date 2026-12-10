@@ -11,10 +11,14 @@ function matches(value, grant, source, resource) {
     value.source?.schemaVersion === source.schemaVersion && value.source.resourceId === source.resourceId && value.source.contentVersion === source.contentVersion &&
     ["runtimeId", "sessionId", "pluginId", "capabilityId"].every(key => value.source.owner?.[key] === source.owner[key]);
 }
+function errorCode(error) {
+  return typeof error === "string" ? error : error?.message;
+}
 function isConflict(error) {
-  return (typeof error === "string" ? error : error?.message) === "resource_export_conflict";
+  return ["resource_export_conflict", "resource_export_source_conflict"].includes(errorCode(error));
 }
 function failure(error) {
+  if (errorCode(error) === "resource_export_source_conflict") return t("This destination is the original input file. Choose another location to save a copy.");
   if (isConflict(error)) return t("The destination already exists. Nothing was overwritten. Choose a new file name.");
   return t("Export could not be confirmed. Check the chosen destination before trying again; no write was retried.");
 }

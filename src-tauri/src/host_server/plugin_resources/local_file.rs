@@ -266,7 +266,17 @@ async fn commit_grant(state: Arc<HostState>, request: FileGrant, context: Option
         check_scope()?;
         let original = file_reference::OriginalFile::new(grant.root, grant.relative, grant.stamp,
             grant.picked.map(|file| file.directory));
-        let bytes = original.read(&control)?;
+        let json_source = context.is_none()
+            && crate::plugin_resource_execution::json_transform::input_count(
+                &request.owner.plugin_id,
+                Some(&request.owner.capability_id),
+            )
+            .is_some();
+        let (bytes, export_identity) = if json_source {
+            original.read_with_export_identity(&control)?
+        } else {
+            (original.read(&control)?, None)
+        };
         check_scope()?;
         let mut store = state
             .plugin_resources
@@ -280,6 +290,9 @@ async fn commit_grant(state: Arc<HostState>, request: FileGrant, context: Option
         let mut result = store.import_file(request.owner, grant.proof, bytes, mime);
         if let (Ok(value), Some(original)) = (&mut result, file_reference) {
             store.attach_original_file(value, original);
+        }
+        if let (Ok(value), Some(identity)) = (&result, export_identity) {
+            store.attach_export_original(value, identity);
         }
         if result.is_ok() {
             control.published();

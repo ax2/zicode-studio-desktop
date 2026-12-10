@@ -71,6 +71,7 @@ pub(super) enum FileBinding {
     },
     AwaitingRead(Arc<OriginalFile>),
     VerifiedStream(Arc<OriginalFile>),
+    ExportOriginal(local_file::files::FileObjectId),
 }
 
 impl OriginalFile {
@@ -129,6 +130,16 @@ impl OriginalFile {
         // Ensure the file at the selected path still names the same object after the read.
         self.verify_file()?;
         Ok(bytes)
+    }
+
+    pub(super) fn read_with_export_identity(
+        &self,
+        control: &local_file::reading::Control,
+    ) -> Result<(Vec<u8>, Option<local_file::files::FileObjectId>), ApiError> {
+        let file = self.open()?;
+        let identity = local_file::files::object_id(&file);
+        let bytes = local_file::files::snapshot_opened(file, &self.stamp, control)?;
+        Ok((bytes, identity))
     }
 
     fn verify_file(&self) -> Result<(), ApiError> {

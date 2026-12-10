@@ -88,11 +88,39 @@ fn parent(path: &Path) -> Result<Parent, ApiError> {
         identity: identities.join("/"),
     })
 }
+fn existing_object_id(path: &Path) -> Option<local_file::files::FileObjectId> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        let file = OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL)
+            .open(path).ok()?;
+        local_file::files::object_id(&file)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 impl Destination {
     pub(in crate::host_server) fn prepare(path: PathBuf) -> Result<Self, ApiError> {
+        Self::prepare_with_sources(path, &[])
+    }
+
+    pub(super) fn prepare_with_sources(
+        path: PathBuf,
+        originals: &[local_file::files::FileObjectId],
+    ) -> Result<Self, ApiError> {
         let locked = parent(&path)?;
         match fs::symlink_metadata(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(metadata) if metadata.is_file() && !originals.is_empty() && existing_object_id(&path).is_some_and(|id| originals.contains(&id)) => {
+                return Err(rejected("resource_export_source_conflict"));
+            }
             _ => return Err(rejected("resource_export_conflict")),
         }
         Ok(Self {

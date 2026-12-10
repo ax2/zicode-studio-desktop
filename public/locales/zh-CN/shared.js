@@ -309,6 +309,7 @@ export default {
     "暂时无法直接保存报告，仍可全选并复制。",
   "Save output as": "另存为",
   "Choose another location…": "选择其他位置…",
+  "This destination is the original input file. Choose another location to save a copy.": "目标是原始输入文件。请选择其他位置保存副本。",
   "The destination already exists. Nothing was overwritten. Choose a new file name.":
     "目标文件已存在，未覆盖任何内容。请换一个文件名。",
   "Export could not be confirmed. Check the chosen destination before trying again; no write was retried.":
