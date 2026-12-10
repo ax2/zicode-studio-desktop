@@ -227,7 +227,8 @@ $clean = Get-NotesCandidateEnvironment $testRoot
     }));
     for (const [name, directory] of [
       ["USERPROFILE", "home"], ["TEMP", "temp"], ["TMP", "temp"],
-      ["APPDATA", "roaming"], ["LOCALAPPDATA", "local"],
+      ["APPDATA", join("home", "AppData", "Roaming")],
+      ["LOCALAPPDATA", join("home", "AppData", "Local")],
     ]) {
       expect(environment[name]).toBeTruthy();
       expect(await realpath(environment[name])).toBe(await realpath(join(root, directory)));
