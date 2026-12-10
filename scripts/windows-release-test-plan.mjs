@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { TextDecoder, parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
+import { assertReleaseNotesInputs } from "./check-release-notes-inputs.mjs";
+import { parseWithoutDuplicateKeys } from "./strict-json-keys.mjs";
 import { verifiedReleaseVersionPaths } from "./windows-release-version-metadata.mjs";
 
 const commitSha = /^(?!0{40}$)[0-9a-f]{40}$/i;
@@ -80,6 +82,28 @@ export function isWindowsReleaseVersionOnly(cwd, before, after) {
       /^docs\/releases\/v\d+\.\d+\.\d+\.(?:issues\.json|md)$/.test(path)));
 }
 
+function verifiedReleaseNotesPaths(cwd, changes, versionPaths) {
+  if (!versionPaths.has("src-tauri/tauri.conf.json")) return [];
+  try {
+    const read = sha => git(cwd, ["cat-file", "blob", sha]);
+    const config = changes.find(({ path }) => path === "src-tauri/tauri.conf.json");
+    const tag = `v${JSON.parse(read(config.newBlob)).version}`;
+    const markdown = `docs/releases/${tag}.md`;
+    const issueSnapshot = `docs/releases/${tag}.issues.json`;
+    const notes = changes.find(({ path }) => path === markdown);
+    const issues = changes.find(({ path }) => path === issueSnapshot);
+    if (![notes, issues].every(change => change?.regular && !change.modeChanged &&
+        (change.status === "A" || change.status === "M"))) return [];
+    const notesText = read(notes.newBlob);
+    const issuesText = read(issues.newBlob);
+    if (!notesText?.trim() || !issuesText?.trim()) return [];
+    assertReleaseNotesInputs(tag, notesText, parseWithoutDuplicateKeys(issuesText), { platform: "windows" });
+    return [issueSnapshot, markdown];
+  } catch {
+    return [];
+  }
+}
+
 // The caller obtains the last public release commit and the frozen candidate commit.
 // This observer only uses local Git objects and emits fixed test identities, not commands.
 export function planWindowsReleaseTests({ baseline, candidate, forceFull = false, cwd = process.cwd() }) {
@@ -98,8 +122,9 @@ export function planWindowsReleaseTests({ baseline, candidate, forceFull = false
     changes ?? [],
     sha => git(cwd, ["cat-file", "blob", sha]),
   ));
+  const notesPaths = new Set(verifiedReleaseNotesPaths(cwd, changes ?? [], versionPaths));
   for (const { path, regular, modeChanged } of changes ?? []) {
-    if (versionPaths.has(path)) continue;
+    if (versionPaths.has(path) || notesPaths.has(path)) continue;
     if (!regular || modeChanged) reasons.push({ code: "file-type-or-mode-change", path });
     else if (sharedPath.test(path)) reasons.push({ code: "shared-or-platform-change", path });
     else if (blogPath.test(path)) modules.add("blog");
@@ -123,6 +148,7 @@ export function planWindowsReleaseTests({ baseline, candidate, forceFull = false
   const full = reasons.length > 0;
   if (!full) reasons.push({ code: "mapped-module-only" });
   for (const path of versionPaths) reasons.push({ code: "release-version-metadata-only", path });
+  for (const path of notesPaths) reasons.push({ code: "release-notes-input-only", path });
   return {
     schemaVersion: 1,
     baselineCommit,
