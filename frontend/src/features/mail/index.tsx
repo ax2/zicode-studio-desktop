@@ -25,6 +25,7 @@ const localMailErrors: Record<string,string> = {
   mail_attachment_missing: "This attachment is no longer in the draft. Reload the draft.",
   mail_conflict: "Draft changed in another window. Reload before editing.",
   mail_duplicate: "This account is already listed.",
+  mail_account_credentials_not_cleared: "Could not clear saved credentials. The account was kept so you can retry.",
   mail_account_not_found: "This mail account is no longer available.",
   mail_account_has_drafts: "This account has unsent drafts. Review them before removing the account.",
   mail_invalid: "Check the address or shorten the draft.",
@@ -329,7 +330,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
         setAccountFeedback({ id, message, error: false });
       } else if (action.kind === "removeAccount") {
         if ((id === account && !await discard()) || !isCurrent()) return;
-        const credentialsFailed = await removeManagedAccount({
+        const revocationUnconfirmed = await removeManagedAccount({
           invoke, provider, target, confirmDrafts: action.confirmDrafts, isCurrent,
           onDraftCount: draftCount => setAccounts(old => old.map(row => row.id === id ? { ...row, draftCount } : row)),
           onDisconnect: () => invalidateManagedConnection(target),
@@ -340,7 +341,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
         setAccounts(rows => rows.filter(row => row.id !== id));
         window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared", { detail: id }));
         if (id === account) await load(preferredAccount(remaining), isCurrent);
-        if (isCurrent() && credentialsFailed) setError(t("Account removed, but its saved credentials could not be fully cleared."));
+        if (isCurrent() && revocationUnconfirmed) setError(t("Disconnected on this device. Review Google account permissions to confirm revocation."));
       } else if (action.kind === "updateAccount") {
         const { displayName } = await invoke<{ displayName: string }>({ ...action, account: id });
         if (!isCurrent()) return;
