@@ -31,6 +31,7 @@ function fixture(unreadFlags?: readonly (boolean | undefined)[]) {
         ...saved,
         ...(typeof request.current === "string" && { current: request.current }),
         ...(typeof request.expanded === "boolean" && { expanded: request.expanded }),
+        ...(Array.isArray(request.collapsed) && { collapsed: request.collapsed }),
       });
       return { saved: true };
     }
@@ -55,6 +56,7 @@ function fixture(unreadFlags?: readonly (boolean | undefined)[]) {
   const alibaba = vi.fn(async (request: Record<string, unknown>) => {
     if (request.kind === "credentialStatus") return { enabled: true, configured: false };
     if (request.kind === "cachedFolders") return [
+      { id: "Projects", name: "Projects", delimiter: "/" },
       { id: "Projects/Archive", name: "Archive", delimiter: "/" },
       { id: archive, name: "Archive", delimiter: "/", specialUse: "archive" },
     ];
@@ -108,6 +110,70 @@ it("expands accounts independently, exposes only cached folders and restores exp
   const restored = within(await screen.findByRole("navigation", { name: "Mailbox accounts" }));
   expect(restored.getByRole("button", { name: "Collapse account team@example.test" }).ariaExpanded).toBe("true");
   await restored.findByRole("button", { name: `Archive ${mail.archive}` });
+});
+
+it("navigates active Portal folders and saved inactive folders with the same keyboard controls", async () => {
+  const mail = fixture();
+  const app = mail.mount();
+  const tree = within(await screen.findByRole("navigation", { name: "Mailbox accounts" }));
+  fireEvent.click(await tree.findByRole("button", { name: "Open mailbox team@example.test (Alibaba Mail)" }));
+  const teamMessage = await screen.findByRole("button", { name: "Team inbox mail Read" });
+  const active = within(tree.getByRole("navigation", { name: "Mailbox folders" }));
+  const projectsToggle = await active.findByRole("button", { name: "Collapse Projects" });
+  const projects = active.getByRole("button", { name: "Projects" });
+  projectsToggle.focus();
+  fireEvent.keyDown(projectsToggle, { key: "ArrowLeft" });
+  expect(projectsToggle.ariaExpanded).toBe("false");
+  expect(active.queryByRole("button", { name: "Archive Projects/Archive" })).toBeNull();
+  await waitFor(() => expect(mail.preferences.get("team")?.collapsed).toEqual(["Projects"]));
+
+  fireEvent.keyDown(projectsToggle, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(projects);
+  fireEvent.keyDown(projects, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(projectsToggle);
+  fireEvent.keyDown(projectsToggle, { key: "Home" });
+  const first = tree.getByRole("button", { name: /account Personal$/ });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "End" });
+  expect(document.activeElement).toBe(projects);
+
+  const nonTreeControls = [teamMessage, screen.getByRole("textbox", { name: "Mail subject" }),
+    tree.getByRole("combobox", { name: "Mail account" }), active.getByRole("combobox", { name: "IMAP folder" })];
+  for (const control of nonTreeControls) {
+    control.focus();
+    expect(fireEvent.keyDown(control, { key: "Home" })).toBe(true);
+    expect(document.activeElement).toBe(control);
+  }
+  expect(fireEvent.keyDown(projectsToggle, { key: "Enter" })).toBe(true);
+
+  app.unmount();
+  mail.mount();
+  const restoredTree = within(await screen.findByRole("navigation", { name: "Mailbox accounts" }));
+  const team = await restoredTree.findByRole("button", { name: "Open mailbox team@example.test (Alibaba Mail)" });
+  fireEvent.click(team);
+  await screen.findByRole("button", { name: "Team inbox mail Read" });
+  const restoredFolders = within(restoredTree.getByRole("navigation", { name: "Mailbox folders" }));
+  const restored = await restoredFolders.findByRole("button", { name: "Expand Projects" });
+  restored.focus();
+  fireEvent.keyDown(restored, { key: "ArrowRight" });
+  expect(restored.ariaExpanded).toBe("true");
+  expect(restoredFolders.getByRole("button", { name: "Archive Projects/Archive" })).toBeTruthy();
+
+  fireEvent.click(restoredTree.getByRole("button", { name: "Open mailbox Personal (Gmail)" }));
+  await screen.findByRole("button", { name: "Personal mail Unread" });
+  const teamRow = team.closest("li");
+  if (!teamRow) throw new Error("Missing team mailbox row");
+  const inactive = within(teamRow);
+  fireEvent.click(inactive.getByRole("button", { name: "Expand account team@example.test" }));
+  const inactiveToggle = await inactive.findByRole("button", { name: "Collapse Projects" });
+  const clicked = vi.spyOn(inactiveToggle, "click");
+  inactiveToggle.focus();
+  fireEvent.keyDown(inactiveToggle, { key: "ArrowLeft" });
+  expect(inactiveToggle.ariaExpanded).toBe("false");
+  expect(clicked).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(inactiveToggle, { key: "ArrowRight" });
+  expect(inactiveToggle.ariaExpanded).toBe("true");
+  expect(clicked).toHaveBeenCalledTimes(2);
 });
 
 it("honors draft confirmation on either account or folder switch and keeps the stable folder ID", async () => {

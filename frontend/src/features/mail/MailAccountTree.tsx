@@ -8,9 +8,11 @@ import type { Invoke } from "./index";
 type MailProvider = "gmail" | "alibaba";
 type SelectAccount = (account: string, change?: MailDirectoryChange) => Promise<boolean>;
 
-function navigateTree(event: KeyboardEvent<HTMLUListElement>) {
+function navigateTree(event: KeyboardEvent<HTMLElement>) {
   if (!(event.target instanceof HTMLButtonElement)) return;
-  const controls = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+  const tree = event.target.closest(".mail-account-nodes");
+  if (!tree || !event.currentTarget.contains(tree)) return;
+  const controls = [...tree.querySelectorAll<HTMLButtonElement>(
     ".mail-directory-open, .mail-directory-toggle",
   )].filter(button => !button.matches(":disabled, [aria-disabled=true]") &&
     !button.closest("[hidden], [data-collapsed]"));
@@ -169,7 +171,8 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
   const owner = accounts.find(account => account.id === current);
   const region = owner?.provider === "gmail" && gmail ? t("Gmail inbox")
     : owner?.provider === "alibaba" && alibaba ? t("Alibaba Mail inbox") : undefined;
-  return <section className="mail-account-workspace" aria-label={region} data-has-accounts={accounts.length ? "" : undefined}>
+  // The active directory portals from the content pane into the tree.
+  return <section className="mail-account-workspace" aria-label={region} data-has-accounts={accounts.length ? "" : undefined} onKeyDown={navigateTree}>
     {accounts.length > 0 && <nav className="mail-account-tree" aria-label={t("Mailbox accounts")}>
       <label className="mail-account-picker">{t("Mail account")}
         <select className="ui-select ui-select--sm" value={current} disabled={blocked} ref={picker} onChange={event => {
@@ -184,7 +187,7 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
           </option>)}
         </select>
       </label>
-      <ul className="mail-directory-list mail-account-nodes" onKeyDown={navigateTree}>
+      <ul className="mail-directory-list mail-account-nodes">
         {accounts.map(account => <AccountNode key={account.id} account={account} active={current === account.id} blocked={blocked}
           connection={connection(account)} invoke={account.provider === "gmail" ? gmail : account.provider === "alibaba" ? alibaba : undefined}
           onSelect={onSelect} onChange={change => onChange(account.id, change)} directoryTarget={setTarget} />)}
