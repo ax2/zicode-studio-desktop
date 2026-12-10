@@ -1,5 +1,6 @@
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
+import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading } from "./MailMessageHeader";
 import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -8,10 +9,22 @@ import type {Draft,Invoke} from "./index";
 
 export type MessageRef={folder?:string;uidValidity:number,uid:number};
 type Cursor={folder?:string;uidValidity:number,before:number};
-type Summary={uid:number,subject:string,sender:string,replyTo:string,headerLimited?:boolean};
+type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean};
 type Page={pending?:boolean;uidValidity:number,messages:Summary[],next:Cursor|null};
 type Body={summary:Summary,text:string,html?:string|null;bodyLimited?:boolean;attachments?:Attachment[]};
 type Folder = { id: string; name: string; delimiter?: string | null };
+
+function alibabaHeader(summary: Summary, body?: Summary) {
+  const current = body?.uid === summary.uid ? body : undefined;
+  return {
+    subject: summary.subject || current?.subject,
+    sender: summary.sender || current?.sender,
+    senderName: summary.senderName || current?.senderName,
+    sentAtMs: summary.sentAtMs ?? current?.sentAtMs,
+    to: summary.to || current?.to,
+    cc: summary.cc || current?.cc,
+  };
+}
 type CredentialStatus = { configured: boolean; enabled: boolean };
 export type AlibabaActivity = "blocking" | "offline-body" | null;
 
@@ -307,13 +320,13 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           <button className="ui-button" type="button" disabled={!configured} onClick={()=>load(true)}>{t("Refresh from server")}</button>
           {catchUpInterrupted && <p role="alert">{t("Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.")}</p>}
           {page?<><p>{online?t("Showing messages retrieved from the server."):t("Showing messages saved on this device.")}</p>
-            {page.messages.length===0?<p>{t("No messages on this page.")}</p>:<ul className="mail-inbox-list">{page.messages.map(m=><li key={m.uid}><button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={event => { openReader(event.currentTarget); pick(m); }}><strong translate="no">{m.subject||t("No subject")}</strong><small translate="no">{m.sender}</small></button></li>)}</ul>}
+            {page.messages.length===0?<p>{t("No messages on this page.")}</p>:<ul className="mail-inbox-list">{page.messages.map(m=><li key={JSON.stringify([folder,page.uidValidity,m.uid])}><button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={event => { openReader(event.currentTarget); pick(m); }}><MailMessageListHeading details={alibabaHeader(m)} /></button></li>)}</ul>}
             {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
               {t(olderPageFallback ? "Load older saved messages" : "Load older messages")}
             </button>}
           </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
         </>}
-        reader={selected && chosen && <article aria-label={t("Selected message")}><h3 translate="no">{chosen.subject||t("No subject")}</h3><p translate="no">{chosen.sender}</p>
+        reader={selected && chosen && <article aria-label={t("Selected message")}><MailMessageHeader details={alibabaHeader(chosen, body?.summary)} />
             {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
             {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}
             {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody text={body.text} html={body.html}/>

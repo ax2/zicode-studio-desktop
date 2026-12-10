@@ -23,6 +23,12 @@ pub struct Summary {
     pub sender: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cc: Option<String>,
     pub reply_to: String,
     pub message_id: Option<String>,
     pub size: u32,
@@ -417,6 +423,9 @@ fn summary(bytes: &[u8], uid: u32, size: u32) -> Result<Summary> {
             subject: String::new(),
             sender: String::new(),
             sender_name: None,
+            sent_at_ms: None,
+            to: None,
+            cc: None,
             reply_to: String::new(),
             message_id: None,
             header_limited: clipped,
@@ -461,16 +470,89 @@ fn metadata(m: &mail_parser::Message<'_>, uid: u32, size: u32, header_limited: b
         size,
         sender: sender.into(),
         sender_name,
+        sent_at_ms: m
+            .date()
+            .filter(|date| date.is_valid())
+            .map(|date| date.to_timestamp() * 1000),
+        to: display_recipients(m.to()),
+        cc: display_recipients(m.cc()),
         reply_to: reply.into(),
         subject: m.subject().unwrap_or_default().into(),
         message_id: m.message_id().filter(|id| valid_id(id)).map(str::to_owned),
         header_limited,
     }
 }
+
+fn display_recipients(addresses: Option<mail_parser::AddressList<'_>>) -> Option<String> {
+    let mut field = String::new();
+    for mailbox in addresses?.mailboxes() {
+        let address = mailbox.address()?.trim();
+        if address.is_empty() {
+            return None;
+        }
+        if !field.is_empty() {
+            field.push_str(", ");
+        }
+        if let Some(name) = mailbox
+            .name()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            use std::fmt::Write;
+            let _ = write!(field, "{name} <{address}>");
+        } else {
+            field.push_str(address);
+        }
+        if field.len() > 4096 {
+            return None;
+        }
+    }
+    (!field.is_empty()).then_some(field)
+}
+
 pub(crate) fn valid_id(id: &str) -> bool {
     id.len() <= 512
         && id.contains('@')
         && id
             .bytes()
             .all(|b| b.is_ascii_graphic() && !matches!(b, b'<' | b'>'))
+}
+
+#[cfg(test)]
+mod display_header_tests {
+    use super::*;
+
+    #[test]
+    fn reads_complete_bounded_headers_without_inventing_missing_values() {
+        let bytes = b"From: Shipping <from@example.test>\r\n\
+                      Date: Thu, 10 Dec 2026 13:00:00 +0800\r\n\
+                      To: Operations <ops@example.test>, ops2@example.test\r\n\
+                      Cc: archive@example.test\r\n\r\n";
+        let fields = summary(bytes, 30, 1024).unwrap();
+        assert_eq!(fields.sender_name.as_deref(), Some("Shipping"));
+        assert_eq!(fields.sent_at_ms, Some(1_796_878_800_000));
+        assert_eq!(
+            fields.to.as_deref(),
+            Some("Operations <ops@example.test>, ops2@example.test")
+        );
+        assert_eq!(fields.cc.as_deref(), Some("archive@example.test"));
+
+        let mut clipped = b"Date: Thu, 10 Dec 2026 13:00:00 +0800\r\nTo: ".to_vec();
+        clipped.resize(MAX_HEADER, b'x');
+        let fields = summary(&clipped, 30, 1024).unwrap();
+        assert!(fields.header_limited);
+        assert_eq!(fields.sent_at_ms, Some(1_796_878_800_000));
+        assert!(fields.to.is_none() && fields.cc.is_none() && fields.reply_to.is_empty());
+    }
+
+    #[test]
+    fn older_saved_summaries_have_no_new_fields_until_provider_supplies_them() {
+        let previous = serde_json::json!({
+            "uid": 30, "subject": "Old message", "sender": "ops@example.test",
+            "replyTo": "ops@example.test", "messageId": null, "size": 1024
+        });
+        let saved: Summary = serde_json::from_value(previous).unwrap();
+        assert_eq!(saved.uid, 30);
+        assert!(saved.sent_at_ms.is_none() && saved.to.is_none() && saved.cc.is_none());
+    }
 }

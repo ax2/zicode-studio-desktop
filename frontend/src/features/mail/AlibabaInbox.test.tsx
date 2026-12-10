@@ -37,6 +37,44 @@ function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody
 }
 const button=(name:string)=>screen.getByRole("button",{name});
 
+it("shows saved Alibaba headers without carrying metadata across equal folder UIDs", async () => {
+  setLocale("en");
+  const actual = {
+    ...summary, senderName: "Shipping", sentAtMs: Date.parse("2026-12-10T05:00:00Z"),
+    to: "Operations <ops@example.test>", cc: "archive@example.test",
+  };
+  const legacy = { ...summary, subject: "Legacy archive message" };
+  const local = vi.fn(async (request: Record<string, unknown>) => request.kind === "accounts"
+    ? [{ id: "a", address: "me@example.test", provider: "alibaba" }] : []);
+  const remote = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "credentialStatus") return { enabled: true, configured: false };
+    if (request.kind === "cachedFolders") return [{ id: "Archive", name: "Archive" }];
+    if (request.kind === "cachedPage") return { uidValidity: 7, messages: [request.folder === "Archive" ? legacy : actual], next: null };
+    if (request.kind === "cachedBody") return { summary: request.folder === "Archive" ? legacy : actual, text: "Saved body" };
+    throw Error("Unexpected request");
+  });
+  render(<Mail invoke={local as Invoke} transport={remote as Invoke} />);
+  const row = await screen.findByRole("button", { name: /Inbox fixture/ });
+  expect(within(row).getByText("Shipping <from@example.test>")).toBeTruthy();
+  expect(row.querySelector("time")?.dateTime).toBe("2026-12-10T05:00:00.000Z");
+  fireEvent.click(row);
+  let reader = await screen.findByRole("article", { name: "Selected message" });
+  expect(within(reader).getByText("Mail to").nextElementSibling?.textContent).toBe(actual.to);
+  expect(within(reader).getByText("Mail cc").nextElementSibling?.textContent).toBe(actual.cc);
+  await within(reader).findByText("Saved body");
+  fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Legacy archive message/ }));
+  reader = await screen.findByRole("article", { name: "Selected message" });
+  const reading = within(reader);
+  expect(reading.getByRole("heading", { name: legacy.subject })).toBeTruthy();
+  expect(reading.getByText("Mail from").nextElementSibling?.textContent).toBe(legacy.sender);
+  expect(reading.queryByText("Mail to")).toBeNull();
+  expect(reading.queryByText("Mail cc")).toBeNull();
+  expect(reader.querySelector("time")).toBeNull();
+  await reading.findByText("Saved body");
+  expect(remote.mock.calls.map(([request]) => request.kind)).not.toContain("read");
+});
+
 it("opens saved Alibaba folders and drafts while the first account's credential check is pending", async () => {
   setLocale("en");
   const archive = { ...summary, subject: "Saved Archive message" };

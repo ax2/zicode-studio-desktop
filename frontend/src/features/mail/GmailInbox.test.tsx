@@ -17,6 +17,39 @@ function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")],pr
   const view=render(<Mail invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
+it("shows cached Gmail senders and dates with recipients from the same saved message", async () => {
+  const actual = { ...entry, sentAtMs: Date.parse("2026-12-10T05:00:00Z"), internalDate: 1, to: "Inbox Team <team@example.test>" };
+  const legacy = { ...entry, id: "legacy", subject: "Legacy message", date: "Thu, 10 Dec 2026 13:00:00 +0800" };
+  const undated = { ...entry, id: "unknown", subject: "Undated message", date: "Dec 2026 GMT", internalDate: 0 };
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedPage") return { items: [actual, legacy, undated], nextCursor: null };
+    if (request.kind === "cachedBody") return request.id === actual.id
+      ? { ...actual, cc: "reviewer@example.test <img src=fixture>", plainText: "Cached body" } : null;
+    throw Error("Unexpected request");
+  });
+  const row = await screen.findByRole("button", { name: /Inbox fixture/ });
+  expect(within(row).getByText(actual.from)).toBeTruthy();
+  expect(row.querySelector("time")?.dateTime).toBe("2026-12-10T05:00:00.000Z");
+  expect(screen.getByRole("button", { name: /Legacy message/ }).querySelector("time")?.dateTime).toBe("2026-12-10T05:00:00.000Z");
+  fireEvent.click(row);
+  const reader = await screen.findByRole("article", { name: "Selected message" });
+  const reading = within(reader);
+  expect(reading.getByRole("heading", { name: actual.subject })).toBeTruthy();
+  expect(reading.getByText("Mail from").nextElementSibling?.textContent).toBe(actual.from);
+  expect(reading.getByText("Mail to").nextElementSibling?.textContent).toBe(actual.to);
+  expect(await reading.findByText("reviewer@example.test <img src=fixture>")).toBeTruthy();
+  expect(reader.querySelector("header img")).toBeNull();
+  expect(reader.querySelector("time")?.dateTime).toBe("2026-12-10T05:00:00.000Z");
+  fireEvent.click(screen.getByRole("button", { name: /Undated message/ }));
+  await reading.findByRole("heading", { name: "Undated message" });
+  expect(reading.queryByText("Mail to")).toBeNull();
+  expect(reading.queryByText("Mail cc")).toBeNull();
+  expect(reader.querySelector("time")).toBeNull();
+  expect(calls.mock.calls.map(([request]) => request.kind)).not.toContain("read");
+});
+
 it("binds a late account-switch cancellation to the original Gmail sign-in", async () => {
   const pending = new Map<unknown, (result: unknown) => void>();
   let deliverCancel!: () => void;

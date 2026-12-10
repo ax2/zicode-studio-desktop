@@ -91,6 +91,20 @@ fn summary(m: &Value) -> Result<Value> {
             .and_then(|v| v["value"].as_str())
     };
     let mut summary = json!({"id":id,"internalDate":m["internalDate"].as_str().and_then(|s|s.parse::<i64>().ok()).unwrap_or(0),"from":header("From").unwrap_or_default(),"subject":header("Subject").unwrap_or_default(),"date":header("Date").unwrap_or_default(),"snippet":m["snippet"].as_str().unwrap_or("")});
+    // Optional display fields keep older saved summaries and reply metadata compatible.
+    if let Some(sent_at) =
+        header("Date").and_then(|raw| chrono::DateTime::parse_from_rfc2822(raw.trim()).ok())
+    {
+        summary["sentAtMs"] = json!(sent_at.timestamp_millis());
+    }
+    for (name, key) in [("To", "to"), ("Cc", "cc")] {
+        if let Some(value) = header(name)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 4096)
+        {
+            summary[key] = json!(value);
+        }
+    }
     summary["reply"] = json!(super::reply::metadata(m, header));
     Ok(summary)
 }
@@ -221,6 +235,8 @@ async fn metadata(client: &Client, base: &str, token: &str, id: &str) -> Result<
         &[
             ("format", "metadata"),
             ("metadataHeaders", "From"),
+            ("metadataHeaders", "To"),
+            ("metadataHeaders", "Cc"),
             ("metadataHeaders", "Date"),
             ("metadataHeaders", "Subject"),
             ("metadataHeaders", "Reply-To"),
@@ -643,4 +659,32 @@ pub async fn send(
         }
     }
     ("unknown", None)
+}
+
+#[cfg(test)]
+mod display_header_tests {
+    use super::*;
+
+    #[test]
+    fn bounds_optional_display_headers_and_preserves_stable_id_and_internal_date() {
+        let raw = json!({
+            "id": "ab23",
+            "internalDate": "1796878825000",
+            "payload": {"headers": [
+                {"name": "date", "value": "Thu, 10 Dec 2026 13:00:00 +0800"},
+                {"name": "To", "value": " Operations <ops@example.test> "},
+                {"name": "Cc", "value": "x".repeat(4097)}
+            ]}
+        });
+        let fields = summary(&raw).unwrap();
+        assert_eq!(fields["id"], "ab23");
+        assert_eq!(fields["internalDate"], 1_796_878_825_000_i64);
+        assert_eq!(fields["sentAtMs"], 1_796_878_800_000_i64);
+        assert_eq!(fields["to"], "Operations <ops@example.test>");
+        assert!(fields.get("cc").is_none());
+
+        let missing = summary(&json!({"id": "old"})).unwrap();
+        assert!(missing.get("sentAtMs").is_none());
+        assert!(missing.get("to").is_none());
+    }
 }
