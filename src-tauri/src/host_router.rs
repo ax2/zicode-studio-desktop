@@ -1,5 +1,3 @@
-#![cfg_attr(not(test), allow(dead_code))]
-
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -19,23 +17,19 @@ pub enum RoutedAction {
         frame: Value,
     },
     Host {
-        client_id: String,
         request_id: String,
         operation: String,
         frame: Value,
     },
     Data {
-        client_id: String,
         request_id: String,
         frame: Value,
     },
     Auth {
-        client_id: String,
         request_id: String,
         frame: Value,
     },
     Subscribe {
-        client_id: String,
         request_id: String,
         target: Value,
     },
@@ -131,11 +125,7 @@ impl HostRouter {
                     RouterError::new("invalid_target", "Runtime target is required")
                 })?;
                 validate_target(&target)?;
-                Ok(RoutedAction::Subscribe {
-                    client_id: client_id.to_owned(),
-                    request_id,
-                    target,
-                })
+                Ok(RoutedAction::Subscribe { request_id, target })
             }
             "runtime_request" | "runtime_snapshot_request" | "runtime_capabilities_request" => {
                 if frame_type == "runtime_request" {
@@ -164,14 +154,12 @@ impl HostRouter {
                     ));
                 }
                 Ok(RoutedAction::Host {
-                    client_id: client_id.to_owned(),
                     request_id,
                     operation: operation.to_owned(),
                     frame: frame.clone(),
                 })
             }
             "data_request" => Ok(RoutedAction::Data {
-                client_id: client_id.to_owned(),
                 request_id,
                 frame: frame.clone(),
             }),
@@ -183,7 +171,6 @@ impl HostRouter {
                     ));
                 }
                 Ok(RoutedAction::Auth {
-                    client_id: client_id.to_owned(),
                     request_id,
                     frame: frame.clone(),
                 })
