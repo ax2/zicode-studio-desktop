@@ -16,6 +16,7 @@ const CIPHERTEXT_LIMIT: usize = MAX_OBJECT_BYTES + 44;
 const BASELINE_LIMIT: usize = MAX_INDEX_BYTES + 44;
 const BASELINE_FILE: &str = "baseline.zns";
 const TRANSFER_LEASE: &str = "transfer.lock";
+const SERIAL_DOWNLOADS: &str = "serial-downloads";
 
 #[derive(Clone)]
 pub(crate) struct TransferBinding {
@@ -148,6 +149,16 @@ impl Transfer {
     pub(crate) fn defer(&self, seconds: u64) -> Result<(), SyncError> {
         let time = now()?.checked_add(seconds).ok_or(SyncError::LocalStorage)?;
         self.publish(&self.root.join("retry-at"), &time.to_le_bytes())
+    }
+
+    pub(crate) fn requires_serial_downloads(&self) -> Result<bool, SyncError> {
+        self.store
+            .exists(&self.root.join(SERIAL_DOWNLOADS))
+            .map_err(storage_error)
+    }
+
+    pub(crate) fn record_parallel_download_throttle(&self) -> Result<(), SyncError> {
+        self.publish(&self.root.join(SERIAL_DOWNLOADS), b"1")
     }
 
     pub(crate) fn retain_saved(&self, saved: &Snapshot) -> Result<(), SyncError> {

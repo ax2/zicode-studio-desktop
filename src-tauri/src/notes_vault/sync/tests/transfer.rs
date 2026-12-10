@@ -163,6 +163,61 @@ async fn persisted_retry_deadline_checks_before_any_webdav_request_and_survives_
 }
 
 #[tokio::test]
+async fn throttled_object_downloads_resume_serially_after_reopen() {
+    let server = Server::start().await;
+    let (key, recovery) = SyncKey::generate();
+    let author_repository = server.configured(key).unwrap();
+    let cancel = CancellationToken::new();
+    let mut author = Fixture::new();
+    let book = author.book();
+    author.note(&book.id);
+    let expected = author.vault.capture_sync().unwrap().records;
+    assert!(expected.len() > 1);
+    sync_fixture(&author_repository, &mut author, &cancel)
+        .await
+        .unwrap();
+    let remote_index = server.index();
+    server.throttle_concurrent_object_reads();
+
+    let mut reader = Fixture::new();
+    let first = server
+        .configured(SyncKey::from_recovery(&recovery).unwrap())
+        .unwrap();
+    assert_eq!(
+        sync_fixture(&first, &mut reader, &cancel).await.err(),
+        Some(SyncError::RateLimited {
+            retry_after_seconds: 123
+        })
+    );
+    assert!(reader.vault.capture_sync().unwrap().records.is_empty());
+    drop(first);
+
+    let next = server
+        .configured(SyncKey::from_recovery(&recovery).unwrap())
+        .unwrap();
+    let before = server.request_count();
+    assert!(matches!(
+        sync_fixture(&next, &mut reader, &cancel).await.err(),
+        Some(SyncError::RateLimited {
+            retry_after_seconds: 1..=123
+        })
+    ));
+    assert_eq!(server.request_count(), before);
+    // Expire the fixture's retry deadline without a real-time test delay.
+    server.wait_for_throttled_object_reads().await;
+    fs::write(
+        scope_dir(&reader.vault).join("retry-at"),
+        0_u64.to_le_bytes(),
+    )
+    .unwrap();
+    sync_fixture(&next, &mut reader, &cancel)
+        .await
+        .expect("retry must recover with a single request in flight");
+    assert_eq!(reader.vault.capture_sync().unwrap().records, expected);
+    assert_eq!(server.index(), remote_index);
+}
+
+#[tokio::test]
 async fn separate_attempt_cannot_access_busy_queue_and_cancelled_read_never_publishes() {
     let server = Server::start().await;
     let (key, recovery) = SyncKey::generate();
