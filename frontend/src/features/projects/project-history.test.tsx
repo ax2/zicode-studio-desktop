@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n.js";
 import { ProjectRunnerPanel } from "./ProjectRunnerPanel";
@@ -72,12 +72,56 @@ it("clears only after confirmation and refreshes the displayed history", async (
   render(<ProjectRunnerPanel workspaceId="project" api={gateway} />);
   await screen.findByText("Task outcome unknown");
   const button = screen.getByRole("button", { name: "Clear command history" });
-  fireEvent.click(button);
+  await act(async () => fireEvent.click(button));
   expect(gateway.clearHistory).not.toHaveBeenCalled();
   confirm.mockReturnValue(true);
   fireEvent.click(button);
   await waitFor(() => expect(gateway.clearHistory).toHaveBeenCalledWith("project"));
   await waitFor(() => expect(screen.queryByText("Task outcome unknown")).toBeNull());
+});
+
+it("waits for the desktop confirmation and ignores acceptance after changing projects", async () => {
+  let answer: (accepted: boolean) => void = () => {};
+  const confirm = vi.spyOn(window, "confirm").mockImplementation(
+    () =>
+      new Promise<boolean>((resolve) => {
+        answer = resolve;
+      }) as unknown as boolean,
+  );
+  const clearHistory = vi.fn(async (_workspace: string) => undefined);
+  const gateway = api({
+    runs: async (workspace) => ({
+      runs: [{ ...saved, workspaceId: workspace }],
+      historyStatus: "persistent",
+    }),
+    clearHistory,
+  });
+  const view = render(<ProjectRunnerPanel workspaceId="first" api={gateway} />);
+  await screen.findByText("Task outcome unknown");
+  const button = screen.getByRole("button", { name: "Clear command history" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(clearHistory).not.toHaveBeenCalled();
+  await act(async () => answer(false));
+  expect(clearHistory).not.toHaveBeenCalled();
+  expect(screen.getByText("Task outcome unknown")).toBeTruthy();
+
+  fireEvent.click(button);
+  view.rerender(<ProjectRunnerPanel workspaceId="second" api={gateway} />);
+  await act(async () => answer(true));
+  expect(clearHistory).not.toHaveBeenCalled();
+
+  await screen.findByText("Task outcome unknown");
+  fireEvent.click(screen.getByRole("button", { name: "Clear command history" }));
+  view.container.classList.add("plugin-surface-hidden");
+  await act(async () => answer(true));
+  expect(clearHistory).not.toHaveBeenCalled();
+  view.container.classList.remove("plugin-surface-hidden");
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear command history" }));
+  await act(async () => answer(true));
+  expect(clearHistory).toHaveBeenCalledExactlyOnceWith("second");
 });
 
 it("preserves results when clearing fails and explains the storage failure", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { t } from "../../shared/i18n.js";
 import { GitDiffPanel, type GitDiffPanelProps } from "./GitDiffPanel";
 import {
@@ -9,6 +9,7 @@ import {
   gitStatusError,
   gitUnstageError,
 } from "./git-status";
+import { useProjectConfirmation } from "./use-project-confirmation";
 
 interface Props {
   workspaceId?: string | null;
@@ -31,11 +32,17 @@ export function GitStatusPanel({
 }: Props) {
   const [retry, setRetry] = useState(0);
   const [indexEpoch, setIndexEpoch] = useState(0);
-  const [pendingAction, setPendingAction] = useState<{
+  const indexScope = useMemo(
+    () => ({ workspaceId, revision, retry, readStatus, stageFile, unstageFile }),
+    [workspaceId, revision, retry, readStatus, stageFile, unstageFile],
+  );
+  const confirmIndexChange = useProjectConfirmation(indexScope);
+  const [indexAction, setIndexAction] = useState<{
+    scope: typeof indexScope;
     path: string;
     kind: "stage" | "unstage";
   } | null>(null);
-  const pendingRef = useRef(false);
+  const pendingAction = indexAction?.scope === indexScope ? indexAction : null;
   const [indexError, setIndexError] = useState<string | null>(null);
   const [result, setResult] = useState<{
     workspaceId: string;
@@ -54,36 +61,30 @@ export function GitStatusPanel({
       : null;
   const loading = Boolean(workspaceId && !current);
 
-  async function changeIndex(kind: "stage" | "unstage", file: GitFile) {
+  async function changeIndex(kind: "stage" | "unstage", file: GitFile, trigger: HTMLButtonElement) {
     const action = kind === "stage" ? stageFile : unstageFile;
-    if (
-      !workspaceId ||
-      !action ||
-      pendingRef.current ||
-      !(kind === "stage" ? file.stageable : file.unstageable)
-    )
-      return;
-    if (
-      !window.confirm(
-        `${t(kind === "stage" ? "Stage the current working tree content of this file? Git clean filters may run." : "Remove all staged changes for this file from the index? Working tree content is kept.")}\n\n${file.path}`,
-      )
-    )
-      return;
-    pendingRef.current = true;
-    setPendingAction({ path: file.path, kind });
-    setIndexError(null);
-    try {
-      const status = await action(workspaceId, file);
-      setResult({ workspaceId, revision, retry, reader: readStatus, status });
-      setIndexEpoch((value) => value + 1);
-    } catch (reason) {
-      setIndexError(kind === "stage" ? gitStageError(reason) : gitUnstageError(reason));
-      setRetry((value) => value + 1);
-      setIndexEpoch((value) => value + 1);
-    } finally {
-      pendingRef.current = false;
-      setPendingAction(null);
-    }
+    if (!workspaceId || !action || !(kind === "stage" ? file.stageable : file.unstageable)) return;
+    await confirmIndexChange(
+      trigger,
+      `${t(kind === "stage" ? "Stage the current working tree content of this file? Git clean filters may run." : "Remove all staged changes for this file from the index? Working tree content is kept.")}\n\n${file.path}`,
+      async (isCurrent) => {
+        setIndexAction({ scope: indexScope, path: file.path, kind });
+        setIndexError(null);
+        try {
+          const status = await action(workspaceId, file);
+          if (!isCurrent()) return;
+          setResult({ workspaceId, revision, retry, reader: readStatus, status });
+          setIndexEpoch((value) => value + 1);
+        } catch (reason) {
+          if (!isCurrent()) return;
+          setIndexError(kind === "stage" ? gitStageError(reason) : gitUnstageError(reason));
+          setRetry((value) => value + 1);
+          setIndexEpoch((value) => value + 1);
+        } finally {
+          if (isCurrent()) setIndexAction(null);
+        }
+      },
+    );
   }
 
   useEffect(() => {
@@ -139,8 +140,12 @@ export function GitStatusPanel({
             workspaceId={workspaceId}
             readDiff={readDiff}
             prepareGitReview={prepareGitReview}
-            stageFile={stageFile ? (file) => changeIndex("stage", file) : undefined}
-            unstageFile={unstageFile ? (file) => changeIndex("unstage", file) : undefined}
+            stageFile={
+              stageFile ? (file, trigger) => changeIndex("stage", file, trigger) : undefined
+            }
+            unstageFile={
+              unstageFile ? (file, trigger) => changeIndex("unstage", file, trigger) : undefined
+            }
             pendingAction={pendingAction}
             indexEpoch={indexEpoch}
           />
@@ -164,8 +169,8 @@ function GitDetails({
   workspaceId?: string | null;
   readDiff?: GitDiffPanelProps["readDiff"];
   prepareGitReview?: GitDiffPanelProps["prepareGitReview"];
-  stageFile?: (file: GitFile) => Promise<void>;
-  unstageFile?: (file: GitFile) => Promise<void>;
+  stageFile?: (file: GitFile, trigger: HTMLButtonElement) => Promise<void>;
+  unstageFile?: (file: GitFile, trigger: HTMLButtonElement) => Promise<void>;
   pendingAction: { path: string; kind: "stage" | "unstage" } | null;
   indexEpoch: number;
 }) {
@@ -230,7 +235,7 @@ function GitDetails({
                     className="ui-button ui-button--secondary ui-button--sm"
                     disabled={pendingAction !== null}
                     aria-busy={pendingAction?.kind === "stage" && pendingAction.path === file.path}
-                    onClick={() => void stageFile(file)}
+                    onClick={(event) => void stageFile(file, event.currentTarget)}
                   >
                     {pendingAction?.kind === "stage" && pendingAction.path === file.path
                       ? t("Staging…")
@@ -245,7 +250,7 @@ function GitDetails({
                     aria-busy={
                       pendingAction?.kind === "unstage" && pendingAction.path === file.path
                     }
-                    onClick={() => void unstageFile(file)}
+                    onClick={(event) => void unstageFile(file, event.currentTarget)}
                   >
                     {pendingAction?.kind === "unstage" && pendingAction.path === file.path
                       ? t("Unstaging…")

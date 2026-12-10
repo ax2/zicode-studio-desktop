@@ -7,6 +7,7 @@ import { ProjectTaskList } from "./ProjectTaskList";
 import { downloadProjectRunHistory } from "./project-run-history-export";
 import { isActiveRun, type ProjectRunnerApi } from "./project-runner";
 import type { PrepareRunAnalysis } from "./run-analysis";
+import { useProjectConfirmation } from "./use-project-confirmation";
 import { useProjectRuns } from "./use-project-runs";
 import { useProjectTaskCatalog } from "./use-project-task-catalog";
 
@@ -50,6 +51,7 @@ export function ProjectRunnerPanel({
 
   const busy = runs.some(isActiveRun);
   const clearHistory = api.clearHistory;
+  const confirmHistoryClear = useProjectConfirmation(controller);
   return (
     <section className="ui-panel project-runner" aria-label={t("Project commands")}>
       <header className="project-runner-header">
@@ -92,17 +94,15 @@ export function ProjectRunnerPanel({
           type="button"
           className="ui-button ui-button--secondary"
           disabled={pending || !workspaceId || runs.length === 0}
-          onClick={() => {
-            if (
-              window.confirm(
-                t(
-                  "Clear saved and completed command history for this project? Active tasks in this host will be kept.",
-                ),
-              )
-            ) {
-              void controller.clearHistory();
-            }
-          }}
+          onClick={(event) =>
+            void confirmHistoryClear(
+              event.currentTarget,
+              t(
+                "Clear saved and completed command history for this project? Active tasks in this host will be kept.",
+              ),
+              () => controller.clearHistory(),
+            )
+          }
         >
           {t("Clear command history")}
         </button>
