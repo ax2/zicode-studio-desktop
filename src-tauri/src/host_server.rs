@@ -58,6 +58,7 @@ mod notes_query_routes;
 mod notes_trash_routes;
 mod notes_create;
 mod notes_entry_routes;
+mod notes_import_routes;
 mod notes_sync_task;
 mod notes_sync_repository;
 mod notes_sync_review;
@@ -131,7 +132,6 @@ use crate::remote_auth::{PairingError, RemoteAuth};
 use crate::remote_tls::PreparedRemoteTlsListener;
 use crate::runtime_coordinator::{RuntimeStatus, RuntimeTarget};
 use axum::body::Body;
-use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Json, State};
 use axum::extract::Query;
 use axum::http::header::{CACHE_CONTROL, PRAGMA};
@@ -965,12 +965,7 @@ impl HostServer {
             .route("/v2/notes/capture", post(capture_note))
             .route("/v2/notes/capture-preview", post(capture_preview_note))
             .route("/v2/notes/summarize", post(summarize_note))
-            .route(
-                "/v2/notes/import-folder",
-                post(import_notes_folder).layer(DefaultBodyLimit::max(MAX_BACKUP_HTTP_BODY_BYTES)),
-            )
-            .route("/v2/notes/import-external", post(import_external_notes).layer(DefaultBodyLimit::max(MAX_BACKUP_HTTP_BODY_BYTES)))
-            .route("/v2/notes/import-markdown", post(import_markdown_note))
+            .merge(notes_import_routes::routes())
             .merge(notes_backup_routes::routes())
             .route(
                 "/v2/idphoto/layout",
@@ -1892,16 +1887,6 @@ struct CapturePreviewRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ImportMarkdownRequest {
-    workspace_id: String,
-    scene_id: String,
-    notebook_id: String,
-    file_name: String,
-    markdown: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ExportAllNotesQuery {
     workspace_id: String,
     scene_id: String,
@@ -2744,200 +2729,6 @@ async fn extract_text_http(
             "Cannot serialize OCR result",
         )
     })?))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ExternalNotesImportQuery {
-    #[serde(flatten)]
-    scope: ExportAllNotesQuery,
-    file_name: String,
-    #[serde(default)]
-    confirmed_digest: Option<String>,
-}
-
-async fn import_external_notes(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<ExternalNotesImportQuery>,
-    bytes: Bytes,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(
-        &state,
-        &query.scope.scene_id,
-        query.confirmed_digest.is_some(),
-    )?;
-    let mut reviewed_input = Sha256::new();
-    reviewed_input.update(query.scope.workspace_id.as_bytes());
-    reviewed_input.update([0]);
-    reviewed_input.update(query.file_name.as_bytes());
-    reviewed_input.update([0]);
-    reviewed_input.update(&bytes);
-    let digest = format!("{:x}", reviewed_input.finalize());
-    verify_import_digest(query.confirmed_digest.as_deref(), &digest)?;
-    let vault = state
-        .notes
-        .lock()
-        .map_err(|_| notes_unavailable())?
-        .scoped(&query.scope.workspace_id)
-        .map_err(notes_api_error)?;
-    tokio::task::spawn_blocking(move || {
-        let (bundle, warnings) =
-            crate::notes_vault::prepare_external_import(&query.file_name, bytes.as_ref())
-                .map_err(notes_api_error)?;
-        finish_external_import(
-            vault,
-            bundle,
-            warnings,
-            digest,
-            query.confirmed_digest.is_some(),
-        )
-    })
-    .await
-    .map_err(|_| notes_unavailable())?
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct FolderNotesImportQuery {
-    #[serde(flatten)]
-    scope: ExportAllNotesQuery,
-    #[serde(default)]
-    confirmed_digest: Option<String>,
-}
-
-async fn import_notes_folder(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<FolderNotesImportQuery>,
-    mut multipart: axum::extract::Multipart,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(
-        &state,
-        &query.scope.scene_id,
-        query.confirmed_digest.is_some(),
-    )?;
-    let mut files = std::collections::BTreeMap::new();
-    let mut total_bytes = 0usize;
-    let bad_upload = || {
-        notes_api_error(NotesError::new(
-            "invalid_parameters",
-            "Invalid Markdown folder upload",
-        ))
-    };
-    while let Some(field) = multipart.next_field().await.map_err(|_| bad_upload())? {
-        if files.len() >= crate::notes_vault::MAX_FOLDER_FILES {
-            return Err(notes_api_error(NotesError::new(
-                "payload_too_large",
-                "The selected folder contains more than 4,096 files",
-            )));
-        }
-        let path = field.name().ok_or_else(bad_upload)?.to_owned();
-        if path.len() > 1024 || files.contains_key(&path) {
-            return Err(bad_upload());
-        }
-        let bytes = field.bytes().await.map_err(|_| bad_upload())?;
-        total_bytes += bytes.len();
-        if total_bytes > crate::notes_vault::MAX_FOLDER_BYTES {
-            return Err(notes_api_error(NotesError::new(
-                "payload_too_large", "The selected folder exceeds 64 MiB",
-            )));
-        }
-        files.insert(path, bytes);
-    }
-    let vault = state
-        .notes
-        .lock()
-        .map_err(|_| notes_unavailable())?
-        .scoped(&query.scope.workspace_id)
-        .map_err(notes_api_error)?;
-    tokio::task::spawn_blocking(move || {
-        let mut hash = Sha256::new();
-        hash.update(b"notes-import-directory\0");
-        hash.update(query.scope.workspace_id.as_bytes());
-        hash.update([0]);
-        for (path, bytes) in &files {
-            hash.update((path.len() as u64).to_le_bytes());
-            hash.update(path.as_bytes());
-            hash.update((bytes.len() as u64).to_le_bytes());
-            hash.update(bytes);
-        }
-        let digest = format!("{:x}", hash.finalize());
-        verify_import_digest(query.confirmed_digest.as_deref(), &digest)?;
-        let (bundle, warnings) =
-            crate::notes_vault::prepare_folder_import(files).map_err(notes_api_error)?;
-        finish_external_import(
-            vault,
-            bundle,
-            warnings,
-            digest,
-            query.confirmed_digest.is_some(),
-        )
-    })
-    .await
-    .map_err(|_| notes_unavailable())?
-}
-
-fn verify_import_digest(
-    expected: Option<&str>,
-    digest: &str,
-) -> Result<(), (StatusCode, Json<Value>)> {
-    if expected.is_some_and(|expected| expected != digest) {
-        return Err(notes_api_error(NotesError::new(
-            "invalid_parameters",
-            "The selected files changed after preview",
-        )));
-    }
-    Ok(())
-}
-
-fn finish_external_import(
-    vault: NotesVault,
-    bundle: crate::notes_vault::VaultExportBundle,
-    warnings: Vec<String>,
-    digest: String,
-    confirmed: bool,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if confirmed {
-        let notebooks = vault.import_all_export(bundle).map_err(notes_api_error)?;
-        return Ok(Json(
-            json!({ "notebooks": notebooks, "warnings": warnings }),
-        ));
-    }
-    let current = vault.list_notebooks().map_err(notes_api_error)?;
-    let previews = bundle.notebooks.iter().map(|book| {
-        let source_title = &book.notebook.title;
-        let title = format!("{source_title} (Imported)");
-        let title_exists = current.iter().any(|existing| {
-            existing.title.eq_ignore_ascii_case(source_title)
-                || existing.title.eq_ignore_ascii_case(&title)
-        });
-        json!({
-            "id": book.notebook.id,
-            "parentId": book.notebook.parent_id,
-            "titleExists": title_exists,
-            "title": title,
-            "noteCount": book.notes.len(),
-            "attachmentCount": book.attachments.len(),
-        })
-    }).collect::<Vec<_>>();
-    Ok(Json(json!({
-        "digest": digest, "preview": previews, "warnings": warnings,
-        "duplicateStrategy": "newCopy",
-    })))
-}
-
-async fn import_markdown_note(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<ImportMarkdownRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes
-        .scoped(&request.workspace_id)
-        .map_err(notes_api_error)?;
-    let note = scoped
-        .import_markdown(&request.notebook_id, &request.file_name, &request.markdown)
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "note": note })))
 }
 
 async fn list_plugin_capabilities(
@@ -5516,7 +5307,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn previews_and_confirms_markdown_folder_through_the_host_api() {
+    async fn previews_and_confirms_notes_imports_through_the_host_api() {
+        if !enter_isolated_host_test() {
+            return;
+        }
         let temp = tempfile::tempdir().unwrap();
         let public = temp.path().join("public");
         fs::create_dir_all(&public).unwrap();
@@ -5575,6 +5369,154 @@ mod tests {
         let after: Value = client.get(&notes_url).send().await.unwrap()
             .error_for_status().unwrap().json().await.unwrap();
         assert_eq!(after["snapshot"]["notes"].as_array().unwrap().len(), 2);
+
+        let external_request = |name: &str| {
+            client
+                .post(format!("{base}/v2/notes/import-external"))
+                .query(&[
+                    ("workspaceId", workspace),
+                    ("sceneId", "programming"),
+                    ("fileName", name),
+                ])
+                .body("External import body")
+        };
+        let external_preview: Value = external_request("portable.txt")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            external_preview["preview"][0]["title"],
+            "portable (Imported)"
+        );
+        assert_eq!(external_preview["preview"][0]["noteCount"], 1);
+        let external_digest = external_preview["digest"].as_str().unwrap();
+        let invalid = external_request("changed.txt")
+            .query(&[("confirmedDigest", external_digest)])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(invalid.status(), reqwest::StatusCode::BAD_REQUEST);
+        let before_confirmation: Value = client
+            .get(&notes_url)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            before_confirmation["snapshot"]["notes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        host.state
+            .plugins
+            .lock()
+            .unwrap()
+            .set_permission("programming", "com.zicode.notes", "storage.plugin", false)
+            .unwrap();
+        let denied = external_request("portable.txt")
+            .query(&[("confirmedDigest", external_digest)])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(
+            denied.json::<Value>().await.unwrap()["error"]["code"],
+            "plugin_not_enabled"
+        );
+        {
+            let mut plugins = host.state.plugins.lock().unwrap();
+            plugins
+                .set_permission("programming", "com.zicode.notes", "storage.plugin", true)
+                .unwrap();
+            plugins
+                .set_enabled("programming", "com.zicode.notes", true)
+                .unwrap();
+        }
+
+        let limit_probe = |bytes: usize| {
+            client
+                .post(format!("{base}/v2/notes/import-external"))
+                .query(&[
+                    ("workspaceId", workspace),
+                    ("sceneId", "programming"),
+                    ("fileName", "limited.txt"),
+                ])
+                .header(reqwest::header::CONTENT_LENGTH, bytes.to_string())
+                .body(vec![b'x'; bytes])
+        };
+        let note_too_large = limit_probe(2 * 1024 * 1024 + 1).send().await.unwrap();
+        assert_eq!(
+            note_too_large.status(),
+            reqwest::StatusCode::PAYLOAD_TOO_LARGE
+        );
+        assert_eq!(
+            note_too_large.json::<Value>().await.unwrap()["error"]["code"],
+            "payload_too_large"
+        );
+        let http_too_large = limit_probe(70 * 1024 * 1024 + 1).send().await.unwrap();
+        assert_eq!(
+            http_too_large.status(),
+            reqwest::StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let unchanged: Value = client
+            .get(&notes_url)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(unchanged["snapshot"]["notes"].as_array().unwrap().len(), 2);
+
+        let external_import: Value = external_request("portable.txt")
+            .query(&[("confirmedDigest", external_digest)])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(external_import["notebooks"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            external_import["notebooks"][0]["title"],
+            "portable (Imported)"
+        );
+
+        let markdown: Value = client
+            .post(format!("{base}/v2/notes/import-markdown"))
+            .json(&json!({
+                "workspaceId": workspace,
+                "sceneId": "programming",
+                "notebookId": existing["notebook"]["id"],
+                "fileName": "direct.md",
+                "markdown": "Direct Markdown body."
+            }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(markdown["note"]["title"], "direct");
+        assert_eq!(markdown["note"]["notebookId"], existing["notebook"]["id"]);
+        assert_eq!(markdown["note"]["content"], "Direct Markdown body.");
         host.stop_and_wait().await.unwrap();
     }
 
