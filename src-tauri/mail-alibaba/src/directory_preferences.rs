@@ -1,0 +1,191 @@
+use rusqlite::{params, Connection, OptionalExtension, Result};
+use serde_json::{json, Value};
+
+pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS mail_directory_preferences (
+    scope TEXT NOT NULL,
+    account TEXT NOT NULL,
+    current TEXT NOT NULL DEFAULT 'INBOX',
+    collapsed TEXT NOT NULL DEFAULT '[]',
+    generation INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(scope,account),
+    FOREIGN KEY(scope,account) REFERENCES accounts(scope,id) ON DELETE CASCADE
+);";
+
+pub fn accounts(db: &Connection, scope: &str) -> Result<Vec<Value>> {
+    let mut statement = db.prepare(
+        "SELECT a.id,a.provider,a.address,p.current,p.collapsed,p.generation
+         FROM accounts a LEFT JOIN mail_directory_preferences p
+           ON a.scope=p.scope AND a.id=p.account
+         WHERE a.scope=? ORDER BY a.address,a.provider",
+    )?;
+    let rows = statement.query_map([scope], |row| {
+        let mut account = json!({
+            "id": row.get::<_, String>(0)?,
+            "provider": row.get::<_, String>(1)?,
+            "address": row.get::<_, String>(2)?,
+        });
+        if let Some(current) = row.get::<_, Option<String>>(3)? {
+            let collapsed: Vec<String> =
+                serde_json::from_str(&row.get::<_, String>(4)?).unwrap_or_default();
+            account["directory"] = json!({
+                "current": current, "collapsed": collapsed, "generation": row.get::<_, i64>(5)?,
+            });
+        }
+        Ok(account)
+    })?;
+    rows.collect()
+}
+
+pub fn save(
+    db: &Connection,
+    scope: &str,
+    account: &str,
+    generation: i64,
+    current: Option<&str>,
+    collapsed: Option<&str>,
+) -> Result<bool> {
+    let changed = db.execute(
+        "INSERT INTO mail_directory_preferences(scope,account,current,collapsed,generation)
+         SELECT ?1,?2,COALESCE(?4,'INBOX'),COALESCE(?5,'[]'),?3
+         WHERE EXISTS(SELECT 1 FROM accounts WHERE scope=?1 AND id=?2)
+           AND ?3=COALESCE((SELECT generation FROM mail_directory_preferences WHERE scope=?1 AND account=?2),0)
+         ON CONFLICT(scope,account) DO UPDATE SET
+           current=COALESCE(?4,current),collapsed=COALESCE(?5,collapsed)",
+        params![scope, account, generation, current, collapsed],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Called from the provider's cache-clear transaction. Incrementing the
+/// generation prevents an in-flight write from resurrecting cleared state.
+pub fn reset(db: &Connection, scope: &str, account: &str) -> Result<Option<i64>> {
+    let initialized: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='mail_directory_preferences')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !initialized {
+        return Ok(None);
+    }
+    db.query_row(
+        "INSERT INTO mail_directory_preferences(scope,account,generation)
+         SELECT ?1,?2,1 WHERE EXISTS(SELECT 1 FROM accounts WHERE scope=?1 AND id=?2)
+         ON CONFLICT(scope,account) DO UPDATE SET current='INBOX',collapsed='[]',generation=generation+1
+         RETURNING generation",
+        params![scope, account],
+        |row| row.get(0),
+    ).optional()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn open(path: &Path) -> Connection {
+        let db = Connection::open(path).unwrap();
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE IF NOT EXISTS accounts(scope TEXT,id TEXT,provider TEXT,address TEXT,PRIMARY KEY(scope,id));",
+        )
+        .unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        db
+    }
+
+    fn add(db: &Connection, scope: &str, account: &str) {
+        db.execute(
+            "INSERT INTO accounts VALUES(?,?,'gmail','mail@example.test')",
+            params![scope, account],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn preferences_reopen_from_the_same_profile_and_do_not_cross_account_or_profile() {
+        let state = tempfile::tempdir().unwrap();
+        let first = state.path().join("profile-first.sqlite3");
+        let second = state.path().join("profile-second.sqlite3");
+        let writer = open(&first);
+        add(&writer, "default", "same-id");
+        add(&writer, "separate-workspace", "same-id");
+        add(&writer, "default", "other-id");
+        assert!(accounts(&writer, "default")
+            .unwrap()
+            .iter()
+            .all(|row| row.get("directory").is_none()));
+        assert!(save(&writer, "default", "same-id", 0, Some("Archive"), None).unwrap());
+        assert!(save(
+            &writer,
+            "default",
+            "same-id",
+            0,
+            None,
+            Some(r#"["Projects"]"#)
+        )
+        .unwrap());
+        drop(writer);
+        let reopened = open(&first);
+        let rows = accounts(&reopened, "default").unwrap();
+        let first_account = rows.iter().find(|row| row["id"] == "same-id").unwrap();
+        assert_eq!(
+            first_account["directory"],
+            json!({"current":"Archive","collapsed":["Projects"],"generation":0})
+        );
+        assert!(rows
+            .iter()
+            .find(|row| row["id"] == "other-id")
+            .unwrap()
+            .get("directory")
+            .is_none());
+        assert!(accounts(&reopened, "separate-workspace").unwrap()[0]
+            .get("directory")
+            .is_none());
+        let isolated = open(&second);
+        add(&isolated, "default", "same-id");
+        assert!(accounts(&isolated, "default").unwrap()[0]
+            .get("directory")
+            .is_none());
+        assert!(!save(
+            &isolated,
+            "missing-workspace",
+            "same-id",
+            0,
+            Some("Archive"),
+            None
+        )
+        .unwrap());
+    }
+
+    #[test]
+    fn committed_cache_clear_invalidates_a_late_write_even_without_previous_preferences() {
+        let state = tempfile::tempdir().unwrap();
+        let path = state.path().join("mail.sqlite3");
+        let mut writer = open(&path);
+        let subsequent = open(&path);
+        add(&writer, "default", "cleared");
+        add(&writer, "default", "neighbor");
+        assert!(save(&writer, "default", "neighbor", 0, Some("Keep"), None).unwrap());
+        let cleanup = writer.transaction().unwrap();
+        assert_eq!(reset(&cleanup, "default", "cleared").unwrap(), Some(1));
+        cleanup.commit().unwrap();
+        assert!(!save(&subsequent, "default", "cleared", 0, Some("Stale"), None).unwrap());
+        assert!(save(&subsequent, "default", "cleared", 1, Some("New"), None).unwrap());
+        let rows = accounts(&writer, "default").unwrap();
+        assert_eq!(
+            rows.iter().find(|row| row["id"] == "cleared").unwrap()["directory"]["current"],
+            "New"
+        );
+        assert_eq!(
+            rows.iter().find(|row| row["id"] == "neighbor").unwrap()["directory"]["current"],
+            "Keep"
+        );
+        writer
+            .execute(
+                "DELETE FROM accounts WHERE scope='default' AND id='cleared'",
+                [],
+            )
+            .unwrap();
+        assert!(!save(&subsequent, "default", "cleared", 1, Some("Stale"), None).unwrap());
+    }
+}

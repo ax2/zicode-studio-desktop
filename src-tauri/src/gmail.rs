@@ -426,11 +426,12 @@ pub(crate) async fn mail_gmail(
     }
     let client = oauth::client()?;
     if let Request::Disconnect { clear_cache } = request {
+        let mut directory_generation = None;
         let previous = {
             let _g = current()?;
-            let clear_cached_mail = || {
+            let mut clear_cached_mail = || {
                 if clear_cache {
-                    store::clear_cache(&path, &scope, &account_id)?;
+                    directory_generation = store::clear_cache(&path, &scope, &account_id)?;
                 }
                 Ok(())
             };
@@ -454,7 +455,7 @@ pub(crate) async fn mail_gmail(
                 .is_ok_and(|r| r.status().is_success()),
             None => true,
         };
-        return Ok(json!({"connected":false,"revoked":revoked}));
+        return Ok(json!({"connected":false,"revoked":revoked,"directoryGeneration":directory_generation}));
     }
     let cfg = Config::load(&key)?;
     if let Request::Connect { send, .. } = request {

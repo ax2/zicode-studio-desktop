@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
 import { Mail, type Invoke } from "./index";
+import type { MailAccount } from "./MailAccountManagement";
+import { defaultDirectory, type MailDirectory } from "./mail-directory-state";
 
 afterEach(() => { cleanup(); setLocale("en"); });
 
@@ -150,4 +152,148 @@ it.each(["gmail", "alibaba"] as const)("opens only declared %s folder branches a
       accountId: "mailbox", kind: "cachedPage", [isGmail ? "label" : "folder"]: id,
     }));
   }
+});
+
+function localMailWithPreferences(readAccounts: () => MailAccount[]) {
+  const preferences = new Map<string, MailDirectory>();
+  const invoke = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return readAccounts().map(account => ({ ...account, directory: preferences.get(account.id) }));
+    if (request.kind === "drafts") return [];
+    if (request.kind === "writeDirectoryPreferences") {
+      const id = String(request.account);
+      const current = preferences.get(id) ?? defaultDirectory;
+      if (request.generation !== current.generation) throw Error("mail_directory_changed");
+      preferences.set(id, {
+        current: typeof request.current === "string" ? request.current : current.current,
+        collapsed: Array.isArray(request.collapsed) ? request.collapsed : current.collapsed,
+        generation: current.generation,
+      });
+      return { saved: true };
+    }
+    throw Error("Unexpected local request");
+  });
+  return { invoke, preferences };
+}
+
+it.each(["gmail", "alibaba"] as const)("restores the %s directory and collapsed branches independently per saved account", async provider => {
+  const isGmail = provider === "gmail";
+  const directoryType = isGmail ? "Gmail label" : "IMAP folder";
+  const entry = (id: string, path: string) => isGmail
+    ? { id, name: path, type: "user" }
+    : { id: path, name: path, delimiter: "/" };
+  const root = entry("Label_12", "Projects");
+  const archive = entry("Label_23", "Projects/Archive");
+  const secondArchive = entry("Label_24", "Other/Archive");
+  const account = (id: string, name: string) => ({ id, provider, address: name + "@example.test" });
+  const first = account("first", "same");
+  const second = account("second", "spare");
+  let accounts = [first, second];
+  const { invoke: local, preferences } = localMailWithPreferences(() => accounts);
+  const remote = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "credentialStatus") return { enabled: true, configured: false };
+    if (request.kind === "cachedLabels" || request.kind === "cachedFolders") return [root, archive, secondArchive];
+    if (request.kind === "cachedPage") {
+      const directory = request[isGmail ? "label" : "folder"] ?? "INBOX";
+      const msg = { id: "same-message", uid: 8, subject: directory + " for " + request.accountId, from: "", date: "", snippet: "", sender: "", replyTo: "" };
+      return isGmail ? { items: [msg], nextCursor: null } : { uidValidity: 2, messages: [msg], next: null };
+    }
+    if (request.kind === "cachedBody") return { id: "same-message", summary: { uid: 8 }, plainText: "Offline mail", text: "Offline mail" };
+    throw Error("Unexpected provider operation");
+  });
+  const mount = () => render(<Mail invoke={local as Invoke}
+    gmailTransport={isGmail ? remote as Invoke : undefined} transport={isGmail ? undefined : remote as Invoke} />);
+  const button = (name: string) => screen.findByRole("button", { name });
+  const target = () => screen.getByRole("combobox", { name: directoryType });
+  const choose = (id: string) => fireEvent.change(target(), { target: { value: id } });
+  const activate = (id: string) => fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: id } });
+
+  let app = mount();
+  await button("INBOX for first");
+  choose(archive.id);
+  await button(archive.id + " for first");
+  const close = await button("Collapse Projects");
+  close.focus();
+  fireEvent.click(close);
+  expect(await button("Expand Projects")).toBe(close);
+  expect(document.activeElement).toBe(close);
+
+  activate(second.id);
+  await button("INBOX for second");
+  expect(await button("Collapse Projects")).toBeTruthy();
+  choose(secondArchive.id);
+  await button(secondArchive.id + " for second");
+  await waitFor(() => expect(preferences.get(first.id)).toEqual({ current: archive.id, collapsed: [root.id], generation: 0 }));
+  await waitFor(() => expect(preferences.get(second.id)?.current).toBe(secondArchive.id));
+
+  app.unmount();
+  app = mount();
+  const restored = await button(archive.id + " for first");
+  expect(target()).toHaveProperty("value", archive.id);
+  expect(await button("Expand Projects")).toHaveProperty("ariaExpanded", "false");
+  fireEvent.click(await button("Expand Projects"));
+  expect(screen.getByRole("button", { name: archive.name, current: "page" })).toBeTruthy();
+  fireEvent.click(restored);
+  await screen.findByText("Offline mail");
+  fireEvent.click(screen.getByRole("button", { name: "Back to message list" }));
+  expect(document.activeElement).toBe(restored);
+
+  activate(second.id);
+  await button(secondArchive.id + " for second");
+  expect(target()).toHaveProperty("value", secondArchive.id);
+  expect(await button("Collapse Projects")).toBeTruthy();
+
+  // Removing an account and re-adding the same address yields a different host ID.
+  accounts = [account("replacement", "same"), second];
+  app.unmount();
+  mount();
+  await button("INBOX for replacement");
+  expect(await button("Collapse Projects")).toBeTruthy();
+  expect(target()).toHaveProperty("value", "INBOX");
+  expect(remote.mock.calls.every(([request]) =>
+    ["status", "credentialStatus", "cachedLabels", "cachedFolders", "cachedPage", "cachedBody"].includes(String(request.kind)))).toBe(true);
+});
+
+it.each(["gmail", "alibaba"] as const)("falls back to Inbox when the saved %s folder has no directory entry or cached page", async provider => {
+  const isGmail = provider === "gmail";
+  const folderField = isGmail ? "label" : "folder";
+  const id = "mailbox";
+  const folder = { id: isGmail ? "Label_12" : "Archive", name: "Archive" };
+  let removed = false;
+  const { invoke: local, preferences } = localMailWithPreferences(() => [{ id, provider, address: "synthetic@example.test" }]);
+  const remote = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "credentialStatus") return { configured: false, enabled: true };
+    if (request.kind === "cachedLabels" || request.kind === "cachedFolders") return removed ? [] : [folder];
+    if (request.kind === "cachedPage") {
+      const archive = request[folderField] === folder.id;
+      if (removed && archive) {
+        if (isGmail) return null;
+        throw Error("mail_cache_empty");
+      }
+      const message = { id: "mail", uid: 1, subject: archive ? "Archived mail" : "Inbox mail" };
+      return isGmail ? { items: [message], nextCursor: null } : { uidValidity: 1, messages: [message], next: null };
+    }
+    throw Error("Unexpected provider operation");
+  });
+  const mount = () => render(<Mail invoke={local as Invoke}
+    gmailTransport={isGmail ? remote as Invoke : undefined} transport={isGmail ? undefined : remote as Invoke} />);
+  const app = mount();
+  await screen.findByRole("button", { name: "Inbox mail" });
+  fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+  await screen.findByRole("button", { name: "Archived mail" });
+  await waitFor(() => expect(preferences.get(id)?.current).toBe(folder.id));
+  app.unmount();
+
+  removed = true;
+  const reopened = mount();
+  await screen.findByRole("button", { name: "Inbox mail" });
+  expect(screen.getByRole("button", { name: "Inbox", current: "page" })).toBeTruthy();
+  await waitFor(() => expect(preferences.get(id)?.current).toBe("INBOX"));
+  reopened.unmount();
+
+  remote.mockClear();
+  mount();
+  await screen.findByRole("button", { name: "Inbox mail" });
+  expect(remote.mock.calls.filter(([request]) => request.kind === "cachedPage").map(([request]) => request[folderField] ?? "INBOX")).toEqual(["INBOX"]);
 });
