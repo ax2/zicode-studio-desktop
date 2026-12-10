@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$ApprovalPath,
     [Parameter(Mandatory)][string]$CacheDirectory,
     [ValidatePattern('^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$')][string]$Version,
-    [switch]$ReceiptOnly
+    [switch]$ReceiptOnly,
+    [switch]$ParallelCandidateDownload
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,9 +18,16 @@ function Read-DownloadBytes($InputStream, [byte[]]$Buffer) {
     }
 }
 
-function Copy-ArchiveRange($OutputStream, [long]$ExpectedSize, [long]$ArtifactId) {
-    $start = $OutputStream.Length
-    $end = $ExpectedSize - 1
+function Copy-ArchiveRange(
+    $OutputStream, [long]$ExpectedSize, [long]$ArtifactId,
+    [long]$RangeStart = 0, [long]$RangeEnd = -1, [switch]$Quiet
+) {
+    $start = $RangeStart + $OutputStream.Length
+    $end = if ($RangeEnd -eq -1) { $ExpectedSize - 1 } else { $RangeEnd }
+    if ($RangeStart -lt 0 -or $start -gt $end -or $end -ge $ExpectedSize) {
+        throw 'The candidate byte range is invalid.'
+    }
+    $rangeLength = $end - $RangeStart + 1
     $process = [Diagnostics.Process]::new()
     $process.StartInfo.FileName = 'gh'
     $process.StartInfo.UseShellExecute = $false
@@ -62,31 +70,77 @@ function Copy-ArchiveRange($OutputStream, [long]$ExpectedSize, [long]$ArtifactId
         $encodings = @($lines -cmatch '^(?i:content-encoding):')
         if ($lines[0] -notmatch '^HTTP/\S+ 206(?: |$)' -or $ranges.Count -ne 1 -or
             $ranges[0] -ine "Content-Range: bytes $start-$end/$ExpectedSize" -or $lengths.Count -gt 1 -or
-            ($lengths.Count -eq 1 -and $lengths[0] -ine "Content-Length: $($ExpectedSize - $start)") -or
+            ($lengths.Count -eq 1 -and $lengths[0] -ine "Content-Length: $($end - $start + 1)") -or
             $encodings.Count -gt 1 -or ($encodings.Count -eq 1 -and $encodings[0] -ine 'Content-Encoding: identity')) {
             throw "GitHub did not provide the approved byte range for artifact $ArtifactId. The local archive was not changed."
         }
-        $OutputStream.Position = $start
+        $OutputStream.Position = $OutputStream.Length
         $progress = [Diagnostics.Stopwatch]::StartNew()
         do {
             $bodyCount = $count - $bodyOffset
-            if ($OutputStream.Position + $bodyCount -gt $ExpectedSize) { throw 'Artifact response exceeds the approved size.' }
+            if ($OutputStream.Position + $bodyCount -gt $rangeLength) { throw 'Artifact response exceeds the approved size.' }
             $OutputStream.Write($buffer, $bodyOffset, $bodyCount)
-            if ($progress.ElapsedMilliseconds -ge 5000) {
+            if (!$Quiet -and $progress.ElapsedMilliseconds -ge 5000) {
                 Write-Progress -Activity "Receiving candidate artifact $ArtifactId" -Status "$($OutputStream.Position) / $ExpectedSize bytes" -PercentComplete ([int](100 * $OutputStream.Position / $ExpectedSize))
                 $progress.Restart()
             }
             $bodyOffset = 0
             $count = Read-DownloadBytes $inputStream $buffer
         } while ($count -gt 0)
-        if (!$process.WaitForExit(5000) -or $process.ExitCode -ne 0 -or $OutputStream.Length -ne $ExpectedSize) {
+        if (!$process.WaitForExit(5000) -or $process.ExitCode -ne 0 -or $OutputStream.Length -ne $rangeLength) {
             throw "Artifact $ArtifactId transfer was incomplete. Retry with the same approval and cache directory."
         }
         $null = $ignoredErrors.GetAwaiter().GetResult()
     } finally {
-        Write-Progress -Activity "Receiving candidate artifact $ArtifactId" -Completed
+        if (!$Quiet) { Write-Progress -Activity "Receiving candidate artifact $ArtifactId" -Completed }
         if ($started -and !$process.HasExited) { $process.Kill($true) }
         $process.Dispose()
+    }
+}
+
+function Copy-ParallelCandidateRanges($OutputStream, [long]$ExpectedSize, [long]$ArtifactId) {
+    $offset = $OutputStream.Length
+    $middle = $offset + [long][Math]::Floor(($ExpectedSize - $offset) / 2)
+    $stage = [IO.Directory]::CreateTempSubdirectory('studio-candidate-ranges-')
+    $ranges = @(
+        @{ start = $offset; end = $middle - 1; path = Join-Path $stage.FullName 'first.part' }
+        @{ start = $middle; end = $ExpectedSize - 1; path = Join-Path $stage.FullName 'second.part' }
+    )
+    # The workers run the same strict HTTP parser in separate PowerShell runspaces.
+    $definitions = @(
+        'function Read-DownloadBytes {', ${function:Read-DownloadBytes}.ToString(), '}',
+        'function Copy-ArchiveRange {', ${function:Copy-ArchiveRange}.ToString(), '}'
+    ) -join [Environment]::NewLine
+    try {
+        $results = @($ranges | ForEach-Object -ThrottleLimit 2 -Parallel {
+            $ErrorActionPreference = 'Stop'
+            try {
+                . ([scriptblock]::Create($using:definitions))
+                $part = [IO.File]::Open($_.path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                try {
+                    Copy-ArchiveRange $part $using:ExpectedSize $using:ArtifactId -RangeStart $_.start -RangeEnd $_.end -Quiet
+                } finally { $part.Dispose() }
+                @{ ok = $true }
+            } catch { @{ ok = $false } }
+        })
+        if ($results.Count -ne 2 -or @($results | Where-Object { !$_.ok }).Count) {
+            throw 'Parallel candidate transfer failed. Retry without -ParallelCandidateDownload to resume the existing prefix.'
+        }
+        foreach ($range in $ranges) {
+            $part = Get-Item -LiteralPath $range.path -Force
+            if ($part.PSIsContainer -or ($part.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $part.Length -ne ($range.end - $range.start + 1)) {
+                throw 'Unexpected candidate range length or cache entry.'
+            }
+        }
+        $OutputStream.Position = $offset
+        foreach ($range in $ranges) {
+            $partStream = [IO.File]::OpenRead($range.path)
+            try { $partStream.CopyTo($OutputStream) } finally { $partStream.Dispose() }
+        }
+    } finally {
+        foreach ($range in $ranges) { [IO.File]::Delete($range.path) }
+        [IO.Directory]::Delete($stage.FullName)
     }
 }
 
@@ -95,7 +149,7 @@ function Get-ArchivePath($Artifact, [string]$Directory) {
     Join-Path $Directory "$($Artifact.id)-$digest.zip"
 }
 
-function Receive-Archive($Artifact, [string]$Directory) {
+function Receive-Archive($Artifact, [string]$Directory, [switch]$Parallel) {
     $digest = $Artifact.digest.Substring('sha256:'.Length)
     $path = Get-ArchivePath $Artifact $Directory
     $existing = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
@@ -109,7 +163,11 @@ function Receive-Archive($Artifact, [string]$Directory) {
         $offset = $file.Length
         if ($offset -gt $expectedSize) { throw 'The cached archive exceeds its approved size.' }
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        if ($offset -lt $expectedSize) { Copy-ArchiveRange $file $expectedSize $Artifact.id }
+        if ($Parallel -and $expectedSize - $offset -ge 8MB) {
+            Copy-ParallelCandidateRanges $file $expectedSize $Artifact.id
+        } elseif ($offset -lt $expectedSize) {
+            Copy-ArchiveRange $file $expectedSize $Artifact.id
+        }
         $timer.Stop()
         $downloadMs = $timer.ElapsedMilliseconds
         $timer.Restart()
@@ -270,7 +328,9 @@ if ($preparedInstallers.Count -eq 1) {
     $report.reusedInstaller = $true
 } else {
     $report.receipt = Receive-Archive $metadata.artifacts.receipt $destination.FullName
-    if (!$ReceiptOnly) { $report.candidate = Receive-Archive $metadata.artifacts.candidate $destination.FullName }
+    if (!$ReceiptOnly) {
+        $report.candidate = Receive-Archive $metadata.artifacts.candidate $destination.FullName -Parallel:$ParallelCandidateDownload
+    }
     if ($Version) {
         $report.installation = Get-VerifiedInstaller $metadata $report $destination.FullName $Version $PSScriptRoot
     }
