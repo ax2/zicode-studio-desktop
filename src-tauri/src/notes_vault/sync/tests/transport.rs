@@ -27,6 +27,7 @@ async fn encrypted_http_sync_between_two_actual_vaults_merges_independent_saved_
     let SyncOutcome::Synced {
         manifest: base_b,
         snapshot: downloaded,
+        ..
     } = repo_b.synchronize(&empty, &local_b.records).await.unwrap()
     else {
         panic!("Initial download conflict")

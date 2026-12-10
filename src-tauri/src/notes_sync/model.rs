@@ -87,6 +87,7 @@ pub enum SyncOutcome {
     Synced {
         manifest: Manifest,
         snapshot: Snapshot,
+        local_changed: bool,
     },
     Conflicts(Box<super::PendingMerge>),
 }

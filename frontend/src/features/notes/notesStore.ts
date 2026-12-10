@@ -484,15 +484,26 @@ export function createNotesStore(options: NotesStoreOptions) {
         };
         if (refreshOpenNote && state.selectedNote && !state.dirty && canRefreshEditor()) {
           const note = state.selectedNote;
-          const response = await gateway.get(scope.sceneId, scope.workspaceId, note.notebookId, note.id);
-          if (canRefreshEditor() && response.note.id === note.id && response.note.notebookId === note.notebookId) {
+          try {
+            // The Host resolves moved notes using their verified previous location.
+            const { note: saved } = await gateway.get(scope.sceneId, scope.workspaceId, note.notebookId, note.id);
+            if (canRefreshEditor() && saved.id === note.id) {
+              set({
+                selectedNote: saved,
+                ...(saved.notebookId !== note.notebookId ? { selectedNotebookId: saved.notebookId } : {}),
+                draftTitle: saved.title,
+                draftIcon: saved.icon || DEFAULT_NOTE_ICON,
+                draftContent: saved.content,
+                draftTags: [...(saved.tags || [])],
+                editorConflict: null,
+              });
+            }
+          } catch (error) {
+            if (!canRefreshEditor()) return;
+            if ((error as { code?: string } | null)?.code !== "note_not_found") throw error;
             set({
-              selectedNote: response.note,
-              draftTitle: response.note.title,
-              draftIcon: response.note.icon || DEFAULT_NOTE_ICON,
-              draftContent: response.note.content,
-              draftTags: [...(response.note.tags || [])],
-              editorConflict: null,
+              selectedNote: null, draftTitle: "", draftIcon: "", draftContent: "", draftTags: [],
+              error: localizeNotesHostError(error),
             });
           }
         }

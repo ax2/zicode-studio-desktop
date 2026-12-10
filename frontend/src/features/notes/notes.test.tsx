@@ -4130,7 +4130,16 @@ describe("sync changes to open notes", () => {
       get: vi.fn(async () => ({ note: { ...saved } })),
       save,
     });
-    const app = setupNotesApp({ gateway, getTarget: () => ({ sceneId: "programming", workspaceId: "ws-1" }) });
+    let nativeChange: ((workspaceId: unknown) => void) | undefined;
+    const unlisten = vi.fn();
+    const app = setupNotesApp({
+      gateway,
+      getTarget: () => ({ sceneId: "programming", workspaceId: "ws-1" }),
+      listenToSyncChanges: async (onChange) => {
+        nativeChange = onChange;
+        return unlisten;
+      },
+    });
     const content = document.createElement("div");
     document.body.append(content);
     app?.renderContent(content);
@@ -4139,8 +4148,22 @@ describe("sync changes to open notes", () => {
     saved = { ...saved, content: "Updated local content", version: 2 };
     notifyNotesSyncLocalChange("ws-1");
     await waitFor(() => expect(content.textContent).toContain("Updated local content"));
+
+    saved = { ...saved, content: "Synced from another device", version: 3 };
+    const readsBefore = vi.mocked(gateway.list).mock.calls.length;
+    expect(nativeChange).toBeTypeOf("function");
+    nativeChange?.("different-workspace");
+    nativeChange?.({ workspaceId: "ws-1" });
+    expect(gateway.list).toHaveBeenCalledTimes(readsBefore);
+
+    nativeChange?.("ws-1");
+    await waitFor(() => expect(content.textContent).toContain("Synced from another device"));
     expect(save).not.toHaveBeenCalled();
     app?.destroy();
+    expect(unlisten).toHaveBeenCalledOnce();
+    const readsAfter = vi.mocked(gateway.list).mock.calls.length;
+    nativeChange?.("ws-1");
+    expect(gateway.list).toHaveBeenCalledTimes(readsAfter);
     content.remove();
   });
 });
@@ -4179,6 +4202,30 @@ describe("sync refresh editor race protection", () => {
   });
 });
 describe("sync refresh scope protection", () => {
+  it("follows the current location of a clean moved note returned by the Host", async () => {
+    const moved = { ...NOTE, notebookId: "moved-book", content: "Saved in the new notebook" };
+    const getNote = vi.fn().mockResolvedValueOnce({ note: NOTE }).mockResolvedValueOnce({ note: moved });
+    const store = storeWithGateway({ get: getNote });
+    await store.getState().load();
+    await store.getState().selectNote(SNAPSHOT.notes[0]);
+    await store.getState().load({ refreshOpenNote: true });
+    expect(store.getState().selectedNote).toEqual(moved);
+    expect(store.getState().selectedNotebookId).toBe("moved-book");
+    expect(store.getState().draftContent).toBe(moved.content);
+  });
+
+  it("closes the clean editor only when the Host confirms the note is missing", async () => {
+    const getNote = vi.fn().mockResolvedValueOnce({ note: NOTE })
+      .mockRejectedValueOnce(Object.assign(new Error("Note does not exist"), { code: "note_not_found" }));
+    const save = vi.fn(async () => ({ note: NOTE }));
+    const store = storeWithGateway({ get: getNote, save });
+    await store.getState().load();
+    await store.getState().selectNote(SNAPSHOT.notes[0]);
+    await store.getState().load({ refreshOpenNote: true });
+    expect(store.getState().selectedNote).toBeNull();
+    expect(store.getState().draftContent).toBe("");
+    expect(save).not.toHaveBeenCalled();
+  });
   it("ignores a pending local reread after switching workspace", async () => {
     let target = { sceneId: "programming", workspaceId: "ws-1" };
     let finish!: (value: { note: Note }) => void;

@@ -148,7 +148,12 @@ impl SyncRepository {
                 binding: transfer.binding()?,
             });
         }
-        if let SyncOutcome::Synced { manifest, snapshot } = &outcome {
+        if let SyncOutcome::Synced {
+            manifest,
+            snapshot,
+            local_changed,
+        } = &mut outcome
+        {
             let vault = storage.scope_for_sync(workspace_id)?;
             transfer.check_vault(&vault)?;
             let applied = if *manifest == base {
@@ -157,10 +162,11 @@ impl SyncRepository {
                 let update = self.seal_baseline(&transfer, manifest)?;
                 vault.apply_sync_baseline(&local.revision, snapshot, &update)
             };
-            applied.map_err(|error| match error.code {
+            let applied = applied.map_err(|error| match error.code {
                 "sync_local_changed" => SyncError::LocalChanged,
                 _ => SyncError::LocalStorage,
             })?;
+            *local_changed = applied.revision != local.revision;
         }
         Ok(outcome)
     }
@@ -281,6 +287,7 @@ impl SyncRepository {
         Ok(SyncOutcome::Synced {
             manifest: next,
             snapshot: merged.snapshot,
+            local_changed: false,
         })
     }
 
