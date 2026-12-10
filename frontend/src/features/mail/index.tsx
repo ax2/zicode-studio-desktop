@@ -233,7 +233,8 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
       } catch {
         if (!isCurrent()) return;
         const normalized = address.trim().replace(/[A-Z]/g, letter => letter.toLowerCase());
-        setAccounts(rows => [...rows, { id, provider, address: normalized }]);
+        setAccounts(rows => rows.some(row => row.id === id)
+          ? rows : [...rows, { id, provider, address: normalized }]);
         setError(t("The account was added. Reopen Mail to refresh the local account list."));
       }
     });

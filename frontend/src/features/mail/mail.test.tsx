@@ -291,6 +291,59 @@ it("adds an account without touching a draft, confirms switching, and keeps each
   ]);
 });
 
+it("keeps an added account available after a list failure and retains the first known row for its stable ID", async () => {
+  setLocale("en");
+  const before = { id: "first", address: "first@example.test", provider: "gmail" };
+  let listReads = 0;
+  const invoke = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") {
+      if (++listReads === 1) return [before];
+      throw Error("mail_storage");
+    }
+    if (request.kind === "drafts") return [];
+    // The second success deliberately simulates an adapter returning an already-known ID.
+    if (request.kind === "add") return { id: "recovered" };
+    throw Error("Unexpected local mail operation");
+  });
+  render(<Mail invoke={invoke as Invoke} />);
+  await screen.findByRole("combobox", { name: "Mail account" });
+  fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
+  const manager = within(screen.getByRole("region", { name: "Mail account management" }));
+  const address = manager.getByLabelText<HTMLInputElement>("Email address");
+  const add = manager.getByRole("button", { name: "Add local account" });
+
+  fireEvent.change(address, { target: { value: "NEW@example.test" } });
+  await act(async () => fireEvent.click(add));
+  const recovered = await manager.findByRole("button", { name: "Open mailbox new@example.test (Gmail)" });
+  expect(screen.getByRole("alert").textContent).toBe("The account was added. Reopen Mail to refresh the local account list.");
+  expect(address.value).toBe("");
+
+  fireEvent.change(address, { target: { value: "stale@example.test" } });
+  await act(async () => fireEvent.click(add));
+  expect(manager.getAllByRole("listitem")).toHaveLength(2);
+  expect(manager.queryByRole("button", { name: /stale@example.test/ })).toBeNull();
+  await act(async () => fireEvent.click(recovered));
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Mail account" }).value).toBe("recovered");
+  expect(invoke).toHaveBeenCalledWith({ kind: "drafts", account: "recovered" });
+});
+
+it("shows a legacy provider as local-only even when supported mail transports are available", async () => {
+  setLocale("en");
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return [{ id: "legacy", address: "legacy@example.test", provider: "legacy" }];
+    if (request.kind === "drafts") return [];
+    throw Error("Unexpected local mail operation");
+  });
+  const transport = vi.fn(async () => { throw Error("Unexpected provider mail operation"); });
+  render(<Mail invoke={local as Invoke} transport={transport as Invoke} gmailTransport={transport as Invoke} />);
+  await screen.findByRole("combobox", { name: "Mail account" });
+  fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
+  const manager = within(screen.getByRole("region", { name: "Mail account management" }));
+  expect(manager.getByText("Only local mail data is available.")).toBeTruthy();
+  expect(manager.queryByText("Checking saved mail authorization…")).toBeNull();
+  expect(transport).not.toHaveBeenCalled();
+});
+
 it("locks account creation until the initial mailbox and drafts have both loaded",async()=>{
   setLocale("en");
   let finishAccounts:(v:unknown)=>void=()=>{},finishDrafts:(v:unknown)=>void=()=>{};

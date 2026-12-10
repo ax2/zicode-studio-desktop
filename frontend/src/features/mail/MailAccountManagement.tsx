@@ -60,16 +60,17 @@ function AccountConnection({ account, provider, invoke, loss }: {
 }) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ attempt: number; invoke: Invoke; connection: Connection } | null>(null);
+  const supported = provider === "gmail" || provider === "alibaba";
   useEffect(() => {
-    if (!invoke || (provider !== "gmail" && provider !== "alibaba")) return;
+    if (!invoke || !supported) return;
     let current = true;
     void readConnection(invoke, account, provider).then(connection => {
       if (current) setResult({ attempt, invoke, connection });
     });
     return () => { current = false; };
-  }, [account, attempt, invoke, provider]);
+  }, [account, attempt, invoke, provider, supported]);
 
-  let connection: Connection = !invoke ? "local-only"
+  let connection: Connection = !invoke || !supported ? "local-only"
     : result?.attempt === attempt && result.invoke === invoke ? result.connection : "checking";
   // A provider can still report a saved key after a foreground operation rejected it.
   if (loss && (connection === "read" || connection === "read-send" ||
