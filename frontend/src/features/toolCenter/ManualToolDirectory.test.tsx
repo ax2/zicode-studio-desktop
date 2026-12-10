@@ -166,20 +166,20 @@ it("uses only name and size to discover receivers, then discards unconfirmed fil
     capability: { id: receiver.capabilityId, inputSchema: { type: "object", properties: {} } },
     permissions: [{ name: "resource.read", granted: true, required: true, reason: "Fixture" }] }));
   const container = await mount(gateway, undefined, undefined, undefined, () => ({ ...scope, instanceId: "instance", sessionId: "session" }));
-  const file = new File(["abc"], "文件.txt", { type: "text/plain" });
+  const file = new File(["abc"], "预算$$-{bytes}.txt", { type: "text/plain" });
   const read = vi.fn();
   Object.defineProperty(file, "arrayBuffer", { value: read });
   await dropFiles(container, [file]);
-  expect(container.textContent).toContain("Selected: 文件.txt · 3 bytes");
+  expect(container.textContent).toContain("Selected: 预算$$-{bytes}.txt · 3 bytes");
   expect(gateway.searchTools.mock.lastCall?.[1]).toEqual({ query: "", offset: 0, revision: null, resourceOnly: true, fileName: file.name });
   expect(gateway.loadTool).not.toHaveBeenCalled();
   await click(container, "Open tool");
-  expect(container.textContent).toContain("Selected: 文件.txt · 3 bytes · plugin Fixture 0.1.0");
+  expect(container.textContent).toContain("Selected: 预算$$-{bytes}.txt · 3 bytes · plugin Fixture 0.1.0");
   const confirm = [...container.querySelectorAll("button")].find(button => button.textContent === "Confirm file sharing");
   expect(confirm?.disabled).toBe(false);
   await click(container, "Tool directory");
   expect(confirm?.disabled).toBe(true);
-  expect(container.textContent).not.toContain("Selected: 文件.txt");
+  expect(container.textContent).not.toContain("Selected: 预算$$-{bytes}.txt");
   expect(read).not.toHaveBeenCalled();
   expect(gateway.prepareResource).not.toHaveBeenCalled();
   expect(gateway.invokeResource).not.toHaveBeenCalled();
@@ -212,7 +212,7 @@ it.each(["directory", "card"])("hands off files from the %s in order and shares 
   try {
     const container = await mount(gateway, undefined, undefined, undefined, () => ({ ...scope, instanceId: "instance", sessionId: "session" }));
     expect(container.querySelector<HTMLInputElement>('input[type="file"]')?.multiple).toBe(true);
-    const first = new File(["a"], "z-first.json");
+    const first = new File(["a"], "z-$$-first.json");
     const second = new File(["bc"], "a-second.json");
     const reads = [vi.fn(async () => Uint8Array.of(97).buffer), vi.fn(async () => Uint8Array.of(98, 99).buffer)];
     Object.defineProperty(first, "arrayBuffer", { value: reads[0] });
@@ -225,12 +225,12 @@ it.each(["directory", "card"])("hands off files from the %s in order and shares 
       expect(gateway.searchTools).toHaveBeenCalledWith(scope.sceneId, { query: receiver.capabilityId, pluginId: receiver.pluginId,
         offset: 0, revision: "revision", ...fileCriteria });
     } else {
-      expect(container.textContent).toContain("Selected files: z-first.json, a-second.json. Their contents have not been shared.");
+      expect(container.textContent).toContain("Selected files: z-$$-first.json, a-second.json. Their contents have not been shared.");
       expect(gateway.searchTools.mock.lastCall?.[1]).toEqual({ query: "", offset: 0, revision: null, ...fileCriteria });
       await click(container, "Open tool");
     }
     const items = [...container.querySelectorAll(".plugin-resource-file-list li")].map(item => item.textContent);
-    expect(items[0]).toContain("z-first.json");
+    expect(items[0]).toContain("z-$$-first.json");
     expect(items[1]).toContain("a-second.json");
     for (const read of reads) expect(read).not.toHaveBeenCalled();
     expect(gateway.prepareResource).not.toHaveBeenCalled();

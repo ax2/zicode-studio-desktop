@@ -345,8 +345,8 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     {fileError && <p role="alert">{t(fileError)}</p>}
     {intake && <p className="tool-center-source" role="status">
       {intake.files.length === 1
-        ? t("Selected: {name} · {bytes} bytes").replace("{name}", intake.files[0].name).replace("{bytes}", String(intake.files[0].size))
-        : t("Selected files: {names}. Their contents have not been shared.").replace("{names}", intake.files.map(file => file.name).join(", "))}
+        ? t("Selected: {name} · {bytes} bytes").replace("{bytes}", String(intake.files[0].size)).replace("{name}", () => intake.files[0].name)
+        : t("Selected files: {names}. Their contents have not been shared.").replace("{names}", () => intake.files.map(file => file.name).join(", "))}
     </p>}
     {accessStore && <fieldset className="ui-toolbar" aria-label={t("Tool list")}>
       {(["all", "favorites", "recent"] as const).map(value => <button key={value} type="button"
@@ -399,10 +399,10 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     <p className="tool-center-source">{t("Open a tool or drop files on a file tool to review sharing.")}</p>
     {fileToolsOnly && <p className="tool-center-source">{t("Shows enabled tools with file read permission. File type hints are plugin declarations; check supported formats before sharing.")}</p>}
     {!intake && fileFilter.enabled && fileFilter.fileName && <p role="status" className="tool-center-source">
-      {t("Selected file: {name}. Its contents have not been shared.").replace("{name}", fileFilter.fileName)}
+      {t("Selected file: {name}. Its contents have not been shared.").replace("{name}", () => fileFilter.fileName ?? "")}
     </p>}
     {!intake && fileFilter.enabled && fileFilter.fileNames && <p role="status" className="tool-center-source">
-      {t("Selected files: {names}. Their contents have not been shared.").replace("{names}", fileFilter.fileNames.join(", "))}
+      {t("Selected files: {names}. Their contents have not been shared.").replace("{names}", () => fileFilter.fileNames?.join(", ") ?? "")}
     </p>}
     {!intake && fileFilter.enabled && fileFilter.selectedFileCount && <p className="tool-center-source">{t("Showing tools that declare support for at least {count} input files. Confirm formats and sharing before use.").replace("{count}", String(fileFilter.selectedFileCount))}</p>}
     {fileFilter.failed && <p role="status">{t("The opened file could not be checked. You can select the file tool filter manually.")}</p>}
