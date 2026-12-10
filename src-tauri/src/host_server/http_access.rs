@@ -51,6 +51,7 @@ fn desktop_plugin_http_path(path: &str) -> bool {
         path,
         "/v2/habits/implementation"
             | "/v2/idphoto/history"
+            | super::finance_ledger_owner::PATH
             | "/v2/plugin-views/source"
             | "/v2/plugin-services/models"
             | "/v2/plugin-services/model-generation/prepare"

@@ -99,6 +99,43 @@ describe("finance workbench", () => {
     await waitFor(() => expect(createFinanceSession).toHaveBeenCalledTimes(1));
   });
 
+  it("drops a Finance ownership preview when the current workspace changes", async () => {
+    const left = { sceneId: "finance", workspaceId: "left", sessionId: "left-session", instanceId: "left-runtime" };
+    const right = { sceneId: "finance", workspaceId: "right", sessionId: "right-session", instanceId: "right-runtime" };
+    let target = left;
+    let finishFirst: (response: Response) => void = () => {};
+    const sent: Array<{ target: typeof left; command: { action: string } }> = [];
+    const ledgerFetch = vi.fn(async (_path: string, options: RequestInit) => {
+      const body = JSON.parse(options.body as string);
+      sent.push(body);
+      if (body.command.action === "prepare") {
+        return new Promise<Response>((resolve) => { finishFirst = resolve; });
+      }
+      return new Response(JSON.stringify({ status: body.target.workspaceId === "left"
+        ? "unassigned" : "otherWorkspace" }));
+    });
+    const { content, workbench } = mountWorkbench(left, { getTarget: () => target, ledgerFetch });
+    await act(async () => { workbench.selectView("paper"); });
+    const review = [...content.querySelectorAll("button")].find((button) => button.textContent === t("Review ledger ownership"));
+    if (!review) throw new Error("missing ownership review button");
+    fireEvent.click(review);
+    await waitFor(() => expect(sent).toContainEqual({ target: left, command: { action: "prepare", kind: "assign" } }));
+
+    await act(async () => {
+      target = right;
+      workbench.setTarget();
+    });
+    expect(content.textContent).toContain(t("The ledger is assigned to another workspace."));
+    await act(async () => {
+      finishFirst(new Response(JSON.stringify({ reviewId: "left-review", workspace: "old-workspace-label" })));
+    });
+    expect(content.textContent).not.toContain("old-workspace-label");
+    expect(content.textContent).not.toContain(t("Confirm ownership"));
+    expect(sent.at(-1)).toEqual({ target: right, command: { action: "status" } });
+    workbench.destroy();
+  });
+
+
   it("loads the status and shows Connected when the Finance key is configured", async () => {
     const call = vi.fn(async (op: string) => {
       if (op === "finance_status") {

@@ -72,6 +72,7 @@ mod plugin_services;
 mod plugin_task_center;
 mod plugin_tool_auth;
 mod plugin_view_routes;
+mod finance_ledger_owner;
 mod idphoto_history;
 mod plugin_tool_catalog;
 mod plugin_tool_execution;
@@ -183,6 +184,8 @@ struct RemoteAccessRuntime {
 }
 
 struct HostState {
+    finance_profile: PathBuf,
+    finance_reviews: Mutex<finance_ledger_owner::Reviews>,
     tool_access: Arc<Mutex<crate::metadata_store::MetadataStore>>,
     lifecycle: lifecycle::HostLifecycle,
     project_tasks: crate::project_tasks::TaskRunner,
@@ -428,6 +431,10 @@ impl HostServer {
             .map_err(|error| format!("Cannot initialize application plugin registry: {error}"))?;
         let workspace_roots = data.workspace_roots();
         let system_root = crate::app_paths::system_root().unwrap_or_default();
+        #[cfg(test)]
+        let finance_profile = plugin_root.with_file_name("finance-test-profile");
+        #[cfg(not(test))]
+        let finance_profile = system_root.clone();
         let notes = NotesVault::new(plugin_root.clone())
             .map_err(|error| format!("Cannot initialize Notes vault: {error}"))?
             .with_workspace_registry(workspace_roots.clone(), system_root.clone());
@@ -536,6 +543,8 @@ impl HostServer {
             .map_err(|_| "Metadata store is unavailable")?
             .metadata_store();
         let state = Arc::new(HostState {
+            finance_profile,
+            finance_reviews: Mutex::new(finance_ledger_owner::Reviews::default()),
             tool_access,
             lifecycle,
             project_tasks: crate::project_tasks::TaskRunner::for_host(&static_dir),
@@ -727,6 +736,7 @@ impl HostServer {
             .route("/v2/plugins/uninstall", post(uninstall_plugin))
             .merge(plugin_view_routes::routes())
             .merge(idphoto_history::routes())
+            .merge(finance_ledger_owner::routes())
             .route(
                 "/v2/plugin-services/models",
                 post(plugin_services::models).layer(DefaultBodyLimit::max(4 * 1024)),

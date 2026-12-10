@@ -4,6 +4,7 @@ use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
 use uuid::Uuid;
+pub(crate) mod finance_owner;
 pub mod tool_access;
 
 const SCHEMA_VERSION: i64 = 2;
