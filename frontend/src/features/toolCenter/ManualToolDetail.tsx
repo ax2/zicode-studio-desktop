@@ -1,3 +1,4 @@
+import { toolDirectoryDisplay } from "../../../../public/native/plugins/tool-directory-display.js";
 import { springConfigFileTargets, supportsSpringConfigFiles } from "./spring-config-files";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
@@ -532,7 +533,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
     disabled={editingLocked || !detail?.enabled} loading={fileLoading === side.target}
     onPick={file => { void importFile(file, side.target); }} />);
   return <section className="ui-card tool-detail" aria-labelledby={`${detailId}-title`} aria-busy={running || resourceBusy || fileLoading !== null}>
-    <h2 id={`${detailId}-title`}>{tool.title}</h2>
+    <h2 id={`${detailId}-title`}>{toolDirectoryDisplay(tool).title}</h2>
     <ManualToolInformation tool={tool} detail={detail} busy={editingLocked || resourceBusy} onOpenApplication={detail && !resourceTool && !supported ? undefined : onOpenApplication} />
     {!detail && !error && <p role="status">{t("Loading tool details…")}</p>}
     {error && !call.notice && call.phase !== "cancelled" && <p role="alert">{t(error)}</p>}
