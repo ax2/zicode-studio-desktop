@@ -1,0 +1,105 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
+import { getLocale, setLocale } from "../../i18n.js";
+import { setupBrowserApp } from "./browser-app.js";
+
+const prototype = HTMLDialogElement.prototype;
+const original = Object.getOwnPropertyDescriptors(prototype);
+const locale = getLocale();
+const source = "synthetic-a", target = "synthetic-b", peer = "synthetic-c";
+const fingerprint = "a".repeat(64);
+const profiles = { defaultProfileId: source, currentProfileId: source, profiles: [{ id: target, name: "Studio profile B" }] };
+let app;
+
+beforeEach(() => {
+  setLocale("en");
+  vi.stubGlobal("ResizeObserver", class { observe() {} });
+  Object.defineProperty(prototype, "showModal", { configurable: true, value() { this.open = true; } });
+  Object.defineProperty(prototype, "close", { configurable: true, value() { this.open = false; this.dispatchEvent(new Event("close")); } });
+});
+
+afterEach(async () => {
+  await app?.canDeactivate();
+  app = null;
+  document.body.replaceChildren();
+  for (const name of ["showModal", "close"]) {
+    if (original[name]) Object.defineProperty(prototype, name, original[name]);
+    else delete prototype[name];
+  }
+  vi.unstubAllGlobals();
+  setLocale(locale);
+});
+
+async function openSync(handler, privateWindow = false) {
+  const requests = [];
+  const invoke = async (name, args) => {
+    if (name === "browser_get_state") return {
+      profileId: source, private: privateWindow, searchEngine: "baidu", verticalTabs: true,
+      session: { revision: 0, activeTab: null, tabs: [] },
+    };
+    if (name === "browser_control") {
+      if (args.request.kind === "status") return { surfaceRevision: 0, tabs: [] };
+      if (args.request.kind === "profileSync") {
+        const request = args.request.request;
+        requests.push(request);
+        return request.kind === "profiles" ? profiles : handler(request);
+      }
+    }
+    return {};
+  };
+  app = setupBrowserApp({ invoke });
+  const root = document.createElement("main");
+  document.body.append(root);
+  app.renderContent(root);
+  await waitFor(() => expect(root.querySelector(".browser-search-engine").disabled).toBe(false));
+  const menu = root.querySelector(".browser-options");
+  menu.open = true;
+  fireEvent.click(root.querySelector('button[data-i18n-text="Browser profile sync"]'));
+  if (privateWindow) {
+    await app.canDeactivate();
+    return { requests };
+  }
+  const dialog = await within(document.body).findByRole("dialog", { name: "Browser profile sync" });
+  return { screen: within(dialog), requests };
+}
+
+it("binds the normal settings entry to B, previews only selected values, and requires the fingerprint confirmation", async () => {
+  const { screen, requests } = await openSync(({ kind, profileId }) => {
+    if (kind === "state") return { deviceFingerprint: "b".repeat(64), card: "public-code", peerFingerprint: fingerprint };
+    if (kind === "previewSend") return {
+      reviewId: "pending-transfer", profileId, peerFingerprint: fingerprint, peerProfileId: peer,
+      preview: { kind: "send", changes: [{ field: "searchEngine", value: "google" }] },
+    };
+    if (kind === "approve") return { kind: "send", transfer: "encrypted-code" };
+    return null;
+  });
+  const pick = screen.getByRole("combobox", { name: "Browser profile" });
+  await screen.findByText("Paired device");
+  await waitFor(() => expect(pick.disabled).toBe(false));
+  fireEvent.change(pick, { target: { value: target } });
+  await waitFor(() => expect(pick.disabled).toBe(false));
+  const scope = screen.getByRole("group", { name: "Settings to transfer" });
+  const engine = within(scope).getByRole("checkbox", { name: "Search engine" });
+  engine.click();
+  expect(engine.checked).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Review settings to send" }));
+  const approve = await screen.findByRole("button", { name: "Approve and create transfer" });
+  expect(approve.disabled).toBe(true);
+  expect(screen.getByText("Google").textContent).toBe("Google");
+  expect(screen.getByText(peer).textContent).toBe(peer);
+  expect(requests).toContainEqual({ kind: "previewSend", profileId: target, fields: ["searchEngine"] });
+  expect(requests.some(request => request.kind === "approve")).toBe(false);
+  const verified = screen.getByRole("checkbox", { name: "I verified this complete fingerprint with the other device." });
+  verified.click();
+  expect(verified.checked).toBe(true);
+  fireEvent.click(approve);
+  expect((await screen.findByRole("textbox", { name: "Encrypted transfer code" })).value).toBe("encrypted-code");
+  expect(requests).toContainEqual({
+    kind: "approve", profileId: target, reviewId: "pending-transfer", fingerprint, confirmed: true,
+  });
+});
+
+it("blocks the normal sync route in private browser windows", async () => {
+  const { requests } = await openSync(() => null, true);
+  expect(requests).toEqual([]);
+});

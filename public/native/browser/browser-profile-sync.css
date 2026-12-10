@@ -1,0 +1,7 @@
+.browser-profile-sync label, .browser-profile-sync textarea, .browser-profile-sync select { display: block; }
+.browser-profile-sync label { margin-block: var(--space-2); }
+.browser-profile-sync textarea { box-sizing: border-box; width: 100%; }
+.browser-profile-sync section { margin-block: var(--space-3); }
+.browser-profile-sync code, .browser-profile-sync dd { overflow-wrap: anywhere; white-space: pre-wrap; }
+.browser-profile-sync dd { margin-inline-start: var(--space-3); }
+.browser-profile-sync > p:empty, .browser-profile-sync > section:empty { display: none; }

@@ -132,6 +132,8 @@ pub enum Request {
     #[cfg(windows)]
     ProfileSettings { request: profile_backup_dialog::Request },
     #[cfg(windows)]
+    ProfileSync { request: crate::browser_store::profile_sync::Request },
+    #[cfg(windows)]
     StartupSettings { request: startup_backup_dialog::Request },
     GetHttpProxy,
     SetHttpProxy { value: Option<String> },
@@ -222,6 +224,22 @@ pub(crate) async fn browser_control(
                     tab_id: Some(tab), popup_request: None, zoom: 1.0, muted: false }
             }
             Request::ProfileSettings { request } => return profile_backup_dialog::handle(window, request).await,
+            Request::ProfileSync { request } => {
+                use crate::browser_store::{profile_sync::Reviews, Store};
+                use std::sync::{LazyLock, Mutex};
+                static REVIEWS: LazyLock<Mutex<Reviews>> = LazyLock::new(Default::default);
+
+                let owner = window.label().to_owned();
+                if crate::browser_windows::private(&owner) {
+                    return Err("Browser profile sync is unavailable in private windows".into());
+                }
+                let root = crate::app_paths::data_root()?.join("browser");
+                return tauri::async_runtime::spawn_blocking(move || {
+                    let store = Store::open(&root)?;
+                    let mut reviews = REVIEWS.lock().map_err(|_| "Browser sync preview is unavailable")?;
+                    store.handle_profile_sync(&owner, request, &mut reviews)
+                }).await.map_err(|_| "Browser sync worker stopped")?;
+            },
             Request::StartupSettings { request } => return startup_backup_dialog::handle(window, request).await,
             action @ (Request::GetUserAgent | Request::SetUserAgent { .. }) => {
                 let owner = window.label().to_owned();

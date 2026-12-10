@@ -22,6 +22,7 @@ import { browserPinLimit, groupBrowserTabs, moveBrowserTab, setBrowserTabGroup, 
 import { showBrowserTabGroup } from "./browser-tab-group-dialog.js";
 import { showBrowserProfiles } from "./browser-profiles.js";
 import { showBrowserProfileBackup } from "./browser-profile-backup.js";
+import { showBrowserProfileSync } from "./browser-profile-sync.js";
 import { showStartupBackup } from "./browser-startup-backup.js";
 import { showBrowserDownloads } from "./browser-downloads.js";
 import { showBrowserHistory } from "./browser-history.js";
@@ -1197,6 +1198,26 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       },
       userAgentSettings: createBrowserUserAgentSettings(control),
       proxySettings: createBrowserProxySettings(control),
+      profileSync: returnFocus => act(async () => {
+        if (tabSearch || surfaceUnavailable() || root.hasAttribute("data-private-browser")) return;
+        const request = value => control({ kind: "profileSync", request: value });
+        const profiles = await request({ kind: "profiles" });
+        const available = () => !tabSearch && !surfaceUnavailable();
+        if (!available()) return;
+        await hide(true, available);
+        if (available()) tabSearch = showBrowserProfileSync({ profiles, request, onRestore: async profileId => {
+          if (profileId !== profiles.currentProfileId) return;
+          const state = await invoke("browser_get_state");
+          searchSettings.initialize(state.searchEngine);
+          verticalTabs = state.verticalTabs === true;
+          placeTabStrip();
+          if (visible) paint();
+        }, onClose: () => {
+          tabSearch = null;
+          if (!surfaceUnavailable()) returnFocus.focus({ preventScroll: true });
+          void run(syncSurface);
+        } });
+      }),
       profileBackup: returnFocus => act(async () => {
         if (tabSearch || surfaceUnavailable() || root.hasAttribute("data-private-browser")) return;
         const request = value => control({ kind: "profileSettings", request: value });
