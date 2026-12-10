@@ -45,7 +45,9 @@ it("rejects mismatching source/destination receipts and cancels a malformed prev
 });
 it("ambiguous response offers only explicit read-only verification and never retries write", async () => {
   const f = fixture(); await f.open(); f.api.commit.mockRejectedValueOnce(Error("response lost")); await f.click("Confirm save file");
-  expect(f.onSaved).not.toHaveBeenCalled(); await f.click("Check saved file"); expect(f.api.verify).toHaveBeenCalledExactlyOnceWith("w", source, id);
+  expect(f.onSaved).not.toHaveBeenCalled();
+  expect(f.container.textContent).not.toContain("Choose another location");
+  await f.click("Check saved file"); expect(f.api.verify).toHaveBeenCalledExactlyOnceWith("w", source, id);
   expect(f.api.commit).toHaveBeenCalledOnce(); expect(f.onSaved).toHaveBeenCalledOnce();
 });
 it("rechecks the same saved file after an unavailable or mismatched status without another write", async () => {
@@ -106,9 +108,38 @@ it("cannot cancel or duplicate an explicitly committing export, and view disposa
   await f.click("Confirm save file"); expect(f.container.querySelector("button").disabled).toBe(true); f.c.destroy();
   resolve({ schemaVersion: 1, profile, status: "saved", saved: true, receipt }); await flush(); expect(f.api.cancel).not.toHaveBeenCalled(); expect(f.onSaved).not.toHaveBeenCalled(); expect(f.notify).toHaveBeenCalledOnce();
 });
-it("existing-file conflicts remain visible and never overwrite or automatically retry", async () => {
-  const f = fixture(); f.api.choose.mockRejectedValueOnce("resource_export_conflict"); await f.open();
-  expect(f.container.textContent).toContain("Nothing was overwritten"); expect(f.api.commit).not.toHaveBeenCalled();
+it("lets the user return to the picker after an existing-file conflict", async () => {
+  const f = fixture();
+  f.api.choose.mockRejectedValueOnce("resource_export_conflict").mockResolvedValueOnce(null);
+  await f.open();
+  expect(f.container.textContent).toContain("Nothing was overwritten");
+  expect(f.api.choose).toHaveBeenCalledTimes(1);
+  await f.click("Choose another location…");
+  expect(f.api.choose).toHaveBeenCalledTimes(2);
+  expect(f.api.commit).not.toHaveBeenCalled();
+  expect(f.container.children).toHaveLength(0);
+});
+it("requires a new grant and confirmation when the destination appears before commit", async () => {
+  const f = fixture();
+  const nextId = "22222222-2222-4222-8222-222222222222";
+  const nextReceipt = { ...receipt, grantId: nextId, destination: "another-output.html" };
+  f.api.choose.mockResolvedValueOnce(preview()).mockResolvedValueOnce({
+    ...preview(), grantId: nextId, preview: nextReceipt,
+  });
+  f.api.commit.mockRejectedValueOnce(Error("resource_export_conflict")).mockResolvedValueOnce({
+    schemaVersion: 1, profile, status: "saved", saved: true, receipt: nextReceipt,
+  });
+  await f.open();
+  await f.click("Confirm save file");
+  expect(f.api.choose).toHaveBeenCalledTimes(1);
+  expect(f.container.textContent).not.toContain("Check saved file");
+  await f.click("Choose another location…");
+  expect(f.api.cancel).toHaveBeenCalledExactlyOnceWith("w", source, id);
+  expect(f.container.textContent).toContain(nextReceipt.destination);
+  expect(f.api.commit).toHaveBeenCalledTimes(1);
+  await f.click("Confirm save file");
+  expect(f.api.commit).toHaveBeenLastCalledWith("w", source, nextId);
+  expect(f.onSaved).toHaveBeenCalledExactlyOnceWith(nextReceipt);
 });
 it("other-location choice remains available even when managed project save is unavailable", async () => {
   const f = fixture(); const save = createResourceSave({ gateway: { exports: f.api, prepareResourceSave: async () => { throw Error("permission_denied"); } }, getTarget: () => ({ workspaceId: "w" }), isCurrent: () => true });
