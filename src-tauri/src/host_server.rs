@@ -70,6 +70,7 @@ mod plugin_results;
 mod plugin_services;
 mod plugin_task_center;
 mod plugin_tool_auth;
+mod plugin_view_routes;
 mod plugin_tool_catalog;
 mod plugin_tool_execution;
 pub(crate) use plugin_resources::export::Context as ResourceExportContext;
@@ -722,7 +723,7 @@ impl HostServer {
             .route("/v2/plugins/activate-reviewed", post(activate_reviewed_plugin))
             .route("/v2/plugins/reload", post(reload_plugins))
             .route("/v2/plugins/uninstall", post(uninstall_plugin))
-            .route("/v2/plugin-views/source", get(read_plugin_view_source))
+            .merge(plugin_view_routes::routes())
             .route(
                 "/v2/plugin-services/models",
                 post(plugin_services::models).layer(DefaultBodyLimit::max(4 * 1024)),
@@ -1840,14 +1841,6 @@ struct PluginsQuery {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PluginViewQuery {
-    scene_id: String,
-    plugin_id: String,
-    view_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct CapabilityInvokeRequest {
     scene_id: String,
     workspace_id: String,
@@ -1992,56 +1985,6 @@ struct ImportMarkdownRequest {
 struct ExportAllNotesQuery {
     workspace_id: String,
     scene_id: String,
-}
-
-async fn read_plugin_view_source(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<PluginViewQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let view_error = |message: String| {
-            let (status, code) = if message.contains("not enabled") {
-                (StatusCode::FORBIDDEN, "plugin_not_enabled")
-            } else if message.contains("Unknown") || message.contains("does not declare") {
-                (StatusCode::NOT_FOUND, "view_not_found")
-            } else if message.contains("Built-in") {
-                (StatusCode::BAD_REQUEST, "view_not_external")
-            } else {
-                (StatusCode::UNPROCESSABLE_ENTITY, "view_invalid")
-            };
-            plugin_api_error(status, code, &message)
-    };
-    let authorize_view = |registry: &PluginRegistry| {
-        CapabilityBroker::authorize_watch_history_view(registry, &query.scene_id, &query.plugin_id)
-            .map_err(|error| plugin_api_error(StatusCode::FORBIDDEN, error.code, &error.message))
-    };
-    let (snapshot, revision) = {
-        let registry = state.plugins.lock().map_err(|_| {
-            plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
-        })?;
-        authorize_view(&registry)?;
-        (registry.view_snapshot(&query.scene_id, &query.plugin_id, &query.view_id)
-            .map_err(view_error)?, registry.manual_revision(&query.scene_id))
-    };
-    let read_snapshot = snapshot.clone();
-    let document = tokio::task::spawn_blocking(move || read_snapshot.read())
-        .await
-        .map_err(|_| plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "view_read_unavailable", ""))?
-        .map_err(view_error)?;
-    let registry = state.plugins.lock().map_err(|_| {
-        plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
-    })?;
-    authorize_view(&registry)?;
-    let current = registry.view_snapshot(&query.scene_id, &query.plugin_id, &query.view_id)
-        .map_err(view_error)?;
-    if current != snapshot || registry.manual_revision(&query.scene_id) != revision {
-        return Err(plugin_api_error(StatusCode::CONFLICT, "view_changed", "Reload the plugin view"));
-    }
-    Ok(Json(json!({
-        "schemaVersion": 1,
-        "sceneId": query.scene_id,
-        "catalogRevision": revision,
-        "view": document,
-    })))
 }
 
 async fn get_note(
@@ -5573,6 +5516,9 @@ mod tests {
 
     #[tokio::test]
     async fn serves_only_enabled_declared_developer_views_through_the_host_api() {
+        if !enter_isolated_host_test() {
+            return;
+        }
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -5642,6 +5588,20 @@ mod tests {
             .unwrap();
         assert_eq!(enabled.status(), reqwest::StatusCode::OK);
 
+        let without_desktop = client.get(&source_url).send().await.unwrap();
+        assert_eq!(without_desktop.status(), reqwest::StatusCode::FORBIDDEN);
+        let undeclared = client
+            .get(source_url.replace("viewId=example.main", "viewId=example.unknown"))
+            .header("x-zicode-desktop-token", host.desktop_token())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(undeclared.status(), reqwest::StatusCode::NOT_FOUND);
+        assert_eq!(
+            undeclared.json::<Value>().await.unwrap()["error"]["code"],
+            "view_not_found"
+        );
+
         let document: serde_json::Value = client
             .get(&source_url)
             .header("x-zicode-desktop-token", host.desktop_token())
@@ -5680,6 +5640,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(listing.status(), reqwest::StatusCode::OK);
+
+        let disabled_again = client
+            .post(format!("{}/v2/plugins/enablement", host.origin()))
+            .header("x-zicode-desktop-token", host.desktop_token())
+            .json(&json!({
+                "sceneId": "programming",
+                "pluginId": "com.example.view",
+                "enabled": false
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(disabled_again.status(), reqwest::StatusCode::OK);
+        let revoked = client
+            .get(&source_url)
+            .header("x-zicode-desktop-token", host.desktop_token())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(revoked.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(
+            revoked.json::<Value>().await.unwrap()["error"]["code"],
+            "plugin_not_enabled"
+        );
 
         host.stop_and_wait().await.unwrap();
         remove_temp_dir_when_released(&temp).await;
