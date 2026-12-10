@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../../shared/i18n";
 
 const MAX_SELECTION = 50;
@@ -35,11 +35,14 @@ export function mailManagementError(error: unknown, describe: (reason: unknown) 
 }
 
 export function useMailMessageSelection<T extends MailId>(scope: string, visible: T[]) {
+  const confirmingTrash = useRef(false);
   const [state, setState] = useState<{ scope: string; ids: T[] }>({ scope, ids: [] });
   if (scope !== state.scope) setState({ scope, ids: [] });
   const ids = scope === state.scope ? state.ids.filter(id => visible.includes(id)) : [];
   return {
     ids,
+    scope,
+    confirmingTrash,
     clear: () => setState({ scope, ids: [] }),
     checkbox: (id: T) => ({
       checked: ids.includes(id),
@@ -66,13 +69,15 @@ export function MailMessageCheckbox({ subject, checked, disabled, onToggle }: {
 }
 
 export type MailActionOptions = {
+  scope: string;
+  confirmingTrash: RefObject<boolean>;
   disabled?: boolean;
   archive: boolean;
   trash: boolean;
   targets: Destination[];
 };
 
-export function MailMessageActions<T extends MailId>({ ids, batch, onAction, disabled, archive, trash, targets }: MailActionOptions & {
+export function MailMessageActions<T extends MailId>({ ids, batch, onAction, scope, confirmingTrash, disabled, archive, trash, targets }: MailActionOptions & {
   ids: T[];
   batch?: boolean;
   onAction: (action: MailManagementAction, ids: T[]) => void;
@@ -80,12 +85,29 @@ export function MailMessageActions<T extends MailId>({ ids, batch, onAction, dis
   if (!ids.length) return null;
   const blocked = disabled || ids.length > MAX_SELECTION;
   const label = batch ? t("Selected messages: {count}").replace("{count}", String(ids.length)) : t("Manage this message");
+  async function confirmTrash(trigger: HTMLButtonElement) {
+    if (confirmingTrash.current) return;
+    confirmingTrash.current = true;
+    let accepted: boolean;
+    try {
+      accepted = await window.confirm(t("Move {count} message(s) to Trash?").replace("{count}", String(ids.length)));
+    } catch {
+      return;
+    } finally {
+      confirmingTrash.current = false;
+    }
+    // The button is replaced when its mailbox or message selection changes.
+    if (accepted === true && trigger.isConnected && !trigger.matches(":disabled") &&
+      !trigger.closest("[hidden], .plugin-surface-hidden")) {
+      onAction({ kind: "trash" }, ids);
+    }
+  }
+
   const button = (caption: string, action: MailManagementAction, available = true) =>
     <button className="ui-button ui-button--sm" type="button" disabled={blocked || !available}
-      onClick={() => {
-        if (action.kind === "trash" && !window.confirm(
-          t("Move {count} message(s) to Trash?").replace("{count}", String(ids.length)),
-        )) return;
+      key={action.kind === "trash" ? JSON.stringify([scope, ids]) : undefined}
+      onClick={event => {
+        if (action.kind === "trash") return void confirmTrash(event.currentTarget);
         onAction(action, ids);
       }}>{caption}</button>;
   return <section className="ui-toolbar mail-message-actions" aria-label={label}>

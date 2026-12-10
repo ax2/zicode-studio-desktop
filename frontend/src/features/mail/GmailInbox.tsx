@@ -87,6 +87,8 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const visibleMessages = unreadOnly ? page?.items.filter(message => message.unread === true) : page?.items;
   const managementSelection = useMailMessageSelection(JSON.stringify([id, label, unreadOnly]), visibleMessages?.map(item => item.id) ?? []);
   const manageOptions = {
+    scope: managementSelection.scope,
+    confirmingTrash: managementSelection.confirmingTrash,
     disabled: grant.modify !== true,
     archive: label === "INBOX",
     trash: label !== "TRASH",

@@ -108,7 +108,7 @@ it("uses advertised IMAP move support and the declared Trash, with scoped reread
   });
   select("Inbox fixture");
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-  fireEvent.click(batch(1).getByRole("button", { name: "Move to Trash" }));
+  await act(async () => fireEvent.click(batch(1).getByRole("button", { name: "Move to Trash" })));
   expect(transport.mock.calls.some(([request]) => request.kind === "trashMessages")).toBe(false);
   fireEvent.click(batch(1).getByRole("button", { name: "Move to Trash" }));
   await screen.findByText("No messages on this page.");

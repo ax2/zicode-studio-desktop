@@ -109,6 +109,8 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const trash = specialFolder(folders, "trash");
   const moveSupport = folders.find(item => typeof item.moveSupported === "boolean")?.moveSupported;
   const manageOptions = {
+    scope: managementSelection.scope,
+    confirmingTrash: managementSelection.confirmingTrash,
     disabled: !canReadFromServer,
     archive: moveSupport === true && Boolean(archive && archive !== folder),
     trash: moveSupport === true && Boolean(trash && trash !== folder),
