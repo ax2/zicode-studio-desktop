@@ -299,8 +299,9 @@ jobs:
           $check = node @arguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $check | Set-Content -LiteralPath "$env:RUNNER_TEMP/verified-candidate-reuse.json" -Encoding utf8NoBOM
-          if (($check | ConvertFrom-Json).frontendChecksVerified -eq $true) {
-            Write-Host "Frontend and packaging checks verified in candidate run $($approved.runId)."
+          $verified = $check | ConvertFrom-Json
+          if ($verified.frontendChecksVerified -eq $true) {
+            Write-Host "Frontend and packaging checks verified in candidate run $($verified.runId), attempt $($verified.runAttempt)."
             'frontend_checks_verified=true' >> $env:GITHUB_OUTPUT
           }
 

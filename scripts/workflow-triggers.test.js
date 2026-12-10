@@ -117,7 +117,9 @@ describe("GitHub build triggers", () => {
     expect(pin).toBeLessThan(steps.findIndex(step => step.name === "Checkout pinned release commit"));
     const reuse = steps.find(step => step.id === "signed_candidate");
     expect(reuse.run).toContain("verify-windows-candidate-provenance.mjs");
-    expect(reuse.run).toContain("frontendChecksVerified -eq $true");
+    expect(reuse.run).toContain("$verified = $check | ConvertFrom-Json");
+    expect(reuse.run).toContain("$verified.frontendChecksVerified -eq $true");
+    expect(reuse.run).toContain("candidate run $($verified.runId), attempt $($verified.runAttempt)");
     expect(reuse.run).toContain("frontend_checks_verified=true");
   });
 
