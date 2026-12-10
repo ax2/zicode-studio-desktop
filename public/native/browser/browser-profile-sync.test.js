@@ -153,6 +153,108 @@ it("explains unavailable bookmarks and approves only selectable entries in the n
   });
 });
 
+const bookmark = (id, title, position) => ({ id, title, position, url: "https://example.test/", folderId: null });
+const senderState = () => ({
+  deviceFingerprint: "b".repeat(64), card: "public-code", peerFingerprint: fingerprint, bookmarkReady: true,
+});
+const senderPreview = (profileId, bookmarks) => ({
+  reviewId: "pending-bookmarks", profileId, peerFingerprint: fingerprint, peerProfileId: peer,
+  preview: { kind: "sendBookmarks", tree: { folders: [], bookmarks } },
+});
+
+it.each([
+  "Choose at least one bookmark or folder and at most 128 items including parent folders",
+  "Choose fewer bookmarks for this transfer",
+  "Temporary request failure",
+])("keeps the sender's choices and allows a smaller retry after %s", async failure => {
+  const keep = bookmark("keep", "Keep this bookmark", 0);
+  const omit = bookmark("omit", "Leave this bookmark out", 1);
+  const { screen, requests } = await openSync(({ kind, profileId, bookmarkIds }) => {
+    if (kind === "state") return senderState();
+    if (kind === "bookmarkCatalog") return { revision: 7, tree: { folders: [], bookmarks: [keep, omit] } };
+    if (kind === "previewBookmarkSend") {
+      if (bookmarkIds.includes(omit.id)) throw Error(failure);
+      return senderPreview(profileId, [keep]);
+    }
+    if (kind === "approve") return { kind: "send", transfer: "encrypted-subset" };
+    return null;
+  });
+  (await screen.findByRole("button", { name: "Choose bookmarks to send" })).click();
+  const first = await screen.findByRole("checkbox", { name: /Keep this bookmark/ });
+  const second = screen.getByRole("checkbox", { name: /Leave this bookmark out/ });
+  first.click();
+  second.click();
+  const review = screen.getByRole("button", { name: "Review bookmarks to send" });
+  review.click();
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(failure));
+  expect(screen.getByRole("checkbox", { name: /Keep this bookmark/ })).toBe(first);
+  expect(first.checked).toBe(true);
+  expect(second.checked).toBe(true);
+  expect(requests.some(request => request.kind === "approve")).toBe(false);
+
+  second.click();
+  review.click();
+  const approve = await screen.findByRole("button", { name: "Approve bookmark transfer" });
+  expect(approve.disabled).toBe(true);
+  expect(screen.queryByText(omit.title)).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /Keep this bookmark/ })).toBeNull();
+  expect(screen.getByText(keep.title).textContent).toBe(keep.title);
+  expect(requests.filter(request => request.kind === "previewBookmarkSend")).toEqual([
+    { kind: "previewBookmarkSend", profileId: source, expectedRevision: 7, bookmarkIds: ["keep", "omit"] },
+    { kind: "previewBookmarkSend", profileId: source, expectedRevision: 7, bookmarkIds: ["keep"] },
+  ]);
+  screen.getByRole("checkbox", { name: "I verified this complete fingerprint with the other device." }).click();
+  approve.click();
+  expect((await screen.findByRole("textbox", { name: "Encrypted transfer code" })).value).toBe("encrypted-subset");
+  expect(requests).toContainEqual({ kind: "approve", profileId: source, reviewId: "pending-bookmarks", fingerprint, confirmed: true });
+});
+
+it("requires a fresh catalog after a stale selection and clears preview on profile change or cancel", async () => {
+  const outdated = bookmark("outdated", "Outdated bookmark", 0);
+  const updated = bookmark("updated", "Updated bookmark", 0);
+  let reads = 0;
+  const { screen, requests } = await openSync(({ kind, profileId, expectedRevision }) => {
+    if (kind === "state") return senderState();
+    if (kind === "bookmarkCatalog") {
+      reads++;
+      return { revision: reads === 1 ? 7 : 8, tree: { folders: [], bookmarks: [reads === 1 ? outdated : updated] } };
+    }
+    if (kind === "previewBookmarkSend") {
+      if (expectedRevision === 7) return Promise.reject("Browser sync changed; review the operation again");
+      return senderPreview(profileId, [updated]);
+    }
+    return null;
+  });
+  const choose = await screen.findByRole("button", { name: "Choose bookmarks to send" });
+  choose.click();
+  (await screen.findByRole("checkbox", { name: /Outdated bookmark/ })).click();
+  screen.getByRole("button", { name: "Review bookmarks to send" }).click();
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Bookmarks changed. Open the bookmark chooser again."));
+  expect(screen.queryByRole("checkbox", { name: /Outdated bookmark/ })).toBeNull();
+
+  choose.click();
+  const fresh = await screen.findByRole("checkbox", { name: /Updated bookmark/ });
+  expect(fresh.checked).toBe(false);
+  fresh.click();
+  screen.getByRole("button", { name: "Review bookmarks to send" }).click();
+  const approve = await screen.findByRole("button", { name: "Approve bookmark transfer" });
+  expect(approve.disabled).toBe(true);
+  const pick = screen.getByRole("combobox", { name: "Browser profile" });
+  fireEvent.change(pick, { target: { value: target } });
+  await waitFor(() => expect(pick.disabled).toBe(false));
+  expect(screen.queryByRole("button", { name: "Approve bookmark transfer" })).toBeNull();
+  expect(requests).toContainEqual({ kind: "cancel", reviewId: "pending-bookmarks" });
+  expect(requests).toContainEqual({
+    kind: "previewBookmarkSend", profileId: source, expectedRevision: 8, bookmarkIds: ["updated"],
+  });
+  expect(requests).toContainEqual({ kind: "state", profileId: target });
+  (await screen.findByRole("button", { name: "Choose bookmarks to send" })).click();
+  (await screen.findByRole("checkbox", { name: /Updated bookmark/ })).click();
+  screen.getByRole("button", { name: "Cancel" }).click();
+  await waitFor(() => expect(screen.queryByRole("checkbox", { name: /Updated bookmark/ })).toBeNull());
+  expect(requests.some(request => request.kind === "approve")).toBe(false);
+});
+
 it("blocks the normal sync route in private browser windows", async () => {
   const { requests } = await openSync(() => null, true);
   expect(requests).toEqual([]);
