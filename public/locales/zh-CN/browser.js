@@ -463,6 +463,7 @@ export default {
   "Open local PDF…": "打开本机 PDF…",
   "Studio exports are unavailable for local PDFs.": "本机 PDF 暂不支持通过 Studio 导出。",
   "Print page…": "打印页面…",
+  "Use the Print button in the PDF viewer toolbar.": "请使用 PDF 查看器工具栏上的打印按钮。",
   "Developer tools": "开发者工具",
   "Save page PDF to Downloads": "将网页 PDF 保存到下载文件夹",
   "Preparing page PDF…": "正在生成网页 PDF…",
