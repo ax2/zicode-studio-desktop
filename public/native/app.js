@@ -58,6 +58,7 @@ import { ArtifactGateway } from "./plugins/artifact-gateway.js";
 import { NotesGateway } from "./plugins/notes-gateway.js";
 import { PluginCapabilityGateway } from "./plugins/plugin-capability-gateway.js";
 import { setupChatPluginResultActions } from "./plugins/chat-plugin-result-actions.js";
+import { setupLazyBuiltinContent } from "./plugins/lazy-builtin-content.js";
 import { PluginHostGateway } from "./plugins/plugin-host-gateway.js";
 import { createBuiltinPluginRegistry } from "./plugins/plugin-registry.js";
 import { PLUGIN_HISTORY_STATE_KEY, setupPluginShell } from "./plugins/plugin-shell.js";
@@ -83,8 +84,6 @@ import { confirmPluginHttpGet } from "./plugins/plugin-http-consent.js";
 import { setupDocumentsApp } from "./react/documents.js";
 import { setupFinanceWorkbench } from "./react/finance-workbench.js";
 import { setupGraphApp } from "./react/graph.js";
-import { setupBlogApp } from "./react/blog.js";
-import { setupMailApp } from "./react/mail.js";
 import { HabitsHttpGateway, setupHabitsApp } from "./react/habits.js";
 import { setupHelpCenter } from "./react/help.js";
 import { createHistoryWindow } from "./react/history-window.js";
@@ -1296,12 +1295,21 @@ pluginShell = setupPluginShell({
     "com.zicode.documents": documentsApp,
     "com.zicode.clipboard": clipboardApp,
     "com.zicode.graph": graphApp,
-    "com.zicode.blog": setupBlogApp(request => globalThis.__TAURI__.core.invoke("blog_workspace", request)),
-    "com.zicode.mail": setupMailApp(
-      request => globalThis.__TAURI__.core.invoke("mail_local", { request }),
-      request => globalThis.__TAURI__.core.invoke("mail_alibaba", { workspaceId: target.workspaceId, request }),
-      ({accountId,...request}) => globalThis.__TAURI__.core.invoke("mail_gmail", {accountId,request}),
-    ),
+    "com.zicode.blog": setupLazyBuiltinContent({
+      commandId: "blog.open",
+      load: () => import("./react/blog.js"),
+      setup: ({ setupBlogApp }) =>
+        setupBlogApp(request => globalThis.__TAURI__.core.invoke("blog_workspace", request)),
+    }),
+    "com.zicode.mail": setupLazyBuiltinContent({
+      commandId: "mail.open",
+      load: () => import("./react/mail.js"),
+      setup: ({ setupMailApp }) => setupMailApp(
+        request => globalThis.__TAURI__.core.invoke("mail_local", { request }),
+        request => globalThis.__TAURI__.core.invoke("mail_alibaba", { workspaceId: target.workspaceId, request }),
+        ({ accountId, ...request }) => globalThis.__TAURI__.core.invoke("mail_gmail", { accountId, request }),
+      ),
+    }),
     "com.zicode.habits": habitsApp,
     "com.zicode.translate": translationApp,
     "com.zicode.watch": watchApp,
