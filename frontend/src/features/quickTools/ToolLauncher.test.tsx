@@ -56,6 +56,22 @@ it("defaults to translation, opens it without searching or invoking a tool, and 
   expect(document.activeElement).toBe(summary);
 });
 
+it("focuses a short-labeled sourced favorite in the compact launcher and opens it by ID", async () => {
+  const api = fixture();
+  const { input, details, summary } = await launcher(api);
+  const favorite = { id: "manual.tool:manifest", title: "插件清单预览", sourceLabel: "ZiDevTools" };
+  act(() => { window.dispatchEvent(new CustomEvent("zicode:quick-tools-changed", { detail: { items: [favorite] } })); });
+  const button = screen.getByRole("button", { name: /插件清单预览\s*ZiDevTools/u });
+  expect(button.title).toBe("插件清单预览 · ZiDevTools");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  await waitFor(() => expect(details.open).toBe(false));
+  expect(api.openFavorite).toHaveBeenCalledWith(favorite.id);
+  expect(document.activeElement).toBe(summary);
+});
+
 it("keeps favorites open after one destination fails and closes on successful navigation", async () => {
   const api = fixture();
   const { details, summary } = await launcher(api);

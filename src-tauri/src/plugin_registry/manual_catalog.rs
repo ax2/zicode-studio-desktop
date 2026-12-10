@@ -230,6 +230,7 @@ impl PluginRegistry {
                     *categories.entry(category.to_owned()).or_default() += 1;
                     let source = sources.entry(manifest.id.clone()).or_insert_with(|| json!({
                         "pluginId":manifest.id,
+                        "publisher":manifest.publisher,
                         "title":manifest.display_name.as_deref().unwrap_or(&manifest.name),
                         "count":0,"enabled":enabled
                     }));
@@ -365,6 +366,7 @@ impl PluginRegistry {
                 // Facets describe the entire selected list, not the visible page or search hits.
                 let source = sources.entry(manifest.id.clone()).or_insert_with(|| json!({
                     "pluginId":manifest.id,
+                    "publisher":manifest.publisher,
                     "title":manifest.display_name.as_deref().unwrap_or(&manifest.name),
                     "count":0,"enabled":enabled
                 }));

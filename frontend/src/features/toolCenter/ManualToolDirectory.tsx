@@ -1,4 +1,5 @@
 import { OpenToolTabs } from "./OpenToolTabs";
+import { toolDirectoryDisplay } from "../../../../public/native/plugins/tool-directory-display.js";
 import { type DragEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { ToolAccessScope, ToolAccessStore } from "../commandPalette/tool-access";
@@ -361,9 +362,12 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       }}>
         <option value="">{t("All tool sources")}</option>
         {source && !page.sources.some(item => item.pluginId === source) && <option value={source}>{t("Source unavailable in this list")}</option>}
-        {page.sources.map(item => <option key={JSON.stringify([item.pluginId, item.count, item.enabled])} value={item.pluginId}>
-          {item.title} · {item.count}{item.enabled ? "" : ` · ${t("Plugin is disabled")}`}
-        </option>)}
+        {page.sources.map(item => {
+          const { title, sourceLabel } = toolDirectoryDisplay(item);
+          return <option key={JSON.stringify([item.pluginId, item.count, item.enabled])} value={item.pluginId}>
+            {title}{sourceLabel ? ` · ${sourceLabel}` : ""} · {item.count}{item.enabled ? "" : ` · ${t("Plugin is disabled")}`}
+          </option>;
+        })}
       </select>
     </label>}
     {page?.categories && <label className="tool-input-field">{t("Tool category")}
@@ -407,12 +411,13 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       {pager("top")}
       <div className="tool-center-grid" aria-busy={loading}>
         {page.items.map(tool => {
+          const { title, applicationName, sourceLabel } = toolDirectoryDisplay(tool);
           const receiver = !loading && tool.kind !== "view-operation" && tool.enabled && tool.runtime === "wasi"
             ? { tool, revision: page.revision } : undefined;
           return <article key={tool.toolId} className="ui-card tool-center-card"
             onDragOver={receiver ? acceptFileDrag : undefined}
             onDrop={receiver ? event => dropFiles(event, receiver) : undefined}>
-          <h2>{tool.title}</h2><p className="tool-center-source">{tool.applicationName} · {tool.publisher} · {tool.version}</p>
+          <h2>{title}</h2><p className="tool-center-source">{applicationName} · {tool.publisher} · {tool.version}{sourceLabel && <> · <span className="ui-badge">{sourceLabel}</span></>}</p>
           {tool.description && <p>{tool.description}</p>}
           {tool.kind !== "view-operation" && fileToolsOnly && (fileName || fileNames) && <span className="ui-badge">{t(tool.fileInputMatch === "declared"
             ? fileNames ? "Plugin declares support for every selected filename" : "Plugin declares a matching filename suffix"
@@ -440,7 +445,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
             }}>{t(tool.kind === "view-operation" ? "Open in application" : "Open tool")}</button>
             {accessStore && <button type="button" className="ui-button ui-button--ghost"
               disabled={access.loading || access.pending || Boolean(access.error)}
-              aria-label={`${t("Favorite")}: ${tool.title}`} aria-pressed={access.state.favorites.includes(tool.accessId)}
+              aria-label={`${t("Favorite")}: ${title}`} aria-pressed={access.state.favorites.includes(tool.accessId)}
               onClick={() => { void access.mutate({ kind: "favoriteSet", id: tool.accessId,
                 enabled: !access.state.favorites.includes(tool.accessId) }); }}>
                 {/* Shell translation caches text nodes; replace the label when its meaning changes. */}

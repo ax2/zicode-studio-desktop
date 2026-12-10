@@ -1,5 +1,6 @@
 import { loadQuickToolFavorites } from "./quick-tool-favorites.js";
 import { createToolLauncher, launcherInvalidations } from "./tool-launcher.js";
+import { toolDirectoryDisplay } from "../plugins/tool-directory-display.js";
 
 // Projection of Host-owned favorites. Opening never executes a tool or reads a file.
 export function setupQuickTools({ api, accessStore, getTarget, openTool, manage, invoke, applications = () => [], onError = () => {}, onOpenError = onError }) {
@@ -15,7 +16,11 @@ export function setupQuickTools({ api, accessStore, getTarget, openTool, manage,
     const revision = ++nativeRevision;
     nativeWrites = nativeWrites.then(async () => {
       if (disposed || revision !== nativeRevision || !invoke) return;
-      try { await invoke("set_desktop_tool_shortcuts", { shortcuts: items }); }
+      const shortcuts = items.map(({ id, title, sourceLabel }) => {
+        const label = sourceLabel ? `${title} · ${sourceLabel}` : title;
+        return { id, title: new TextEncoder().encode(label).length <= 256 ? label : title };
+      });
+      try { await invoke("set_desktop_tool_shortcuts", { shortcuts }); }
       catch (error) { if (!disposed) onError(error); }
     });
     return nativeWrites;
@@ -38,7 +43,11 @@ export function setupQuickTools({ api, accessStore, getTarget, openTool, manage,
       const page = await loadQuickToolFavorites(api, owner, () => request === sequence && current(owner));
       if (!page || request !== sequence || !current(owner)) return;
       tools = page.items;
-      snapshot = { items: tools.map(tool => ({ id: tool.accessId, title: tool.title })), error: false, loading: false };
+      const items = tools.map(tool => {
+        const { title, sourceLabel } = toolDirectoryDisplay(tool);
+        return { id: tool.accessId, title, ...(sourceLabel ? { sourceLabel } : {}) };
+      });
+      snapshot = { items, error: false, loading: false };
       publish();
       await projectNative(snapshot.items);
     } catch (error) {

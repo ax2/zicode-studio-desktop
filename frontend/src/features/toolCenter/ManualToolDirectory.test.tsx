@@ -62,6 +62,24 @@ it("opens a View operation through navigation without loading or executing a cap
   expect(gateway.invoke).not.toHaveBeenCalled();
 });
 
+it("shows the ZiDevTools source beside the short card title and keeps the chosen plugin ID", async () => {
+  const gateway = api();
+  const entry = { ...tool(0), pluginId: "com.zicode.devtools.plugin-manifest-preview", publisher: "zicode",
+    capabilityId: "devtools.plugin-manifest.preview", title: "ZiDevTools 插件清单预览", applicationName: "ZiDevTools 插件清单预览" };
+  gateway.searchTools.mockResolvedValue({ items: [entry], total: 1, revision: "revision", nextOffset: null,
+    sources: [{ pluginId: entry.pluginId, publisher: entry.publisher, title: entry.applicationName, count: 1, enabled: true }] });
+  const container = await mount(gateway);
+  expect(container.querySelector("article h2")?.textContent).toBe("插件清单预览");
+  expect(container.querySelector(".tool-center-source .ui-badge")?.textContent).toBe("ZiDevTools");
+  const source = container.querySelector<HTMLSelectElement>('select[aria-label="Tool source"]');
+  expect(source?.options[1].textContent).toBe("插件清单预览 · ZiDevTools · 1");
+  expect(source?.options[1].value).toBe(entry.pluginId);
+  await click(container, "Open tool");
+  expect(gateway.loadTool).toHaveBeenCalledWith(scope.sceneId, expect.objectContaining({ pluginId: entry.pluginId,
+    capabilityId: entry.capabilityId, revision: "revision" }));
+  expect(gateway.invoke).not.toHaveBeenCalled();
+});
+
 it("passes the selected capability to the application navigation callback without executing it", async () => {
   const gateway = api();
   const navigate = vi.fn();

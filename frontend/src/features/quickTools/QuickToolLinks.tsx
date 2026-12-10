@@ -25,10 +25,10 @@ export function QuickToolLinks({ compact = false, launcher }: { compact?: boolea
     <div className="quick-tool-links">
       <button type="button" className="ui-button ui-button--secondary" data-quick-translation aria-keyshortcuts="Control+Shift+Y Meta+Shift+Y" title={t("Translate (Ctrl+Shift+Y)")} onClick={() => { menu.dismiss(); window.dispatchEvent(new Event("zicode:open-translation")); }}>{t("Translate")}</button>
       {tools.map(tool => <button key={tool.id} type="button" className="ui-button ui-button--secondary"
-        data-quick-tool-id={tool.id} title={tool.title} onClick={() => {
+        data-quick-tool-id={tool.id} title={tool.sourceLabel ? `${tool.title} · ${tool.sourceLabel}` : tool.title} onClick={() => {
           menu.dismiss();
           window.dispatchEvent(new CustomEvent("zicode:open-quick-tool", { detail: tool.id }));
-        }}><span>{tool.title}</span></button>)}
+        }}><span>{tool.title}{tool.sourceLabel ? ` · ${tool.sourceLabel}` : ""}</span></button>)}
     </div>
     {!tools.length && <p className="ui-muted" role="status">{t(loading ? "Loading tools…" : error ? "Quick tools unavailable. Try again." : "Favorite tools to add them here and to the tray menu.")}</p>}
     {error && <button type="button" className="ui-button ui-button--secondary" onClick={() => {

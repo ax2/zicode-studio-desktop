@@ -30,6 +30,27 @@ it("browses only metadata and opens the keyboard-selected tool without executing
   await act(async () => fireEvent.keyDown(input, {key:"Enter"}));
   expect(onOpen).toHaveBeenCalledWith(tool(1),"rev");
 });
+
+it("forwards both source and tool-name queries and opens the short-labeled result by its original identity", async () => {
+  const api = gateway();
+  const entry: ManualTool = { ...tool(0), pluginId: "com.zicode.devtools.plugin-manifest-preview", publisher: "zicode",
+    capabilityId: "devtools.plugin-manifest.preview", title: "ZiDevTools 插件清单预览", applicationName: "ZiDevTools 插件清单预览" };
+  api.searchTools.mockResolvedValue({ items: [entry], total: 1, revision: "rev", nextOffset: null });
+  const { container, onOpen } = await mount(api);
+  const input = container.querySelector("input") as HTMLInputElement;
+  await settle();
+  for (const query of ["ZiDevTools", "插件清单预览"]) {
+    await act(async () => fireEvent.change(input, { target: { value: query } }));
+    await settle();
+    expect(api.searchTools.mock.lastCall?.[1].query).toBe(query);
+    expect(container.querySelector('[role="option"] .command-label')?.textContent).toBe("插件清单预览");
+    expect(container.querySelector('[role="option"] .command-desc')?.textContent).toContain("ZiDevTools");
+  }
+  expect(input.getAttribute("aria-activedescendant")).toBe("tool-command-0");
+  await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+  expect(onOpen).toHaveBeenCalledWith(entry, "rev");
+  expect(api.invoke).not.toHaveBeenCalled();
+});
 it("marks a View operation as application navigation in the command picker", async () => {
   const api = gateway();
   const operation: ViewOperation = { kind: "view-operation", toolId: "view-1", accessId: "view.operation:1",
