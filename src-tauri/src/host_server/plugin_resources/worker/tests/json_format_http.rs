@@ -134,7 +134,28 @@ async fn json_file_transform_frozen_host_http_and_explicit_export() {
         ),
     ] {
         let owner = owner(capability);
-        let access = output_http::material(&host, &client, &owner, input).await;
+        let native_source = cfg!(windows) && capability == PATH;
+        let original = workspace.join("original.json");
+        let access = if native_source {
+            std::fs::write(&original, input).unwrap();
+            let (status, preview) = response(request("prepare-local-file", json!({
+                "schemaVersion": 1, "owner": owner, "relativePath": "original.json"
+            })).await).await;
+            assert_eq!(status, StatusCode::OK, "{preview}");
+            assert_eq!(preview["contentRead"], false);
+            let mut consent = json!({"schemaVersion":1,"owner":owner,"grantId":preview["grantId"],"confirmed":false});
+            let (status, error) = response(request("commit-local-file", consent.clone()).await).await;
+            assert!(!status.is_success());
+            assert_eq!(error["error"]["code"], "resource_confirmation_required");
+            consent["confirmed"] = json!(true);
+            let (status, resource) = response(request("commit-local-file", consent).await).await;
+            assert_eq!(status, StatusCode::OK, "{resource}");
+            assert_eq!(resource["confirmed"], true);
+            assert!(resource.get("originalFile").is_none());
+            resource["access"].clone()
+        } else {
+            output_http::material(&host, &client, &owner, input).await
+        };
         let before = host.state.plugin_resources.lock().unwrap().record_count();
         let (status, result) = invoke(&host, &client, &access, &[], json!({})).await;
         assert_eq!(status, StatusCode::OK, "{result}");
@@ -148,6 +169,30 @@ async fn json_file_transform_frozen_host_http_and_explicit_export() {
             before + 1
         );
         let derived = json!({"schemaVersion":1,"owner":owner,"resourceId":output["resourceId"],"contentVersion":output["contentVersion"]});
+        if native_source {
+            let alias = workspace.join("source-alias.json");
+            let renamed = workspace.join("renamed-source.json");
+            let unrelated = workspace.join("same-content.json");
+            std::fs::hard_link(&original, &alias).unwrap();
+            std::fs::rename(&original, &renamed).unwrap();
+            std::fs::write(&unrelated, input).unwrap();
+            let context = ResourceExportContext { window: "native-fixture".into(), workspace: target.workspace_id.clone(),
+                route: format!("/app/workspaces/{}/sessions/{}", target.workspace_id, target.session_id) };
+            for destination in [&alias, &renamed] {
+                assert_eq!(host.prepare_resource_export(context.clone(), derived.clone(), destination.clone()).unwrap_err(), "resource_export_source_conflict");
+                assert_eq!(std::fs::read(destination).unwrap(), input);
+            }
+            assert_eq!(host.prepare_resource_export(context.clone(), derived.clone(), unrelated.clone()).unwrap_err(), "resource_export_conflict");
+            assert_eq!(std::fs::read(&unrelated).unwrap(), input);
+            let fresh = workspace.join("native-copy.json");
+            let grant = host.prepare_resource_export(context.clone(), derived.clone(), fresh.clone()).unwrap();
+            assert_eq!(grant["operation"], "create_new_file");
+            assert!(!fresh.exists());
+            host.commit_resource_export(context, derived.clone(), grant["grantId"].as_str().unwrap().into(), true).unwrap();
+            assert_eq!(std::fs::read(fresh).unwrap(), expected);
+            assert_eq!(std::fs::read(renamed).unwrap(), input);
+            assert_eq!(std::fs::read(alias).unwrap(), input);
+        }
         let (status, preview) =
             response(request("prepare-save", json!({"schemaVersion":1,"source":derived})).await)
                 .await;

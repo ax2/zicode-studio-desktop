@@ -108,11 +108,14 @@ it("cannot cancel or duplicate an explicitly committing export, and view disposa
   await f.click("Confirm save file"); expect(f.container.querySelector("button").disabled).toBe(true); f.c.destroy();
   resolve({ schemaVersion: 1, profile, status: "saved", saved: true, receipt }); await flush(); expect(f.api.cancel).not.toHaveBeenCalled(); expect(f.onSaved).not.toHaveBeenCalled(); expect(f.notify).toHaveBeenCalledOnce();
 });
-it("lets the user return to the picker after an existing-file conflict", async () => {
+it.each([
+  ["resource_export_conflict", "Nothing was overwritten"],
+  ["resource_export_source_conflict", "original input file"],
+])("lets the user return to the picker after %s", async (code, message) => {
   const f = fixture();
-  f.api.choose.mockRejectedValueOnce("resource_export_conflict").mockResolvedValueOnce(null);
+  f.api.choose.mockRejectedValueOnce(code).mockResolvedValueOnce(null);
   await f.open();
-  expect(f.container.textContent).toContain("Nothing was overwritten");
+  expect(f.container.textContent).toContain(message);
   expect(f.api.choose).toHaveBeenCalledTimes(1);
   await f.click("Choose another location…");
   expect(f.api.choose).toHaveBeenCalledTimes(2);

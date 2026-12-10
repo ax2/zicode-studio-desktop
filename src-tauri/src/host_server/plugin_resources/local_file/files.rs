@@ -162,6 +162,29 @@ pub(in crate::host_server::plugin_resources) fn regular_file_identity(
     Ok((sha256_hex(identity.as_bytes()), meta.len()))
 }
 
+pub(in crate::host_server::plugin_resources) type FileObjectId = (u64, [u8; 16]);
+
+pub(in crate::host_server::plugin_resources) fn object_id(file: &File) -> Option<FileObjectId> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{FileIdInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ID_INFO};
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return None;
+        }
+        let mut info = FILE_ID_INFO::default();
+        // The buffer matches FileIdInfo, which describes the file behind this handle.
+        let found = unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FileIdInfo, (&raw mut info).cast(), std::mem::size_of::<FILE_ID_INFO>() as u32) };
+        (found != 0 && info.FileId.Identifier != [0; 16]).then_some((info.VolumeSerialNumber, info.FileId.Identifier))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = file;
+        None
+    }
+}
+
 #[cfg(test)]
 pub(super) fn snapshot(root: &Path, relative: &str, expected: &str) -> Result<Vec<u8>, ApiError> {
     snapshot_controlled(
