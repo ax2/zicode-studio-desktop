@@ -1285,11 +1285,27 @@ export async function handlePicotConfig(
             revision,
             channel: {
               provider,
+              displayName: asString(config.displayName),
               baseUrl,
               api,
               authHeader: config.authHeader !== false,
               models: Array.isArray(config.models)
-                ? config.models.map((model) => ({ id: asString((model as { id?: unknown })?.id) }))
+                ? config.models.map((model) => {
+                    const details = (model ?? {}) as Record<string, unknown>;
+                    const cost = details.cost as Record<string, unknown> | undefined;
+                    return {
+                      id: asString(details.id),
+                      name: asString(details.name) || undefined,
+                      contextWindow: asNumber(details.contextWindow),
+                      maxTokens: asNumber(details.maxTokens),
+                      cost: cost && {
+                        input: asNumber(cost.input),
+                        output: asNumber(cost.output),
+                        cacheRead: asNumber(cost.cacheRead),
+                        cacheWrite: asNumber(cost.cacheWrite),
+                      },
+                    };
+                  })
                 : [],
             },
           },
