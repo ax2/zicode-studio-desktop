@@ -61,6 +61,7 @@ export async function createSessionViaHost(
   sceneId = getSelectedSceneId(),
   fetchImpl = globalThis.fetch,
   pluginId = null,
+  isCurrent = () => true,
 ) {
   const response = await fetchImpl("/v2/new-session", {
     method: "POST",
@@ -72,8 +73,9 @@ export async function createSessionViaHost(
     throw new Error(body?.error ?? `Server error ${response.status}`);
   }
   const target = await response.json();
+  if (!isCurrent()) return;
   const { workspaceId: wid, sessionId: sid } = target;
-  if (!wid || !sid) throw new Error("Server returned an invalid session target");
+  if (wid !== workspaceId || !sid) throw new Error("Server returned an invalid session target");
   const appQuery = pluginId ? `?app=${encodeURIComponent(pluginId)}` : "";
   window.location.href = `/app/workspaces/${encodeURIComponent(wid)}/sessions/${encodeURIComponent(sid)}${appQuery}`;
 }
@@ -150,18 +152,19 @@ export async function openSessionInProjectViaHost(session, fetchImpl = globalThi
 
 /**
  * Pick the finance session a user should be taken back to, if any.
- * The session list carries `target.sceneId` and an `isCurrentWorkspace` flag;
- * we ignore sessions from other workspaces and the currently active session.
- *
- * @param {Array<{ target?: { sceneId?: string }, isCurrentWorkspace?: boolean, id?: string }>} sessions
- * @param {string} currentSessionId
+ * Match both the saved workspace and the live runtime that supplied the scene.
  */
-export function findFinanceSession(sessions, currentSessionId) {
+function findFinanceSession(sessions, { sessionId, workspaceId }) {
   const candidates = (Array.isArray(sessions) ? sessions : []).filter(
     (session) =>
       session?.target?.sceneId === "finance" &&
-      session?.isCurrentWorkspace !== false &&
-      session?.id !== currentSessionId,
+      session?.isCurrentWorkspace === true &&
+      session.workspaceId === workspaceId &&
+      session.target.workspaceId === workspaceId &&
+      session.target.sessionId === session.id &&
+      session.id &&
+      session.projectPath &&
+      session.id !== sessionId,
   );
   if (candidates.length === 0) return null;
   // Prefer the most recently modified finance session when several exist.
@@ -172,36 +175,86 @@ export function findFinanceSession(sessions, currentSessionId) {
   })[0];
 }
 
-/**
- * Wire the "+ New Session" button to open a fresh session in the current
- * workspace. On native Tauri it calls `open_new_session_in_workspace`; on
- * LAN/remote clients it falls back to the host HTTP API (`POST /v2/new-session`).
- *
- * @param {object} options
- * @param {import('./data-gateway.js').HostDataGateway} options.data
- * @param {string} options.workspaceId
- * @param {(error: Error) => void} [options.onError]
- * @returns {boolean}
- */
+async function findExistingFinanceSession(target, fetchImpl) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5_000);
+  try {
+    const response = await fetchImpl(
+      `/v2/sessions?workspaceId=${encodeURIComponent(target.workspaceId)}`,
+      { signal: controller.signal },
+    );
+    if (!response.ok) return null;
+    const payload = await response.json();
+    return findFinanceSession(payload.sessions, target);
+  } catch {
+    // Keep the normal create path available if the listing cannot be read.
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function openFinanceSession({
+  data,
+  target,
+  isCurrent,
+  fetchImpl,
+  openSession,
+  onCreate,
+  onError,
+}) {
+  const existing = await findExistingFinanceSession(target, fetchImpl);
+  if (!isCurrent()) return;
+  const { workspaceId } = target;
+  if (existing) {
+    try {
+      await openSession({ id: existing.id, projectPath: existing.projectPath, workspaceId });
+      return;
+    } catch (error) {
+      if (!isCurrent()) return;
+      onError(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+  try {
+    await createSessionInApp({
+      data,
+      workspaceId,
+      sceneId: "finance",
+      pluginId: "com.zicode.finance",
+      fetchImpl,
+      isCurrent,
+      onCreate,
+    });
+  } catch (error) {
+    if (isCurrent()) return onError(error);
+  }
+}
+
 export async function createSessionInApp({
   data,
   workspaceId,
   sceneId = getSelectedSceneId(),
   pluginId = null,
   fetchImpl = globalThis.fetch,
+  isCurrent = () => true,
+  onCreate,
 }) {
+  if (!isCurrent()) return;
   const invoke = resolveInvoke();
   if (invoke) {
     const response = await data.workspaceInfo(workspaceId);
+    if (!isCurrent()) return;
     const path = response?.info?.path;
     if (!path) throw new Error("Workspace path is unavailable");
+    onCreate?.();
     await invoke("open_new_session_in_workspace", {
       projectPath: path,
       sceneId,
       pluginId,
     });
   } else {
-    await createSessionViaHost(workspaceId, sceneId, fetchImpl, pluginId);
+    onCreate?.();
+    await createSessionViaHost(workspaceId, sceneId, fetchImpl, pluginId, isCurrent);
   }
 }
 

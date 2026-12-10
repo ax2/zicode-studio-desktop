@@ -144,8 +144,7 @@ import {
   resolveHistoryNavigation,
 } from "./utils/router.js";
 import {
-  createSessionInApp,
-  findFinanceSession,
+  openFinanceSession,
   openSessionInProjectViaHost,
   resolveWorkspaceViaHost,
   setupNewSessionButton,
@@ -864,25 +863,6 @@ const artifactGateway = new ArtifactGateway({
   fetchImpl: hostFetch,
   location: window.location,
 });
-async function findExistingFinanceSession() {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5_000);
-  try {
-    const response = await hostFetch(
-      `/v2/sessions?workspaceId=${encodeURIComponent(target.workspaceId)}`,
-      { signal: controller.signal },
-    );
-    if (!response.ok) return null;
-    const payload = await response.json();
-    return findFinanceSession(payload.sessions, target.sessionId);
-  } catch {
-    // A slow or unreachable session listing must not block the workbench; the
-    // caller falls back to creating a fresh session.
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
 const financeWorkbench = setupFinanceWorkbench({
   configGateway: config,
   getTarget: () => target,
@@ -896,33 +876,18 @@ const financeWorkbench = setupFinanceWorkbench({
         ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     });
   },
-  createFinanceSession: async () => {
-    const existing = await findExistingFinanceSession();
-    if (existing?.id && existing?.projectPath) {
-      try {
-        await openSessionInProject({
-          id: existing.id,
-          projectPath: existing.projectPath,
-          workspaceId: existing.workspaceId || target.workspaceId,
-        });
-        return;
-      } catch (error) {
-        // A stale/broken session should not block the user from reaching the
-        // workbench; fall through and create a fresh one instead.
-        showError(error instanceof Error ? error : new Error(String(error)));
-      }
-    }
-    // Only change the persistent "next session" scene when we actually create
-    // a finance session. Reopening an existing one should not move the user's
-    // default scene out from under them.
-    settingsPanel?.selectScene?.("finance");
-    return createSessionInApp({
+  createFinanceSession: () => {
+    const clickedTarget = target;
+    const generation = navigationGeneration;
+    return openFinanceSession({
       data,
-      workspaceId: target.workspaceId,
-      sceneId: "finance",
-      pluginId: "com.zicode.finance",
+      target: clickedTarget,
+      isCurrent: () => target === clickedTarget && navigationGeneration === generation,
       fetchImpl: hostFetch,
-    }).catch(showError);
+      openSession: openSessionInProject,
+      onCreate: () => settingsPanel?.selectScene?.("finance"),
+      onError: showError,
+    });
   },
   openFinanceApp: () => pluginShell?.activate("com.zicode.finance"),
   artifactGateway,

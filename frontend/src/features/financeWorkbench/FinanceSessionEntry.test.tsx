@@ -47,3 +47,28 @@ it("retains the pending operation and failure across locale-driven view remounts
   view.unmount(); setLocale("zh-CN"); view = render(<FinanceSessionEntry store={store} />);
   expect(view.getByRole("alert").textContent).toBe("未能打开金融工作台，请重试。");
 });
+
+it("lets the new scope open its own session and drops the previous scope's failure", async () => {
+  setLocale("en");
+  let finishPrevious: (value: unknown) => void = () => {};
+  let finishCurrent: (value: unknown) => void = () => {};
+  const open = vi.fn<() => Promise<unknown>>()
+    .mockImplementationOnce(() => new Promise((resolve) => { finishPrevious = resolve; }))
+    .mockImplementationOnce(() => new Promise((resolve) => { finishCurrent = resolve; }));
+  const store = entry(open);
+  const view = render(<FinanceSessionEntry store={store} />);
+  const button = view.getByRole("button") as HTMLButtonElement;
+
+  fireEvent.click(button);
+  expect(button.disabled).toBe(true);
+  act(() => store.getState().reset());
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  expect(open).toHaveBeenCalledTimes(2);
+
+  await act(async () => { finishPrevious(false); });
+  expect(view.queryByRole("alert")).toBeNull();
+  expect(button.disabled).toBe(true);
+  await act(async () => { finishCurrent(undefined); });
+  expect(button.disabled).toBe(false);
+});
