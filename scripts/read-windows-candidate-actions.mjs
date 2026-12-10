@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +42,10 @@ export async function readCandidateActions({ runId, attempt, candidateId, receip
     }
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   };
+  return readApprovedRun({ runId, attempt, candidateId, receiptId }, get);
+}
+
+async function readApprovedRun({ runId, attempt, candidateId, receiptId }, get) {
   const runPath = `/actions/runs/${runId}`;
   const checkRun = (run) => {
     if (run.id !== runId || run.run_attempt !== attempt || run.repository?.id !== repoId ||
@@ -79,11 +85,37 @@ export async function readCandidateActions({ runId, attempt, candidateId, receip
   return { run: finalRun, jobs: jobResponse.jobs, artifacts: { candidate, receipt } };
 }
 
+async function readLocalApproval(path) {
+  const { approvedWindowsCandidate } = await import('./windows-candidate-release-input.mjs');
+  const approved = approvedWindowsCandidate(readFileSync(path, 'utf8'), {
+    event: 'workflow_dispatch', ref: 'refs/heads/main', platform: 'windows', repo: 'ax2/zicode-studio-desktop',
+  });
+  if (!approved) throw new Error('Missing local Windows candidate approval');
+  const get = (path) => {
+    try {
+      return JSON.parse(execFileSync('gh', ['api', '--hostname', 'github.com', `repos/ax2/zicode-studio-desktop${path}`], {
+        encoding: 'utf8', maxBuffer: maxResponseBytes, timeout: 30000, windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }));
+    } catch {
+      throw new Error('Cannot read approved candidate metadata using the authenticated GitHub CLI');
+    }
+  };
+  const result = await readApprovedRun({ ...approved, attempt: approved.runAttempt }, get);
+  if (result.run.head_sha !== approved.sourceCommit) throw new Error('Candidate run differs from the local approval');
+  return { ...result, approved };
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  if (process.argv.length !== 6 || process.argv.slice(2).some((x) => !/^[1-9][0-9]*$/.test(x))) {
-    throw new Error('Expected run ID, attempt, candidate artifact ID, receipt artifact ID');
+  let result;
+  if (process.argv[2] === '--local-approval' && process.argv.length === 4) {
+    result = await readLocalApproval(process.argv[3]);
+  } else {
+    if (process.argv.length !== 6 || process.argv.slice(2).some((x) => !/^[1-9][0-9]*$/.test(x))) {
+      throw new Error('Expected --local-approval FILE or run ID, attempt, candidate artifact ID, receipt artifact ID');
+    }
+    const [runId, attempt, candidateId, receiptId] = process.argv.slice(2).map(Number);
+    result = await readCandidateActions({ runId, attempt, candidateId, receiptId, token: process.env.GITHUB_TOKEN });
   }
-  const [runId, attempt, candidateId, receiptId] = process.argv.slice(2).map(Number);
-  const result = await readCandidateActions({ runId, attempt, candidateId, receiptId, token: process.env.GITHUB_TOKEN });
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }
