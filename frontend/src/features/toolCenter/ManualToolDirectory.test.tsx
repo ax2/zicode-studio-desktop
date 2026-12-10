@@ -74,7 +74,11 @@ it("shows the ZiDevTools source beside the short card title and keeps the chosen
   const source = container.querySelector<HTMLSelectElement>('select[aria-label="Tool source"]');
   expect(source?.options[1].textContent).toBe("插件清单预览 · ZiDevTools · 1");
   expect(source?.options[1].value).toBe(entry.pluginId);
+  expect(container.querySelector("article button")?.getAttribute("aria-label")).toBe("Open tool: 插件清单预览");
   await click(container, "Open tool");
+  expect(container.querySelector(".tool-detail h2")?.textContent).toBe("插件清单预览");
+  expect(container.querySelector(".tool-open-title")?.textContent).toBe("插件清单预览");
+  expect(container.querySelector(".tool-tab-close")?.getAttribute("aria-label")).toBe("Close tool: 插件清单预览");
   expect(gateway.loadTool).toHaveBeenCalledWith(scope.sceneId, expect.objectContaining({ pluginId: entry.pluginId,
     capabilityId: entry.capabilityId, revision: "revision" }));
   expect(gateway.invoke).not.toHaveBeenCalled();

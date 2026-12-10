@@ -320,7 +320,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   }, [api, scope.sceneId, scope.workspaceId, query, cursor, effectiveView, source, category, openViewOperation, fileFilter.ready, fileToolsOnly, fileName, selectedFileCount, fileNames, directoryFilter.ready, directoryToolsOnly]);
   return <div className="manual-tool-directory" ref={directory}>
     <OpenToolTabs opened={opened} active={activeTool} running={runningTools} strip={switcher} selected={selectedButton}
-      onSelect={setActiveTool} onClose={(tool, trigger) => setCloseTarget({ toolId: tool.toolId, title: tool.title,
+      onSelect={setActiveTool} onClose={(tool, trigger) => setCloseTarget({ toolId: tool.toolId, title: toolDirectoryDisplay(tool).title,
         trigger, sceneId: scope.sceneId, workspaceId: scope.workspaceId,
         keepOwner: readers.current.get(tool.toolId)?.() ? kept : undefined })} />
     <div hidden={activeTool !== null} className="manual-tool-directory-list">
@@ -426,6 +426,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
           {tool.kind === "view-operation" && <span className="ui-badge">{t("Opens in application")}</span>}
           <div className="ui-toolbar"><button type="button" className="ui-button ui-button--primary" disabled={loading || (tool.kind === "view-operation" && (!openViewOperation || !tool.enabled)) ||
               (intake !== null && (!tool.enabled || tool.runtime !== "wasi"))}
+            aria-label={`${t(tool.kind === "view-operation" ? "Open in application" : "Open tool")}: ${title}`}
             aria-disabled={intake !== null && checkingFileTool === intake ? true : undefined}
             onClick={() => {
               if (intake && tool.kind !== "view-operation") {

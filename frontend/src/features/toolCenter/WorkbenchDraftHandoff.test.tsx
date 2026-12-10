@@ -145,7 +145,7 @@ async function open(mode: string) {
   const title = await screen.findByRole("heading", { name: "Fixture " + mode });
   const card = title.closest("article");
   if (!card) throw Error("Missing tool card");
-  const button = within(card).getByRole<HTMLButtonElement>("button", { name: "Open tool" });
+  const button = within(card).getByRole<HTMLButtonElement>("button", { name: `Open tool: Fixture ${mode}` });
   await waitFor(() => expect(button.disabled).toBe(false));
   await act(async () => {
     fireEvent.click(button);
