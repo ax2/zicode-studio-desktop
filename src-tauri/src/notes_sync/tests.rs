@@ -9,7 +9,10 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-use tokio::{sync::Notify, task::JoinHandle};
+use tokio::{
+    sync::{Notify, Semaphore},
+    task::JoinHandle,
+};
 
 pub(crate) const VAULT: &str = "6901fd89-5c4c-48ca-a215-d8482ced95e1";
 
@@ -27,6 +30,7 @@ struct ServerState {
     redirect: Option<String>,
     read_gate: Option<Arc<tokio::sync::Barrier>>,
     held_read: Option<(Arc<Notify>, Arc<Notify>)>,
+    object_read_gate: Option<(Arc<Semaphore>, Arc<Semaphore>)>,
 }
 
 pub(crate) struct Server {
@@ -147,6 +151,18 @@ async fn handle(
     if let Some((observed, release)) = held {
         observed.notify_one();
         release.notified().await;
+    }
+    let object_gate = {
+        let state = state.lock().unwrap();
+        if parts.method == "GET" && parts.uri.path().contains("/objects/") {
+            state.object_read_gate.clone()
+        } else {
+            None
+        }
+    };
+    if let Some((observed, release)) = object_gate {
+        observed.add_permits(1);
+        release.acquire().await.unwrap().forget();
     }
     let gated = {
         let mut state = state.lock().unwrap();
