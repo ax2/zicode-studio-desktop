@@ -356,8 +356,12 @@ impl Store {
                         let tree: Tree = serde_json::from_slice(&incoming.payload)
                             .map_err(|_| "Invalid bookmark transfer")?;
                         tree.validate()?;
-                        let revision = self.read_sync_bookmarks(owner)?.revision;
-                        let preview = json!({ "kind": "receiveBookmarks", "tree": &tree });
+                        let current = self.read_sync_bookmarks(owner)?;
+                        let revision = current.revision;
+                        let selection_exclusions = tree.selection_exclusions(&current)?;
+                        let preview = json!({
+                            "kind": "receiveBookmarks", "tree": &tree, "selectionExclusions": selection_exclusions,
+                        });
                         reviews.add(
                             owner,
                             local,

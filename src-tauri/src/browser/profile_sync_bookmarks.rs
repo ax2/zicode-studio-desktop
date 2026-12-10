@@ -17,6 +17,43 @@ pub(super) struct Tree {
     pub(super) bookmarks: Vec<Bookmark>,
 }
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ExclusionReason {
+    ExistingBookmark,
+    ExistingParent,
+    IncompatibleFolder,
+}
+
+#[derive(Serialize)]
+pub(super) struct SelectionExclusion<'a> {
+    id: &'a str,
+    reason: ExclusionReason,
+}
+
+fn existing_entries(library: &Library) -> Result<HashMap<Uuid, Option<&Folder>>, String> {
+    let mut existing = HashMap::new();
+    for folder in &library.folders {
+        let id = Uuid::parse_str(&folder.id).map_err(|_| INVALID)?;
+        existing
+            .entry(id)
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(folder));
+    }
+    for bookmark in &library.bookmarks {
+        existing.insert(Uuid::parse_str(&bookmark.id).map_err(|_| INVALID)?, None);
+    }
+    Ok(existing)
+}
+
+fn matches_existing_parent(stored: Option<&Folder>, incoming: &Folder) -> bool {
+    stored.is_some_and(|folder| {
+        folder.id == incoming.id
+            && folder.title == incoming.title
+            && folder.parent_id == incoming.parent_id
+    })
+}
+
 impl Tree {
     pub(super) fn catalog(mut library: Library) -> Result<Self, String> {
         for bookmark in &mut library.bookmarks {
@@ -132,22 +169,78 @@ impl Tree {
         }
     }
 
+    pub(super) fn selection_exclusions(
+        &self,
+        library: &Library,
+    ) -> Result<Vec<SelectionExclusion<'_>>, String> {
+        let existing = existing_entries(library)?;
+        let mut folder_reasons = HashMap::new();
+        let folders: HashMap<_, _> = self
+            .folders
+            .iter()
+            .map(|folder| (folder.id.as_str(), folder))
+            .collect();
+        for folder in &self.folders {
+            let id = Uuid::parse_str(&folder.id).map_err(|_| INVALID)?;
+            if let Some(stored) = existing.get(&id) {
+                let reason = if matches_existing_parent(*stored, folder) {
+                    ExclusionReason::ExistingParent
+                } else {
+                    ExclusionReason::IncompatibleFolder
+                };
+                folder_reasons.insert(folder.id.as_str(), reason);
+            }
+        }
+        // The incoming tree is validated before review. Only an incompatible parent
+        // blocks descendants; a matching folder can still supply context for new children.
+        let blocked_parent = |parent: Option<&str>| {
+            let mut ancestor = parent.and_then(|id| folders.get(id));
+            while let Some(folder) = ancestor {
+                if matches!(
+                    folder_reasons.get(folder.id.as_str()),
+                    Some(ExclusionReason::IncompatibleFolder)
+                ) {
+                    return true;
+                }
+                ancestor = folder.parent_id.as_deref().and_then(|id| folders.get(id));
+            }
+            false
+        };
+        let reason = |id, parent, local_reason| {
+            let reason = if blocked_parent(parent) {
+                Some(ExclusionReason::IncompatibleFolder)
+            } else {
+                local_reason
+            };
+            reason.map(|reason| SelectionExclusion { id, reason })
+        };
+        let mut result = Vec::new();
+        for folder in &self.folders {
+            result.extend(reason(
+                folder.id.as_str(),
+                folder.parent_id.as_deref(),
+                folder_reasons.get(folder.id.as_str()).copied(),
+            ));
+        }
+        for bookmark in &self.bookmarks {
+            let id = Uuid::parse_str(&bookmark.id).map_err(|_| INVALID)?;
+            result.extend(reason(
+                bookmark.id.as_str(),
+                bookmark.folder_id.as_deref(),
+                existing
+                    .contains_key(&id)
+                    .then_some(ExclusionReason::ExistingBookmark),
+            ));
+        }
+        Ok(result)
+    }
+
     pub(super) fn append(self, mut library: Library) -> Result<Library, String> {
         let offset = bookmarks::entries(&mut library)
             .filter_map(|(_, _, position)| *position)
             .max()
             .map_or(0, |rank| rank + 1);
-        let mut existing = HashMap::new();
-        for folder in &library.folders {
-            let id = Uuid::parse_str(&folder.id).map_err(|_| INVALID)?;
-            existing
-                .entry(id)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(folder));
-        }
-        for bookmark in &library.bookmarks {
-            existing.insert(Uuid::parse_str(&bookmark.id).map_err(|_| INVALID)?, None);
-        }
+        let mut existing = existing_entries(&library)?;
 
         let parent_ids: HashSet<_> = self
             .folders
@@ -165,11 +258,7 @@ impl Tree {
             if let Some(stored) = existing.get(&id) {
                 // An exact ancestor only provides context. Its position stays local.
                 if !parent_ids.contains(folder.id.as_str())
-                    || !stored.is_some_and(|stored| {
-                        stored.id == folder.id
-                            && stored.title == folder.title
-                            && stored.parent_id == folder.parent_id
-                    })
+                    || !matches_existing_parent(*stored, folder)
                 {
                     return Err(COLLISION.into());
                 }
