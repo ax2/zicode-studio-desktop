@@ -420,6 +420,7 @@ permissions = [
   "allow-get-project-resource-entries",
   "allow-get-project-directory-entry",
   "allow-desktop-entry-mode",
+  "allow-desktop-startup-presented",
   "allow-take-notes-widget-action",
   "allow-select-project-resource-file",
   "allow-select-project-resource-directory",
@@ -689,3 +690,8 @@ commands.allow = ["take_desktop_update_result"]
 identifier = "allow-take-notes-widget-action"
 description = "Consume a native notes widget action bound to this Studio window and session."
 commands.allow = ["take_notes_widget_action"]
+
+[[permission]]
+identifier = "allow-desktop-startup-presented"
+description = "Dismiss the native startup hint from the initial workspace window."
+commands.allow = ["desktop_startup_presented"]

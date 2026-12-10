@@ -113,6 +113,7 @@ import {
   isRuntimeProcessClosedError,
 } from "./features/runtime-connection-feedback.js";
 import { renderStartupFailure } from "./features/startup-failure.js";
+import { reportStartupPresentation } from "./features/startup-feedback.js";
 import { setupTaskCenterApp } from "./react/tasks.js";
 import { setupTranslationApp } from "./react/translate.js";
 import { setupWatchLoader } from "./plugins/watch-loader.js";
@@ -559,6 +560,7 @@ const hydrateFromSnapshot = async (snapshot) => {
   // are not immediately destroyed by a subsequent renderHistory() clear.
   await extensionUi.flushForegroundQueue();
   markStartupPhase("snapshot-rendered");
+  reportStartupPresentation();
 };
 
 runtime.subscribe((frame) => {
@@ -1639,6 +1641,7 @@ try {
 } catch (error) {
   markStartupPhase("bootstrap-failed");
   showError(error);
+  reportStartupPresentation();
 }
 
 function provisionalTargetFromRoute(currentRoute) {

@@ -1,4 +1,5 @@
 import { t } from "../../i18n.js";
+import { reportStartupPresentation } from "./startup-feedback.js";
 
 function startupFailureCopy(code) {
   if (code === "interface_load_failed") {
@@ -110,5 +111,6 @@ export function renderStartupFailure(
   panel.append(card);
   body.append(panel);
   retry.focus();
+  reportStartupPresentation();
   return panel;
 }
