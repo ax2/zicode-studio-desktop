@@ -20,7 +20,9 @@ function specialFolder(folders: Folder[], role: "archive" | "trash") {
   const matches = folders.filter(item => item.specialUse === role);
   if (matches.length === 1) return matches[0].id;
   if (matches.length || role === "trash") return undefined;
-  const named = folders.filter(item => !item.specialUse && ["archive", "归档"].includes(item.name.toLowerCase()));
+  // Some servers omit SPECIAL-USE for their default Archive folder.
+  const names = ["archive", t("Archive", "zh-CN")];
+  const named = folders.filter(item => !item.specialUse && names.includes(item.name.toLowerCase()));
   return named.length === 1 ? named[0].id : undefined;
 }
 

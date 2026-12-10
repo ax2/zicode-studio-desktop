@@ -120,11 +120,14 @@ it("uses advertised IMAP move support and the declared Trash, with scoped reread
   expect(transport.mock.calls.some(([request]) => request.kind === "send")).toBe(false);
 });
 
-it("does not guess an IMAP Trash folder from its display name", async () => {
+it("recognizes a legacy Archive but does not guess IMAP Trash from its display name", async () => {
   setLocale("en");
   const remote = vi.fn(async (request: Record<string, unknown>) => {
     if (request.kind === "credentialStatus") return { enabled: true, configured: true };
-    if (request.kind === "cachedFolders") return [{ id: "Trash", name: "Trash", moveSupported: true }];
+    if (request.kind === "cachedFolders") return [
+      { id: "Trash", name: "Trash", moveSupported: true },
+      { id: "LegacyArchive", name: "归档", moveSupported: true },
+    ];
     if (request.kind === "cachedPage") return { uidValidity: 7, messages: [summary], next: null };
     throw Error("unexpected request");
   });
@@ -132,6 +135,7 @@ it("does not guess an IMAP Trash folder from its display name", async () => {
     onReply={vi.fn()} onConfigured={vi.fn()} onBusy={vi.fn()} />);
   await screen.findByText("The IMAP server has not declared an available Trash folder.");
   fireEvent.click(screen.getByRole("checkbox", { name: "Select message: Inbox fixture" }));
+  expect(button("Archive messages")).toHaveProperty("disabled", false);
   expect(button("Move to Trash")).toHaveProperty("disabled", true);
 });
 
