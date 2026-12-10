@@ -232,11 +232,10 @@ impl Alibaba {
     }
     pub(crate) fn folders(&self, address: &str, password: &str) -> Result<Vec<Folder>> {
         let mut session = self.login(address, password, 2 * 1024 * 1024)?;
-        let capabilities = session.capabilities().ok()
-            .map(|caps| (caps.has_str("MOVE"), caps.has_str("SPECIAL-USE")));
-        let mut folders = Self::list_folders(&mut session, capabilities.is_some_and(|(_, special)| special))?;
+        let capabilities = session.capabilities().map_err(|_| "mail_protocol")?;
+        let mut folders = Self::list_folders(&mut session, capabilities.has_str("SPECIAL-USE"))?;
         for folder in &mut folders {
-            folder.move_supported = capabilities.map(|(can_move, _)| can_move);
+            folder.move_supported = Some(capabilities.has_str("MOVE"));
         }
         let _ = session.logout();
         Ok(folders)
@@ -289,7 +288,7 @@ impl Alibaba {
                 delimiter: delimiter.and_then(unescape_mailbox_name).filter(|value| {
                     value.chars().count() == 1 && !value.chars().any(char::is_control)
                 }),
-                role: [("\\Archive", "archive"), ("\\Trash", "trash")].into_iter()
+                role: [("\\Trash", "trash"), ("\\Archive", "archive")].into_iter()
                     .find(|(attribute, _)| flags.iter().any(|flag| flag.eq_ignore_ascii_case(attribute)))
                     .map(|(_, role)| role.to_owned()),
                 move_supported: None,

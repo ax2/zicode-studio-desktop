@@ -8,15 +8,16 @@ pub fn save_forward_draft(
     id: &str,
     (sender, date, original_subject, text): (&str, &str, &str, &str),
 ) -> Result<Value> {
-    let clean = |s: &str| {
+    let clean = |s: &str, limit: usize| {
         let sanitized: String = s
             .chars()
             .filter(|c| !c.is_control() || c.is_whitespace())
             .collect();
-        sanitized.split_whitespace().collect::<Vec<_>>().join(" ")
+        let mut header = sanitized.split_whitespace().collect::<Vec<_>>().join(" ");
+        header.truncate(header.floor_char_boundary(limit));
+        header
     };
-    let mut original_subject = clean(original_subject);
-    original_subject.truncate(original_subject.floor_char_boundary(998));
+    let original_subject = clean(original_subject, 998);
     let mut subject = if original_subject
         .get(..4)
         .is_some_and(|s| s.eq_ignore_ascii_case("Fwd:"))
@@ -28,8 +29,8 @@ pub fn save_forward_draft(
     subject.truncate(subject.floor_char_boundary(998));
     let mut body = format!(
         "\n\n---------- Forwarded message ----------\nFrom: {}\nDate: {}\nSubject: {}\n\n",
-        clean(sender),
-        clean(date),
+        clean(sender, 4096),
+        clean(date, 128),
         original_subject,
     );
     let normal = text.replace("\r\n", "\n").replace('\r', "\n");

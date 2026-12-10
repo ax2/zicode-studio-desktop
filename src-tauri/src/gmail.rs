@@ -304,8 +304,12 @@ pub(crate) async fn mail_gmail(
         Request::ForwardDraft { id } => {
             return Ok(store::forward_draft(&path, &scope, &account_id, id)?)
         }
-        Request::ModifyMessages { ids, add_labels, remove_labels } =>
-            api::validate_mutation(ids, add_labels, remove_labels)?,
+        Request::ModifyMessages { ids, add_labels, remove_labels } => {
+            if add_labels.is_empty() && remove_labels.is_empty() {
+                return Err("gmail_invalid".into());
+            }
+            api::validate_mutation(ids, add_labels, remove_labels)?;
+        }
         Request::TrashMessages { ids } => api::validate_mutation(ids, &[], &[])?,
         Request::Delivery { draft_id, revision } => {
             return Ok(store::delivery(
