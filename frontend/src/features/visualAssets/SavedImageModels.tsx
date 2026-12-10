@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { ImageCapabilities } from "./generation-types";
 import { type CreationRequest, type ImageSettings, outfitError } from "./outfit-types";
+
+import { useScopedConfirmation } from "./use-scoped-confirmation";
 
 type Profile = { id: string; name: string; settings: ImageSettings };
 type Saved = { settings: ImageSettings; credentialConfigured: boolean; capabilities?: ImageCapabilities; selectedProfileId?: string | null };
@@ -16,6 +18,9 @@ export function SavedImageModels({ settings, apiKey, request, disabled, onSaved,
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [needsRecovery, setNeedsRecovery] = useState(false);
+  const removeScope = useMemo(() => ({ request, selected, disabled }), [request, selected, disabled]);
+  const removal = useScopedConfirmation(removeScope);
+
   async function read() {
     const value = await request({ kind: "modelProfiles" }) as { profiles: Profile[]; selectedProfileId: string | null };
     if (!Array.isArray(value?.profiles)) throw new Error("visual_assets_model_profiles_unavailable");
@@ -54,7 +59,7 @@ export function SavedImageModels({ settings, apiKey, request, disabled, onSaved,
     <h3>{t("Saved image models")}</h3>
     <p>{t("Save several image model configurations and switch between them. Previous settings, images and tasks are retained.")}</p>
     <p>{t("Models at the same image API address share its image credential. Chat credentials are separate.")}</p>
-    <fieldset disabled={busy || disabled}>
+    <fieldset disabled={busy || disabled || removal.pending}>
       <div className="ui-toolbar">
         <label>{t("Active image model")}
           <select className="ui-select" value={selected} disabled={!loaded} onChange={event => {
@@ -66,9 +71,9 @@ export function SavedImageModels({ settings, apiKey, request, disabled, onSaved,
         </label>
         <button type="button" className="ui-button ui-button--secondary ui-button--sm" onClick={() => void run()}>{t("Load saved models")}</button>
         <button type="button" className="ui-button ui-button--ghost ui-button--sm" disabled={!selected} onClick={() => {
-          if (globalThis.confirm(t("Remove this saved model entry? Current settings, credentials, images and tasks are kept."))) {
+          void removal.confirm(t("Remove this saved model entry? Current settings, credentials, images and tasks are kept."), () => {
             void run({ kind: "removeModelProfile", id: selected, confirmed: true });
-          }
+          });
         }}>{t("Remove saved model")}</button>
       </div>
       <form onSubmit={event => {
@@ -85,7 +90,7 @@ export function SavedImageModels({ settings, apiKey, request, disabled, onSaved,
     {error && <p role="alert">{error}</p>}
     {needsRecovery && <div>
       <p>{t("Reloading replaces unsaved image model edits.")}</p>
-      <button type="button" className="ui-button" disabled={busy || disabled} onClick={() => void recover()}>
+      <button type="button" className="ui-button" disabled={busy || disabled || removal.pending} onClick={() => void recover()}>
         {t("Reload image settings")}
       </button>
     </div>}

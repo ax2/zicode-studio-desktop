@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { NovelChapterDiscovery } from "./NovelChapterDiscovery";
 import { NovelDraftPanel } from "./NovelDraftPanel";
@@ -7,6 +7,7 @@ import type { CharacterRequest } from "./useCharacterRecords";
 vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -145,9 +146,13 @@ it("continues through empty filtered pages, retries a failed page, and pins a di
   fireEvent.change(screen.getByRole("textbox", { name: "Proposed character text" }), {
     target: { value: "作者未保存的修改" },
   });
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  let cancel!: (choice: boolean) => void;
+  const confirm = vi.fn(() => new Promise<boolean>(resolve => { cancel = resolve; }));
+  vi.stubGlobal("confirm", confirm);
   fireEvent.click(screen.getByRole("button", { name: "Close current chapter editor" }));
-  expect(confirm).toHaveBeenCalled();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Proposed character text" }).value).toBe("作者未保存的修改");
+  await act(async () => cancel(false));
   expect(
     screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Proposed character text" }).value,
   ).toBe("作者未保存的修改");
@@ -246,4 +251,33 @@ it("resets discovery when its notebook, facet, or filter changes", async () => {
       },
     }),
   );
+});
+
+it("waits before closing a chapter and ignores approval from an old character", async () => {
+  const chapter = { id: "chapter", title: "Synthetic chapter", revision: "rev", status: "new", draftId: null };
+  const request = vi.fn<CharacterRequest>(async action =>
+    action.kind === "notebooks" ? { notebooks: [{ id: "book", title: "Test" }] } : { entries: [chapter], next: null });
+  const props = { characterName: "Test", request, disabled: false, onSaved: vi.fn() };
+  const view = render(<NovelChapterDiscovery {...props} characterId="one" />);
+  fireEvent.click(screen.getByRole("button", { name: "Discover chapter updates" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh chapter discovery" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Prepare draft from current chapter" }));
+  let answer!: (allowed: boolean) => void;
+  const confirm = vi.fn(() => new Promise<boolean>(resolve => { answer = resolve; }));
+  vi.stubGlobal("confirm", confirm);
+  const close = screen.getByRole("button", { name: "Close current chapter editor" });
+  fireEvent.click(close);
+  fireEvent.click(close);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(close.isConnected).toBe(true);
+  await act(async () => answer(false));
+  expect(close.isConnected).toBe(true);
+  fireEvent.click(close);
+  view.rerender(<NovelChapterDiscovery {...props} characterId="two" />);
+  await act(async () => answer(true));
+  expect(close.isConnected).toBe(true);
+  fireEvent.click(close);
+  await act(async () => answer(true));
+  expect(screen.queryByRole("button", { name: "Close current chapter editor" })).toBeNull();
+  expect(props.onSaved).not.toHaveBeenCalled();
 });
