@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { classify, readCheckPlan } from "./windows-light-checks.mjs";
-import { planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
+import { mailFrontendTestFiles, planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
 
 const frontend = "frontend/src/features/blog";
 const rust = "src-tauri/src/blog_workspace";
@@ -123,6 +123,63 @@ for (const [label, alter] of [
     assert.deepEqual(plan(base, commit()).tests, ["release.full"]);
   });
 }
+
+const mail = "frontend/src/features/mail";
+const mailButNotBlog = `${mail}/CachedMailSearch.tsx`;
+const mailInventory = Object.fromEntries(mailFrontendTestFiles.map(path => [path, path]));
+
+test("Mail frontend and verified wrapper metadata plan only the fixed Mail suite", t => {
+  const { write, commit, base, plan } = fixture(t, { ...versionFiles("0.8.7"), ...mailInventory });
+  for (const [path, content] of Object.entries({ ...versionFiles("0.8.8"), ...releaseNotes })) write(path, content);
+  write(mailButNotBlog);
+  const candidate = commit();
+  const result = plan(base, candidate);
+  assert.equal(result.mode, "targeted");
+  assert.deepEqual(result.modules, ["mail"]);
+  assert.deepEqual(result.tests, ["mail.frontend"]);
+  assert.equal(plan(base, candidate, true).mode, "full");
+});
+
+for (const [path, code] of [
+  ["public/native/app.js", "shared-or-platform-change"],
+  ["src-tauri/src/mail_local.rs", "unmapped-change"],
+  ["public/native/features/mail-workbench.css", "unmapped-change"],
+  [`${mail}/lookalike.test.tsx`, "unmapped-test-source"],
+  [`${mail}/nested/new.spec.mts`, "unmapped-change"],
+  [`${frontend}/Article.tsx`, "multiple-mapped-modules"],
+]) {
+  test(`a Mail change with ${path} keeps the full gate`, t => {
+    const { write, commit, base, plan } = fixture(t, mailInventory);
+    write(mailButNotBlog);
+    write(path);
+    const result = plan(base, commit());
+    assert.deepEqual(result.tests, ["release.full"]);
+    assert.ok(result.reasons.some(reason => reason.code === code));
+  });
+}
+
+test("Mail inventory rejects an absent source and an unregistered test that was already tracked", t => {
+  const extra = `${mail}/Extra.spec.tsx`;
+  const { git, write, commit, plan } = fixture(t, { ...mailInventory, [extra]: "Existing unregistered test" });
+  write(mailButNotBlog);
+  const first = commit();
+  const withNewChange = plan(git("rev-parse", "HEAD^"), first);
+  assert.deepEqual(withNewChange.reasons, [{ code: "unmapped-test-source", path: extra }]);
+  git("rm", "-q", extra, mailFrontendTestFiles[0]);
+  const missing = plan(first, commit());
+  assert.equal(missing.mode, "full");
+  assert.deepEqual(missing.reasons, [{ code: "missing-mapped-test-source", path: mailFrontendTestFiles[0] }]);
+});
+
+test("a mode change in Mail does not enter the targeted suite", t => {
+  const { git, write, commit, base, plan } = fixture(t, { ...mailInventory, [mailButNotBlog]: "Before" });
+  write(mailButNotBlog, "After");
+  git("update-index", "--chmod=+x", mailButNotBlog);
+  git("commit", "-qm", "Unexpected executable source");
+  const result = plan(base, git("rev-parse", "HEAD"));
+  assert.equal(result.mode, "full");
+  assert.deepEqual(result.reasons, [{ code: "file-type-or-mode-change", path: mailButNotBlog }]);
+});
 
 test("renaming prior release notes cannot hide the old path", t => {
   const oldPath = "docs/releases/v0.8.7.md";
@@ -316,7 +373,7 @@ test("shared host, dependency and workflow changes select full alongside a mappe
 
 test("moving an unmapped file into Blog still classifies its old location", t => {
   const { git, write, commit, plan } = fixture(t);
-  const old = "frontend/src/features/mail/previous.tsx";
+  const old = "frontend/src/features/calendar/previous.tsx";
   write(old);
   const baseline = commit();
   git("config", "diff.renames", "true");

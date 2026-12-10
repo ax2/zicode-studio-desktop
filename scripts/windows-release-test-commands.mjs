@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { blogFrontendTestFiles } from "./windows-release-test-plan.mjs";
+import { blogFrontendTestFiles, mailFrontendTestFiles } from "./windows-release-test-plan.mjs";
 
 const astroTest = "blog_workspace::astro_build::tests::real_verified_windows_astro_build_and_local_publication";
 const cargoArgs = [
@@ -9,7 +9,7 @@ const cargoArgs = [
   "--target", "x86_64-pc-windows-msvc", "--color", "never",
 ];
 
-function frontendCount(cwd, reportPath) {
+function frontendCount(cwd, reportPath, files) {
   let report;
   try {
     report = JSON.parse(readFileSync(reportPath, "utf8"));
@@ -17,13 +17,13 @@ function frontendCount(cwd, reportPath) {
     return 0;
   }
   if (report?.success !== true || !Array.isArray(report.testResults) ||
-      report.testResults.length !== blogFrontendTestFiles.length) return 0;
+      report.testResults.length !== files.length) return 0;
   if (report.testResults.some(file => typeof file?.name !== "string" || !Array.isArray(file.assertionResults))) return 0;
   const passedByFile = new Map(report.testResults.map(file => [
     resolve(cwd, file.name).toLowerCase(),
     file.status === "passed" ? file.assertionResults.filter(test => test?.status === "passed").length : 0,
   ]));
-  const counts = blogFrontendTestFiles.map(file => passedByFile.get(resolve(cwd, file).toLowerCase()));
+  const counts = files.map(file => passedByFile.get(resolve(cwd, file).toLowerCase()));
   return counts.every(count => count > 0) ? counts.reduce((total, count) => total + count, 0) : 0;
 }
 
@@ -35,16 +35,21 @@ function rustCount(stdout, exact) {
   return count;
 }
 
-const commands = new Map([
-  ["blog.frontend", {
+function frontendCommand(files) {
+  return {
     executable: process.execPath,
     args: reportPath => [
-      "./node_modules/vitest/vitest.mjs", "run", ...blogFrontendTestFiles,
+      "./node_modules/vitest/vitest.mjs", "run", ...files,
       "--reporter=default", "--reporter=json", `--outputFile.json=${reportPath}`,
     ],
-    count: (cwd, reportPath) => frontendCount(cwd, reportPath),
+    count: (cwd, reportPath) => frontendCount(cwd, reportPath, files),
     report: true,
-  }],
+  };
+}
+
+const commands = new Map([
+  ["blog.frontend", frontendCommand(blogFrontendTestFiles)],
+  ["mail.frontend", frontendCommand(mailFrontendTestFiles)],
   ["blog.rust", {
     executable: "cargo",
     args: () => [...cargoArgs, "blog_workspace::", "--", "--format", "pretty"],
