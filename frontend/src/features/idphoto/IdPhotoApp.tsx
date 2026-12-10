@@ -234,6 +234,8 @@ function IdPhotoMain({ store }: { store: IdPhotoStore }) {
   const rows = store((state) => state.rows);
   const busy = store((state) => state.busy);
   const readingPhoto = store((state) => state.readingPhoto);
+  const canLayoutOriginal = store((state) => state.canLayoutOriginal);
+  const useOriginal = canLayoutOriginal && !photo;
   const error = store((state) => state.error);
   const result = store((state) => state.result);
   const mixed = store((state) => state.mixed);
@@ -554,11 +556,11 @@ function IdPhotoMain({ store }: { store: IdPhotoStore }) {
             <button
               type="button"
               className="ui-button ui-button--primary"
-              disabled={busy || readingPhoto || !photo}
+              disabled={busy || readingPhoto || (!photo && !useOriginal)}
               aria-busy={busy || readingPhoto}
-              onClick={() => void store.getState().layout()}
+              onClick={() => void store.getState().layout(useOriginal)}
             >
-              {busy ? t("Generating…") : t("Generate layout")}
+              {busy ? t("Generating…") : t(useOriginal ? "Generate from original photo" : "Generate layout")}
             </button>
             {mixed ? (
               <span className="settings-help">

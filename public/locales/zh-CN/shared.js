@@ -1141,6 +1141,7 @@ export default {
   Columns: "列",
   Rows: "行",
   "Generate layout": "生成排版",
+  "Generate from original photo": "选择原图并排版",
   "Generating…": "生成中…",
   Result: "结果",
   "Open / Print": "打开 / 打印",

@@ -2,6 +2,8 @@
 mod authority;
 mod file_digest_report;
 mod file_reference;
+mod idphoto_original;
+pub(crate) use idphoto_original::{SelectedOriginal, SCOPE_CHANGED as IDPHOTO_SCOPE_CHANGED};
 pub(super) mod export;
 pub(super) mod export_files;
 pub(super) mod library;

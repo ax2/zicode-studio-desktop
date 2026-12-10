@@ -1086,6 +1086,7 @@ const idphotoApp = setupIdPhotoApp({
   getTarget: () => ({
     sceneId: target.sceneId,
     workspaceId: target.workspaceId,
+    sessionId: target.sessionId,
   }),
   notify: notifications.notify,
 });

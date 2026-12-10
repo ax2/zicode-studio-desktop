@@ -80,6 +80,35 @@ it("clears the picker after a failed read so the same photo can be selected agai
   }
 });
 
+it("opens the native original flow from the workbench and preserves output on cancellation", async () => {
+  const target = { sceneId: "programming", workspaceId: "ws-1", sessionId: "s-1" };
+  const result = { ok: true, url: "/v2/idphoto/file?workspaceId=ws-1&file=idphoto-test.png" };
+  const invoke = vi.fn().mockResolvedValueOnce(result).mockResolvedValueOnce(null);
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  const notify = vi.fn();
+  const app = createIdPhotoApp({ getTarget: () => target, notify });
+  const root = document.createElement("div");
+  try {
+    act(() => app.renderContent(root));
+    const button = root.querySelector<HTMLButtonElement>(".idphoto-generate-row button");
+    expect(button?.disabled).toBe(false);
+    if (!button) throw new Error("Missing original photo action");
+    await act(async () => { fireEvent.click(button); });
+    expect(invoke).toHaveBeenCalledWith("generate_idphoto_from_original", {
+      workspaceId: "ws-1",
+      options: { template: "one_inch", sheet: "6inch", background: "keep", tolerance: 48, borderPx: 2 },
+    });
+    const image = root.querySelector(".idphoto-result-image");
+    expect(image?.getAttribute("src")).toBe(result.url);
+    await act(async () => { fireEvent.click(button); });
+    expect(root.querySelector(".idphoto-result-image")).toBe(image);
+    expect(notify).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => app.destroy());
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("idphoto store", () => {
   it("sends the photo and options to the gateway and stores the result", async () => {
     const layout = vi.fn(async () => ({
