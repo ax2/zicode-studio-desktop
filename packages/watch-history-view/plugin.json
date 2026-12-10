@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "com.zicode.watch.studio-package",
+  "name": "Web Watch History",
+  "displayName": "网页监控历史",
+  "description": "Read saved checks for the current workspace.",
+  "version": "0.1.0",
+  "publisher": "zicode",
+  "engines": { "zicode": ">=0.8.10 <1.0.0", "pluginApi": "^1.0.0" },
+  "activationEvents": ["onView:watch.history"],
+  "contributes": {
+    "activities": [{ "id": "watch-history", "title": "Web Watch History" }],
+    "views": [{
+      "id": "watch.history",
+      "activity": "watch-history",
+      "location": "main",
+      "title": "Web Watch History",
+      "entry": "views/main.html"
+    }],
+    "capabilities": [{
+      "id": "watch.list",
+      "title": "Read saved checks",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    }]
+  },
+  "permissions": {
+    "required": [{ "name": "storage.plugin", "reason": "Read the current workspace's saved watch history." }],
+    "optional": []
+  }
+}

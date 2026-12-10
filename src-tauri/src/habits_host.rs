@@ -42,7 +42,7 @@ fn select_entry_with_approved(
     expected: Option<&str>,
     approved: &[&str],
 ) -> Result<Value, ()> {
-    let available = registry.approved_habits_source(scene, HABITS_PACKAGE_ID, approved)
+    let available = registry.approved_workspace_view_source(scene, HABITS_PACKAGE_ID, approved)
         && [
             "habits.list",
             "habits.upsert",
@@ -120,7 +120,7 @@ impl CapabilityBroker {
         if let Some(digest) = self.habits_fixture_digest.as_deref() {
             approved.push(digest);
         }
-        if !registry.approved_habits_source(&invocation.scene_id, HABITS_PACKAGE_ID, &approved) {
+        if !registry.approved_workspace_view_source(&invocation.scene_id, HABITS_PACKAGE_ID, &approved) {
             return Err(CapabilityError::new(
                 "plugin_not_trusted",
                 "Habits package is not trusted or its storage permission is unavailable",

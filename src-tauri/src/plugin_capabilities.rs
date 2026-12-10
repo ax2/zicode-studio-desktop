@@ -4,6 +4,8 @@ mod cache_authority;
 pub(crate) mod detached_worker;
 #[path = "habits_host.rs"]
 pub(crate) mod habits_host;
+#[path = "watch_history_host.rs"]
+mod watch_history_host;
 #[path = "plugin_output_contract.rs"]
 pub(crate) mod output_contract;
 #[path = "plugin_schema_constraints.rs"]
@@ -395,6 +397,9 @@ impl CapabilityBroker {
             }
             ("com.zicode.ocr", "ocr.text") => {
                 self.extract_text(&invocation.workspace_id, &invocation.input)
+            }
+            (plugin, operation) if watch_history_host::handles_host_operation(plugin, operation) => {
+                self.dispatch_watch_history(registry, invocation)
             }
             _ => self.invoke_developer_worker(registry, invocation, cancelled),
         }

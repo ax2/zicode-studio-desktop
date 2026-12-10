@@ -328,8 +328,8 @@ impl PluginRegistry {
                 .unwrap_or(plugin.origin == PluginOrigin::BuiltIn)
     }
 
-    /// A separately installed Habits package must match an explicitly trusted content digest.
-    pub(crate) fn approved_habits_source(
+    /// A reviewed workspace View package must match an explicitly trusted content digest.
+    pub(crate) fn approved_workspace_view_source(
         &self,
         scene_id: &str,
         plugin_id: &str,
