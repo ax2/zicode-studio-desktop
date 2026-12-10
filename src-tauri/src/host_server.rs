@@ -2081,10 +2081,15 @@ async fn read_plugin_view_source(
             };
             plugin_api_error(status, code, &message)
     };
+    let authorize_view = |registry: &PluginRegistry| {
+        CapabilityBroker::authorize_watch_history_view(registry, &query.scene_id, &query.plugin_id)
+            .map_err(|error| plugin_api_error(StatusCode::FORBIDDEN, error.code, &error.message))
+    };
     let (snapshot, revision) = {
         let registry = state.plugins.lock().map_err(|_| {
             plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
         })?;
+        authorize_view(&registry)?;
         (registry.view_snapshot(&query.scene_id, &query.plugin_id, &query.view_id)
             .map_err(view_error)?, registry.manual_revision(&query.scene_id))
     };
@@ -2096,6 +2101,7 @@ async fn read_plugin_view_source(
     let registry = state.plugins.lock().map_err(|_| {
         plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
     })?;
+    authorize_view(&registry)?;
     let current = registry.view_snapshot(&query.scene_id, &query.plugin_id, &query.view_id)
         .map_err(view_error)?;
     if current != snapshot || registry.manual_revision(&query.scene_id) != revision {

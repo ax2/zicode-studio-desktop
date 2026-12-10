@@ -313,11 +313,21 @@ async fn approved_watch_history_package_reads_only_its_registered_workspace() {
         )
     };
     let uninstall = || post("/v2/plugins/uninstall", json!({ "pluginId": PACKAGE }));
-    let legacy = || {
+    let legacy = |workspace| {
         client
             .get(format!("{}/v2/watch", host.origin()))
             .header("x-zicode-desktop-token", host.desktop_token())
-            .query(&[("sceneId", SCENE), ("workspaceId", FIRST)])
+            .query(&[("sceneId", SCENE), ("workspaceId", workspace)])
+    };
+    let source = || {
+        client
+            .get(format!("{}/v2/plugin-views/source", host.origin()))
+            .header("x-zicode-desktop-token", host.desktop_token())
+            .query(&[
+                ("sceneId", SCENE),
+                ("pluginId", PACKAGE),
+                ("viewId", "watch.history"),
+            ])
     };
     let install = |source: &std::path::Path| {
         let preview = host.preview_developer_plugin(source).unwrap();
@@ -364,13 +374,23 @@ async fn approved_watch_history_package_reads_only_its_registered_workspace() {
     )
     .await;
     assert_eq!(rejected["error"]["code"], "plugin_not_trusted");
+    let altered_view = response_json(source(), StatusCode::FORBIDDEN).await;
+    assert_eq!(altered_view["error"]["code"], "plugin_not_trusted");
     response_json(uninstall(), StatusCode::OK).await;
 
     assert_ne!(install(&approved), altered_digest);
+    response_json(source(), StatusCode::FORBIDDEN).await;
     response_json(call(FIRST, "watch.list", json!({})), StatusCode::NOT_FOUND).await;
     approve().await;
+    let no_legacy_grant = response_json(source(), StatusCode::FORBIDDEN).await;
+    assert_eq!(no_legacy_grant["error"]["code"], "capability_unavailable");
     response_json(call(FIRST, "watch.list", json!({})), StatusCode::NOT_FOUND).await;
     response_json(active(BUILTIN, true), StatusCode::OK).await;
+
+    let view = response_json(source(), StatusCode::OK).await;
+    assert_eq!(view["view"]["pluginId"], PACKAGE);
+    assert_eq!(view["view"]["viewId"], "watch.history");
+    assert_eq!(view["view"]["html"].as_str().unwrap().as_bytes(), PAGE);
 
     let without_desktop = client
         .post(format!("{}/v2/plugin-capabilities/invoke", host.origin()))
@@ -402,22 +422,37 @@ async fn approved_watch_history_package_reads_only_its_registered_workspace() {
     }
 
     response_json(permission(BUILTIN, "network.fetch", false), StatusCode::OK).await;
+    response_json(source(), StatusCode::OK).await;
     assert_eq!(
         response_json(call(FIRST, "watch.list", json!({})), StatusCode::OK).await,
         expected(&first_items)
     );
     response_json(permission(BUILTIN, "storage.plugin", false), StatusCode::OK).await;
+    let legacy_revoked = response_json(source(), StatusCode::FORBIDDEN).await;
+    assert_eq!(legacy_revoked["error"]["code"], "capability_unavailable");
+    response_json(legacy(FIRST), StatusCode::FORBIDDEN).await;
     response_json(call(FIRST, "watch.list", json!({})), StatusCode::NOT_FOUND).await;
     response_json(permission(BUILTIN, "storage.plugin", true), StatusCode::OK).await;
     response_json(active(BUILTIN, true), StatusCode::OK).await;
 
+    response_json(active(PACKAGE, false), StatusCode::OK).await;
+    response_json(source(), StatusCode::FORBIDDEN).await;
+    response_json(legacy(FIRST), StatusCode::OK).await;
+    response_json(active(PACKAGE, true), StatusCode::OK).await;
+    response_json(source(), StatusCode::OK).await;
+
     response_json(permission(PACKAGE, "storage.plugin", false), StatusCode::OK).await;
+    response_json(source(), StatusCode::FORBIDDEN).await;
+    response_json(legacy(SECOND), StatusCode::OK).await;
     response_json(call(FIRST, "watch.list", json!({})), StatusCode::NOT_FOUND).await;
     response_json(uninstall(), StatusCode::OK).await;
-    assert_eq!(
-        response_json(legacy(), StatusCode::OK).await,
-        json!({ "items":first_items, "networkAllowed":false })
-    );
+    response_json(source(), StatusCode::FORBIDDEN).await;
+    for (workspace, items) in [(FIRST, first_items), (SECOND, second_items)] {
+        assert_eq!(
+            response_json(legacy(workspace), StatusCode::OK).await,
+            json!({ "items": items, "networkAllowed": false })
+        );
+    }
     assert_eq!(fs::read(first_file).unwrap(), first_bytes);
     assert_eq!(fs::read(second_file).unwrap(), second_bytes);
     host.stop_and_wait().await.unwrap();
