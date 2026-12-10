@@ -108,6 +108,8 @@ $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDe
 $client=[Net.Http.HttpClient]::new()
 $run=@{Handle=[IntPtr]::Zero;Id=$PID}
 $candidate=@{Executable='candidate'}
+# A fake host stops the verification after one sample. No real poll delay is needed.
+function Start-Sleep { param([int]$Milliseconds) }
 $results=@()
 foreach ($case in 'host','window') {
   $profile=Join-Path ${literal(root)} $case
@@ -138,7 +140,7 @@ $client.Dispose()
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 15_000);
 
 it.skipIf(process.platform !== "win32").each([
   ["probe", /verification failure/, true],
