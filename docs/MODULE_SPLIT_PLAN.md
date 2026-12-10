@@ -203,7 +203,7 @@ Current role: Tauri app setup, plugin/window/menu/lifecycle commands.
 Extract in this order:
 
 1. `src-tauri/src/tauri_commands.rs` — command handlers registered with Tauri.
-2. `src-tauri/src/window_lifecycle.rs` — project/session window creation and focus behavior.
+2. `src-tauri/src/window_lifecycle.rs` — owns workspace URL validation, native window creation and navigation, and the startup error window.
 3. `src-tauri/src/app_setup.rs` — builder/plugin setup and managed state registration.
 
 Keep `main.rs` as a short app entrypoint.
