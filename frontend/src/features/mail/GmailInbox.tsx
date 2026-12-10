@@ -1,15 +1,16 @@
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
-import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
+import { loadedUnreadCount, MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Draft, Invoke } from "./index";
+import type { MailConnection } from "./MailAccountManagement";
 
 export type CreateMailReply = (account: string, create: () => Promise<Draft>, isCurrent: () => boolean) => Promise<void>;
 export type GmailGrantLoss = "connection" | "sending";
-export type GmailAccess = { read?: boolean; send: boolean };
+export type GmailAccess = { read?: boolean; send: boolean; connection?: MailConnection };
 
 const gmailErrorCode = (error: unknown) => String(error).replace(/^Error:\s*/, "");
 const retryableAuthorization = new Set([
@@ -62,11 +63,12 @@ export function gmailError(e: unknown): string {
     default:return t("Mail operation failed. Check the account and try again.");
   }
 }
-export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,collapsedBranches,onCollapsedChange,onDirectoryCleared}:{
+export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded}:{
   id:string;address:string;label:string;setLabel:(label:string)=>void;invoke:Invoke;onGrant:(access: GmailAccess, authorized?: boolean) => void;
   onGrantLost:(loss:GmailGrantLoss)=>void;onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;autoDownloadMessageBody?:boolean;
   collapsedBranches?: readonly string[]; onCollapsedChange?: (collapsed: readonly string[]) => void;
   onDirectoryCleared?: (generation?: number | null) => void;
+  embedded?: boolean;
 }) {
   const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
   const [clientId, setClientId] = useState("");
@@ -123,7 +125,10 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   });
   const saveGrant = useCallback((grant: Grant, authorized?: boolean) => {
     setGrant(grant);
-    grantCallback.current({ read: Boolean(grant.connected && grant.read), send: Boolean(grant.connected && grant.send) }, authorized);
+    const read = Boolean(grant.connected && grant.read), send = Boolean(grant.connected && grant.send);
+    const connection = grant.needsReconnect ? "reconnect" : !grant.connected ? "not-authorized"
+      : read ? send ? "read-send" : "read" : send ? "send" : "reconnect";
+    grantCallback.current({ read, send, connection }, authorized);
   }, []);
   const attachmentInvoke = useCallback<Invoke>(async <T,>(action: Record<string, unknown>) => {
     const generation = epoch.current;
@@ -161,8 +166,11 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       if(l.status==="fulfilled"&&Array.isArray(l.value))setLabels(l.value);
       setCachedLabelsFailed(l.status === "rejected");
       if (s.status === "fulfilled") saveGrant(s.value);
-      else if (gmailErrorCode(s.reason) === "gmail_credentials_unavailable") setSavedGrantUnavailable(true);
-      else setNotice(gmailError(s.reason));
+      else {
+        grantCallback.current({ send: false, connection: gmailErrorCode(s.reason) === "gmail_credentials_disabled" ? "disabled" : "unavailable" });
+        if (gmailErrorCode(s.reason) === "gmail_credentials_unavailable") setSavedGrantUnavailable(true);
+        else setNotice(gmailError(s.reason));
+      }
       const savedLabelMissing = savedLabel !== "INBOX" && l.status === "fulfilled" &&
         Array.isArray(l.value) && !l.value.some(item => item.id === savedLabel);
       if (savedLabelMissing && p.status === "fulfilled" && !p.value) {
@@ -416,9 +424,8 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       ? t("Retry Gmail sign-in") : label;
   const attachmentsNeedRefresh = message !== null && staleAttachments.has(message.id);
   const recoverPage = readFromServer && pageRecovery?.cursor === page?.nextCursor ? pageRecovery?.next : undefined;
-  return <section aria-label={t("Gmail inbox")}>
-    <fieldset disabled={Boolean(busy)} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
-      <p translate="no">{address}</p>
+  const authorization = <fieldset disabled={Boolean(busy)} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
+      {!embedded && <p translate="no">{address}</p>}
       <p>{t(connectionStatus)}</p>
       {savedGrantUnavailable
         ? <button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => retrySavedConnection(event.currentTarget)}>{t("Retry saved Gmail connection")}</button>
@@ -462,14 +469,16 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           if(clear){setServerPage(false);if (onDirectoryCleared) onDirectoryCleared(r.directoryGeneration); else setLabel("INBOX");setLabels([]);setCachedLabelsFailed(false);setPage(null);setMessage(null);setBody(null);setStaleAttachments(new Set());window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
           setNotice(t(r.revoked?"Gmail disconnected.":"Disconnected on this device. Review Google account permissions to confirm revocation."))
         })}/>
-    </fieldset>
+    </fieldset>;
+  return <section aria-label={embedded ? undefined : t("Gmail inbox")}>
+    {!embedded && authorization}
     {busy==="connect"&&<div role="status"><p>{t("Complete authorization in your browser. No email will be sent.")}</p><button className="ui-button" type="button" ref={cancelOperation} onClick={()=>void cancel()}>{t("Cancel sign-in")}</button></div>}
     {busy === "refresh" && <div role="status">
       <button className="ui-button" type="button" ref={cancelOperation} onClick={() => void cancel()}>{t("Cancel Gmail refresh")}</button>
     </div>}
     <fieldset disabled={Boolean(busy)}><legend>{t("Inbox")}</legend>
       <MailInboxLayout
-        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="gmail" label={t("Gmail label")} directories={labels} current={label} onSelect={id => load(false, null, id)} keepCurrent={Boolean(page) || cachedLabelsFailed}>
+        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="gmail" label={t("Gmail label")} directories={labels} current={label} onSelect={id => load(false, null, id)} keepCurrent={Boolean(page) || cachedLabelsFailed} disabled={Boolean(busy)} unreadCount={loadedUnreadCount(page?.items)}>
           <button className="ui-button" type="button" disabled={!grant.read} onClick={refreshLabels}>{t("Refresh Gmail labels")}</button>
           {cachedLabelsFailed && <>
             <p role="status">{t("Could not read saved Gmail labels.")}</p>
@@ -518,5 +527,6 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       />
     </fieldset>
     {!authorizationFailure&&notice&&<p role="status">{notice}</p>}
+    {embedded && authorization}
   </section>
 }

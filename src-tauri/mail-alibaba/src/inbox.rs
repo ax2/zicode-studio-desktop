@@ -79,6 +79,8 @@ pub struct Folder {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delimiter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "specialUse")]
+    pub special_use: Option<String>,
 }
 
 fn unescape_mailbox_name(quoted: &str) -> Option<String> {
@@ -126,7 +128,7 @@ mod folder_metadata_tests {
     #[test]
     fn list_uses_the_actual_delimiter_and_keeps_legacy_folder_records_readable() {
         let raw = concat!(
-            "* LIST () \".\" \"Projects\"\r\n",
+            "* LIST (\\aRchiVe) \".\" \"Projects\"\r\n",
             "* LIST () \".\" \"Projects.&bUuL1Q-\"\r\n",
             "* LIST () NIL \"Flat/Archive\"\r\n",
             "* LIST () \"\\\\\" \"Path\\\\Folder\"\r\n",
@@ -138,6 +140,7 @@ mod folder_metadata_tests {
         let lookup = |id: &str| folders.iter().find(|row| row.id == id).unwrap();
         assert_eq!(folders.len(), 4);
         assert_eq!(lookup("Projects").delimiter.as_deref(), Some("."));
+        assert_eq!(lookup("Projects").special_use.as_deref(), Some("archive"));
         let child = lookup("Projects.&bUuL1Q-");
         assert_eq!(child.name, "Projects.测试");
         assert_eq!(child.delimiter.as_deref(), Some("."));
@@ -149,6 +152,7 @@ mod folder_metadata_tests {
         assert_eq!(reopened.iter().find(|row| row.id == child.id).unwrap().delimiter.as_deref(), Some("."));
         let legacy: Folder = serde_json::from_value(serde_json::json!({"id":"Old/Archive","name":"Old/Archive"})).unwrap();
         assert_eq!(legacy.delimiter, None);
+        assert_eq!(legacy.special_use, None);
     }
 }
 
@@ -275,6 +279,10 @@ impl Alibaba {
                 delimiter: delimiter.and_then(unescape_mailbox_name).filter(|value| {
                     value.chars().count() == 1 && !value.chars().any(char::is_control)
                 }),
+                special_use: ["sent", "drafts", "archive", "trash"].into_iter()
+                    .find(|role| flags.iter().filter_map(|flag| flag.strip_prefix('\\'))
+                        .any(|flag| flag.eq_ignore_ascii_case(role)))
+                    .map(str::to_owned),
             });
         }
         Ok(folders.into_values().collect())

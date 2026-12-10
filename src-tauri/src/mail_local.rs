@@ -33,6 +33,7 @@ pub(crate) enum Request {
         generation: i64,
         current: Option<String>,
         collapsed: Option<Vec<String>>,
+        expanded: Option<bool>,
     },
     WritePreferences {
         #[serde(rename = "autoDownloadMessageBody")]
@@ -163,21 +164,27 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
             ).map_err(|_| "mail_storage")?;
             Ok(json!({ "autoDownloadMessageBody": auto_download_message_body }))
         }
-        Request::WriteDirectoryPreferences { account, generation, current, collapsed } => {
+        Request::WriteDirectoryPreferences { account, generation, current, collapsed, expanded } => {
             let valid_id = |value: &str| !value.is_empty() && !value.chars().any(char::is_control);
-            if generation < 0 || (current.is_none() && collapsed.is_none()) ||
+            if generation < 0 || (current.is_none() && collapsed.is_none() && expanded.is_none()) ||
                 current.as_ref().is_some_and(|id| !valid_id(id)) ||
                 collapsed.as_ref().is_some_and(|ids| ids.iter().any(|id| !valid_id(id)))
             {
                 return Err("mail_invalid".into());
             }
             let collapsed = collapsed.map(|ids| json!(ids).to_string());
+            let tx = db.transaction().map_err(|_| "mail_storage")?;
             let saved = directory_preferences::save(
-                &db, scope, &account, generation, current.as_deref(), collapsed.as_deref(),
+                &tx, scope, &account, generation, current.as_deref(), collapsed.as_deref(),
             ).map_err(|_| "mail_storage")?;
             if !saved {
                 return Err("mail_directory_changed".into());
             }
+            if let Some(expanded) = expanded {
+                directory_preferences::save_expansion(&tx, scope, &account, expanded)
+                    .map_err(|_| "mail_storage")?;
+            }
+            tx.commit().map_err(|_| "mail_storage")?;
             Ok(json!({ "saved": true }))
         }
         Request::RemoveAttachment { account,id,revision,attachment } => {

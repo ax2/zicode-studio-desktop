@@ -4,6 +4,7 @@ import { setLocale } from "../../shared/i18n";
 import { Mail, type Invoke } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
 import { defaultDirectory, type MailDirectory } from "./mail-directory-state";
+import { MailInboxLayout } from "./MailInboxLayout";
 
 afterEach(() => { cleanup(); setLocale("en"); });
 
@@ -86,14 +87,34 @@ it("cannot apply a late previous-account folder page to the new mailbox", async 
   await waitFor(() => expect(gmail).toHaveBeenCalledWith(expect.objectContaining({
     kind: "cachedPage", accountId: "first", label: label.id,
   })));
-  const picker = screen.getByRole("combobox", { name: "Mail account" });
-  await act(async () => fireEvent.change(picker, { target: { value: "second" } }));
+  const account = screen.getByRole("button", { name: "Open mailbox second@example.test (Gmail)" });
+  await act(async () => fireEvent.click(account));
   const list = within(screen.getByRole("region", { name: "Message list" }));
   await list.findByRole("button", { name: /Second mailbox inbox/ });
   await act(async () => finishPage(result("Late first-account archive")));
   expect(list.queryByRole("button", { name: /Late first-account archive/ })).toBeNull();
   expect(list.getByRole("button", { name: /Second mailbox inbox/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Inbox", current: "page" })).toBeTruthy();
+});
+
+it("focuses the compact reading pane, then returns to the message using its back control", () => {
+  const layout = (reader: React.ReactNode) => <MailInboxLayout directory={<button type="button">Select folder</button>}
+    messages={open => <button type="button" onClick={event => open(event.currentTarget)}>Read message</button>} reader={reader} />;
+  const app = render(layout(<p>Saved body</p>));
+  const message = screen.getByRole("button", { name: "Read message" });
+  const back = screen.getByRole("button", { name: "Back to message list" });
+  // jsdom has no layout. A layout box on Back is how the existing UI detects the compact reader.
+  const boxes = vi.spyOn(back, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+  message.focus();
+  fireEvent.click(message);
+  const reader = screen.getByRole("region", { name: "Reading pane" });
+  expect(reader.parentElement?.hasAttribute("data-reading")).toBe(true);
+  expect(document.activeElement).toBe(reader);
+  fireEvent.click(back);
+  expect(reader.parentElement?.hasAttribute("data-reading")).toBe(false);
+  expect(document.activeElement).toBe(message);
+  boxes.mockRestore();
+  app.unmount();
 });
 
 it.each(["gmail", "alibaba"] as const)("opens only declared %s folder branches and preserves selectable legacy folders offline", async provider => {
