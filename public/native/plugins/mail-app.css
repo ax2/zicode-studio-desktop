@@ -27,3 +27,49 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-account-identity > span { color: var(--text-secondary); }
 .mail-local legend { padding-inline: var(--space-2); font-size: var(--font-size-lg); font-weight: 600; }
 .mail-local .mail-inbox-list button { align-items: start; justify-items: start; }
+
+.mail-local { container: mail-workspace / inline-size; }
+.mail-inbox-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 2.1fr);
+  align-items: start;
+  gap: var(--space-3);
+}
+.mail-inbox-directory, .mail-inbox-messages, .mail-inbox-reader { min-inline-size: 0; }
+.mail-inbox-messages, .mail-inbox-reader {
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: var(--space-3);
+}
+.mail-inbox-back, .mail-inbox-directory .mail-directory-picker { display: none; }
+.mail-directory-list { list-style: none; margin: var(--space-2) 0; padding: 0; }
+.mail-directory-list .ui-button {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+  justify-content: stretch;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin-inline: 0;
+  text-align: start;
+}
+.mail-directory-list small { color: var(--text-secondary); }
+.mail-directory-list [aria-current="page"], .mail-inbox-messages [aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+}
+.mail-inbox-reader article h3 { margin-block: var(--space-2); }
+.mail-inbox-reader article > p { overflow-wrap: anywhere; }
+
+@container mail-workspace (max-width: 45rem) {
+  .mail-inbox-layout { display: block; }
+  .mail-inbox-messages, .mail-inbox-reader {
+    border-inline-start: 0;
+    padding-inline-start: 0;
+  }
+  .mail-inbox-directory .mail-directory-picker { display: grid; }
+  .mail-directory-list, .mail-inbox-reader { display: none; }
+  .mail-inbox-layout[data-reading] > .mail-inbox-directory,
+  .mail-inbox-layout[data-reading] > .mail-inbox-messages { display: none; }
+  .mail-inbox-layout[data-reading] > .mail-inbox-reader { display: block; }
+  .mail-inbox-back { display: inline-flex; }
+}

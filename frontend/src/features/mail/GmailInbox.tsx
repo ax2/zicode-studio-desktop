@@ -1,5 +1,6 @@
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
+import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
@@ -407,48 +408,50 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       <button className="ui-button" type="button" ref={cancelOperation} onClick={() => void cancel()}>{t("Cancel Gmail refresh")}</button>
     </div>}
     <fieldset disabled={Boolean(busy)}><legend>{t("Inbox")}</legend>
-      <label>{t("Gmail label")} <select className="ui-select" value={label} onChange={e=>load(false,null,e.target.value)}>
-        <option value="INBOX">{t("Inbox")}</option>
-        {labels.filter(item=>item.id!=="INBOX").map(item=><option key={item.id} value={item.id} translate="no">{item.name}</option>)}
-      </select></label>
-      <button className="ui-button" type="button" disabled={!grant.read} onClick={refreshLabels}>{t("Refresh Gmail labels")}</button>
-      {cachedLabelsFailed && <>
-        <p role="status">{t("Could not read saved Gmail labels.")}</p>
-        <button className="ui-button" type="button" onClick={retryCachedLabels}>{t("Retry saved Gmail labels")}</button>
-      </>}
-      <button className="ui-button" type="button" onClick={()=>load(false)}>{t(label==="INBOX"?"Show offline inbox":"Show saved messages")}</button>
-      <button className="ui-button" type="button" ref={refreshButton} disabled={!grant.read} onClick={event => load(true, null, label, false, event.currentTarget)}>{t("Refresh from server")}</button>
-      {page?<><p>{t(readFromServer?"Showing messages retrieved from the server.":"Showing messages saved on this device.")}</p>
-        {!page.items.length&&<p>{t("No messages on this page.")}</p>}
-        <ul className="mail-inbox-list">{page.items.map(m=><li key={m.id}><button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={()=>select(m)}><strong translate="no">{m.subject||t("No subject")}</strong><small translate="no">{m.from}</small></button></li>)}</ul>
-        {page.nextCursor && <button className="ui-button" type="button" onClick={event => {
-          if (recoverPage === "refresh") load(true, null, label, false, event.currentTarget);
-          else load(readFromServer && recoverPage !== "cache", page.nextCursor, label, true, event.currentTarget);
-        }}>{t(recoverPage === "refresh" ? "Refresh this Gmail label" :
-          recoverPage === "cache" ? "Load older saved messages" : "Load older messages")}</button>}
-      </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
-      {message&&<article aria-label={t("Selected message")}><h3 translate="no">{message.subject||t("No subject")}</h3><p translate="no">{message.from}</p>
-        {body?<><MailBody text={body.plainText} html={body.html}/>
-          <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}}
-            canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
-            onReauthorize={() => onGrantLost("connection")} onStale={() => {
-              if (activeBody.current === body) setStaleAttachments(previous => new Set(previous).add(message.id));
-            }}/>
-          {attachmentsNeedRefresh && <>
-            <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
-            <button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message for attachments")}</button>
+      <MailInboxLayout
+        directory={<MailboxDirectory label={t("Gmail label")} directories={labels} current={label} onSelect={id => load(false, null, id)}>
+          <button className="ui-button" type="button" disabled={!grant.read} onClick={refreshLabels}>{t("Refresh Gmail labels")}</button>
+          {cachedLabelsFailed && <>
+            <p role="status">{t("Could not read saved Gmail labels.")}</p>
+            <button className="ui-button" type="button" onClick={retryCachedLabels}>{t("Retry saved Gmail labels")}</button>
           </>}
-        </>:localBodyFailed ? <>
-          <p role="alert">{t("Could not access local mail data.")}</p>
-          <button className="ui-button" type="button" onClick={()=>select(message,"cache")}>{t("Try again")}</button>
-        </>:!busy&&<p>{t("This message is not available offline. Download it explicitly to read it.")}</p>}
-        {!body&&!replyRefresh&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!grant.read} onClick={()=>select(message,"download")}>{t("Download message body")}</button>}
-        {onReply&&<button className="ui-button" type="button" disabled={draftBusy} onClick={()=>{
-          setReplyRefresh(false);
-          void run("reply",active=>onReply(id,()=>invoke<Draft>({kind:"replyDraft",accountId:id,id:message.id}),active),()=>{});
-        }}>{t("Create reply draft")}</button>}
-        {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message to reply")}</button>}
-      </article>}
+        </MailboxDirectory>}
+        messages={openReader => <>
+          <button className="ui-button" type="button" onClick={()=>load(false)}>{t(label==="INBOX"?"Show offline inbox":"Show saved messages")}</button>
+          <button className="ui-button" type="button" ref={refreshButton} disabled={!grant.read} onClick={event => load(true, null, label, false, event.currentTarget)}>{t("Refresh from server")}</button>
+          {page?<><p>{t(readFromServer?"Showing messages retrieved from the server.":"Showing messages saved on this device.")}</p>
+            {!page.items.length&&<p>{t("No messages on this page.")}</p>}
+            <ul className="mail-inbox-list">{page.items.map(m=><li key={m.id}><button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}><strong translate="no">{m.subject||t("No subject")}</strong><small translate="no">{m.from}</small></button></li>)}</ul>
+            {page.nextCursor && <button className="ui-button" type="button" onClick={event => {
+              if (recoverPage === "refresh") load(true, null, label, false, event.currentTarget);
+              else load(readFromServer && recoverPage !== "cache", page.nextCursor, label, true, event.currentTarget);
+            }}>{t(recoverPage === "refresh" ? "Refresh this Gmail label" :
+              recoverPage === "cache" ? "Load older saved messages" : "Load older messages")}</button>}
+          </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
+        </>}
+        reader={message && <article aria-label={t("Selected message")}><h3 translate="no">{message.subject||t("No subject")}</h3><p translate="no">{message.from}</p>
+            {body?<><MailBody text={body.plainText} html={body.html}/>
+              <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}}
+                canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
+                onReauthorize={() => onGrantLost("connection")} onStale={() => {
+                  if (activeBody.current === body) setStaleAttachments(previous => new Set(previous).add(message.id));
+                }}/>
+              {attachmentsNeedRefresh && <>
+                <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
+                <button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message for attachments")}</button>
+              </>}
+            </>:localBodyFailed ? <>
+              <p role="alert">{t("Could not access local mail data.")}</p>
+              <button className="ui-button" type="button" onClick={()=>select(message,"cache")}>{t("Try again")}</button>
+            </>:!busy&&<p>{t("This message is not available offline. Download it explicitly to read it.")}</p>}
+            {!body&&!replyRefresh&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!grant.read} onClick={()=>select(message,"download")}>{t("Download message body")}</button>}
+            {onReply&&<button className="ui-button" type="button" disabled={draftBusy} onClick={()=>{
+              setReplyRefresh(false);
+              void run("reply",active=>onReply(id,()=>invoke<Draft>({kind:"replyDraft",accountId:id,id:message.id}),active),()=>{});
+            }}>{t("Create reply draft")}</button>}
+            {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message to reply")}</button>}
+        </article>}
+      />
     </fieldset>
     {notice&&<p role="status">{notice}</p>}
   </section>
