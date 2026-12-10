@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
 import { setupMailApp, type Invoke } from "./index";
@@ -193,4 +193,106 @@ it("retries reading settings and makes a failed write visible in the Chinese nor
   await settings.findByText("邮箱设置已保存。");
   expect(save.getAttribute("aria-disabled")).toBe("true");
   expect(document.activeElement).toBe(save);
+});
+
+function managementFixture(provider: "gmail" | "alibaba", failed = false) {
+  const gmail = provider === "gmail";
+  const accountId = `${provider}-fixture`;
+  const peerId = `${provider}-peer`;
+  const message = { uid: 42, id: "42", unread: true, subject: "Selected fixture", date: "", snippet: "", from: "sender@example.test",
+    sender: "sender@example.test", replyTo: "sender@example.test" };
+  let saved = { ...defaults, pageSize: 10 };
+  let changed = false;
+  let heldRead: ((value: unknown) => void) | undefined;
+  let holdRead = false;
+  const hold = () => { holdRead = true; };
+  const finish = () => heldRead?.(page([ { ...message, subject: "Stale old-size recovery" } ]));
+  const page = (rows: typeof message[]) => gmail ? { items: rows, nextCursor: null } : { uidValidity: 7, messages: rows, next: null };
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    switch (request.kind) {
+      case "accounts": return [accountId, peerId].map(id => ({ id, provider, address: `${id}@example.test` }));
+      case "drafts": return [];
+      case "readPreferences": return saved;
+      case "writePreferences":
+        saved = { autoDownloadMessageBody: Boolean(request.autoDownloadMessageBody),
+          showMessageSnippet: Boolean(request.showMessageSnippet), pageSize: Number(request.pageSize) };
+        return saved;
+      default: throw Error("Unexpected local mail operation");
+    }
+  });
+  const remote = vi.fn(async (request: Record<string, unknown>) => {
+    switch (request.kind) {
+      case "status": return { connected: true, read: true, modify: true };
+      case "credentialStatus": return { enabled: true, configured: true };
+      case "cachedLabels": case "cachedFolders": return [];
+      case "modifyMessages": case "setRead": {
+        expect(request.accountId).toBe(accountId);
+        expect(request.ids ?? request.uids).toEqual([gmail ? "42" : 42]);
+        changed = true;
+        return failed ? { completed: [], incomplete: [], unknown: request.ids ?? request.uids, error: gmail ? "gmail_network" : "mail_connect" }
+          : { completed: request.ids ?? request.uids, incomplete: [], unknown: [], error: null };
+      }
+      case "list": case "sync": throw Error(gmail ? "gmail_network" : "mail_connect");
+      case "cachedPage": {
+        if (request.accountId === peerId) return page([{ ...message, subject: "Peer mailbox fixture" }]);
+        if (changed && holdRead) {
+          holdRead = false;
+          return new Promise(resolve => { heldRead = resolve; });
+        }
+        if (request.limit !== saved.pageSize) return gmail ? null : page([{ ...message, subject: "Unexpected page size" }]);
+        return page([{ ...message, unread: !changed }]);
+      }
+      default: throw Error("Unexpected provider operation");
+    }
+  });
+  const start = () => openMail(local as Invoke, gmail ? undefined : remote as Invoke, gmail ? remote as Invoke : undefined);
+  return { start, remote, accountId, peerId, hold, finish, readPending: () => !!heldRead };
+}
+
+async function markSelectedRead() {
+  const button = await screen.findByRole("checkbox", { name: "Select message: Selected fixture" });
+  fireEvent.click(button);
+  fireEvent.click(within(screen.getByRole("region", { name: "Selected messages: 1" })).getByRole("button", { name: "Mark as read" }));
+}
+
+it.each([
+  ["gmail", false], ["gmail", true], ["alibaba", false], ["alibaba", true],
+] as const)("preserves the saved page size after %s management (failure %s)", async (provider, failed) => {
+  setLocale("en");
+  const { start, remote, accountId, peerId } = managementFixture(provider, failed);
+  await start();
+  await screen.findByRole("button", { name: /Selected fixture/ });
+  remote.mockClear();
+  await markSelectedRead();
+  await waitFor(() => expect(remote).toHaveBeenCalledWith(expect.objectContaining({ kind: "cachedPage", accountId, limit: 10 })));
+  const row = screen.getByRole("button", { name: /Selected fixture/ });
+  await within(row).findByText("Read");
+  expect(remote.mock.calls.filter(([request]) => ["list", "sync", "cachedPage"].includes(String(request.kind)))
+    .map(([request]) => [request.kind, request.limit])).toEqual(failed ? [[provider === "gmail" ? "list" : "sync", 10], ["cachedPage", 10]] : [["cachedPage", 10]]);
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: peerId } });
+  const peer = await screen.findByRole("button", { name: /Peer mailbox fixture/ });
+  expect(within(peer).getByText("Unread")).toBeTruthy();
+  expect(remote.mock.calls.filter(([request]) => ["modifyMessages", "setRead"].includes(String(request.kind))))
+    .toHaveLength(1);
+});
+
+it.each(["gmail", "alibaba"] as const)("does not apply the old %s readback when page size changes during recovery", async provider => {
+  setLocale("en");
+  const { start, remote, accountId, hold, finish, readPending } = managementFixture(provider);
+  await start();
+  await screen.findByRole("button", { name: /Selected fixture/ });
+  hold();
+  await markSelectedRead();
+  await waitFor(() => expect(readPending()).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: "Mail settings" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Messages to load per page" }), { target: { value: "30" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save mail settings" }));
+  await screen.findByText("Mail settings saved.");
+  fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
+  await act(async () => finish());
+  expect(screen.queryByText("Stale old-size recovery")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show offline inbox" }));
+  await waitFor(() => expect(remote).toHaveBeenCalledWith(expect.objectContaining({ kind: "cachedPage", accountId, limit: 30 })));
+  await within(screen.getByRole("button", { name: /Selected fixture/ })).findByText("Read");
 });

@@ -357,29 +357,34 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     const target = { folder, uidValidity: page.uidValidity, uids };
     const destination = action.kind === "move" ? action.target : archive;
     if (action.kind !== "read" && (moveSupport !== true || (action.kind === "trash" ? !trash : !destination))) return;
-    const readArgs = { folder, limit: 40, cursor: null };
+    async function readManagedPage(kind: "sync" | "cachedPage") {
+      const limit = activePageSize.current;
+      const next = await req<Page | null>(kind, { folder, limit, cursor: null }).catch(reason => {
+        if (kind === "cachedPage" && mailErrorCode(reason) === "mail_cache_empty") return null;
+        throw reason;
+      });
+      return { next, limit };
+    }
     const scopeCurrent = () => activeFolder.current === folder;
     void run(active => reconcileMailMutation(
       () => action.kind === "read" ? req<MailManagementReceipt | null>("setRead", { ...target, read: action.read })
         : action.kind === "trash" ? req<MailManagementReceipt | null>("trashMessages", target)
         : req<MailManagementReceipt | null>("moveMessages", { ...target, targetFolder: destination }),
-      () => req<Page | null>("sync", readArgs),
-      () => req<Page | null>("cachedPage", readArgs).catch(reason => {
-        if (mailErrorCode(reason) === "mail_cache_empty") return null;
-        throw reason;
-      }),
+      () => readManagedPage("sync"),
+      () => readManagedPage("cachedPage"),
       active,
-      (next, server) => {
+      ({ next, limit }, server) => {
+        managementSelection.clear();
+        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
+        if (limit !== activePageSize.current) return;
         setPage(next);
         setOnline(server);
-        managementSelection.clear();
         if (!next || next.uidValidity !== selected?.uidValidity || !next.messages.some(item => item.uid === selected?.uid)) {
           setSelected(null);
           setBody(null);
           setAttachmentRefresh(null);
           setLocalBodyFailed(false);
         }
-        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
       },
     ), () => {}, { scopeCurrent, readError: true });
   }
