@@ -120,6 +120,29 @@ it("edits the correct row, persists a different default and opens it on restart"
   expect(screen.queryByRole("button", { name: /gmail-b message/ })).toBeNull();
 });
 
+it.each(["Remove account", "Disconnect and clear cache"])("waits for native confirmation before %s", async action => {
+  const mail = fixture();
+  let decide!: (value: boolean) => void;
+  const decision = new Promise<boolean>(resolve => { decide = resolve; });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(decision as unknown as boolean);
+  render(<Mail {...mail.props} />);
+  await manage();
+  const gmail = accountRow(first);
+  if (action === "Disconnect and clear cache") {
+    fireEvent.click(gmail.getByRole("button", { name: "Disconnect account" }));
+  }
+  const button = gmail.getByRole("button", { name: action });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(mail.provider.mock.calls.some(([request]) => request.kind === "disconnect")).toBe(false);
+  await act(async () => decide(false));
+  expect(mail.provider.mock.calls.some(([request]) => request.kind === "disconnect")).toBe(false);
+  expect(mail.invoke.mock.calls.some(([request]) => request.kind === "removeAccount")).toBe(false);
+  expect(mail.cache.has("gmail-a")).toBe(true);
+  expect(mail.drafts.has("gmail-a")).toBe(true);
+});
+
 it("disconnects either provider with the chosen cache policy and keeps drafts and peer authorization", async () => {
   const mail = fixture();
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
@@ -127,7 +150,7 @@ it("disconnects either provider with the chosen cache policy and keeps drafts an
   await manage();
   const gmail = accountRow(first);
   fireEvent.click(gmail.getByRole("button", { name: "Disconnect account" }));
-  fireEvent.click(gmail.getByRole("button", { name: "Disconnect and clear cache" }));
+  await act(async () => { fireEvent.click(gmail.getByRole("button", { name: "Disconnect and clear cache" })); });
   expect(mail.provider.mock.calls.some(([request]) => request.kind === "disconnect")).toBe(false);
   fireEvent.click(gmail.getByRole("button", { name: "Disconnect and keep cache" }));
   await gmail.findByText("Mail authorization required");
@@ -167,7 +190,7 @@ it("keeps drafts and the account when removal cannot clear credentials, and allo
   await peer.findByText("This account has unsent drafts. Review them before removing the account.");
   expect(mail.provider.mock.calls.some(([request]) => request.kind === "disconnect")).toBe(false);
   expect(peer.getByText("1 unsent draft(s)")).toBeTruthy();
-  fireEvent.click(peer.getByRole("button", { name: "Remove account" }));
+  await act(async () => { fireEvent.click(peer.getByRole("button", { name: "Remove account" })); });
   expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("permanently deletes 1 unsent local draft(s)"));
   expect(mail.cache.size).toBe(3);
 
@@ -223,7 +246,7 @@ it("ignores an old status read after disconnect and a late mutation after the wo
 
   const ali = accountRow(alibaba);
   fireEvent.click(ali.getByRole("button", { name: "Disconnect account" }));
-  fireEvent.click(ali.getByRole("button", { name: "Disconnect and clear cache" }));
+  await act(async () => { fireEvent.click(ali.getByRole("button", { name: "Disconnect and clear cache" })); });
   expect(mail.provider).toHaveBeenCalledWith({ kind: "forgetPassword", accountId: "ali-a", clearCache: true });
   view.rerender(<Mail {...next.props} />);
   await manage();
