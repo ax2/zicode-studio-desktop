@@ -113,6 +113,11 @@ jobs:
       - name: Check candidate source
         run: bun run check
 
+      - name: Test Windows Notes startup isolation
+        id: notes-startup-preflight
+        if: inputs.rust_profile == 'standard'
+        run: node ./node_modules/vitest/vitest.mjs run --config scripts/windows-notes-restart-preflight.config.mjs
+
       - name: Build one Windows installer
         id: package
         shell: pwsh

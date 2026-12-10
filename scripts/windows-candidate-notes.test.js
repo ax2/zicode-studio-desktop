@@ -13,15 +13,19 @@ import { parse } from "yaml";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const launch = promisify(execFile);
 
-it("requires the source checks after installing dependencies and before packaging", () => {
+it("requires source and Notes startup checks after installing dependencies and before packaging", () => {
   const definition = parse(read("../.github/workflows/windows-candidate.yml"));
   const steps = definition.jobs.build.steps;
   const install = steps.findIndex(step => step.run === "bun install --frozen-lockfile");
   const check = steps.findIndex(step => step.run === "bun run check");
+  const notesStartup = steps.findIndex(step => step.id === "notes-startup-preflight");
   const packageStep = steps.findIndex(step => step.id === "package");
   expect(install).toBeGreaterThanOrEqual(0);
   expect(check).toBeGreaterThan(install);
-  expect(packageStep).toBeGreaterThan(check);
+  expect(notesStartup).toBeGreaterThan(check);
+  expect(packageStep).toBeGreaterThan(notesStartup);
+  expect(steps[notesStartup].if).toBe("inputs.rust_profile == 'standard'");
+  expect(steps[notesStartup]["continue-on-error"]).toBeUndefined();
   expect(steps[check].if).toBeUndefined();
   expect(steps[check]["continue-on-error"]).toBeUndefined();
 });
