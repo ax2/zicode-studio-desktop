@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
 import { Mail, type Invoke } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
 import { defaultDirectory, type MailDirectory } from "./mail-directory-state";
+
+beforeEach(() => setLocale("en"));
 
 afterEach(() => {
   cleanup();
@@ -21,6 +23,7 @@ function fixture() {
   const local = vi.fn(async (request: Record<string, unknown>): Promise<unknown> => {
     if (request.kind === "accounts") return accounts.map(row => ({ ...row, directory: preferences.get(row.id) }));
     if (request.kind === "drafts") return [];
+    if (request.kind === "readPreferences") return { autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
     if (request.kind === "writeDirectoryPreferences") {
       const id = String(request.account);
       const saved = preferences.get(id) ?? defaultDirectory;
@@ -79,14 +82,15 @@ it("expands accounts independently, exposes only cached folders and restores exp
   fireEvent.keyDown(team, { key: "ArrowRight" });
   expect(team.ariaExpanded).toBe("true");
   await tree.findByRole("button", { name: `Archive ${mail.archive}` });
-  expect(tree.getByText("Mail authorization required")).toBeTruthy();
+  await tree.findByText("Mail authorization required");
   expect(mail.alibaba).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "cachedPage" }));
-  expect(mail.preferences.get("team")?.expanded).toBe(true);
+  await waitFor(() => expect(mail.preferences.get("team")?.expanded).toBe(true));
   fireEvent.keyDown(team, { key: "ArrowDown" });
   expect(document.activeElement).toBe(tree.getByRole("button", { name: "Open mailbox team@example.test (Alibaba Mail)" }));
   fireEvent.keyDown(team, { key: "ArrowLeft" });
   expect(team.ariaExpanded).toBe("false");
   expect(tree.queryByRole("button", { name: `Archive ${mail.archive}` })).toBeNull();
+  await waitFor(() => expect(mail.preferences.get("team")?.expanded).toBe(false));
   fireEvent.click(team);
   await waitFor(() => expect(mail.preferences.get("team")?.expanded).toBe(true));
   app.unmount();

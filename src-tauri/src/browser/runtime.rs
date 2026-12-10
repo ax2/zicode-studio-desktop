@@ -384,12 +384,15 @@ pub(super) fn execute_with_local_pdf(
                 if !engine.is_selected(&tab) {
                     return Err("Browser page is not visible".into());
                 }
-                // A user-selected local file can print from its loaded PDF viewer.
-                // Studio export and developer tools still use the web-only gate.
-                if engine.is_local_pdf(&tab) && !engine.is_pdf_document(&tab) {
-                    return Err("Wait for the current page to finish loading".into());
-                }
                 let view = ready_output_document(engine, &tab, &expected_url, &expected_document_revision)?;
+                if engine.is_local_pdf(&tab) {
+                    if !engine.is_pdf_document(&tab) {
+                        return Err("Wait for the current page to finish loading".into());
+                    }
+                    // The top-level WebView2 print command prints the PDF viewer
+                    // controls instead of the document rendered inside it.
+                    return Err("Use the Print button in the PDF viewer toolbar.".into());
+                }
                 super::page_output::show_print_dialog(view)?;
             }
             Request::OpenDeveloperTools { tab, expected_url, expected_document_revision } => {

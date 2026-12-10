@@ -22,6 +22,7 @@ const localMailErrors: Record<string,string> = {
   mail_attachment_missing: "This attachment is no longer in the draft. Reload the draft.",
   mail_conflict: "Draft changed in another window. Reload before editing.",
   mail_duplicate: "This account is already listed.",
+  mail_account_credentials_not_cleared: "Could not clear saved credentials. The account was kept so you can retry.",
   mail_account_not_found: "This mail account is no longer available.",
   mail_account_has_drafts: "This account has unsent drafts. Review them before removing the account.",
   mail_invalid: "Check the address or shorten the draft.",
@@ -443,13 +444,13 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
         return credential?.readRejected ? "reconnect" : credential?.connection;
       }}>
     {!alibaba&&!gmail&&<p>{t("Local drafts only. No mailbox is connected.")}</p>}
-    {gmail&&owner&&<GmailInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} address={owner.address} label={directory.current} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
+    {!preferences.initializing&&gmail&&owner&&<GmailInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} address={owner.address} label={directory.current} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
-      grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked} autoDownloadMessageBody={preferences.autoDownloadMessageBody}/>}
-    {alibaba&&<AlibabaInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
+      grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked} {...preferences.inbox}/>}
+    {!preferences.initializing&&alibaba&&<AlibabaInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       onConfigured={reportAlibabaCredential} readRejected={alibabaAuthorization?.readRejected} onReadRejection={reportAlibabaReadRejection}
-      onReply={openReply} draftBusy={draftBlocked} autoDownloadMessageBody={preferences.autoDownloadMessageBody}/>}
+      onReply={openReply} draftBusy={draftBlocked} {...preferences.inbox}/>}
     </MailAccountTree>
     {account&&draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
       <p role="alert">{t("Could not load this account’s saved drafts.")}</p>

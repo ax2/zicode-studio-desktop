@@ -24,23 +24,26 @@ async function openMail(local: Invoke, alibaba?: Invoke, gmail?: Invoke) {
   };
 }
 
-it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored cache-first reading to %s", async provider => {
+const defaults = { autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
+
+it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored settings to %s", async provider => {
   setLocale("en");
   const gmail = provider === "gmail";
   const messages = ["Cached online entry", "Uncached online entry"].map((subject, index) => ({
-    uid: index + 1, id: String(index + 1), subject, date: "", snippet: "", from: "sender@example.test",
+    uid: index + 1, id: String(index + 1), subject, date: "", snippet: index === 0 ? "Preview from the saved message" : "", from: "sender@example.test",
     sender: "sender@example.test", replyTo: "sender@example.test",
   }));
-  const page = gmail ? { items: messages, nextCursor: null } : { uidValidity: 1, messages, next: null };
-  let savedPreference = true;
+  const page = gmail ? { items: messages, nextCursor: null } : { uidValidity: 1, messages, next: null, pending: true };
+  let savedPreferences = defaults;
   const local = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.kind) {
       case "accounts": return [{ provider, address: "owner@example.test", id: "owner" }];
       case "drafts": return [];
-      case "readPreferences": return { autoDownloadMessageBody: savedPreference };
+      case "readPreferences": return savedPreferences;
       case "writePreferences": {
-        savedPreference = request.autoDownloadMessageBody === true;
-        return { autoDownloadMessageBody: savedPreference };
+        savedPreferences = { autoDownloadMessageBody: request.autoDownloadMessageBody === true,
+          pageSize: Number(request.pageSize), showMessageSnippet: request.showMessageSnippet === true };
+        return savedPreferences;
       }
       default: throw Error("Unexpected local operation");
     }
@@ -55,6 +58,7 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored ca
       case "cachedPage":
       case "list":
       case "sync": return page;
+      case "catchUp": return false;
       case "cachedBody":
         if (selected === messages[0]) return { ...selected, summary: selected, text: "Stored body", plainText: "Stored body" };
         if (gmail) return null;
@@ -65,31 +69,56 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored ca
   });
   const start = () => openMail(local as Invoke, gmail ? undefined : remote as Invoke, gmail ? remote as Invoke : undefined);
   const close = await start();
+  expect(await screen.findByText("Preview from the saved message")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   expect(screen.getByRole("region", { name: "Mail account management" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Mail settings" }));
   const settings = () => within(screen.getByRole("region", { name: "Mail settings" }));
   const checkbox = () => settings().getByRole<HTMLInputElement>("checkbox", { name: "Automatically download the message body" });
+  const snippets = () => settings().getByRole<HTMLInputElement>("checkbox", { name: "Show message snippets in the list" });
+  const pageSize = () => settings().getByRole<HTMLSelectElement>("combobox", { name: "Messages to load per page" });
   expect(screen.queryByRole("region", { name: "Mail account management" })).toBeNull();
+  expect(settings().getByRole("group", { name: "Reading and privacy" }).contains(snippets())).toBe(true);
+  expect(settings().getByRole("group", { name: "Sync and offline" }).contains(pageSize())).toBe(true);
   expect(checkbox().checked).toBe(true);
+  expect(snippets().checked).toBe(true);
+  expect(pageSize().value).toBe("20");
+  fireEvent.click(snippets());
+  fireEvent.change(pageSize(), { target: { value: "30" } });
+  fireEvent.click(settings().getByRole("button", { name: "Cancel changes" }));
+  expect(snippets().checked).toBe(true);
+  expect(pageSize().value).toBe("20");
+  expect(settings().getByRole("status").textContent).toBe("Unsaved changes discarded.");
   fireEvent.click(checkbox());
   fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
-  expect(savedPreference).toBe(true);
+  expect(savedPreferences).toEqual(defaults);
   fireEvent.click(screen.getByRole("button", { name: "Mail settings" }));
   expect(checkbox().checked).toBe(true);
   fireEvent.click(checkbox());
+  fireEvent.click(snippets());
+  fireEvent.change(pageSize(), { target: { value: "30" } });
   fireEvent.click(settings().getByRole("button", { name: "Save mail settings" }));
   await settings().findByText("Mail settings saved.");
-  expect(savedPreference).toBe(false);
+  expect(savedPreferences).toEqual({ autoDownloadMessageBody: false, pageSize: 30, showMessageSnippet: false });
+  fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
+  expect(screen.queryByText("Preview from the saved message")).toBeNull();
   await close();
 
+  remote.mockClear();
   await start();
   fireEvent.click(screen.getByRole("button", { name: "Mail settings" }));
-  await settings().findByRole("checkbox");
+  await settings().findByRole("checkbox", { name: "Automatically download the message body" });
   expect(checkbox().checked).toBe(false);
+  expect(snippets().checked).toBe(false);
+  expect(pageSize().value).toBe("30");
   fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
   const inbox = within(await screen.findByRole("region", { name: gmail ? "Gmail inbox" : "Alibaba Mail inbox" }));
   await act(async () => fireEvent.click(inbox.getByRole("button", { name: "Refresh from server" })));
+  const requestedPages = remote.mock.calls.map(([request]) => request).filter(({ kind }) =>
+    ["cachedPage", "list", "sync", "catchUp"].includes(String(kind)));
+  expect(requestedPages.map(({ kind, limit }) => [kind, limit])).toEqual(gmail
+    ? [["cachedPage", 30], ["list", 30]] : [["cachedPage", 30], ["sync", 30], ["catchUp", 30]]);
+  expect(inbox.queryByText("Preview from the saved message")).toBeNull();
   fireEvent.click(await inbox.findByRole("button", { name: /Cached online entry/ }));
   await inbox.findByText("Stored body");
   fireEvent.click(inbox.getByRole("button", { name: /Uncached online entry/ }));
@@ -99,16 +128,21 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored ca
   await inbox.findByText("Downloaded body");
 
   fireEvent.click(screen.getByRole("button", { name: "Mail settings" }));
-  fireEvent.click(settings().getByRole("button", { name: "Restore the default" }));
+  fireEvent.click(settings().getByRole("button", { name: "Restore defaults" }));
   expect(checkbox().checked).toBe(true);
+  expect(snippets().checked).toBe(true);
+  expect(pageSize().value).toBe("20");
   fireEvent.click(settings().getByRole("button", { name: "Save mail settings" }));
   await settings().findByText("Mail settings saved.");
   fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
+  expect(inbox.getByText("Preview from the saved message")).toBeTruthy();
   await act(async () => fireEvent.click(inbox.getByRole("button", { name: /Uncached online entry/ })));
   expect(remote.mock.calls.filter(([request]) => request.kind === "read")).toHaveLength(2);
+  await act(async () => fireEvent.click(inbox.getByRole("button", { name: "Show offline inbox" })));
+  expect(remote).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "cachedPage", limit: 20 }));
   expect(local.mock.calls.filter(([request]) => request.kind === "writePreferences")).toEqual([
-    [{ kind: "writePreferences", autoDownloadMessageBody: false }],
-    [{ kind: "writePreferences", autoDownloadMessageBody: true }],
+    [{ kind: "writePreferences", autoDownloadMessageBody: false, pageSize: 30, showMessageSnippet: false }],
+    [{ kind: "writePreferences", ...defaults }],
   ]);
 });
 
@@ -116,31 +150,47 @@ it("retries reading settings and makes a failed write visible in the Chinese nor
   setLocale("zh-CN");
   let loads = 0;
   let writes = 0;
+  let failRead: () => void = () => {};
+  const firstRead = new Promise((_resolve, reject) => {
+    failRead = () => reject(Error("mail_storage"));
+  });
   const local = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.kind) {
       case "accounts": return [];
       case "readPreferences":
-        if (++loads === 1) throw Error("mail_storage");
-        return { autoDownloadMessageBody: true };
+        if (++loads === 1) return firstRead;
+        return defaults;
       case "writePreferences":
         if (++writes === 1) throw Error("mail_storage");
-        return { autoDownloadMessageBody: request.autoDownloadMessageBody };
+        return { ...defaults, autoDownloadMessageBody: request.autoDownloadMessageBody };
       default: throw Error("Unexpected mailbox operation");
     }
   });
   await openMail(local as Invoke);
   fireEvent.click(screen.getByRole("button", { name: "邮箱设置" }));
   const settings = within(screen.getByRole("region", { name: "邮箱设置" }));
-  expect(settings.getByRole("alert").textContent).toContain("无法加载邮箱设置");
+  expect(settings.getByText("正在加载邮箱设置…").getAttribute("role")).toBe("status");
+  failRead();
+  expect((await settings.findByRole("alert")).textContent).toContain("无法加载邮箱设置");
   expect(settings.queryByRole("checkbox")).toBeNull();
   fireEvent.click(settings.getByRole("button", { name: "重试" }));
   const control = await settings.findByRole<HTMLInputElement>("checkbox", { name: "打开邮件时自动下载正文" });
   expect(control.checked).toBe(true);
+  const pageSize = settings.getByRole<HTMLSelectElement>("combobox", { name: "每页加载邮件数" });
+  expect([...pageSize.options].map(option => option.value)).toEqual(["10", "20", "30"]);
+  control.focus();
+  expect(document.activeElement).toBe(control);
+  pageSize.focus();
+  expect(document.activeElement).toBe(pageSize);
   fireEvent.click(control);
   const save = settings.getByRole("button", { name: "保存邮箱设置" });
+  save.focus();
+  expect(document.activeElement).toBe(save);
   fireEvent.click(save);
   expect((await settings.findByRole("alert")).textContent).toContain("无法确认设置已保存");
   expect(control.checked).toBe(false);
   fireEvent.click(save);
   await settings.findByText("邮箱设置已保存。");
+  expect(save.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(save);
 });

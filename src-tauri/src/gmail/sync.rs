@@ -204,12 +204,29 @@ pub fn offline_page(
     limit: u8,
     legacy_key: &str,
 ) -> Result<Value> {
-    if checkpoint(path, scope, account, label)?.is_none() {
-        return store::cached(path, scope, account, "page", legacy_key);
-    }
     let prefix = format!("offline:{label}:");
+    let legacy = checkpoint(path, scope, account, label)?.is_none();
+    if legacy {
+        let exact = store::cached(path, scope, account, "page", legacy_key)?;
+        if !exact.is_null() {
+            return Ok(exact);
+        }
+    }
+    let db = store::db(path)?;
     let boundary = cursor
-        .map(|cursor| -> Result<(i64, &str)> {
+        .map(|cursor| -> Result<Option<(i64, String)>> {
+            if legacy && !cursor.starts_with(&prefix) {
+                // Continue a previously displayed legacy page when its saved size has changed.
+                let sql = format!("SELECT json_extract(value,'$.items[#-1].internalDate'),
+                    json_extract(value,'$.items[#-1].id') FROM gmail_cache
+                    WHERE workspace=?1 AND account=?2 AND kind='page' AND {LABEL_PAGES}
+                    AND json_extract(value,'$.nextCursor')=?4
+                    AND json_type(value,'$.items[#-1].internalDate')='integer'
+                    AND json_type(value,'$.items[#-1].id')='text'
+                    ORDER BY cache_key LIMIT 1");
+                return db.query_row(&sql, params![scope, account, label, cursor],
+                    |row| Ok((row.get(0)?, row.get(1)?))).optional().map_err(|_| "gmail_storage");
+            }
             let (date, id) = cursor
                 .strip_prefix(&prefix)
                 .and_then(|v| v.split_once(':'))
@@ -217,13 +234,29 @@ pub fn offline_page(
             if !api::valid_id(id) {
                 return Err("gmail_invalid");
             }
-            Ok((date.parse().map_err(|_| "gmail_invalid")?, id))
+            Ok(Some((date.parse().map_err(|_| "gmail_invalid")?, id.to_owned())))
         })
-        .transpose()?;
-    let db = store::db(path)?;
-    let sql=format!("SELECT item FROM (SELECT json_extract(value,'$.items[0]') AS item FROM gmail_cache
+        .transpose()?.flatten();
+    if cursor.is_some() && boundary.is_none() {
+        return Ok(Value::Null);
+    }
+    // Legacy caches store whole pages keyed by their original limit. Re-page their
+    // saved members locally if there is no exact page for the requested limit.
+    let source = if legacy {
+        "SELECT member.value AS item FROM gmail_cache JOIN json_each(gmail_cache.value,'$.items') member"
+    } else {
+        "SELECT json_extract(value,'$.items[0]') AS item FROM gmail_cache"
+    };
+    let deduplicate = if legacy {
+        "AND json_type(item,'$.internalDate')='integer' AND json_type(item,'$.id')='text'
+         GROUP BY json_extract(item,'$.id')"
+    } else {
+        ""
+    };
+    let sql=format!("SELECT item FROM ({source}
         WHERE workspace=?1 AND account=?2 AND kind='page' AND {LABEL_PAGES})
-        WHERE ?5 IS NULL OR (json_extract(item,'$.internalDate'),json_extract(item,'$.id')) < (?5,?6)
+        WHERE (?5 IS NULL OR (json_extract(item,'$.internalDate'),json_extract(item,'$.id')) < (?5,?6))
+        {deduplicate}
         ORDER BY json_extract(item,'$.internalDate') DESC,json_extract(item,'$.id') DESC LIMIT ?4");
     let mut stmt = db.prepare(&sql).map_err(|_| "gmail_storage")?;
     let rows = stmt
@@ -233,8 +266,8 @@ pub fn offline_page(
                 account,
                 label,
                 u32::from(limit) + 1,
-                boundary.map(|b| b.0),
-                boundary.map(|b| b.1)
+                boundary.as_ref().map(|b| b.0),
+                boundary.as_ref().map(|b| b.1.as_str())
             ],
             |r| r.get::<_, String>(0),
         )
@@ -245,6 +278,9 @@ pub fn offline_page(
             serde_json::from_str::<Value>(&row.map_err(|_| "gmail_storage")?)
                 .map_err(|_| "gmail_storage")?,
         );
+    }
+    if legacy && items.is_empty() {
+        return Ok(Value::Null);
     }
     let more = items.len() > usize::from(limit);
     items.truncate(usize::from(limit));

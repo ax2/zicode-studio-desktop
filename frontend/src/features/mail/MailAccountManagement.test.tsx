@@ -155,7 +155,7 @@ it("disconnects either provider with the chosen cache policy and keeps drafts an
   expect(accountRow(first).getByText("Mail authorization required")).toBeTruthy();
 });
 
-it("blocks removal for newly arrived drafts, then confirms scoped removal even when credential cleanup fails", async () => {
+it("keeps drafts and the account when removal cannot clear credentials, and allows a scoped retry", async () => {
   const mail = fixture();
   mail.drafts.set("gmail-b", []);
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValue(true);
@@ -175,11 +175,19 @@ it("blocks removal for newly arrived drafts, then confirms scoped removal even w
   mail.provider.mockImplementation(request => request.kind === "disconnect" && request.accountId === "gmail-b"
     ? Promise.reject(Error("gmail_credentials_unavailable")) : original?.(request) ?? Promise.resolve(null));
   fireEvent.click(peer.getByRole("button", { name: "Remove account" }));
-  await screen.findByText("Account removed, but its saved credentials could not be fully cleared.");
+  await peer.findByText("Could not clear saved credentials. The account was kept so you can retry.");
   expect(mail.provider).toHaveBeenCalledWith({ kind: "disconnect", accountId: "gmail-b", clearCache: false });
+  expect(mail.provider).not.toHaveBeenCalledWith({ kind: "clearClient", accountId: "gmail-b" });
+  expect(mail.invoke).not.toHaveBeenCalledWith({ kind: "removeAccount", account: "gmail-b", confirmDrafts: true });
+  expect(mail.cache.size).toBe(3);
+  expect(mail.drafts.get("gmail-b")).toHaveLength(1);
+
+  if (!original) throw Error("Missing provider fixture");
+  mail.provider.mockImplementation(original);
+  fireEvent.click(peer.getByRole("button", { name: "Remove account" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: `Open mailbox ${second}` })).toBeNull());
   expect(mail.provider).toHaveBeenCalledWith({ kind: "clearClient", accountId: "gmail-b" });
   expect(mail.invoke).toHaveBeenCalledWith({ kind: "removeAccount", account: "gmail-b", confirmDrafts: true });
-  expect(screen.queryByRole("button", { name: `Open mailbox ${second}` })).toBeNull();
   expect([...mail.drafts.keys()]).toEqual(["gmail-a", "ali-a"]);
   expect([...mail.cache.keys()]).toEqual(["gmail-a", "ali-a"]);
   fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));

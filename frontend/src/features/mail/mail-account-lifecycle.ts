@@ -22,23 +22,6 @@ export function disconnectAccount(invoke: Invoke, account: MailAccount, clearCac
   });
 }
 
-async function forgetAccountCredentials(invoke: Invoke, account: MailAccount, isCurrent: () => boolean) {
-  let failed = false;
-  try {
-    await disconnectAccount(invoke, account, false);
-  } catch {
-    failed = true;
-  }
-  if (account.provider === "gmail" && isCurrent()) {
-    try {
-      await invoke({ kind: "clearClient", accountId: account.id });
-    } catch (error) {
-      if (!String(error).includes("gmail_credentials_disabled")) failed = true;
-    }
-  }
-  return failed;
-}
-
 export async function removeManagedAccount({
   invoke, provider, target, confirmDrafts, isCurrent, onDraftCount, onDisconnect,
 }: {
@@ -62,9 +45,24 @@ export async function removeManagedAccount({
   // checks again in case another window saves a draft in the meantime.
   if (!confirmDrafts && await refreshDraftCount()) throw Error("mail_account_has_drafts");
   if (!isCurrent()) return false;
-  const credentialsFailed = provider ? await forgetAccountCredentials(provider, target, isCurrent) : false;
-  if (!isCurrent()) return false;
+  let revocationUnconfirmed = false;
   try {
+    if (provider) {
+      try {
+        const receipt = await disconnectAccount(provider, target, false);
+        if (!isCurrent()) return false;
+        if (target.provider === "gmail") {
+          revocationUnconfirmed = receipt.revoked === false;
+          await provider({ kind: "clearClient", accountId: target.id }).catch(error => {
+            if (String(error).replace(/^Error:\s*/, "") !== "gmail_credentials_disabled") throw error;
+          });
+        }
+      } catch {
+        // Keep the account ID available to retry cleanup of its saved credentials.
+        throw Error("mail_account_credentials_not_cleared");
+      }
+    }
+    if (!isCurrent()) return false;
     await invoke({ kind: "removeAccount", account: target.id, confirmDrafts });
   } catch (reason) {
     if (isCurrent() && String(reason).includes("mail_account_has_drafts")) {
@@ -74,7 +72,7 @@ export async function removeManagedAccount({
   } finally {
     if (provider && isCurrent()) onDisconnect();
   }
-  return credentialsFailed;
+  return revocationUnconfirmed;
 }
 
 export function mailAccountActions({ source, accounts, setAccounts, account, gmail, alibaba, run, discard,
@@ -131,7 +129,7 @@ export function mailAccountActions({ source, accounts, setAccounts, account, gma
         setFeedback({ id, message, error: false });
       } else if (action.kind === "removeAccount") {
         if ((id === account && !await discard()) || !isCurrent()) return;
-        const credentialsFailed = await removeManagedAccount({
+        const revocationUnconfirmed = await removeManagedAccount({
           invoke, provider, target, confirmDrafts: action.confirmDrafts, isCurrent,
           onDraftCount: draftCount => setAccounts(old => old.map(row => row.id === id ? { ...row, draftCount } : row)),
           onDisconnect: () => invalidateConnection(target),
@@ -142,7 +140,7 @@ export function mailAccountActions({ source, accounts, setAccounts, account, gma
         setAccounts(rows => rows.filter(row => row.id !== id));
         cacheCleared();
         if (id === account) await load(preferredAccount(remaining), isCurrent);
-        if (isCurrent() && credentialsFailed) setError(t("Account removed, but its saved credentials could not be fully cleared."));
+        if (isCurrent() && revocationUnconfirmed) setError(t("Disconnected on this device. Review Google account permissions to confirm revocation."));
       } else if (action.kind === "updateAccount") {
         const { displayName } = await invoke<{ displayName: string }>({ ...action, account: id });
         if (!isCurrent()) return;
