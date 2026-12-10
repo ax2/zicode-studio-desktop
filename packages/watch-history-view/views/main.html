@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Web Watch History</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 1rem; }
+    h1 { margin: 0 0 .75rem; font-size: 1.25rem; }
+    ul { list-style: none; padding: 0; }
+    li { padding-block: .6rem; border-block-end: 1px solid GrayText; overflow-wrap: anywhere; }
+    span { display: block; color: GrayText; }
+  </style>
+</head>
+<body>
+<main>
+  <h1 id="heading">Web Watch History</h1>
+  <p id="status" role="status">Loading saved checks…</p>
+  <ul id="history" aria-labelledby="heading"></ul>
+</main>
+<script>
+  const heading = document.getElementById("heading");
+  const status = document.getElementById("status");
+  const historyList = document.getElementById("history");
+  let chinese = false;
+
+  async function load() {
+    const context = await window.zicode.ready();
+    chinese = context.locale?.startsWith("zh") === true;
+    document.documentElement.lang = chinese ? "zh-CN" : "en";
+    heading.textContent = chinese ? "网页监控历史" : "Web Watch History";
+    const { items } = await window.zicode.capabilities.invoke("watch.list", {});
+    for (const item of items) {
+      const row = document.createElement("li");
+      const name = document.createElement("strong");
+      const url = document.createElement("span");
+      const details = document.createElement("span");
+      name.textContent = item.name;
+      url.textContent = item.url;
+      details.textContent = item.lastCheckedAt
+        ? (chinese ? "变化次数 " : "Changes: ") + item.changeCount + " · " + item.lastCheckedAt
+        : chinese ? "尚未检查" : "Not checked yet";
+      row.append(name, url, details);
+      historyList.append(row);
+    }
+    status.textContent = items.length ? "" : chinese ? "没有已保存的检查。" : "No saved checks.";
+  }
+
+  void load().catch(() => {
+    historyList.replaceChildren();
+    status.textContent = chinese
+      ? "无法读取历史。请从原入口查看网页监控权限。"
+      : "Could not read history. Check Web Watch permissions from its usual entry.";
+  });
+</script>
+</body>
+</html>
