@@ -15,6 +15,7 @@ import { pluginCommandEntries } from "./plugin-command-entries.js";
 import { createBuiltinPluginRegistry } from "./plugin-registry.js";
 import { resourceViewTarget } from "./plugin-view-resource.js";
 import { createHabitsEntry, HABITS_APP_ID, HABITS_PACKAGE_ID } from "./habits-entry.js";
+import { IDPHOTO_HISTORY_PACKAGE_ID } from "./idphoto-history-entry.js";
 
 const CHAT_PLUGIN_ID = "core.chat";
 const WATCH_APP_ID = "com.zicode.watch";
@@ -220,7 +221,7 @@ export function setupPluginShell({
   }
 
   function pluginAvailableOnClient(plugin) {
-    if (plugin?.id === HABITS_PACKAGE_ID) return false;
+    if (plugin?.id === HABITS_PACKAGE_ID || plugin?.id === IDPHOTO_HISTORY_PACKAGE_ID) return false;
     if (plugin?.id === WATCH_HISTORY_PACKAGE_ID) return watchPackageEntry(plugin)?.viewId === WATCH_HISTORY_VIEW_ID;
     return (
       canManagePlugins ||

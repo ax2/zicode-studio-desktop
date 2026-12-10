@@ -50,6 +50,7 @@ fn desktop_plugin_http_path(path: &str) -> bool {
     matches!(
         path,
         "/v2/habits/implementation"
+            | "/v2/idphoto/history"
             | "/v2/plugin-views/source"
             | "/v2/plugin-services/models"
             | "/v2/plugin-services/model-generation/prepare"
@@ -196,6 +197,13 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::{Arc, Mutex};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn idphoto_history_requires_desktop_without_changing_legacy_routes() {
+        assert!(super::desktop_plugin_http_path("/v2/idphoto/history"));
+        assert!(!super::desktop_plugin_http_path("/v2/idphoto/layout"));
+        assert!(!super::desktop_plugin_http_path("/v2/idphoto/file"));
+    }
 
     #[test]
     fn habit_implementation_is_desktop_only_without_changing_legacy_routes() {

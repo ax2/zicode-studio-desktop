@@ -29,6 +29,9 @@ pub(super) async fn invoke(
             .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
         let result = (|| {
             let desktop = desktop_http_token_authorized(&headers, &state.desktop_token);
+            if idphoto_history::handles(&request.plugin_id, &request.capability_id) {
+                return idphoto_history::invoke(&state, &request, desktop, &cancelled);
+            }
             let invocation = CapabilityInvocation {
                 caller: "chat".into(),
                 scene_id: request.scene_id.clone(),

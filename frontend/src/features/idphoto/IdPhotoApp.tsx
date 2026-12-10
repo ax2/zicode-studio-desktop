@@ -4,6 +4,7 @@ import { FirstRunGuide } from "../../shared/FirstRunGuide";
 import { t } from "../../shared/i18n";
 import { mountPluginSurface } from "../../shared/reactMount.js";
 import { Select } from "../../shared/Select";
+import { createBuiltinHistoryGateway, type HistoryScope, IdPhotoHistory } from "./IdPhotoHistory";
 import {
   formatResultSize,
   IDPHOTO_BACKGROUNDS,
@@ -221,7 +222,31 @@ function IdPhotoNav({ store }: { store: IdPhotoStore }) {
   );
 }
 
-function IdPhotoMain({ store }: { store: IdPhotoStore }) {
+type HistoryMode = "package" | "builtin" | "denied";
+interface HistoryEntry {
+  fetch: typeof fetch;
+  mount?(container: HTMLElement, onMounted: (mode: HistoryMode) => void): () => void;
+}
+
+export type IdPhotoAppOptions = IdPhotoOptions & { history?: HistoryEntry };
+
+function HistorySurface({ scope, history }: { scope: HistoryScope; history: HistoryEntry }) {
+  const container = useRef<HTMLDivElement>(null);
+  const [mode, setMode] = useState<HistoryMode | null>(history.mount ? null : "builtin");
+  const { sceneId, workspaceId } = scope;
+  const gateway = useMemo(() => createBuiltinHistoryGateway({ sceneId, workspaceId }, history.fetch), [sceneId, workspaceId, history.fetch]);
+  useEffect(() => {
+    if (!container.current || !history.mount) return;
+    return history.mount(container.current, setMode);
+  }, [history]);
+  return <>
+    <div ref={container} hidden={mode !== "package"} />
+    {mode === "builtin" ? <IdPhotoHistory gateway={gateway} /> : null}
+    {mode === "denied" ? <p role="alert">{t("ID Photo history access was revoked.")}</p> : null}
+  </>;
+}
+function IdPhotoMain({ store, scope, history }: { store: IdPhotoStore; scope: HistoryScope; history?: HistoryEntry }) {
+  const [showHistory, setShowHistory] = useState(false);
   const photo = store((state) => state.photo);
   const photoName = store((state) => state.photoName);
   const templateId = store((state) => state.templateId);
@@ -256,6 +281,15 @@ function IdPhotoMain({ store }: { store: IdPhotoStore }) {
     if (file) void store.getState().readPhoto(file);
   };
 
+  if (showHistory && history) {
+    return <div className="idphoto-main">
+      <header className="idphoto-header"><h1>{t("Saved layouts")}</h1>
+        <button type="button" className="ui-button ui-button--secondary" onClick={() => setShowHistory(false)}>{t("Back to layout")}</button>
+      </header>
+      <HistorySurface key={JSON.stringify([scope.sceneId, scope.workspaceId])} scope={scope} history={history} />
+    </div>;
+  }
+
   const printResult = () => {
     if (!result?.url) return;
     const target = globalThis.open(result.url, "_blank", "noopener");
@@ -265,6 +299,8 @@ function IdPhotoMain({ store }: { store: IdPhotoStore }) {
   return (
     <div className="idphoto-main">
       <header className="idphoto-header">
+        {history ? <button type="button" className="ui-button ui-button--secondary idphoto-history-open"
+          onClick={() => setShowHistory(true)}>{t("Saved layouts")}</button> : null}
         <div>
           <h1>{t("ID Photo Layout")}</h1>
           <p>
@@ -646,7 +682,7 @@ function IdPhotoMain({ store }: { store: IdPhotoStore }) {
   );
 }
 
-export function createIdPhotoApp(options: IdPhotoOptions): IdPhotoAppApi {
+export function createIdPhotoApp(options: IdPhotoAppOptions): IdPhotoAppApi {
   const store = createIdPhotoStore(options);
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
@@ -655,10 +691,12 @@ export function createIdPhotoApp(options: IdPhotoOptions): IdPhotoAppApi {
       navRoot = mountPluginSurface(container, <IdPhotoNav store={store} />, navRoot);
     },
     renderContent(container) {
-      contentRoot = mountPluginSurface(container, <IdPhotoMain store={store} />, contentRoot);
+      contentRoot = mountPluginSurface(container,
+        <IdPhotoMain store={store} scope={options.getTarget()} history={options.history} />, contentRoot);
     },
     deactivate() {
-      // No polling; nothing to clean up.
+      contentRoot?.unmount();
+      contentRoot = null;
     },
     destroy() {
       navRoot?.unmount();
