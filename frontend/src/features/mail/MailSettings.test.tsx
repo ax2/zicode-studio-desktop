@@ -270,7 +270,9 @@ it.each([
   expect(remote.mock.calls.filter(([request]) => ["list", "sync", "cachedPage"].includes(String(request.kind)))
     .map(([request]) => [request.kind, request.limit])).toEqual(failed ? [[provider === "gmail" ? "list" : "sync", 10], ["cachedPage", 10]] : [["cachedPage", 10]]);
 
-  fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: peerId } });
+  const picker = screen.getByRole<HTMLSelectElement>("combobox", { name: "Mail account" });
+  await waitFor(() => expect(picker.disabled).toBe(false));
+  fireEvent.change(picker, { target: { value: peerId } });
   const peer = await screen.findByRole("button", { name: /Peer mailbox fixture/ });
   expect(within(peer).getByText("Unread")).toBeTruthy();
   expect(remote.mock.calls.filter(([request]) => ["modifyMessages", "setRead"].includes(String(request.kind))))
