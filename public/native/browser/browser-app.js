@@ -326,23 +326,24 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       refreshDeveloperTools?.();
     });
   }
-  function outputDocument(id) {
+  function outputDocument(id, { allowLocalPdf = false } = {}) {
     const page = selected(), documentRevision = documentRevisions.get(id);
-    if (!page || page.localPdf || page.id !== id || !pageAvailable(id) || navigationStates.has(id) ||
-        !/^https?:/.test(page.url) || !documentRevision) return null;
+    if (!page || page.id !== id || !pageAvailable(id) || navigationStates.has(id) ||
+        !/^https?:/.test(page.url) || !documentRevision ||
+        (page.localPdf && !(allowLocalPdf && pdfRevision(id)))) return null;
     return { tab: id, expectedUrl: page.url, expectedDocumentRevision: documentRevision };
   }
-  function outputIsCurrent(expected) {
+  function outputIsCurrent(expected, options) {
     if (blocked() || active !== expected.tab) return false;
-    const current = outputDocument(expected.tab);
+    const current = outputDocument(expected.tab, options);
     if (current?.expectedUrl === expected.expectedUrl &&
         current.expectedDocumentRevision === expected.expectedDocumentRevision) return true;
     setStatus(t("Browser page changed"));
     return false;
   }
   function queuePrint(id) {
-    if (selected()?.localPdf) { setStatus(t("Studio exports and printing are unavailable for local PDFs.")); return; }
-    const expected = outputDocument(id);
+    const options = { allowLocalPdf: true };
+    const expected = outputDocument(id, options);
     if (!expected) {
       setStatus(t("Wait for the current page to finish loading"));
       return;
@@ -351,7 +352,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     const printKey = JSON.stringify([generation, expected.tab, expected.expectedUrl, expected.expectedDocumentRevision]);
     if (pendingPrints.has(printKey)) return;
     pendingPrints.add(printKey);
-    const current = () => generation === panelGeneration && outputIsCurrent(expected);
+    const current = () => generation === panelGeneration && outputIsCurrent(expected, options);
     return act(async () => {
       try {
         if (!current()) return;
@@ -1110,7 +1111,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     searchSettings = createBrowserSearchSettings({ save: engine => invoke("browser_set_search_engine", { engine }), report });
     let exportingPage = false;
     const exportPage = (kind, success, pending) => {
-      if (selected()?.localPdf) { setStatus(t("Studio exports and printing are unavailable for local PDFs.")); return; }
+      if (selected()?.localPdf) { setStatus(t("Studio exports are unavailable for local PDFs.")); return; }
       if (exportingPage) return;
       const expected = outputDocument(active);
       if (!expected) {

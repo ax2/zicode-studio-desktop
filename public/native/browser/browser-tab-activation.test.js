@@ -170,7 +170,7 @@ it("opens a selected local PDF in a transient tab and leaves normal navigation, 
   expect(JSON.stringify(h.saved())).not.toMatch(/studio-local-pdf|Synthetic document/);
   menu.open = true;
   menu.querySelector('[data-i18n-text="Save page PDF to Downloads"]').click();
-  await waitFor(() => expect(h.status()).toBe(t("Studio exports and printing are unavailable for local PDFs.")));
+  await waitFor(() => expect(h.status()).toBe(t("Studio exports are unavailable for local PDFs.")));
   expect(h.requests.some(request => request.kind === "savePdf" && request.tab === id)).toBe(false);
 
   const publicUrl = "https://example.org/ordinary-from-pdf";
@@ -188,6 +188,51 @@ it("opens a selected local PDF in a transient tab and leaves normal navigation, 
   h.root.querySelector(`[data-browser-tab-id="${id}"] .browser-tab-close`).click();
   await waitFor(() => expect(h.views.has(id)).toBe(false));
   expect(h.saved().closedTabs).toEqual(before.closedTabs);
+});
+
+it("prints the loaded local PDF once across chrome, the active native shortcut and the menu", async () => {
+  const h = await mount();
+  const url = "https://studio-local-pdf.invalid/print-fixture/document.pdf";
+  h.hooks.openLocalPdf = vi.fn(async tab => ({ tab, url, name: "Print fixture.pdf" }));
+  const menu = h.root.querySelector(".browser-options");
+  menu.open = true;
+  menu.querySelector(".browser-open-local-pdf").click();
+  await waitFor(() => expect(h.hooks.openLocalPdf).toHaveBeenCalledOnce());
+  const id = h.hooks.openLocalPdf.mock.calls[0][0];
+  await waitFor(() => expect(h.visible()).toBe(id));
+
+  const press = () => h.root.querySelector(".browser-address").dispatchEvent(new KeyboardEvent("keydown", {
+    key: "p", ctrlKey: true, cancelable: true, bubbles: true,
+  }));
+  const nativePrint = tab => h.emit({ kind: "shortcut", action: "print", tab });
+  const printRequests = () => h.requests.filter(request => request.kind === "printPage");
+  const queued = Promise.withResolvers();
+  h.hooks.printPage = vi.fn().mockReturnValueOnce(queued.promise).mockResolvedValue(undefined);
+
+  h.emit({ kind: "navigationStarted", tab: id });
+  h.emit({ kind: "navigationFinished", tab: id, success: true, documentRevision: `${id}:2` });
+  nativePrint("a");
+  expect(press()).toBe(false);
+  expect(h.status()).toBe(t("Wait for the current page to finish loading"));
+  expect(printRequests()).toEqual([]);
+  h.emit({ kind: "pdfDocument", tab: id, documentRevision: `${id}:2` });
+
+  nativePrint(id);
+  await waitFor(() => expect(h.hooks.printPage).toHaveBeenCalledOnce());
+  expect(press()).toBe(false);
+  menu.open = true;
+  menu.querySelector('[data-i18n-text="Print page…"]').click();
+  queued.resolve();
+  h.select("b");
+  await waitFor(() => expect(h.visible()).toBe("b"));
+  const expected = { kind: "printPage", tab: id, expectedUrl: url, expectedDocumentRevision: `${id}:2` };
+  expect(printRequests()).toEqual([expected]);
+
+  h.select(id);
+  await waitFor(() => expect(h.visible()).toBe(id));
+  expect(press()).toBe(false);
+  await waitFor(() => expect(printRequests()).toEqual([expected, expected]));
+  expect(h.selected()).toBe(id);
 });
 
 it("opens one local PDF picker from browser chrome or the active native tab", async () => {
