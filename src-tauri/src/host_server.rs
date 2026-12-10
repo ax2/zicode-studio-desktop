@@ -2,6 +2,7 @@
 mod notes_backup_recovery_tests;
 #[cfg(test)]
 mod browser_artifact_tests;
+mod article_library_routes;
 mod artifact_routes;
 mod automation_dispatch;
 mod automation_leader;
@@ -1011,11 +1012,7 @@ impl HostServer {
                 "/v2/ocr/extract",
                 post(extract_text_http).layer(DefaultBodyLimit::max(MAX_IDPHOTO_HTTP_BODY_BYTES)),
             )
-            .route("/v2/articles", get(list_articles_http))
-            .route("/v2/articles/article", get(read_article_http))
-            .route("/v2/articles/save", post(save_article_http))
-            .route("/v2/articles/delete", post(delete_article_http))
-            .route("/v2/articles/sync", post(sync_articles_http))
+            .merge(article_library_routes::routes())
             .route(
                 "/v2/articles/config",
                 get(get_articles_config_http).post(save_articles_config_http),
@@ -2505,35 +2502,6 @@ struct ArticlesSceneQuery {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ReadArticleQuery {
-    scene_id: String,
-    slug: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SaveArticleRequest {
-    scene_id: String,
-    slug: String,
-    markdown: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DeleteArticleRequest {
-    scene_id: String,
-    slug: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SyncArticlesRequest {
-    scene_id: String,
-    source_dir: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct SaveArticlesConfigRequest {
     scene_id: String,
     wechat: WechatConfigPatch,
@@ -2595,71 +2563,6 @@ struct WechatPublishArticleRequest {
 fn articles_system_root() -> Result<PathBuf, (StatusCode, Json<Value>)> {
     crate::app_paths::system_root()
         .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "system root unavailable"))
-}
-
-async fn list_articles_http(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<ArticlesSceneQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_articles_authorized(&state, &query.scene_id)?;
-    let system_root = articles_system_root()?;
-    let articles = crate::articles::list(&system_root).map_err(|error| {
-        plugin_api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "articles_unavailable",
-            &error,
-        )
-    })?;
-    Ok(Json(json!({ "articles": articles })))
-}
-
-async fn read_article_http(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<ReadArticleQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_articles_authorized(&state, &query.scene_id)?;
-    let system_root = articles_system_root()?;
-    let article = crate::articles::read(&system_root, &query.slug)
-        .map_err(|error| plugin_api_error(StatusCode::NOT_FOUND, "article_not_found", &error))?;
-    Ok(Json(serde_json::to_value(article).map_err(|_| {
-        api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Cannot serialize article",
-        )
-    })?))
-}
-
-async fn save_article_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<SaveArticleRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_articles_authorized(&state, &request.scene_id)?;
-    let system_root = articles_system_root()?;
-    crate::articles::save(&system_root, &request.slug, &request.markdown)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "invalid_article", &error))?;
-    Ok(Json(json!({ "ok": true })))
-}
-
-async fn delete_article_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<DeleteArticleRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_articles_authorized(&state, &request.scene_id)?;
-    let system_root = articles_system_root()?;
-    let deleted = crate::articles::delete(&system_root, &request.slug)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "invalid_article", &error))?;
-    Ok(Json(json!({ "deleted": deleted })))
-}
-
-async fn sync_articles_http(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<SyncArticlesRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_articles_authorized(&state, &request.scene_id)?;
-    let system_root = articles_system_root()?;
-    let copied = crate::articles::sync_from_dir(&system_root, &request.source_dir)
-        .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "sync_failed", &error))?;
-    Ok(Json(json!({ "copied": copied })))
 }
 
 async fn get_articles_config_http(
@@ -5512,6 +5415,154 @@ mod tests {
 
         host.stop_and_wait().await.unwrap();
         remove_temp_dir_when_released(&temp).await;
+    }
+
+    #[tokio::test]
+    async fn manages_local_article_library_through_the_host_api() {
+        if !enter_isolated_host_test() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let public = temp.path().join("public");
+        fs::create_dir(&public).unwrap();
+        fs::write(public.join("index.html"), "Synthetic article library").unwrap();
+        let metadata = MetadataStore::open(&temp.path().join("picot.sqlite3")).unwrap();
+        let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(metadata)))));
+        let host = HostServer::start(public, NativePiManager::new(8), auth)
+            .await
+            .unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let list = |scene| {
+            client
+                .get(format!("{}/v2/articles", host.origin()))
+                .query(&[("sceneId", scene)])
+        };
+        let post = |path: &str, body: Value| {
+            client
+                .post(format!("{}/v2/articles/{path}", host.origin()))
+                .json(&body)
+        };
+        let permission = |scene, granted| {
+            host.state
+                .plugins
+                .lock()
+                .unwrap()
+                .set_permission(
+                    scene,
+                    "com.zicode.articles",
+                    "network.fetch",
+                    granted,
+                )
+                .unwrap();
+        };
+        permission("programming", false);
+        let denied = list("programming").send().await.unwrap();
+        assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(
+            denied.json::<Value>().await.unwrap()["error"]["code"],
+            "plugin_not_enabled"
+        );
+        permission("programming", true);
+        host.state
+            .plugins
+            .lock()
+            .unwrap()
+            .set_enabled("programming", "com.zicode.articles", true)
+            .unwrap();
+
+        let markdown =
+            "---\ntitle: Synthetic draft\nslug: \"local-draft\"\ndraft: true\n---\nArticle body\n";
+        let saved = post(
+            "save",
+            json!({
+                "sceneId": "programming", "slug": "local-draft", "markdown": markdown
+            }),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+        assert_eq!(saved["ok"], true);
+        let read = |slug| {
+            client
+                .get(format!("{}/v2/articles/article", host.origin()))
+                .query(&[("sceneId", "programming"), ("slug", slug)])
+        };
+        let article: Value = read("local-draft")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(article["title"], "Synthetic draft");
+        assert_eq!(article["draft"], true);
+        assert_eq!(article["markdown"], markdown);
+
+        let source = temp.path().join("source");
+        fs::create_dir_all(source.join("nested")).unwrap();
+        let imported = b"---\ntitle: Imported only\n---\nImported bytes\n";
+        fs::write(source.join("nested/imported.md"), imported).unwrap();
+        fs::write(source.join("ignored.txt"), "not a Markdown post").unwrap();
+        let synced: Value = post(
+            "sync",
+            json!({"sceneId": "programming", "sourceDir": source}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(synced["copied"], 1);
+        permission("finance", false);
+        let other_scene = list("finance").send().await.unwrap();
+        assert_eq!(other_scene.status(), reqwest::StatusCode::FORBIDDEN);
+        let listed: Value = list("programming")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listed["articles"].as_array().unwrap().len(), 2);
+        let article_dir = crate::articles::article_dir(&crate::app_paths::system_root().unwrap());
+        assert!(article_dir.starts_with(crate::desktop_profile::root().unwrap()));
+        let imported_path = article_dir.join("nested/imported.md");
+        assert_eq!(fs::read(&imported_path).unwrap(), imported);
+        assert_eq!(
+            fs::read(source.join("nested/imported.md")).unwrap(),
+            imported
+        );
+
+        let delete = |slug| post("delete", json!({"sceneId": "programming", "slug": slug}));
+        let deleted: Value = delete("local-draft")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(deleted["deleted"], true);
+        let missing = read("local-draft").send().await.unwrap();
+        assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
+        permission("programming", false);
+        let rejected_delete = delete("imported").send().await.unwrap();
+        assert_eq!(rejected_delete.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(fs::read(&imported_path).unwrap(), imported);
+        host.stop_and_wait().await.unwrap();
     }
 
     #[tokio::test]
