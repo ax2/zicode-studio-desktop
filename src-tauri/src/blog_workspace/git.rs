@@ -1,6 +1,12 @@
 use super::{assets, site};
 use crate::process_command::{new_command, working_directory};
-use std::{collections::BTreeSet, path::Path, process::Stdio, time::Duration};
+use std::{
+    collections::BTreeSet,
+    path::Path,
+    process::{Command, Stdio},
+    time::Duration,
+};
+use tokio::io::AsyncReadExt;
 
 // The integration test additionally connects two disposable repositories by
 // local path. Application sync validates a GitHub origin and limits transport.
@@ -14,7 +20,7 @@ pub(super) struct Status {
     pub pending: bool,
 }
 
-fn run(root: &Path, args: &[&str]) -> Result<String, String> {
+fn git_command(root: &Path, args: &[&str]) -> Command {
     let mut cmd = new_command("git");
     for (key, _) in std::env::vars_os() {
         if key
@@ -46,10 +52,14 @@ fn run(root: &Path, args: &[&str]) -> Result<String, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    cmd
+}
+
+fn run(root: &Path, args: &[&str]) -> Result<String, String> {
     let output = tauri::async_runtime::block_on(async {
         tokio::time::timeout(
             Duration::from_secs(90),
-            tokio::process::Command::from(cmd)
+            tokio::process::Command::from(git_command(root, args))
                 .kill_on_drop(true)
                 .output(),
         )
@@ -61,6 +71,108 @@ fn run(root: &Path, args: &[&str]) -> Result<String, String> {
         return Err("blog_git_failed".into());
     }
     String::from_utf8(output.stdout).map_err(|_| "blog_git_failed".into())
+}
+
+async fn diagnostic_output(root: &Path, args: &[&str], limit: usize) -> Option<Vec<u8>> {
+    let mut child = tokio::process::Command::from(git_command(root, args))
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let mut bytes = Vec::new();
+    child
+        .stdout
+        .take()?
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .ok()?;
+    (bytes.len() <= limit && child.wait().await.ok()?.success()).then_some(bytes)
+}
+
+fn diagnostic_commit(bytes: &[u8]) -> Option<&str> {
+    let id = std::str::from_utf8(bytes).ok()?.trim();
+    (matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(id)
+}
+
+fn changed_display_paths(bytes: &[u8]) -> (BTreeSet<&str>, bool) {
+    let mut paths = BTreeSet::new();
+    let mut incomplete = false;
+    for entry in bytes.split_inclusive(|byte| *byte == 0) {
+        let path = entry
+            .strip_suffix(&[0])
+            .and_then(|path| std::str::from_utf8(path).ok())
+            .filter(|path| {
+                path.len() <= 512
+                    && !path.contains(['\\', ':', '<', '>', '|', '"', '*', '?'])
+                    && !path.chars().any(char::is_control)
+                    && path.split('/').all(|part| {
+                        let part = part.trim_end();
+                        !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git")
+                    })
+            });
+        if let Some(path) = path {
+            paths.insert(path);
+        } else {
+            incomplete = true;
+        }
+    }
+    (paths, incomplete)
+}
+
+async fn divergence_details(root: &Path, local: &str) -> Option<serde_json::Value> {
+    const MAX_DIFF_BYTES: usize = 128 * 1024;
+    const MAX_DISPLAY_PATHS: usize = 20;
+
+    let remote = diagnostic_output(root, &["rev-parse", "--verify", "FETCH_HEAD"], 128).await?;
+    let remote = diagnostic_commit(&remote)?;
+    let base = diagnostic_output(root, &["merge-base", "--all", local, remote], 256).await?;
+    let base = diagnostic_commit(&base)?;
+    if base == local || base == remote {
+        return None;
+    }
+
+    // --relative scopes this to the selected site even inside a larger checkout.
+    let diff = |head| {
+        let args = [
+            "diff",
+            "--relative",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "-z",
+            base,
+            head,
+            "--",
+            ".",
+        ];
+        async move { diagnostic_output(root, &args, MAX_DIFF_BYTES).await }
+    };
+    let (left, right) = tokio::join!(diff(local), diff(remote));
+    let left = left?;
+    let right = right?;
+    let (left, left_incomplete) = changed_display_paths(&left);
+    let (right, right_incomplete) = changed_display_paths(&right);
+    let mut paths: Vec<_> = left
+        .intersection(&right)
+        .copied()
+        .take(MAX_DISPLAY_PATHS + 1)
+        .collect();
+    let truncated = left_incomplete || right_incomplete || paths.len() > MAX_DISPLAY_PATHS;
+    paths.truncate(MAX_DISPLAY_PATHS);
+    Some(serde_json::json!({"paths": paths, "truncated": truncated}))
+}
+
+fn pull_divergence(root: &Path, local: &str) -> String {
+    let details = tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), divergence_details(root, local))
+            .await
+            .ok()
+            .flatten()
+    });
+    match details {
+        Some(details) => format!("blog_git_diverged:{details}"),
+        None => "blog_git_diverged".into(),
+    }
 }
 
 fn head(root: &Path) -> Result<String, String> {
@@ -364,7 +476,7 @@ fn sync_reviewed(
             return Err("blog_git_unpublished".into());
         }
         run(root, &["merge-base", "--is-ancestor", &local, "FETCH_HEAD"])
-            .map_err(|_| "blog_git_diverged")?;
+            .map_err(|_| pull_divergence(root, &local))?;
         run(
             root,
             &["merge", "--ff-only", "--no-overwrite-ignore", "FETCH_HEAD"],

@@ -1,4 +1,4 @@
-use super::{head, pending, run, site, status, sync_reviewed};
+use super::{changed_display_paths, head, pending, run, site, status, sync_reviewed};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -208,4 +208,143 @@ fn unpublished_pending_revision_stays_available_when_the_peer_diverges() {
         fs::read_to_string(checkouts.second.join(ARTICLE)).unwrap(),
         SECOND_REVISION
     );
+}
+
+fn commit_files(repo: &Path, files: &[(&str, &str)]) -> String {
+    for (path, content) in files {
+        let path = repo.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    run(repo, &["add", "--", "."]).unwrap();
+    run(repo, &["commit", "-m", "Edit owned fixture files"]).unwrap();
+    head(repo).unwrap()
+}
+
+fn pull(repo: &Path) -> Result<(), String> {
+    sync_reviewed(repo, "main", "pull", vec![], &[], &[])
+}
+
+fn pull_details(repo: &Path) -> serde_json::Value {
+    let error = pull(repo).unwrap_err();
+    serde_json::from_str(error.strip_prefix("blog_git_diverged:").unwrap()).unwrap()
+}
+
+#[test]
+fn pull_reports_only_shared_changes_under_the_selected_site() {
+    const SITE: &str = "nested-site";
+    const SITE_ARTICLE: &str = "nested-site/src/content/blog/article with spaces.md";
+    const OUTSIDE: &str = "outside.md";
+    let checkouts = Checkouts::new();
+    let first_site = checkouts.first.join(SITE);
+    let second_site = checkouts.second.join(SITE);
+    let common = commit_files(
+        &checkouts.first,
+        &[(SITE_ARTICLE, "original"), (OUTSIDE, "original")],
+    );
+    run(&checkouts.first, &["push", "origin", "main"]).unwrap();
+    fs::create_dir(&second_site).unwrap();
+    pull(&second_site).unwrap();
+    assert_eq!(head(&checkouts.second).unwrap(), common);
+
+    let first = commit_files(
+        &checkouts.first,
+        &[(SITE_ARTICLE, FIRST_REVISION), (OUTSIDE, "first outside")],
+    );
+    let second = commit_files(
+        &checkouts.second,
+        &[(SITE_ARTICLE, SECOND_REVISION), (OUTSIDE, "second outside")],
+    );
+    run(&checkouts.second, &["push", "origin", "main"]).unwrap();
+
+    assert_eq!(
+        pull_details(&first_site),
+        serde_json::json!({
+            "paths": ["src/content/blog/article with spaces.md"], "truncated": false,
+        })
+    );
+    assert_eq!(head(&checkouts.first).unwrap(), first);
+    assert_eq!(head(&checkouts.second).unwrap(), second);
+    assert_eq!(head(&checkouts.origin).unwrap(), second);
+    assert_eq!(
+        fs::read_to_string(checkouts.first.join(SITE_ARTICLE)).unwrap(),
+        FIRST_REVISION
+    );
+    assert_eq!(
+        fs::read_to_string(checkouts.second.join(SITE_ARTICLE)).unwrap(),
+        SECOND_REVISION
+    );
+    assert_eq!(
+        fs::read_to_string(checkouts.first.join(OUTSIDE)).unwrap(),
+        "first outside"
+    );
+}
+
+#[test]
+fn pull_distinguishes_local_ahead_from_disjoint_divergence() {
+    let checkouts = Checkouts::new();
+    let first = commit_files(&checkouts.first, &[(ARTICLE, FIRST_REVISION)]);
+    assert_eq!(pull(&checkouts.first).unwrap_err(), "blog_git_diverged");
+
+    let other_article = "src/content/blog/second.md";
+    let second = commit_files(&checkouts.second, &[(other_article, SECOND_REVISION)]);
+    run(&checkouts.second, &["push", "origin", "main"]).unwrap();
+    assert_eq!(
+        pull_details(&checkouts.first),
+        serde_json::json!({"paths": [], "truncated": false})
+    );
+    assert_eq!(head(&checkouts.first).unwrap(), first);
+    assert_eq!(head(&checkouts.origin).unwrap(), second);
+    assert!(!checkouts.first.join(other_article).exists());
+}
+
+#[test]
+fn pull_caps_the_number_of_displayed_paths() {
+    let checkouts = Checkouts::new();
+    let paths: Vec<_> = (0..22)
+        .map(|i| format!("src/content/blog/{i:02}.md"))
+        .collect();
+    let files = |content| {
+        paths
+            .iter()
+            .map(|path| (path.as_str(), content))
+            .collect::<Vec<_>>()
+    };
+    commit_files(&checkouts.first, &files(FIRST_REVISION));
+    commit_files(&checkouts.second, &files(SECOND_REVISION));
+    run(&checkouts.second, &["push", "origin", "main"]).unwrap();
+    assert_eq!(
+        pull_details(&checkouts.first),
+        serde_json::json!({"paths": &paths[..20], "truncated": true})
+    );
+}
+
+#[test]
+fn pull_marks_a_hidden_shared_path_as_incomplete() {
+    let checkouts = Checkouts::new();
+    let hidden = format!("src/content/blog/{}.md", "文".repeat(172));
+    commit_files(
+        &checkouts.first,
+        &[(ARTICLE, FIRST_REVISION), (&hidden, FIRST_REVISION)],
+    );
+    commit_files(&checkouts.second, &[(&hidden, SECOND_REVISION)]);
+    run(&checkouts.second, &["push", "origin", "main"]).unwrap();
+    assert_eq!(
+        pull_details(&checkouts.first),
+        serde_json::json!({"paths": [], "truncated": true})
+    );
+}
+
+#[test]
+fn diagnostic_paths_omit_invalid_and_non_site_relative_entries() {
+    let (paths, incomplete) = changed_display_paths(
+        b"folder/with spaces.md\0/absolute.md\0C:drive.md\0outside/../file.md\0back\\slash.md\0new\nline.md\0.git /config\0\xff\0unterminated.md",
+    );
+    assert_eq!(
+        paths.into_iter().collect::<Vec<_>>(),
+        ["folder/with spaces.md"]
+    );
+    assert!(incomplete);
+    assert!(!changed_display_paths(b"single.md\0").1);
+    assert!(!changed_display_paths(b"").1);
 }

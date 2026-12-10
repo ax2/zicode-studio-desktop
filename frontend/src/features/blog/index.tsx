@@ -12,7 +12,7 @@ import {
 import { BlogDraftPreview } from "./BlogDraftPreview";
 import { LocalSiteBuild } from "./LocalSiteBuild";
 import { LocalSitePublish } from "./LocalSitePublish";
-import { messageForError } from "./messages";
+import { messageForError, type PullDivergence, readPullDivergence } from "./messages";
 import { type DefaultHomepage, SiteDetails } from "./SiteDetails";
 import { SyncArticles } from "./SyncArticles";
 
@@ -90,6 +90,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   const [revision, setRevision] = useState(0);
   const [picks, setPicks] = useState<string | null>(null);
   const [status, setStatus] = useState("");
+  const [pullDivergence, setPullDivergence] = useState<PullDivergence | null>(null);
   const [busy, setBusy] = useState(false);
   const [builtSite, setBuiltSite] = useState<{ root: string; id: string | null; active: boolean } | null>(null);
   const lock = useRef(false);
@@ -99,6 +100,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     lock.current = true;
     setBusy(true);
     setStatus("");
+    setPullDivergence(null);
     try {
       await work();
     } catch (error) {
@@ -247,7 +249,21 @@ export function Blog({ invoke }: { invoke: Invoke }) {
             disabled={busy || dirty}
             onClick={() =>
               void run(async () => {
-                const next = await invoke<Site>({ action: "pull", site: root });
+                let next: Site;
+                try {
+                  next = await invoke<Site>({ action: "pull", site: root });
+                } catch (error) {
+                  const divergence = readPullDivergence(error);
+                  if (!divergence) throw error;
+                  setPullDivergence(divergence);
+                  let note = "";
+                  if (divergence.paths === null)
+                    note = t("Studio could not compare the files changed on both branches.");
+                  else if (divergence.truncated) note = t("The file list is incomplete.");
+                  else if (!divergence.paths.length) note = t("No shared file changes were found in this site.");
+                  setStatus([t(divergence.message), note].filter(Boolean).join(" "));
+                  return;
+                }
                 setEdit(null);
                 await loadSite(next);
                 setStatus(t("Pulled latest articles"));
@@ -262,6 +278,20 @@ export function Blog({ invoke }: { invoke: Invoke }) {
         <p role="status" className="blog-status">
           {status}
         </p>
+      )}
+      {!!pullDivergence?.paths?.length && (
+        <details className="blog-status">
+          <summary>
+            {t("Files changed in both branches")} ({pullDivergence.paths.length})
+          </summary>
+          <ul aria-label={t("Files changed in both branches")}>
+            {pullDivergence.paths.map((path) => (
+              <li key={path}>
+                <bdi translate="no">{path}</bdi>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {root && site && (
         <div className="blog-layout">
