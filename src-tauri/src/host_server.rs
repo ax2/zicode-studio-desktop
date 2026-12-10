@@ -5594,7 +5594,7 @@ fn now_seconds() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_public_ip, lan_qr_issuer_allowed, messages_from_entries_response, HostServer,
+        is_public_ip, lan_qr_issuer_allowed, messages_from_entries_response, HostMode, HostServer,
     };
     use crate::metadata_store::MetadataStore;
     use crate::native_pi_manager::NativePiManager;
@@ -7286,8 +7286,56 @@ mod tests {
         remove_temp_dir_when_released(&temp).await;
     }
 
+    // Studio's profile is process-wide. Run only this test in the child before
+    // starting the Host, so other tests keep their own profiles and credentials.
+    fn enter_isolated_websocket_test() -> bool {
+        const CHILD: &str = "ZICODE_TEST_WEBSOCKET_CHILD";
+        let thread = std::thread::current();
+        let name = thread.name().expect("named Rust test thread");
+        if std::env::var(CHILD).as_deref() == Ok(name) {
+            let sandbox = std::env::temp_dir().canonicalize().unwrap();
+            assert!(sandbox.join("websocket-fixture").is_file());
+            let profile = sandbox.join("profile");
+            crate::desktop_profile::initialize([
+                "--isolated-profile".into(),
+                profile.clone().into_os_string(),
+            ])
+            .unwrap();
+            assert_eq!(
+                crate::desktop_profile::root().unwrap(),
+                profile.canonicalize().unwrap()
+            );
+            assert!(!crate::desktop_profile::system_credentials_enabled());
+            return true;
+        }
+        let sandbox = tempfile::Builder::new()
+            .prefix("studio-host-websocket-")
+            .tempdir()
+            .unwrap();
+        fs::write(sandbox.path().join("websocket-fixture"), b"isolated test").unwrap();
+        let child = crate::process_command::new_command(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, name)
+            .env("TEMP", sandbox.path())
+            .env("TMP", sandbox.path())
+            .env("TMPDIR", sandbox.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains("1 passed; 0 failed;"),
+            "isolated {name} failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        sandbox.close().unwrap();
+        false
+    }
+
     #[tokio::test]
     async fn sends_runtime_events_only_after_an_explicit_target_subscription() {
+        if !enter_isolated_websocket_test() {
+            return;
+        }
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -7301,7 +7349,15 @@ mod tests {
         let runtimes = NativePiManager::new(32);
         let target = RuntimeTarget::new("workspace-a", "session-a", "instance-a");
         let mut fake = runtimes.register_in_memory(target.clone()).unwrap();
-        let host = HostServer::start(public, runtimes, auth).await.unwrap();
+        let host = HostServer::start_with_mode(
+            public,
+            runtimes,
+            auth,
+            Default::default(),
+            HostMode::IsolatedDesktop,
+        )
+        .await
+        .unwrap();
         let ws_url = host.origin().replace("http://", "ws://") + "/v2/ws";
         let (mut socket, _) = tokio_tungstenite::connect_async(ws_url).await.unwrap();
         socket
@@ -7358,6 +7414,9 @@ mod tests {
         use webrtc::peer_connection::configuration::RTCConfiguration;
         use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 
+        if !enter_isolated_websocket_test() {
+            return;
+        }
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -7371,7 +7430,15 @@ mod tests {
         let runtimes = NativePiManager::new(32);
         let target = RuntimeTarget::new("workspace-a", "session-a", "instance-a");
         let mut fake = runtimes.register_in_memory(target.clone()).unwrap();
-        let host = HostServer::start(public, runtimes, auth).await.unwrap();
+        let host = HostServer::start_with_mode(
+            public,
+            runtimes,
+            auth,
+            Default::default(),
+            HostMode::IsolatedDesktop,
+        )
+        .await
+        .unwrap();
         let state_weak = Arc::downgrade(&host.state);
         let ws_url = host.origin().replace("http://", "ws://") + "/v2/ws";
         let (mut socket, _) = tokio_tungstenite::connect_async(ws_url).await.unwrap();
@@ -7569,6 +7636,9 @@ mod tests {
     async fn rejects_unauthenticated_websocket_upgrades_from_a_foreign_web_origin() {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
+        if !enter_isolated_websocket_test() {
+            return;
+        }
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -7579,9 +7649,15 @@ mod tests {
         fs::write(public.join("index.html"), "ZiCode Studio Desktop").unwrap();
         let metadata = MetadataStore::open(&temp.join("picot.sqlite3")).unwrap();
         let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(metadata)))));
-        let host = HostServer::start(public, NativePiManager::new(32), auth)
-            .await
-            .unwrap();
+        let host = HostServer::start_with_mode(
+            public,
+            NativePiManager::new(32),
+            auth,
+            Default::default(),
+            HostMode::IsolatedDesktop,
+        )
+        .await
+        .unwrap();
         let ws_url = host.origin().replace("http://", "ws://") + "/v2/ws";
         let mut request = ws_url.into_client_request().unwrap();
         request.headers_mut().insert(
@@ -7603,6 +7679,9 @@ mod tests {
 
     #[tokio::test]
     async fn replays_startup_extension_ui_and_routes_the_owners_response_exactly_once() {
+        if !enter_isolated_websocket_test() {
+            return;
+        }
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -7627,7 +7706,15 @@ mod tests {
         .unwrap();
         tokio::task::yield_now().await;
 
-        let host = HostServer::start(public, runtimes, auth).await.unwrap();
+        let host = HostServer::start_with_mode(
+            public,
+            runtimes,
+            auth,
+            Default::default(),
+            HostMode::IsolatedDesktop,
+        )
+        .await
+        .unwrap();
         let ws_url = host.origin().replace("http://", "ws://") + "/v2/ws";
         let (mut socket, _) = tokio_tungstenite::connect_async(ws_url).await.unwrap();
         socket
