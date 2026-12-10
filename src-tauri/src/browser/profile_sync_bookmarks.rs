@@ -133,17 +133,59 @@ impl Tree {
     }
 
     pub(super) fn append(self, mut library: Library) -> Result<Library, String> {
-        let mut existing = bookmarks::entries(&mut library)
-            .map(|(id, _, _)| Uuid::parse_str(id))
-            .collect::<Result<HashSet<_>, _>>()
-            .map_err(|_| INVALID)?;
         let offset = bookmarks::entries(&mut library)
             .filter_map(|(_, _, position)| *position)
             .max()
             .map_or(0, |rank| rank + 1);
+        let mut existing = HashMap::new();
+        for folder in &library.folders {
+            let id = Uuid::parse_str(&folder.id).map_err(|_| INVALID)?;
+            existing
+                .entry(id)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(folder));
+        }
+        for bookmark in &library.bookmarks {
+            existing.insert(Uuid::parse_str(&bookmark.id).map_err(|_| INVALID)?, None);
+        }
+
+        let parent_ids: HashSet<_> = self
+            .folders
+            .iter()
+            .filter_map(|folder| folder.parent_id.as_deref())
+            .chain(
+                self.bookmarks
+                    .iter()
+                    .filter_map(|bookmark| bookmark.folder_id.as_deref()),
+            )
+            .collect();
+        let mut reused = HashSet::new();
+        for folder in &self.folders {
+            let id = Uuid::parse_str(&folder.id).map_err(|_| INVALID)?;
+            if let Some(stored) = existing.get(&id) {
+                // An exact ancestor only provides context. Its position stays local.
+                if !parent_ids.contains(folder.id.as_str())
+                    || !stored.is_some_and(|stored| {
+                        stored.id == folder.id
+                            && stored.title == folder.title
+                            && stored.parent_id == folder.parent_id
+                    })
+                {
+                    return Err(COLLISION.into());
+                }
+                reused.insert(folder.id.clone());
+            }
+        }
+
         let mut incoming = self.into_library();
+        incoming
+            .folders
+            .retain(|folder| !reused.contains(&folder.id));
         for (id, _, position) in bookmarks::entries(&mut incoming) {
-            if !existing.insert(Uuid::parse_str(id).map_err(|_| INVALID)?) {
+            if existing
+                .insert(Uuid::parse_str(id).map_err(|_| INVALID)?, None)
+                .is_some()
+            {
                 return Err(COLLISION.into());
             }
             *position = Some(position.ok_or(INVALID)? + offset);
