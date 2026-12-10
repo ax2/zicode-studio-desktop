@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+import { createBuiltinHistoryGateway } from "../../../frontend/src/features/idphoto/IdPhotoHistory";
+import { createAuthenticatedHostFetch } from "../features/remote-auth.js";
 import { IDPHOTO_HISTORY_PACKAGE_ID, mountIdPhotoHistoryPackage } from "./idphoto-history-entry.js";
 
 const originalId = "com.zicode.idphoto";
@@ -81,4 +83,19 @@ it("hides history during original revocation or scope changes and unmounts on le
     f.container.remove();
   }
   expect(f.viewHost.deactivate).toHaveBeenLastCalledWith(IDPHOTO_HISTORY_PACKAGE_ID);
+});
+
+it("uses the authenticated desktop transport for built-in list and PNG preview", async () => {
+  const sheet = "idphoto-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png";
+  const fetchImpl = vi.fn(async (url, init) => {
+    expect(init.headers.get("x-zicode-desktop-token")).toBe("fixture-desktop-token");
+    const query = new URL(url).searchParams;
+    return query.has("fileName")
+      ? Response.json({ fileName: sheet, png: "AAAA" })
+      : Response.json({ items: [{ fileName: sheet, modifiedAt: null }], hasMore: false });
+  });
+  const hostFetch = createAuthenticatedHostFetch({ location: window.location, desktopToken: "fixture-desktop-token", fetchImpl });
+  const gateway = createBuiltinHistoryGateway({ workspaceId: "first", sceneId: "programming" }, hostFetch);
+  expect((await gateway.list(0)).items[0].fileName).toBe(sheet);
+  expect(await gateway.preview(sheet)).toEqual({ fileName: sheet, png: "AAAA" });
 });

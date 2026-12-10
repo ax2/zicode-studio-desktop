@@ -223,24 +223,29 @@ function IdPhotoNav({ store }: { store: IdPhotoStore }) {
 }
 
 type HistoryMode = "package" | "builtin" | "denied";
-type MountHistory = (container: HTMLElement, onMounted: (mode: HistoryMode) => void) => () => void;
+interface HistoryEntry {
+  fetch: typeof fetch;
+  mount?(container: HTMLElement, onMounted: (mode: HistoryMode) => void): () => void;
+}
 
-function HistorySurface({ scope, mountHistory }: { scope: HistoryScope; mountHistory?: MountHistory }) {
+export type IdPhotoAppOptions = IdPhotoOptions & { history?: HistoryEntry };
+
+function HistorySurface({ scope, history }: { scope: HistoryScope; history: HistoryEntry }) {
   const container = useRef<HTMLDivElement>(null);
-  const [mode, setMode] = useState<HistoryMode | null>(mountHistory ? null : "builtin");
+  const [mode, setMode] = useState<HistoryMode | null>(history.mount ? null : "builtin");
   const { sceneId, workspaceId } = scope;
-  const gateway = useMemo(() => createBuiltinHistoryGateway({ sceneId, workspaceId }), [sceneId, workspaceId]);
+  const gateway = useMemo(() => createBuiltinHistoryGateway({ sceneId, workspaceId }, history.fetch), [sceneId, workspaceId, history.fetch]);
   useEffect(() => {
-    if (!container.current || !mountHistory) return;
-    return mountHistory(container.current, setMode);
-  }, [mountHistory]);
+    if (!container.current || !history.mount) return;
+    return history.mount(container.current, setMode);
+  }, [history]);
   return <>
     <div ref={container} hidden={mode !== "package"} />
     {mode === "builtin" ? <IdPhotoHistory gateway={gateway} /> : null}
     {mode === "denied" ? <p role="alert">{t("ID Photo history access was revoked.")}</p> : null}
   </>;
 }
-function IdPhotoMain({ store, scope, mountHistory }: { store: IdPhotoStore; scope: HistoryScope; mountHistory?: MountHistory }) {
+function IdPhotoMain({ store, scope, history }: { store: IdPhotoStore; scope: HistoryScope; history?: HistoryEntry }) {
   const [showHistory, setShowHistory] = useState(false);
   const photo = store((state) => state.photo);
   const photoName = store((state) => state.photoName);
@@ -276,12 +281,12 @@ function IdPhotoMain({ store, scope, mountHistory }: { store: IdPhotoStore; scop
     if (file) void store.getState().readPhoto(file);
   };
 
-  if (showHistory) {
+  if (showHistory && history) {
     return <div className="idphoto-main">
       <header className="idphoto-header"><h1>{t("Saved layouts")}</h1>
         <button type="button" className="ui-button ui-button--secondary" onClick={() => setShowHistory(false)}>{t("Back to layout")}</button>
       </header>
-      <HistorySurface key={JSON.stringify([scope.sceneId, scope.workspaceId])} scope={scope} mountHistory={mountHistory} />
+      <HistorySurface key={JSON.stringify([scope.sceneId, scope.workspaceId])} scope={scope} history={history} />
     </div>;
   }
 
@@ -294,8 +299,8 @@ function IdPhotoMain({ store, scope, mountHistory }: { store: IdPhotoStore; scop
   return (
     <div className="idphoto-main">
       <header className="idphoto-header">
-        <button type="button" className="ui-button ui-button--secondary idphoto-history-open"
-          onClick={() => setShowHistory(true)}>{t("Saved layouts")}</button>
+        {history ? <button type="button" className="ui-button ui-button--secondary idphoto-history-open"
+          onClick={() => setShowHistory(true)}>{t("Saved layouts")}</button> : null}
         <div>
           <h1>{t("ID Photo Layout")}</h1>
           <p>
@@ -677,7 +682,7 @@ function IdPhotoMain({ store, scope, mountHistory }: { store: IdPhotoStore; scop
   );
 }
 
-export function createIdPhotoApp(options: IdPhotoOptions & { mountHistory?: MountHistory }): IdPhotoAppApi {
+export function createIdPhotoApp(options: IdPhotoAppOptions): IdPhotoAppApi {
   const store = createIdPhotoStore(options);
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
@@ -687,7 +692,7 @@ export function createIdPhotoApp(options: IdPhotoOptions & { mountHistory?: Moun
     },
     renderContent(container) {
       contentRoot = mountPluginSurface(container,
-        <IdPhotoMain store={store} scope={options.getTarget()} mountHistory={options.mountHistory} />, contentRoot);
+        <IdPhotoMain store={store} scope={options.getTarget()} history={options.history} />, contentRoot);
     },
     deactivate() {
       contentRoot?.unmount();

@@ -1084,11 +1084,12 @@ const automationApp = setupAutomationApp({
   notifySystem: (title, message) => notifyDesktop(title, message),
 });
 const idphotoApp = setupIdPhotoApp({
-  mountHistory: remoteAuth.clientType === "desktop"
-    ? (container, onMounted) => mountIdPhotoHistoryPackage({
-        registry: pluginRegistry, viewHost: pluginViewHost, getTarget: () => target, container, onMounted,
-      })
-    : undefined,
+  history: remoteAuth.clientType === "desktop" && remoteAuth.desktopToken ? {
+    fetch: hostFetch,
+    mount: (container, onMounted) => mountIdPhotoHistoryPackage({
+      registry: pluginRegistry, viewHost: pluginViewHost, getTarget: () => target, container, onMounted,
+    }),
+  } : undefined,
   getTarget: () => ({
     sceneId: target.sceneId,
     workspaceId: target.workspaceId,

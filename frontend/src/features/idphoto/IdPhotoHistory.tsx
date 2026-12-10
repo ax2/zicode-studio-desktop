@@ -31,7 +31,7 @@ const PAGE_SIZE = 100;
 
 export function createBuiltinHistoryGateway(
   scope: HistoryScope,
-  fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
+  fetchImpl: typeof fetch,
   location: Location = globalThis.location,
 ): IdPhotoHistoryGateway {
   async function request<T>(params: Record<string, string>): Promise<T> {

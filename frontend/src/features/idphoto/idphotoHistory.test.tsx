@@ -9,10 +9,10 @@ const second = "idphoto-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png";
 const scope = { sceneId: "programming", workspaceId: "workspace-a" };
 
 beforeEach(() => setLocale("en"));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(cleanup);
 
 it("loads saved layouts from the existing app and downloads only the selected output", async () => {
-  const fetch = vi.fn(async (url: URL | string) => {
+  const fetch = vi.fn(async (url: RequestInfo | URL) => {
     const parsed = new URL(String(url));
     if (parsed.searchParams.has("fileName")) return Response.json({ fileName: second, png: "BBBB" });
     return Response.json({
@@ -20,11 +20,11 @@ it("loads saved layouts from the existing app and downloads only the selected ou
       hasMore: false,
     });
   });
-  vi.stubGlobal("fetch", fetch);
   const root = document.createElement("div");
   document.body.append(root);
   const app = createIdPhotoApp({
     gateway: { layout: vi.fn() },
+    history: { fetch },
     getTarget: () => scope,
     notify: vi.fn(),
   });
@@ -64,4 +64,22 @@ it("ignores an earlier PNG preview after selecting another saved layout", async 
   expect((await screen.findByRole("img", { name: "Saved layout preview" })).getAttribute("src")).toBe("data:image/png;base64,BBBB");
   await act(async () => resolveFirst?.({ fileName: first, png: "AAAA" }));
   expect(screen.getByRole("img", { name: "Saved layout preview" }).getAttribute("src")).toBe("data:image/png;base64,BBBB");
+});
+
+it("keeps the saved-layout entry out of clients without a desktop history transport", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const app = createIdPhotoApp({
+    gateway: { layout: vi.fn() },
+    getTarget: () => scope,
+    notify: vi.fn(),
+  });
+  try {
+    await act(async () => app.renderContent(root));
+    expect(screen.getByRole("heading", { name: "ID Photo Layout" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Saved layouts" })).toBeNull();
+  } finally {
+    await act(async () => app.destroy());
+    root.remove();
+  }
 });

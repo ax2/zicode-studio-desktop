@@ -81,6 +81,15 @@ async fn idphoto_history_package_renders_legacy_files_and_falls_back_without_wri
     let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(
         MetadataStore::open(&temp.path().join("metadata.sqlite3")).unwrap(),
     )))));
+    let paired_token = {
+        let mut auth = auth.lock().unwrap();
+        let pairing = auth.create_pairing(1_000);
+        let token = auth
+            .exchange(&pairing.token, "paired-device", "History fixture", 1_001)
+            .unwrap();
+        assert!(auth.authorize(&token).is_ok());
+        token
+    };
     let host = HostServer::start_with_mode(
         public,
         NativePiManager::new(4),
@@ -169,6 +178,31 @@ async fn idphoto_history_package_renders_legacy_files_and_falls_back_without_wri
         };
     let uninstall = || post("/v2/plugins/uninstall", json!({"pluginId": PACKAGE_ID}));
     response_json(enable(LEGACY_ID, true), StatusCode::OK).await;
+    let anonymous_history = || {
+        client
+            .get(format!("{}/v2/idphoto/history", host.origin()))
+            .query(&[("sceneId", SCENE), ("workspaceId", FIRST)])
+    };
+    for request in [
+        anonymous_history(),
+        anonymous_history().query(&[("fileName", SHARED)]),
+        anonymous_history().bearer_auth(&paired_token),
+        anonymous_history()
+            .query(&[("fileName", SHARED)])
+            .header("cookie", format!("zicode_device_token={paired_token}")),
+    ] {
+        let denied = response_json(request, StatusCode::FORBIDDEN).await;
+        assert_eq!(denied["error"]["code"], "desktop_only");
+        assert!(denied.get("items").is_none() && denied.get("png").is_none());
+    }
+    let history = response_json(builtin_history(FIRST), StatusCode::OK).await;
+    assert_eq!(history["items"][0]["fileName"], NEWER);
+    let preview = response_json(
+        builtin_history(FIRST).query(&[("fileName", SHARED)]),
+        StatusCode::OK,
+    )
+    .await;
+    assert_preview(&preview, first_color);
 
     let altered = temp.path().join("altered");
     fs::create_dir_all(altered.join("views")).unwrap();
