@@ -162,3 +162,49 @@ try {
     ambiguous: 2,
   });
 });
+
+windows("cleans a verified candidate in strict mode with or without a transfer report", () => {
+  const script = `
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$parseErrors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile(
+  (Join-Path $PWD 'scripts/receive-windows-candidate.ps1'), [ref]$null, [ref]$parseErrors
+)
+if ($parseErrors) { throw 'Production receiver did not parse.' }
+$branch = @($ast.EndBlock.Statements | Where-Object {
+  $_ -is [Management.Automation.Language.IfStatementAst] -and $_.Extent.Text -like 'if ($report*installation*) {*'
+})
+if ($branch.Count -ne 1) { throw 'Cannot locate the receiver archive cleanup.' }
+$cleanArchive = [scriptblock]::Create($branch[0].Extent.Text)
+$rechecks = @()
+function Clear-VerifiedCandidateArchive($artifact, $directory, [switch]$RecheckDigest) {
+  $script:rechecks += $RecheckDigest.IsPresent
+  return $true
+}
+$metadata = @{ artifacts = @{ candidate = 1 } }
+$destination = Get-Item -LiteralPath $PWD
+$report = [ordered]@{ receipt = @{ size = 1 } }
+. $cleanArchive
+$receiptOnly = $rechecks.Count
+
+$report = [ordered]@{ installation = @{ verified = $true }; candidate = [ordered]@{ path = 'archive.zip'; bytes = 1 } }
+. $cleanArchive
+$hasArchivePath = $report.candidate.Contains('path')
+
+$report = [ordered]@{ installation = @{ verified = $true }; reusedInstaller = $true }
+. $cleanArchive
+[ordered]@{ receiptOnlyCalls = $receiptOnly; hasArchivePath = $hasArchivePath; rechecks = $rechecks } |
+  ConvertTo-Json -Compress
+`;
+  const report = execFileSync(
+    "pwsh.exe",
+    ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+    { encoding: "utf8", timeout: 20_000, windowsHide: true },
+  );
+  expect(JSON.parse(report)).toEqual({
+    receiptOnlyCalls: 0,
+    hasArchivePath: false,
+    rechecks: [false, true],
+  });
+});
