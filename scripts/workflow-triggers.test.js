@@ -128,7 +128,16 @@ describe("GitHub build triggers", () => {
     expect(yaml).toContain("persist-credentials: false");
     expect(yaml).toContain("package-manager-cache: false");
     expect(yaml).toMatch(/name: Check Rust on Windows\s+if: steps\.plan\.outputs\.rust == 'true'/);
-    expect(yaml).toContain("cargo check --locked");
+    const steps = parse(yaml).jobs.platform.steps;
+    const rustToolchain = steps.find((step) => step.uses === "dtolnay/rust-toolchain@stable");
+    expect(rustToolchain).toMatchObject({
+      if: "steps.plan.outputs.rust == 'true'",
+      with: { components: "clippy" },
+    });
+    const rustCommands = steps.filter((step) => /^cargo (?:check|clippy)\b/.test(step.run ?? ""));
+    expect(rustCommands.map((step) => step.run)).toEqual([
+      "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+    ]);
     expect(yaml).not.toMatch(/pull_request_target|cargo build|bun run (?:build|fetch:pi)/);
     const cacheSteps = parse(yaml).jobs.platform.steps.filter((step) =>
       step.uses?.startsWith("actions/cache"),
