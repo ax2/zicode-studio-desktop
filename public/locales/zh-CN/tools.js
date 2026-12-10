@@ -221,6 +221,8 @@ export default {
   "Download encoded text": "下载编码文本",
   "Download JWT report": "下载 JWT 报告",
   "Download processed text": "下载整理后的文本",
+  "Download ASCII art text": "下载字符画文本",
+  "Unsupported characters: {count}": "不支持的字符：{count}",
   "Download text statistics": "下载文本统计报告",
   "Import JSON string file…": "导入 JSON 字符串文件…",
   "JSON string file": "JSON 字符串文件",
