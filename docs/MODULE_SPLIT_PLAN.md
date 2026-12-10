@@ -177,6 +177,7 @@ The LAN and public HTTP authentication middleware lives in
 Shutdown signals, draining, and final listener cleanup live in `host_server/lifecycle.rs`.
 Session listing, backup export and restore live in `host_server/session_routes.rs`.
 Single-note operations and attachment transfer live in `host_server/notes_entry_routes.rs`.
+Folder, external file, and single Markdown imports live in `host_server/notes_import_routes.rs`.
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
 The loopback model gateway and its streaming response handling live in
 `host_server/model_gateway_http.rs`.

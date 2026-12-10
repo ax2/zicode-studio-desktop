@@ -1,0 +1,239 @@
+//! Folder, external file and single Markdown imports through the desktop Host.
+use super::{
+    ensure_notes_authorized, notes_api_error, notes_unavailable, ExportAllNotesQuery, HostState,
+    MAX_BACKUP_HTTP_BODY_BYTES,
+};
+use crate::notes_vault::{NotesError, NotesVault};
+use axum::{
+    body::Bytes,
+    extract::{DefaultBodyLimit, Query, State},
+    http::StatusCode,
+    routing::post,
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+
+pub(super) fn routes() -> Router<Arc<HostState>> {
+    Router::new()
+        .route(
+            "/v2/notes/import-folder",
+            post(import_notes_folder).layer(DefaultBodyLimit::max(MAX_BACKUP_HTTP_BODY_BYTES)),
+        )
+        .route(
+            "/v2/notes/import-external",
+            post(import_external_notes).layer(DefaultBodyLimit::max(MAX_BACKUP_HTTP_BODY_BYTES)),
+        )
+        .route("/v2/notes/import-markdown", post(import_markdown_note))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportMarkdownRequest {
+    workspace_id: String,
+    scene_id: String,
+    notebook_id: String,
+    file_name: String,
+    markdown: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExternalNotesImportQuery {
+    #[serde(flatten)]
+    scope: ExportAllNotesQuery,
+    file_name: String,
+    #[serde(default)]
+    confirmed_digest: Option<String>,
+}
+
+async fn import_external_notes(
+    State(state): State<Arc<HostState>>,
+    Query(query): Query<ExternalNotesImportQuery>,
+    bytes: Bytes,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    ensure_notes_authorized(
+        &state,
+        &query.scope.scene_id,
+        query.confirmed_digest.is_some(),
+    )?;
+    let mut reviewed_input = Sha256::new();
+    reviewed_input.update(query.scope.workspace_id.as_bytes());
+    reviewed_input.update([0]);
+    reviewed_input.update(query.file_name.as_bytes());
+    reviewed_input.update([0]);
+    reviewed_input.update(&bytes);
+    let digest = format!("{:x}", reviewed_input.finalize());
+    verify_import_digest(query.confirmed_digest.as_deref(), &digest)?;
+    let vault = state
+        .notes
+        .lock()
+        .map_err(|_| notes_unavailable())?
+        .scoped(&query.scope.workspace_id)
+        .map_err(notes_api_error)?;
+    tokio::task::spawn_blocking(move || {
+        let (bundle, warnings) =
+            crate::notes_vault::prepare_external_import(&query.file_name, bytes.as_ref())
+                .map_err(notes_api_error)?;
+        finish_external_import(
+            vault,
+            bundle,
+            warnings,
+            digest,
+            query.confirmed_digest.is_some(),
+        )
+    })
+    .await
+    .map_err(|_| notes_unavailable())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FolderNotesImportQuery {
+    #[serde(flatten)]
+    scope: ExportAllNotesQuery,
+    #[serde(default)]
+    confirmed_digest: Option<String>,
+}
+
+async fn import_notes_folder(
+    State(state): State<Arc<HostState>>,
+    Query(query): Query<FolderNotesImportQuery>,
+    mut multipart: axum::extract::Multipart,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    ensure_notes_authorized(
+        &state,
+        &query.scope.scene_id,
+        query.confirmed_digest.is_some(),
+    )?;
+    let mut files = std::collections::BTreeMap::new();
+    let mut total_bytes = 0usize;
+    let bad_upload = || {
+        notes_api_error(NotesError::new(
+            "invalid_parameters",
+            "Invalid Markdown folder upload",
+        ))
+    };
+    while let Some(field) = multipart.next_field().await.map_err(|_| bad_upload())? {
+        if files.len() >= crate::notes_vault::MAX_FOLDER_FILES {
+            return Err(notes_api_error(NotesError::new(
+                "payload_too_large",
+                "The selected folder contains more than 4,096 files",
+            )));
+        }
+        let path = field.name().ok_or_else(bad_upload)?.to_owned();
+        if path.len() > 1024 || files.contains_key(&path) {
+            return Err(bad_upload());
+        }
+        let bytes = field.bytes().await.map_err(|_| bad_upload())?;
+        total_bytes += bytes.len();
+        if total_bytes > crate::notes_vault::MAX_FOLDER_BYTES {
+            return Err(notes_api_error(NotesError::new(
+                "payload_too_large",
+                "The selected folder exceeds 64 MiB",
+            )));
+        }
+        files.insert(path, bytes);
+    }
+    let vault = state
+        .notes
+        .lock()
+        .map_err(|_| notes_unavailable())?
+        .scoped(&query.scope.workspace_id)
+        .map_err(notes_api_error)?;
+    tokio::task::spawn_blocking(move || {
+        let mut hash = Sha256::new();
+        hash.update(b"notes-import-directory\0");
+        hash.update(query.scope.workspace_id.as_bytes());
+        hash.update([0]);
+        for (path, bytes) in &files {
+            hash.update((path.len() as u64).to_le_bytes());
+            hash.update(path.as_bytes());
+            hash.update((bytes.len() as u64).to_le_bytes());
+            hash.update(bytes);
+        }
+        let digest = format!("{:x}", hash.finalize());
+        verify_import_digest(query.confirmed_digest.as_deref(), &digest)?;
+        let (bundle, warnings) =
+            crate::notes_vault::prepare_folder_import(files).map_err(notes_api_error)?;
+        finish_external_import(
+            vault,
+            bundle,
+            warnings,
+            digest,
+            query.confirmed_digest.is_some(),
+        )
+    })
+    .await
+    .map_err(|_| notes_unavailable())?
+}
+
+fn verify_import_digest(
+    expected: Option<&str>,
+    digest: &str,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    if expected.is_some_and(|expected| expected != digest) {
+        return Err(notes_api_error(NotesError::new(
+            "invalid_parameters",
+            "The selected files changed after preview",
+        )));
+    }
+    Ok(())
+}
+
+fn finish_external_import(
+    vault: NotesVault,
+    bundle: crate::notes_vault::VaultExportBundle,
+    warnings: Vec<String>,
+    digest: String,
+    confirmed: bool,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    if confirmed {
+        let notebooks = vault.import_all_export(bundle).map_err(notes_api_error)?;
+        return Ok(Json(
+            json!({ "notebooks": notebooks, "warnings": warnings }),
+        ));
+    }
+    let current = vault.list_notebooks().map_err(notes_api_error)?;
+    let previews = bundle
+        .notebooks
+        .iter()
+        .map(|book| {
+            let source_title = &book.notebook.title;
+            let title = format!("{source_title} (Imported)");
+            let title_exists = current.iter().any(|existing| {
+                existing.title.eq_ignore_ascii_case(source_title)
+                    || existing.title.eq_ignore_ascii_case(&title)
+            });
+            json!({
+                "id": book.notebook.id,
+                "parentId": book.notebook.parent_id,
+                "titleExists": title_exists,
+                "title": title,
+                "noteCount": book.notes.len(),
+                "attachmentCount": book.attachments.len(),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(Json(json!({
+        "digest": digest, "preview": previews, "warnings": warnings,
+        "duplicateStrategy": "newCopy",
+    })))
+}
+
+async fn import_markdown_note(
+    State(state): State<Arc<HostState>>,
+    Json(request): Json<ImportMarkdownRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    ensure_notes_authorized(&state, &request.scene_id, true)?;
+    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
+    let scoped = notes
+        .scoped(&request.workspace_id)
+        .map_err(notes_api_error)?;
+    let note = scoped
+        .import_markdown(&request.notebook_id, &request.file_name, &request.markdown)
+        .map_err(notes_api_error)?;
+    Ok(Json(json!({ "note": note })))
+}
