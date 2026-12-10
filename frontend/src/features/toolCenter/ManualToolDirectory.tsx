@@ -226,7 +226,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     setPickedFile(picked);
     setFileError("");
     if (receiver) {
-      void openWithPickedFiles(receiver.tool, receiver.revision, picked, true);
+      void openWithPickedFiles(receiver.tool, receiver.revision, picked, "drop");
       return;
     }
     setPage(null);
@@ -240,7 +240,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     pickFiles(event.dataTransfer.files, hasFolder, receiver);
   }
 
-  async function openWithPickedFiles(tool: ManualTool, revision: string, picked: PendingFiles, direct = false) {
+  async function openWithPickedFiles(tool: ManualTool, revision: string, picked: PendingFiles, trigger: HTMLButtonElement | "drop") {
     if (checkingFileTool === picked || pendingFile.current !== picked) return;
     if (openedRef.current.some(item => item.tool.toolId === tool.toolId)) {
       setFileError("Close this tool before opening it with selected files.");
@@ -256,7 +256,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     try {
       const [detail, compatibleTools] = await Promise.all([
         api.loadTool(scope.sceneId, { pluginId: tool.pluginId, capabilityId: tool.capabilityId, revision }),
-        direct ? api.searchTools(scope.sceneId, { query: tool.capabilityId, pluginId: tool.pluginId,
+        trigger === "drop" ? api.searchTools(scope.sceneId, { query: tool.capabilityId, pluginId: tool.pluginId,
           offset: 0, revision, resourceOnly: true, ...fileIntakeFilter(picked.files) }) : null,
       ]);
       if (!current()) return;
@@ -287,6 +287,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       const restored = reopen({ tool, revision });
       setOpened([...existing, { ...restored, fileOffer: { files: picked.files, scope: draftScope, catalogRevision } }]);
       clearPickedFile();
+      if (trigger !== "drop" && trigger.ownerDocument.activeElement === trigger) focusFromDirectory.current = tool.toolId;
       setActiveTool(tool.toolId);
     } catch (reason) {
       if (current()) setFileError(manualToolError(reason));
@@ -435,9 +436,9 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
               (intake !== null && (!tool.enabled || tool.runtime !== "wasi"))}
             aria-label={`${t(tool.kind === "view-operation" ? "Open in application" : "Open tool")}: ${title}`}
             aria-disabled={intake !== null && checkingFileTool === intake ? true : undefined}
-            onClick={() => {
+            onClick={event => {
               if (intake && tool.kind !== "view-operation") {
-                void openWithPickedFiles(tool, page.revision, intake);
+                void openWithPickedFiles(tool, page.revision, intake, event.currentTarget);
                 return;
               }
               if (tool.kind === "view-operation") {
