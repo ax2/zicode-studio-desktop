@@ -1,0 +1,227 @@
+import { t } from "../../i18n.js";
+import { searchProviders } from "./browser-address.js";
+
+const labels = { userAgent: "User-Agent", searchEngine: "Search engine", verticalTabs: "Tab layout" };
+const approvals = {
+  pair: "Approve pairing",
+  send: "Approve and create transfer",
+  receive: "Approve and apply settings",
+  revoke: "Revoke pairing",
+};
+
+function node(tag, text) {
+  const element = document.createElement(tag);
+  if (text) element.textContent = t(text);
+  return element;
+}
+
+function button(label, action, primary = false) {
+  const control = node("button", label);
+  control.type = "button";
+  control.className = "ui-button ui-button--" + (primary ? "primary" : "secondary");
+  control.onclick = action;
+  return control;
+}
+
+function textField(label, value, readOnly = false, limit = 0) {
+  const wrapper = node("label", label);
+  const field = document.createElement("textarea");
+  field.className = "ui-input";
+  field.rows = 2;
+  field.value = value;
+  field.readOnly = readOnly;
+  field.spellcheck = false;
+  if (limit) field.maxLength = limit;
+  wrapper.append(field);
+  return [wrapper, field];
+}
+
+function settingValue(field, value) {
+  if (value === null) return t("Inherited default");
+  if (field === "searchEngine") return t(searchProviders.find(([id]) => id === value)?.[1] ?? value);
+  if (field === "verticalTabs") return t(value ? "Vertical tabs" : "Horizontal tabs");
+  return value;
+}
+
+function renderChanges(changes) {
+  const list = node("dl");
+  for (const { field, current, value } of changes) {
+    list.append(node("dt", labels[field]));
+    const description = node("dd");
+    description.textContent = current === undefined
+      ? settingValue(field, value)
+      : settingValue(field, current) + " → " + settingValue(field, value);
+    list.append(description);
+  }
+  return list;
+}
+
+export function showBrowserProfileSync({ profiles, request, onRestore, onClose }) {
+  const dialog = node("dialog");
+  dialog.className = "browser-tab-search-dialog browser-profile-sync ui-panel";
+  dialog.setAttribute("aria-label", t("Browser profile sync"));
+  const heading = node("h2", "Browser profile sync");
+  const profileLabel = node("label", "Browser profile");
+  const target = document.createElement("select");
+  target.className = "ui-select";
+  target.add(new Option(t("Default browser profile"), profiles.defaultProfileId));
+  for (const { id, name } of profiles.profiles) target.add(new Option(name, id));
+  target.value = profiles.currentProfileId;
+  profileLabel.append(target);
+  const content = node("section");
+  const preview = node("section");
+  const status = node("p");
+  status.setAttribute("role", "status");
+  const error = node("p");
+  error.setAttribute("role", "alert");
+  const close = button("Close", () => dialog.close());
+  let busy = false;
+  let review = null;
+  let revision = 0;
+  let nextFocus;
+
+  function call(kind, args) {
+    return request({ kind, profileId: target.value, ...args });
+  }
+
+  async function discard() {
+    const result = review;
+    review = null;
+    preview.replaceChildren();
+    if (result) {
+      await request({ kind: "cancel", reviewId: result.reviewId });
+    }
+  }
+
+  async function run(task) {
+    if (busy || !dialog.open) return;
+    busy = content.inert = preview.inert = target.disabled = close.disabled = true;
+    status.textContent = error.textContent = "";
+    try {
+      await task();
+    } catch (cause) {
+      if (dialog.open) error.textContent = t(String(cause?.message ?? cause));
+    } finally {
+      busy = content.inert = preview.inert = target.disabled = close.disabled = false;
+      if (dialog.open && nextFocus?.isConnected) nextFocus.focus();
+      nextFocus = undefined;
+    }
+  }
+
+  function checkDevice(fingerprint) {
+    const text = node("label", "I verified this complete fingerprint with the other device.");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    text.prepend(input);
+    const code = node("code");
+    code.textContent = fingerprint;
+    return { input, text, code };
+  }
+
+  async function reviewOperation(kind, args) {
+    await discard();
+    const at = revision;
+    const result = await call(kind, args);
+    if (!dialog.open || at !== revision || result.profileId !== target.value) {
+      await request({ kind: "cancel", reviewId: result.reviewId });
+      return;
+    }
+    review = result;
+    const { peerFingerprint, peerProfileId, preview: details, reviewId } = result;
+    const peer = checkDevice(peerFingerprint);
+    const information = node("p", "Other device's browser profile");
+    const profile = node("code");
+    profile.textContent = peerProfileId;
+    information.append(document.createTextNode(" "), profile);
+    const selected = node("p", "Selected profile");
+    selected.append(document.createTextNode(" · " + target.selectedOptions[0].textContent));
+    const approve = button(approvals[details.kind], () => void run(async () => {
+      const approved = await call("approve", {
+        reviewId, fingerprint: peerFingerprint, confirmed: peer.input.checked,
+      });
+      await discard();
+      if (approved.kind === "send") {
+        preview.append(textField("Encrypted transfer code", approved.transfer, true)[0]);
+      } else {
+        await refresh();
+        if (approved.kind === "receive") {
+          await onRestore(result.profileId);
+          status.textContent = t("Browser sync settings applied");
+        } else {
+          status.textContent = t(approved.kind === "pair" ? "Browser sync device paired" : "Browser sync device revoked");
+        }
+      }
+    }), true);
+    const cancel = button("Cancel", () => void run(discard));
+    approve.disabled = true;
+    peer.input.onchange = () => { approve.disabled = !peer.input.checked; };
+    preview.append(node("h3", approvals[details.kind]), selected, information, peer.code);
+    if (details.changes) preview.append(renderChanges(details.changes));
+    if (details.kind === "revoke") {
+      preview.append(node("p", "Revoke the pairing on the other device too."));
+    }
+    const actions = node("div");
+    actions.className = "ui-toolbar";
+    actions.append(cancel, approve);
+    preview.append(peer.text, actions);
+    nextFocus = peer.input;
+  }
+
+  async function refresh() {
+    await discard();
+    content.replaceChildren();
+    const at = revision;
+    const state = await call("state");
+    if (!dialog.open || at !== revision) return;
+    const own = node("p", "This device's fingerprint");
+    const fingerprint = node("code");
+    fingerprint.textContent = state.deviceFingerprint;
+    const ownProfile = node("p", "This browser profile ID");
+    const profileId = node("code");
+    profileId.textContent = target.value;
+    content.append(own, fingerprint, ownProfile, profileId, textField("Public pairing code", state.card, true)[0]);
+    if (!state.peerFingerprint) {
+      const [wrapper, card] = textField("Other device's public pairing code", "", false, 4096);
+      content.append(node("p", "Approve the pairing in both browser profiles."), wrapper,
+        button("Review pairing", () => void run(() => reviewOperation("previewPeer", { card: card.value.trim() }))));
+      return;
+    }
+    const peer = node("p", "Paired device");
+    const paired = node("code");
+    paired.textContent = state.peerFingerprint;
+    const scope = node("fieldset");
+    scope.append(node("legend", "Settings to transfer"));
+    const fields = Object.entries(labels).map(([field, label]) => {
+      const wrapper = node("label", label);
+      const control = document.createElement("input");
+      control.type = "checkbox";
+      control.value = field;
+      wrapper.prepend(control);
+      scope.append(wrapper);
+      return control;
+    });
+    const send = button("Review settings to send", () => void run(() => reviewOperation("previewSend", {
+      fields: fields.filter(input => input.checked).map(input => input.value),
+    })));
+    const [wrapper, transfer] = textField("Received encrypted transfer code", "", false, 16 * 1024);
+    const receive = button("Review received settings", () => void run(
+      () => reviewOperation("previewReceive", { transfer: transfer.value.trim() })));
+    const revoke = button("Review revocation", () => void run(() => reviewOperation("previewRevoke")));
+    content.append(peer, paired, scope, send, wrapper, receive, revoke);
+  }
+
+  target.onchange = () => { revision++; void run(refresh); };
+  dialog.oncancel = event => { if (busy) event.preventDefault(); };
+  dialog.onclose = () => {
+    revision++;
+    void discard().catch(() => {});
+    dialog.remove();
+    onClose();
+  };
+  dialog.append(heading, node("p", "Exchange pairing and transfer codes manually."), profileLabel,
+    content, preview, status, error, close);
+  document.body.append(dialog);
+  dialog.showModal();
+  void run(refresh);
+  return dialog;
+}
