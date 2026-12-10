@@ -83,6 +83,70 @@ fn resource_export_rejects_relative_ads_and_ambiguous_names() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn resource_export_replaces_confirmed_json_atomically_and_drops_uncommitted_writes() {
+    let f = Fixture::new();
+    let original = f.0.join("original.json");
+    let target = f.0.join("target.json");
+    fs::write(&original, br#"{"value":1}"#).unwrap();
+    fs::write(&target, br#"{"version":1}"#).unwrap();
+    let original_id = existing_object_id(&original).unwrap();
+    let target_id = existing_object_id(&target).unwrap();
+    let destination = Destination::prepare_with_sources(target.clone(), &[original_id], true).unwrap();
+    assert_eq!(destination.operation(), "replace_existing_file");
+    let next = br#"{"version":2}"#;
+    let chunks = [Arc::from(&next[..])];
+    let version = sha256_hex(next);
+
+    let staged = destination.stage(&chunks, next.len(), &version).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), br#"{"version":1}"#);
+    drop(staged);
+    assert_eq!(fs::read(&target).unwrap(), br#"{"version":1}"#);
+    assert!(destination.stage(&chunks, next.len(), &sha256_hex(b"wrong")).is_err());
+    assert_eq!(fs::read(&target).unwrap(), br#"{"version":1}"#);
+
+    destination.stage(&chunks, next.len(), &version).unwrap().publish().unwrap();
+    assert_eq!(fs::read(&target).unwrap(), next);
+    assert_eq!(existing_object_id(&target), Some(target_id));
+    assert_eq!(fs::read(&original).unwrap(), br#"{"value":1}"#);
+    assert_eq!(fs::read_dir(&f.0).unwrap().count(), 2);
+    destination.verify(next.len(), &version).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn resource_export_refuses_aliases_and_destinations_changed_since_confirmation() {
+    let f = Fixture::new();
+    let original = f.0.join("original.json");
+    let alias = f.0.join("source-alias.json");
+    let target = f.0.join("target.json");
+    let target_alias = f.0.join("target-alias.json");
+    fs::write(&original, b"input").unwrap();
+    fs::hard_link(&original, &alias).unwrap();
+    let id = existing_object_id(&original).unwrap();
+    assert!(Destination::prepare_with_sources(alias, &[id], true).is_err());
+    fs::write(&target, b"old").unwrap();
+    assert!(Destination::prepare_with_sources(target.clone(), &[], true).is_err());
+    fs::hard_link(&target, &target_alias).unwrap();
+    assert!(Destination::prepare_with_sources(target.clone(), &[id], true).is_err());
+    fs::remove_file(&target_alias).unwrap();
+
+    let destination = Destination::prepare_with_sources(target.clone(), &[id], true).unwrap();
+    fs::write(&target, b"own").unwrap();
+    let chunks = [Arc::from(&b"new"[..])];
+    let version = sha256_hex(b"new");
+    assert!(destination.stage(&chunks, 3, &version).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"own");
+
+    let destination = Destination::prepare_with_sources(target.clone(), &[id], true).unwrap();
+    fs::rename(&target, f.0.join("prior-target.json")).unwrap();
+    fs::write(&target, b"own").unwrap();
+    assert!(destination.stage(&chunks, 3, &version).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"own");
+    assert_eq!(fs::read(&original).unwrap(), b"input");
+}
+
 #[test]
 fn resource_export_exact_names_across_utf16_alignment_boundaries() {
     let f = Fixture::new();

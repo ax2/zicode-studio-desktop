@@ -5,7 +5,8 @@ function node(tag, text) { const el = document.createElement(tag); if (text) el.
 function button(text, action) { const el = node("button", t(text)); el.type = "button"; el.className = "ui-button ui-button--secondary"; el.onclick = action; return el; }
 function matches(value, grant, source, resource) {
   return value?.schemaVersion === 1 && value.profile === PROFILE && UUID.test(value.grantId ?? "") &&
-    (!grant || value.grantId === grant.grantId && value.destination === grant.preview.destination) &&
+    (!grant || value.grantId === grant.grantId && value.destination === grant.preview.destination &&
+      value.operation === grant.preview.operation) &&
     typeof value.destination === "string" && value.destination.length > 0 && value.destination.length <= 32768 &&
     value.contentVersion === resource.contentVersion && value.byteLength === resource.byteLength && value.mimeType === resource.mimeType &&
     value.source?.schemaVersion === source.schemaVersion && value.source.resourceId === source.resourceId && value.source.contentVersion === source.contentVersion &&
@@ -15,10 +16,13 @@ function errorCode(error) {
   return typeof error === "string" ? error : error?.message;
 }
 function isConflict(error) {
-  return ["resource_export_conflict", "resource_export_source_conflict"].includes(errorCode(error));
+  return ["resource_export_conflict", "resource_export_source_conflict", "resource_export_replace_unavailable",
+    "resource_export_destination_changed"].includes(errorCode(error));
 }
 function failure(error) {
   if (errorCode(error) === "resource_export_source_conflict") return t("This destination is the original input file. Choose another location to save a copy.");
+  if (errorCode(error) === "resource_export_replace_unavailable") return t("This destination does not support a confirmed replacement. Choose a new file name.");
+  if (errorCode(error) === "resource_export_destination_changed") return t("The selected destination changed. Choose it again before saving.");
   if (isConflict(error)) return t("The destination already exists. Nothing was overwritten. Choose a new file name.");
   return t("Export could not be confirmed. Check the chosen destination before trying again; no write was retried.");
 }
@@ -43,7 +47,10 @@ export function createResourceExport({ api, getTarget, isCurrent, notify = () =>
         onPickerCancelled?.();
         return;
       }
-      if (grant?.schemaVersion !== 1 || grant.profile !== profile || grant.operation !== "create_new_file" || grant.saved !== false ||
+      const validOperation = grant?.operation === "create_new_file" && grant.preview?.operation == null ||
+        profile === PROFILE && resource.mimeType === "application/json" &&
+        grant?.operation === "replace_existing_file" && grant.preview?.operation === grant.operation;
+      if (grant?.schemaVersion !== 1 || grant.profile !== profile || !validOperation || grant.saved !== false ||
         grant.requiresConfirmation !== true || grant.expiresInSeconds !== 60 || !validate(grant.preview, null, source, resource) || grant.grantId !== grant.preview.grantId) throw new Error();
     } catch (error) {
       if (UUID.test(grant?.grantId ?? "")) await api.cancel(workspaceId, source, grant.grantId).catch(() => {});
@@ -64,18 +71,21 @@ export function createResourceExport({ api, getTarget, isCurrent, notify = () =>
     const panel = node("dialog"); panel.className = "plugin-resource-save"; panel.setAttribute("aria-label", t("Save output as"));
     const status = node("p", t("Review the destination and size. No file has been written yet.")); status.setAttribute("role", "status");
     const controls = node("div"); controls.className = "plugin-resource-preview-row";
+    const replace = grant.operation === "replace_existing_file";
     const close = button("Cancel save", clear);
     const heading = node("div"); heading.className = "plugin-resource-save-heading"; heading.append(node("strong", t("Save output as")), close);
     const destination = node("p", grant.preview.destination);
     panel.append(heading, destination, node("p", `${resource.mimeType} · ${resource.byteLength.toLocaleString()} ${t("bytes")}`),
-      node("p", t("This creates a new file at the selected location. Existing files and the original source stay unchanged.")), status, controls);
+      node("p", t(replace
+        ? "This replaces the selected file after confirmation. The original input stays unchanged."
+        : "This creates a new file at the selected location. Existing files and the original source stay unchanged.")), status, controls);
     panel.addEventListener("cancel", event => { event.preventDefault(); if (!committing) clear(); });
     current = { dispose() {
       disposed = true; if (!saved && !committing) void api.cancel(workspaceId, source, grant.grantId).catch(() => {});
       if (typeof panel.close === "function") panel.close(); panel.remove();
     } };
     container.append(panel); if (typeof panel.showModal === "function") panel.showModal(); else panel.setAttribute("open", "");
-    const showSaved = receipt => { saved = true; status.textContent = t("Saved copy: {path}").replace("{path}", receipt.destination); onSaved(structuredClone(receipt)); notify(status.textContent); };
+    const showSaved = receipt => { saved = true; status.textContent = t(replace ? "Replaced file: {path}" : "Saved copy: {path}").replace("{path}", receipt.destination); onSaved(structuredClone(receipt)); notify(status.textContent); };
     const check = button("Check saved file", () => void verify());
     async function commit() {
       if (!valid() || disposed || committing || saved) return;
@@ -117,7 +127,7 @@ export function createResourceExport({ api, getTarget, isCurrent, notify = () =>
         }
       }
     }
-    controls.append(button("Confirm save file", () => void commit()));
+    controls.append(button(replace ? "Confirm replace file" : "Confirm save file", () => void commit()));
   }
   return { open, clear, destroy() { active = false; clear(); } };
 }

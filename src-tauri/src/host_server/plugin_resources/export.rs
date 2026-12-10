@@ -35,7 +35,11 @@ impl Grants {
             return Err(rejected("resource_export_busy"));
         }
         let id = uuid::Uuid::new_v4().to_string();
-        let preview = json!({"schemaVersion":1,"profile":PROFILE,"grantId":id,"destination":destination.path.to_string_lossy(),"mimeType":metadata["mimeType"],"byteLength":metadata["byteLength"],"contentVersion":source.content_version,"source":source});
+        let operation = destination.operation();
+        let mut preview = json!({"schemaVersion":1,"profile":PROFILE,"grantId":id,"destination":destination.path.to_string_lossy(),"mimeType":metadata["mimeType"],"byteLength":metadata["byteLength"],"contentVersion":source.content_version,"source":source});
+        if operation == "replace_existing_file" {
+            preview["operation"] = json!(operation);
+        }
         self.0.insert(
             id.clone(),
             Grant {
@@ -49,7 +53,7 @@ impl Grants {
             },
         );
         Ok(
-            json!({"schemaVersion":1,"profile":PROFILE,"grantId":id,"expiresInSeconds":60,"requiresConfirmation":true,"saved":false,"operation":"create_new_file","preview":preview}),
+            json!({"schemaVersion":1,"profile":PROFILE,"grantId":id,"expiresInSeconds":60,"requiresConfirmation":true,"saved":false,"operation":operation,"preview":preview}),
         )
     }
     fn get(&self, context: &Context, source: &Access, id: &str) -> Result<&Grant, ApiError> {
@@ -126,7 +130,10 @@ impl HostServer {
                 .lock()
                 .map_err(|_| rejected("resource_store_unavailable"))?
                 .export_originals(&access, &proof)?;
-            let destination = export_files::Destination::prepare_with_sources(path, &originals)?;
+            let allow_replacement = crate::plugin_resource_execution::json_transform::input_count(
+                &access.owner.plugin_id, Some(&access.owner.capability_id),
+            ) == Some(1);
+            let destination = export_files::Destination::prepare_with_sources(path, &originals, allow_replacement)?;
             let mut store = self
                 .state
                 .plugin_resources
@@ -181,7 +188,7 @@ impl HostServer {
                 let chunks = store.save_chunks(&access, &proof)?;
                 (destination, preview, chunks)
             };
-            let staged = export_files::Staged::new(&destination, &chunks, preview["byteLength"].as_u64().unwrap() as usize, &access.content_version)?;
+            let staged = destination.stage(&chunks, preview["byteLength"].as_u64().unwrap() as usize, &access.content_version)?;
             let current = authority(&self.state, &context, &access)?;
             let mut store = self.state.plugin_resources.lock().map_err(|_| rejected("resource_store_unavailable"))?;
             store.check(&access, &current)?;

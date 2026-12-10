@@ -310,6 +310,11 @@ export default {
   "Save output as": "另存为",
   "Choose another location…": "选择其他位置…",
   "This destination is the original input file. Choose another location to save a copy.": "目标是原始输入文件。请选择其他位置保存副本。",
+  "This destination does not support a confirmed replacement. Choose a new file name.": "目标位置目前无法覆盖，请选择新文件名。",
+  "The selected destination changed. Choose it again before saving.": "所选目标已更改。请重新选择后再保存。",
+  "This replaces the selected file after confirmation. The original input stays unchanged.": "确认后会覆盖所选文件，原始输入文件保持不变。",
+  "Confirm replace file": "确认覆盖文件",
+  "Replaced file: {path}": "已覆盖文件：{path}",
   "The destination already exists. Nothing was overwritten. Choose a new file name.":
     "目标文件已存在，未覆盖任何内容。请换一个文件名。",
   "Export could not be confirmed. Check the chosen destination before trying again; no write was retried.":

@@ -1,15 +1,19 @@
-//! User-selected local destinations. Lock ancestors while publishing, never replace.
+//! User-selected local destinations, with exact object checks before publication.
 use super::*;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
+#[cfg(windows)]
+mod overwrite_windows;
 
 #[derive(Clone)]
 pub(in crate::host_server) struct Destination {
     pub path: PathBuf,
     identity: String,
+    #[cfg(windows)]
+    replacement: Option<overwrite_windows::Target>,
 }
 
 struct Parent {
@@ -108,25 +112,62 @@ fn existing_object_id(path: &Path) -> Option<local_file::files::FileObjectId> {
 
 impl Destination {
     pub(in crate::host_server) fn prepare(path: PathBuf) -> Result<Self, ApiError> {
-        Self::prepare_with_sources(path, &[])
+        Self::prepare_with_sources(path, &[], false)
     }
 
     pub(super) fn prepare_with_sources(
         path: PathBuf,
         originals: &[local_file::files::FileObjectId],
+        allow_replacement: bool,
     ) -> Result<Self, ApiError> {
         let locked = parent(&path)?;
+        #[cfg(windows)]
+        let mut replacement = None;
         match fs::symlink_metadata(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Ok(metadata) if metadata.is_file() && !originals.is_empty() && existing_object_id(&path).is_some_and(|id| originals.contains(&id)) => {
                 return Err(rejected("resource_export_source_conflict"));
+            }
+            Ok(metadata) if allow_replacement && originals.len() == 1 && metadata.is_file()
+                && path.extension().and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json")) =>
+            {
+                #[cfg(windows)]
+                {
+                    let target = overwrite_windows::inspect(&path)?;
+                    if target.is_original(originals) {
+                        return Err(rejected("resource_export_source_conflict"));
+                    }
+                    replacement = Some(target);
+                }
+                #[cfg(not(windows))]
+                return Err(rejected("resource_export_replace_unavailable"));
             }
             _ => return Err(rejected("resource_export_conflict")),
         }
         Ok(Self {
             path,
             identity: locked.identity,
+            #[cfg(windows)]
+            replacement,
         })
+    }
+    pub(super) fn operation(&self) -> &'static str {
+        #[cfg(windows)]
+        if self.replacement.is_some() {
+            return "replace_existing_file";
+        }
+        "create_new_file"
+    }
+    pub(super) fn stage(
+        &self, chunks: &[Arc<[u8]>], size: usize, version: &str,
+    ) -> Result<PreparedExport, ApiError> {
+        #[cfg(windows)]
+        if let Some(target) = &self.replacement {
+            return overwrite_windows::Replacement::new(self, target, chunks, size, version)
+                .map(PreparedExport::Replacement);
+        }
+        Staged::new(self, chunks, size, version).map(PreparedExport::New)
     }
     fn lock(&self) -> Result<Parent, ApiError> {
         let p = parent(&self.path)?;
@@ -186,6 +227,41 @@ impl Destination {
     }
 }
 
+pub(super) enum PreparedExport {
+    New(Staged),
+    #[cfg(windows)]
+    Replacement(overwrite_windows::Replacement),
+}
+
+impl PreparedExport {
+    pub(super) fn publish(self) -> Result<(), ApiError> {
+        match self {
+            Self::New(staged) => staged.publish(),
+            #[cfg(windows)]
+            Self::Replacement(staged) => staged.publish(),
+        }
+    }
+}
+
+fn write_verified_chunks(
+    file: &mut File, chunks: &[Arc<[u8]>], size: usize, version: &str,
+) -> Result<(), ApiError> {
+    let mut hash = Sha256::new();
+    let mut length = 0usize;
+    for chunk in chunks {
+        length = length.checked_add(chunk.len()).ok_or_else(|| rejected("resource_budget_exceeded"))?;
+        if length > size {
+            return Err(rejected("resource_content_mismatch"));
+        }
+        file.write_all(chunk).map_err(|_| rejected("resource_export_write_failed"))?;
+        hash.update(chunk);
+    }
+    if length != size || format!("{:x}", hash.finalize()) != version {
+        return Err(rejected("resource_content_mismatch"));
+    }
+    file.sync_all().map_err(|_| rejected("resource_export_write_failed"))
+}
+
 pub(in crate::host_server) struct Staged {
     destination: Destination,
     temporary: PathBuf,
@@ -226,32 +302,7 @@ impl Staged {
             _parent: locked,
             published: false,
         };
-        let mut hash = Sha256::new();
-        let mut length = 0usize;
-        for chunk in chunks {
-            length = length
-                .checked_add(chunk.len())
-                .ok_or_else(|| rejected("resource_budget_exceeded"))?;
-            if length > size {
-                return Err(rejected("resource_content_mismatch"));
-            }
-            staged
-                .file
-                .as_mut()
-                .unwrap()
-                .write_all(chunk)
-                .map_err(|_| rejected("resource_export_write_failed"))?;
-            hash.update(chunk);
-        }
-        if length != size || format!("{:x}", hash.finalize()) != version {
-            return Err(rejected("resource_content_mismatch"));
-        }
-        staged
-            .file
-            .as_ref()
-            .unwrap()
-            .sync_all()
-            .map_err(|_| rejected("resource_export_write_failed"))?;
+        write_verified_chunks(staged.file.as_mut().unwrap(), chunks, size, version)?;
         Ok(staged)
     }
     pub(in crate::host_server) fn publish(mut self) -> Result<(), ApiError> {
