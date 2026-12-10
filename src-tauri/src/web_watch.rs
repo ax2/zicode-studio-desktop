@@ -83,7 +83,7 @@ fn mutate<T>(
     Ok(result)
 }
 
-fn validate_url(raw_url: &str) -> Result<reqwest::Url, String> {
+pub(crate) fn validate_url(raw_url: &str) -> Result<reqwest::Url, String> {
     crate::public_http::validate_url(raw_url.trim())
 }
 
@@ -93,7 +93,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-fn fetch_page(url: &reqwest::Url) -> Result<(Vec<u8>, Option<String>), String> {
+pub(crate) fn fetch_page(url: &reqwest::Url) -> Result<(Vec<u8>, Option<String>), String> {
     let page = crate::public_http::get(
         url.as_str(),
         MAX_BODY_BYTES,
@@ -174,17 +174,21 @@ pub fn update(workspace_root: &Path, id: &str, name: &str, url: &str) -> Result<
 }
 
 pub fn check(workspace_root: &Path, id: &str) -> Result<WatchCheckResult, String> {
-    let before = read_file(workspace_root)?
-        .items
-        .into_iter()
-        .find(|item| item.id == id)
-        .ok_or("Watcher not found")?;
+    let before = prepare_check(workspace_root, id)?;
     let url = validate_url(&before.url)?;
     let (bytes, title) = fetch_page(&url)?;
     record_check(workspace_root, &before, &bytes, title)
 }
 
-fn record_check(
+pub(crate) fn prepare_check(workspace_root: &Path, id: &str) -> Result<WatchItem, String> {
+    read_file(workspace_root)?
+        .items
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or_else(|| "Watcher not found".to_owned())
+}
+
+pub(crate) fn record_check(
     root: &Path,
     before: &WatchItem,
     bytes: &[u8],
