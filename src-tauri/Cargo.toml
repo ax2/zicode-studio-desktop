@@ -62,6 +62,7 @@ hmac = "0.12"
 unicase = "2.9.0"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+httpdate = "1"
 base64 = "0.22"
 tempfile = "3"
 boa_engine = "0.21"

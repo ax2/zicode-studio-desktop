@@ -131,7 +131,10 @@ async fn persisted_retry_deadline_checks_before_any_webdav_request_and_survives_
     let cancel = CancellationToken::new();
     let mut local = Fixture::new();
     local.note(&local.book().id);
-    server.set_status(Some(429));
+    server.set_rate_limit_date(
+        "Sun, 06 Nov 1994 08:49:37 GMT",
+        "Sun, 06 Nov 1994 08:51:40 GMT",
+    );
     assert_eq!(
         sync_fixture(&first, &mut local, &cancel).await.err(),
         Some(SyncError::RateLimited {

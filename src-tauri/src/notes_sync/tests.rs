@@ -27,6 +27,7 @@ struct ServerState {
     race_index: bool,
     lose_commit_response: bool,
     status: Option<u16>,
+    retry_dates: Option<(&'static str, &'static str)>,
     redirect: Option<String>,
     read_gate: Option<Arc<tokio::sync::Barrier>>,
     held_read: Option<(Arc<Notify>, Arc<Notify>)>,
@@ -92,8 +93,16 @@ impl Server {
     pub(crate) fn request_count(&self) -> usize {
         self.state.lock().unwrap().requests.len()
     }
+    pub(crate) fn set_rate_limit_date(&self, sent: &'static str, retry: &'static str) {
+        let mut state = self.state.lock().unwrap();
+        state.status = Some(503);
+        state.retry_dates = Some((sent, retry));
+    }
+
     pub(crate) fn set_status(&self, status: Option<u16>) {
-        self.state.lock().unwrap().status = status;
+        let mut state = self.state.lock().unwrap();
+        state.status = status;
+        state.retry_dates = None;
     }
     pub(crate) fn throttle_concurrent_object_reads(&self) {
         self.state.lock().unwrap().serial_object_reads = Some(Arc::new(Semaphore::new(1)));
@@ -232,11 +241,14 @@ async fn handle(
             .unwrap();
     }
     if let Some(code) = state.status {
-        return Response::builder()
-            .status(code)
-            .header(header::RETRY_AFTER, "123")
-            .body(Body::empty())
-            .unwrap();
+        let response = Response::builder().status(code);
+        let response = match state.retry_dates {
+            Some((sent, retry)) => response
+                .header(header::DATE, sent)
+                .header(header::RETRY_AFTER, retry),
+            None => response.header(header::RETRY_AFTER, "123"),
+        };
+        return response.body(Body::empty()).unwrap();
     }
     if method == "MKCOL" {
         return respond(StatusCode::CREATED, vec![], false);
