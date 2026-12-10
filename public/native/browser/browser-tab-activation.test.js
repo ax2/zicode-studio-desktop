@@ -235,6 +235,27 @@ it("prints the loaded local PDF once across chrome, the active native shortcut a
   expect(h.selected()).toBe(id);
 });
 
+it("shows the viewer toolbar fallback when Studio cannot print a local PDF", async () => {
+  const h = await mount();
+  const url = "https://studio-local-pdf.invalid/print-fixture/document.pdf";
+  h.hooks.openLocalPdf = vi.fn(async tab => ({ tab, url, name: "Print fixture.pdf" }));
+  const menu = h.root.querySelector(".browser-options");
+  menu.open = true;
+  menu.querySelector(".browser-open-local-pdf").click();
+  await waitFor(() => expect(h.hooks.openLocalPdf).toHaveBeenCalledOnce());
+  const id = h.hooks.openLocalPdf.mock.calls[0][0];
+  await waitFor(() => expect(h.visible()).toBe(id));
+  h.emit({ kind: "navigationFinished", tab: id, success: true, documentRevision: `${id}:2` });
+  h.emit({ kind: "pdfDocument", tab: id, documentRevision: `${id}:2` });
+  const fallback = "Use the Print button in the PDF viewer toolbar.";
+  h.hooks.printPage = vi.fn(async () => { throw new Error(fallback); });
+  h.emit({ kind: "shortcut", action: "print", tab: id });
+  await waitFor(() => expect(h.status()).toBe(t(fallback)));
+  expect(h.hooks.printPage).toHaveBeenCalledOnce();
+  expect(h.selected()).toBe(id);
+  expect(h.visible()).toBe(id);
+});
+
 it("opens one local PDF picker from browser chrome or the active native tab", async () => {
   const h = await mount();
   const address = h.root.querySelector(".browser-address");
