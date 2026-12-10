@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runWindowsReleaseTestTrial } from "./run-windows-release-test-trial.mjs";
 import { runWindowsReleaseTests } from "./run-windows-release-tests.mjs";
-import { blogFrontendTestFiles, planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
+import { blogFrontendTestFiles, mailFrontendTestFiles, planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
 
 const astro = "blog_workspace::astro_build::tests::real_verified_windows_astro_build_and_local_publication";
 const cargo = [
@@ -19,7 +19,7 @@ const outputFileOption = "--outputFile.json=";
 const ids = ["blog.frontend", "blog.rust", "blog.windows-astro-publication"];
 const success = "test result: ok. 1 passed; 0 failed; 0 ignored; 99 filtered out; finished in 0.00s";
 
-function fixture(t) {
+function fixture(t, module = "blog") {
   const cwd = mkdtempSync(join(tmpdir(), "studio-release-runner-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => {
@@ -43,11 +43,14 @@ function fixture(t) {
   git("init", "-q");
   write(".gitignore", ".cache/\n");
   write(".cargo/config.toml");
-  for (const file of [
-    ...blogFrontendTestFiles, "src-tauri/src/blog_workspace.rs", "src-tauri/src/blog_workspace/astro_build/tests.rs",
-  ]) write(file);
+  const frontendFiles = module === "mail" ? mailFrontendTestFiles : blogFrontendTestFiles;
+  for (const file of frontendFiles) write(file);
+  if (module === "blog") {
+    write("src-tauri/src/blog_workspace.rs");
+    write("src-tauri/src/blog_workspace/astro_build/tests.rs");
+  }
   const baseline = commit();
-  write("frontend/src/features/blog/Article.tsx");
+  write(module === "mail" ? "frontend/src/features/mail/CachedMailSearch.tsx" : "frontend/src/features/blog/Article.tsx");
   const candidate = commit();
   const plan = planWindowsReleaseTests({ cwd, baseline, candidate });
   const inputs = { cwd, baseline, candidate, expectedPlatform: "windows-x64", plan };
@@ -58,7 +61,7 @@ function fixture(t) {
     spawn(executable, args, options) {
       calls.push({ executable, args, options });
       const output = args.find(arg => arg.startsWith(outputFileOption));
-      if (output) writeFrontendReport(output.slice(outputFileOption.length), cwd);
+      if (output) writeFrontendReport(output.slice(outputFileOption.length), cwd, frontendFiles);
       const stdout = args.includes(astro) ? `test ${astro} ... ok\n${success}` : success;
       return spawnSync(process.execPath, ["-e", "console.log(process.argv[1])", stdout], {
         cwd, encoding: "utf8", windowsHide: true,
@@ -219,6 +222,41 @@ test("the trial binds trusted observation and verified execution, allowing no fa
   assert.equal(failure.mode, "failed");
   assert.equal(failure.reason, "targeted-tests-not-passed");
   assert.ok(failure.execution.results.every(result => result.exitCode === 101));
+});
+
+test("the Mail trial runs exactly the thirteen fixed frontend files without an Astro toolchain", async t => {
+  const { cwd, baseline, candidate, plan, run, calls } = fixture(t, "mail");
+  const receipt = await runWindowsReleaseTestTrial({ candidateCommit: candidate }, {
+    observe: async () => ({ baseline: { commit: baseline }, plan, reason: "plan-recorded" }),
+    execute: (args, options) => run(args, options),
+    env: { GITHUB_OUTPUT: "do-not-expose" },
+  });
+  assert.equal(receipt.mode, "targeted");
+  assert.deepEqual(receipt.execution.results.map(result => [result.id, result.passedTests]), [["mail.frontend", 13]]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].executable, process.execPath);
+  assert.equal(calls[0].options.cwd, cwd);
+  assert.equal(calls[0].options.shell, false);
+  assert.ok(!Object.hasOwn(calls[0].options.env, "GITHUB_OUTPUT"));
+  assert.deepEqual(calls[0].args.slice(0, -1), [
+    "./node_modules/vitest/vitest.mjs", "run", ...mailFrontendTestFiles, "--reporter=default", "--reporter=json",
+  ]);
+  assert.match(calls[0].args.at(-1), /^--outputFile\.json=/);
+});
+
+test("a proposed Mail command change or a missing Mail test result cannot pass", t => {
+  const { cwd, run, calls, plan } = fixture(t, "mail");
+  assert.equal(run({ plan: { ...plan, args: ["--arbitrary"] } }).reason, "plan-mismatch");
+  assert.equal(calls.length, 0);
+  const receipt = run({}, {
+    spawn(_executable, args) {
+      const output = args.find(arg => arg.startsWith(outputFileOption));
+      writeFrontendReport(output.slice(outputFileOption.length), cwd, mailFrontendTestFiles.slice(1));
+      return { status: 0, stdout: "" };
+    },
+  });
+  assert.equal(receipt.recommendedMode, "full");
+  assert.deepEqual(receipt.results.map(result => result.reason), ["incomplete-test-result"]);
 });
 
 test("zero tests, a missing frontend file result and an unavailable Astro fixture cannot pass", t => {

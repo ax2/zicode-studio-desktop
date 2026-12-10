@@ -19,6 +19,24 @@ const blogTestFiles = [
   "src-tauri/src/blog_workspace.rs",
 ];
 const blogTests = ["blog.frontend", "blog.rust", "blog.windows-astro-publication"];
+const mailDirectory = "frontend/src/features/mail";
+export const mailFrontendTestFiles = Object.freeze([
+  "AlibabaInbox.test.tsx",
+  "CachedMailSearch.test.tsx",
+  "GmailInbox.test.tsx",
+  "MailAccountManagement.test.tsx",
+  "MailAccountTree.test.tsx",
+  "MailAttachments.test.tsx",
+  "MailBody.test.tsx",
+  "MailDelivery.test.tsx",
+  "MailDisconnect.test.tsx",
+  "MailInboxLayout.test.tsx",
+  "MailMessageActions.test.tsx",
+  "MailSettings.test.tsx",
+  "mail.test.tsx",
+].map(file => `${mailDirectory}/${file}`));
+const mailPath = /^frontend\/src\/features\/mail\/[a-zA-Z0-9][a-zA-Z0-9_.-]*\.tsx?$/;
+const frontendTestPath = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const blogPath =
   /^(?:frontend\/src\/features\/blog\/.+\.(?:[jt]sx?|css)|src-tauri\/src\/blog_workspace(?:\.rs|\/.+\.(?:rs|mjs))|public\/native\/plugins\/blog-app\.css)$/;
 const sharedPath =
@@ -58,7 +76,8 @@ function readChanges(cwd, baselineCommit, candidateCommit) {
     const [, oldMode, newMode, oldBlob, newBlob, status] = header;
     const regular = (status === "A" || regularModes.has(oldMode)) &&
       (status === "D" || regularModes.has(newMode));
-    changes.push({ path, status, regular, modeChanged: status === "M" && oldMode !== newMode, oldBlob, newBlob });
+    const plainFile = (status === "A" || oldMode === "100644") && (status === "D" || newMode === "100644");
+    changes.push({ path, status, regular, plainFile, modeChanged: status === "M" && oldMode !== newMode, oldBlob, newBlob });
   }
   return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
@@ -123,24 +142,39 @@ export function planWindowsReleaseTests({ baseline, candidate, forceFull = false
     sha => git(cwd, ["cat-file", "blob", sha]),
   ));
   const notesPaths = new Set(verifiedReleaseNotesPaths(cwd, changes ?? [], versionPaths));
-  for (const { path, regular, modeChanged } of changes ?? []) {
+  for (const { path, regular, plainFile, modeChanged } of changes ?? []) {
     if (versionPaths.has(path) || notesPaths.has(path)) continue;
     if (!regular || modeChanged) reasons.push({ code: "file-type-or-mode-change", path });
     else if (sharedPath.test(path)) reasons.push({ code: "shared-or-platform-change", path });
     else if (blogPath.test(path)) modules.add("blog");
+    else if (mailPath.test(path) && plainFile) modules.add("mail");
     else reasons.push({ code: "unmapped-change", path });
   }
   if (versionPaths.size > 0 && modules.size === 0) reasons.push({ code: "no-mapped-product-change" });
+  if (modules.size > 1) reasons.push({ code: "multiple-mapped-modules" });
+  const mail = modules.has("mail");
   if (reasons.length === 0) {
-    const tree = git(cwd, ["ls-tree", "-r", "-z", candidateCommit, "--", ...blogTestFiles]);
+    const expected = mail ? mailFrontendTestFiles : blogTestFiles;
+    const paths = mail ? [mailDirectory] : expected;
+    const tree = git(cwd, ["ls-tree", "-r", "-z", candidateCommit, "--", ...paths]);
     if (tree === null) reasons.push({ code: "unreadable-test-inventory" });
     else {
-      const paths = new Set(tree.split("\0").flatMap(entry => {
-        const match = entry.match(/^100(?:644|755) blob [0-9a-f]{40}\t(.+)$/);
-        return match ? [match[1]] : [];
+      const entries = new Map(tree.split("\0").flatMap(entry => {
+        const match = entry.match(/^(\d{6}) (blob|commit) [0-9a-f]{40}\t(.+)$/s);
+        return match ? [[match[3], match[2] === "blob" ? match[1] : null]] : [];
       }));
-      for (const path of blogTestFiles) {
-        if (!paths.has(path)) reasons.push({ code: "missing-mapped-test-source", path });
+      for (const path of expected) {
+        const mode = entries.get(path);
+        if (mail ? mode !== "100644" : !regularModes.has(mode)) {
+          reasons.push({ code: "missing-mapped-test-source", path });
+        }
+      }
+      if (mail) {
+        for (const path of entries.keys()) {
+          if (frontendTestPath.test(path) && !expected.includes(path)) {
+            reasons.push({ code: "unmapped-test-source", path });
+          }
+        }
       }
     }
   }
@@ -157,7 +191,7 @@ export function planWindowsReleaseTests({ baseline, candidate, forceFull = false
     reasons,
     changes: changes?.map(({ path, status }) => ({ path, status })) ?? null,
     modules: [...modules],
-    tests: full ? ["release.full"] : blogTests.slice(),
+    tests: full ? ["release.full"] : mail ? ["mail.frontend"] : blogTests.slice(),
   };
 }
 

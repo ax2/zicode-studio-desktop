@@ -59,7 +59,10 @@ export async function runWindowsReleaseTestTrial(
     }
     receipt.execution = execute({
       baseline: baseline.commit, candidate: candidateCommit, expectedPlatform: receipt.platform, plan, releaseWorkflow,
-    }, { env: testEnv, preflight: astroPreflight });
+    }, {
+      env: testEnv,
+      preflight: plan.tests.includes("blog.windows-astro-publication") ? astroPreflight : undefined,
+    });
     if (receipt.execution.planSha256 === receipt.planSha256) {
       if (receipt.execution.status === "passed") return finish("targeted", receipt.execution.reason);
       if (receipt.execution.reason === "astro-toolchain-unavailable" && receipt.execution.results.length === 0) {
