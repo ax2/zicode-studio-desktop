@@ -69,6 +69,8 @@ pub struct Page {
 pub struct Folder {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delimiter: Option<String>,
 }
 
 fn unescape_mailbox_name(quoted: &str) -> Option<String> {
@@ -108,6 +110,40 @@ fn folder_name(mut wire: &str) -> Option<String> {
     name.push_str(wire);
     Some(name)
 }
+
+#[cfg(test)]
+mod folder_metadata_tests {
+    use super::*;
+
+    #[test]
+    fn list_uses_the_actual_delimiter_and_keeps_legacy_folder_records_readable() {
+        let raw = concat!(
+            "* LIST () \".\" \"Projects\"\r\n",
+            "* LIST () \".\" \"Projects.&bUuL1Q-\"\r\n",
+            "* LIST () NIL \"Flat/Archive\"\r\n",
+            "* LIST () \"\\\\\" \"Path\\\\Folder\"\r\n",
+            "* LIST (\\Noselect) \"/\" \"Nonselectable\"\r\n",
+            "* LIST (\\NonExistent) \"/\" \"Gone\"\r\n",
+            "A1 OK completed\r\n",
+        );
+        let folders = Alibaba::parse_folder_list(raw.as_bytes()).unwrap();
+        let lookup = |id: &str| folders.iter().find(|row| row.id == id).unwrap();
+        assert_eq!(folders.len(), 4);
+        assert_eq!(lookup("Projects").delimiter.as_deref(), Some("."));
+        let child = lookup("Projects.&bUuL1Q-");
+        assert_eq!(child.name, "Projects.测试");
+        assert_eq!(child.delimiter.as_deref(), Some("."));
+        assert_eq!(lookup("Flat/Archive").delimiter, None);
+        assert_eq!(lookup("Path\\Folder").delimiter.as_deref(), Some("\\"));
+
+        let saved = serde_json::to_string(&folders).unwrap();
+        let reopened: Vec<Folder> = serde_json::from_str(&saved).unwrap();
+        assert_eq!(reopened.iter().find(|row| row.id == child.id).unwrap().delimiter.as_deref(), Some("."));
+        let legacy: Folder = serde_json::from_value(serde_json::json!({"id":"Old/Archive","name":"Old/Archive"})).unwrap();
+        assert_eq!(legacy.delimiter, None);
+    }
+}
+
 struct Bounded {
     stream: TlsStream<TcpStream>,
     left: usize,
@@ -181,20 +217,26 @@ impl Alibaba {
             })
     }
     pub(crate) fn folders(&self, address: &str, password: &str) -> Result<Vec<Folder>> {
-        use imap_proto::types::{MailboxDatum, Response};
-        use std::borrow::Cow;
-
         let mut session = self.login(address, password, 2 * 1024 * 1024)?;
         let response = session
             .run_command_and_read_response("LIST \"\" \"*\"")
             .map_err(|_| "mail_protocol")?;
+        let folders = Self::parse_folder_list(&response)?;
+        let _ = session.logout();
+        Ok(folders)
+    }
+
+    fn parse_folder_list(response: &[u8]) -> Result<Vec<Folder>> {
+        use imap_proto::types::{MailboxDatum, Response};
+        use std::borrow::Cow;
+
         let mut folders = std::collections::BTreeMap::new();
-        let mut remaining = response.as_slice();
+        let mut remaining = response;
         while !remaining.is_empty() {
             let (rest, item) = imap_proto::parse_response(remaining).map_err(|_| "mail_protocol")?;
             let frame = &remaining[..remaining.len() - rest.len()];
             remaining = rest;
-            let Response::MailboxData(MailboxDatum::List { flags, name, .. }) = item else {
+            let Response::MailboxData(MailboxDatum::List { flags, delimiter, name }) = item else {
                 continue;
             };
             if flags.iter().any(|flag| {
@@ -219,10 +261,15 @@ impl Alibaba {
                 continue;
             }
             let id = if name.eq_ignore_ascii_case("INBOX") { "INBOX" } else { &name };
-            folders.entry(id.to_owned()).or_insert_with(|| folder_name(id).unwrap_or_else(|| id.to_owned()));
+            folders.entry(id.to_owned()).or_insert_with(|| Folder {
+                id: id.to_owned(),
+                name: folder_name(id).unwrap_or_else(|| id.to_owned()),
+                delimiter: delimiter.and_then(unescape_mailbox_name).filter(|value| {
+                    value.chars().count() == 1 && !value.chars().any(char::is_control)
+                }),
+            });
         }
-        let _ = session.logout();
-        Ok(folders.into_iter().map(|(id,name)| Folder { id, name }).collect())
+        Ok(folders.into_values().collect())
     }
     pub(crate) fn list(
         &self,

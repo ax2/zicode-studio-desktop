@@ -93,3 +93,61 @@ it("cannot apply a late previous-account folder page to the new mailbox", async 
   expect(list.getByRole("button", { name: /Second mailbox inbox/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Inbox", current: "page" })).toBeTruthy();
 });
+
+it.each(["gmail", "alibaba"] as const)("opens only declared %s folder branches and preserves selectable legacy folders offline", async provider => {
+  const isGmail = provider === "gmail";
+  const separator = isGmail ? "/" : ".";
+  const row = (id: string, parts: string[]) => {
+    const name = parts.join(separator);
+    return isGmail ? { id, name, type: "user" } : { id: name, name, delimiter: separator };
+  };
+  const root = row("Label_10", ["Projects"]);
+  const nested = row("Label_20", ["Projects", "Archive"]);
+  const deeper = row("Label_30", ["Projects", "Archive", "Invoices"]);
+  const orphan = row("Label_40", ["Projects", "Missing", "Standalone"]);
+  const legacy = { id: isGmail ? "Label_50" : "Projects.Legacy", name: ["Projects", "Legacy"].join(separator) };
+  const unlinked = isGmail ? { id: "SENT", name: "Projects/Sent", type: "system" }
+    : { id: "Projects/Reference", name: "Projects/Reference", delimiter: "/" };
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return [{ id: "mailbox", provider, address: "mailbox@example.test" }];
+    if (request.kind === "drafts") return [];
+    throw Error("Unexpected local request");
+  });
+  const remote = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedLabels" || request.kind === "cachedFolders") return [orphan, nested, root, legacy, unlinked, deeper];
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "credentialStatus") return { enabled: true, configured: false };
+    if (request.kind === "cachedPage") return isGmail ? { items: [], nextCursor: null }
+      : { uidValidity: 2, messages: [], next: null };
+    throw Error("Unexpected provider request");
+  });
+  render(<Mail invoke={local as Invoke} gmailTransport={isGmail ? remote as Invoke : undefined} transport={isGmail ? undefined : remote as Invoke} />);
+  const nav = within(await screen.findByRole("navigation", { name: "Mailbox folders" }));
+  const collapse = await nav.findByRole("button", { name: "Collapse Projects" });
+  const nestedButton = nav.getByRole("button", { name: nested.name });
+  const rootItem = collapse.closest("li");
+  const orphanButton = nav.getByRole("button", { name: orphan.name });
+  expect(rootItem?.contains(nestedButton)).toBe(true);
+  expect(rootItem?.contains(orphanButton)).toBe(false);
+  expect(rootItem?.contains(nav.getByRole("button", { name: legacy.name }))).toBe(false);
+  expect(rootItem?.contains(nav.getByRole("button", { name: unlinked.name }))).toBe(false);
+  expect(nav.queryByRole("button", { name: "Missing" })).toBeNull();
+
+  fireEvent.click(collapse);
+  expect(nav.getByRole("button", { name: "Expand Projects" }).getAttribute("aria-expanded")).toBe("false");
+  expect(nav.queryByRole("button", { name: nested.name })).toBeNull();
+  const picker = nav.getByRole("combobox", { name: isGmail ? "Gmail label" : "IMAP folder" });
+  await act(async () => fireEvent.change(picker, { target: { value: deeper.id } }));
+  expect(nav.getByRole("button", { name: "Collapse Projects" }).getAttribute("aria-expanded")).toBe("true");
+  expect(nav.getByRole("button", { name: deeper.name, current: "page" })).toBeTruthy();
+
+  await act(async () => fireEvent.click(nav.getByRole("button", { name: "Projects" })));
+  expect(nav.getByRole("button", { name: "Projects", current: "page" })).toBeTruthy();
+  await act(async () => fireEvent.click(nav.getByRole("button", { name: legacy.name })));
+  expect(nav.getByRole("button", { name: legacy.name, current: "page" })).toBeTruthy();
+  for (const id of [deeper.id, root.id, legacy.id]) {
+    expect(remote).toHaveBeenCalledWith(expect.objectContaining({
+      accountId: "mailbox", kind: "cachedPage", [isGmail ? "label" : "folder"]: id,
+    }));
+  }
+});

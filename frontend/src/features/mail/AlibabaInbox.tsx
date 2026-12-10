@@ -11,7 +11,7 @@ type Cursor={folder?:string;uidValidity:number,before:number};
 type Summary={uid:number,subject:string,sender:string,replyTo:string,headerLimited?:boolean};
 type Page={pending?:boolean;uidValidity:number,messages:Summary[],next:Cursor|null};
 type Body={summary:Summary,text:string,html?:string|null;bodyLimited?:boolean;attachments?:Attachment[]};
-type Folder = { id: string; name: string };
+type Folder = { id: string; name: string; delimiter?: string | null };
 type CredentialStatus = { configured: boolean; enabled: boolean };
 export type AlibabaActivity = "blocking" | "offline-body" | null;
 
@@ -294,7 +294,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     </fieldset>
     <fieldset disabled={busy}><legend>{t("Inbox")}</legend>
       <MailInboxLayout
-        directory={<MailboxDirectory label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => load(false, null, id)} keepCurrent>
+        directory={<MailboxDirectory provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => load(false, null, id)} keepCurrent>
           <button className="ui-button" type="button" disabled={!canReadFromServer} onClick={refreshFolders}>{t("Refresh folder list")}</button>
           {savedFoldersState === "failed" && <>
             <p role="status">{t("Could not read saved IMAP folders.")}</p>

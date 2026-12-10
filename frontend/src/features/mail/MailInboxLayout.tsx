@@ -1,48 +1,132 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../../shared/i18n";
 
-type DirectoryEntry = { id: string; name: string };
+type DirectoryEntry = { id: string; name: string; delimiter?: string | null; type?: string };
+type DirectoryProvider = "gmail" | "imap";
+type DirectoryNode = { row: DirectoryEntry; index: number; caption: string; children: DirectoryNode[] };
 
-export function MailboxDirectory({ directories, current, label, onSelect, keepCurrent, children }: {
+function buildDirectoryTree(options: DirectoryEntry[], provider: DirectoryProvider) {
+  const nodes = options.map((row, index): DirectoryNode => ({ row, index, caption: row.name, children: [] }));
+  const roots: DirectoryNode[] = [];
+  const byPath = new Map<string, DirectoryNode | null>();
+  const parents = new Map<string, string>();
+  // Gmail labels expose paths in the names of user labels, without a separate parent ID.
+  const separator = (row: DirectoryEntry) => provider === "gmail"
+    ? row.type === "user" ? "/" : undefined
+    : row.delimiter || undefined;
+  const path = (row: DirectoryEntry) => provider === "gmail" ? row.name : row.id;
+  const key = (dir: string, delimiter: string) => JSON.stringify([dir, delimiter]);
+
+  for (const node of nodes) {
+    const delimiter = separator(node.row);
+    if (!delimiter) continue;
+    const index = key(path(node.row), delimiter);
+    byPath.set(index, byPath.has(index) ? null : node);
+  }
+  for (const node of nodes) {
+    const delimiter = separator(node.row);
+    const address = path(node.row);
+    const split = delimiter ? address.lastIndexOf(delimiter) : -1;
+    const parent = delimiter && split > 0 && split + delimiter.length < address.length
+      ? byPath.get(key(address.slice(0, split), delimiter)) : undefined;
+    if (!parent || !delimiter) {
+      roots.push(node);
+      continue;
+    }
+    const prefix = parent.row.name + delimiter;
+    if (node.row.name.startsWith(prefix)) node.caption = node.row.name.slice(prefix.length);
+    parent.children.push(node);
+    parents.set(node.row.id, parent.row.id);
+  }
+  return { roots, parents };
+}
+
+export function MailboxDirectory({ directories, provider, current, label, onSelect, keepCurrent, children }: {
   directories: DirectoryEntry[];
+  provider: DirectoryProvider;
   current: string;
   label: string;
   onSelect: (id: string) => void;
   keepCurrent?: boolean;
   children: ReactNode;
 }) {
-  const options = [{ id: "INBOX", name: t("Inbox") }, ...directories.filter(row => row.id !== "INBOX")];
+  const baseId = useId();
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const inbox = { ...directories.find(row => row.id === "INBOX"), id: "INBOX", name: t("Inbox") };
+  const byId = new Map(directories.map(row => [row.id, row]));
+  byId.delete("INBOX");
+  const options = [inbox, ...byId.values()];
   if (keepCurrent && !options.some(row => row.id === current)) {
     // A cached IMAP folder can still be open when reading its saved directory has failed.
     options.push({ id: current, name: current });
   }
+  const { roots, parents } = buildDirectoryTree(options, provider);
   const labels = new Map<string, number>();
   for (const row of options) labels.set(row.name, (labels.get(row.name) ?? 0) + 1);
+  function folderLabel(row: DirectoryEntry) {
+    return labels.get(row.name) === 1 ? row.name
+      : t("{name} ({id})").replace("{name}", () => row.name).replace("{id}", () => row.id);
+  }
+  function chooseFolder(id: string) {
+    const next = new Set(collapsed);
+    let parent = parents.get(id);
+    while (parent) {
+      next.delete(parent);
+      parent = parents.get(parent);
+    }
+    if (next.size !== collapsed.size) setCollapsed(next);
+    onSelect(id);
+  }
+  function toggleBranch(id: string) {
+    setCollapsed(previous => {
+      const next = new Set(previous);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+  function branch({ row, index, caption, children: entries }: DirectoryNode): ReactNode {
+    const group = entries.length > 0;
+    const expanded = !collapsed.has(row.id);
+    const groupId = `${baseId}-directory-${index}`;
+    return (
+      <li key={row.id}>
+        <div className="mail-directory-item" data-branch={group ? "" : undefined}>
+          {group && <button
+            className="ui-icon-button ui-icon-button--sm mail-directory-toggle"
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={groupId}
+            aria-label={t(expanded ? "Collapse {folder}" : "Expand {folder}").replace("{folder}", () => folderLabel(row))}
+            onClick={() => toggleBranch(row.id)}
+          ><span aria-hidden="true">{expanded ? "▾" : "▸"}</span></button>}
+          <button
+            className="ui-button ui-button--ghost mail-directory-open"
+            type="button"
+            aria-label={caption === row.name ? undefined : folderLabel(row)}
+            aria-current={current === row.id ? "page" : undefined}
+            onClick={() => chooseFolder(row.id)}
+          >
+            <span translate={row.id === "INBOX" ? undefined : "no"}>{caption}</span>
+            {labels.get(row.name) !== 1 && <small translate="no">{row.id}</small>}
+          </button>
+        </div>
+        {group && <ul id={groupId} hidden={!expanded}>{entries.map(branch)}</ul>}
+      </li>
+    );
+  }
 
   return (
     <nav className="mail-inbox-directory" aria-label={t("Mailbox folders")}>
       <details open>
         <summary>{t("Mailbox folders")}</summary>
         <label className="mail-directory-picker">{label}
-          <select className="ui-select" value={current} onChange={event => onSelect(event.target.value)}>
+          <select className="ui-select" value={current} onChange={event => chooseFolder(event.target.value)}>
             {options.map(row => <option key={row.id} value={row.id} translate={row.id === "INBOX" ? undefined : "no"}>
-              {labels.get(row.name) === 1 ? row.name : t("{name} ({id})").replace("{name}", () => row.name).replace("{id}", () => row.id)}
+              {folderLabel(row)}
             </option>)}
           </select>
         </label>
-        <ul className="mail-directory-list">
-          {options.map(row => <li key={row.id}>
-            <button
-              className="ui-button ui-button--ghost"
-              type="button"
-              aria-current={current === row.id ? "page" : undefined}
-              onClick={() => onSelect(row.id)}
-            >
-              <span translate={row.id === "INBOX" ? undefined : "no"}>{row.name}</span>
-              {labels.get(row.name) !== 1 && <small translate="no">{row.id}</small>}
-            </button>
-          </li>)}
-        </ul>
+        <ul className="mail-directory-list">{roots.map(branch)}</ul>
         {children}
       </details>
     </nav>
