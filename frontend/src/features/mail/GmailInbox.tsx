@@ -1,6 +1,6 @@
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
-import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading } from "./MailMessageHeader";
+import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
 import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -18,7 +18,7 @@ export function gmailReplyNeedsRefresh(reason: unknown): boolean {
 }
 
 type Grant = { connected: boolean; read?: boolean; send?: boolean; needsReconnect?: boolean };
-type Message = MailHeaderFields & { id: string; from: string; subject: string; date: string; internalDate?: number; snippet: string };
+type Message = MailHeaderFields & { id: string; from: string; subject: string; date: string; internalDate?: number; snippet: string; unread?: boolean };
 
 function gmailHeader(message: Message, body?: Message | null) {
   const current = body?.id === message.id ? body : undefined;
@@ -70,6 +70,9 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const grant = grantLoss === "connection" ? none :
     grantLoss === "sending" ? { ...savedGrant, send: false } : savedGrant;
   const [labels,setLabels]=useState<Label[]>([]);
+  const [unreadLabel, setUnreadLabel] = useState<string | null>(null);
+  const unreadOnly = unreadLabel === label;
+  const visibleMessages = unreadOnly ? page?.items.filter(message => message.unread === true) : page?.items;
   const [cachedLabelsFailed, setCachedLabelsFailed] = useState(false);
   const [message,setMessage]=useState<Message|null>(null),[body,setBody]=useState<Body|null>(null);
   const [staleAttachments, setStaleAttachments] = useState(() => new Set<string>());
@@ -453,8 +456,12 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           <button className="ui-button" type="button" onClick={()=>load(false)}>{t(label==="INBOX"?"Show offline inbox":"Show saved messages")}</button>
           <button className="ui-button" type="button" ref={refreshButton} disabled={!grant.read} onClick={event => load(true, null, label, false, event.currentTarget)}>{t("Refresh from server")}</button>
           {page?<><p>{t(readFromServer?"Showing messages retrieved from the server.":"Showing messages saved on this device.")}</p>
-            {!page.items.length&&<p>{t("No messages on this page.")}</p>}
-            <ul className="mail-inbox-list">{page.items.map(m=><li key={m.id}><button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}><MailMessageListHeading details={gmailHeader(m)} /></button></li>)}</ul>
+            {(unreadOnly || page.items.some(item => typeof item.unread === "boolean")) &&
+              <MailUnreadFilter checked={unreadOnly} onChange={value => setUnreadLabel(value ? label : null)} />}
+            {!visibleMessages?.length && <p role={unreadOnly ? "status" : undefined}>
+              {t(unreadOnly ? "No known unread messages loaded." : "No messages on this page.")}
+            </p>}
+            <ul className="mail-inbox-list">{visibleMessages?.map(m=><li key={m.id}><button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}><MailMessageListHeading details={gmailHeader(m)} unread={m.unread} /></button></li>)}</ul>
             {page.nextCursor && <button className="ui-button" type="button" onClick={event => {
               if (recoverPage === "refresh") load(true, null, label, false, event.currentTarget);
               else load(readFromServer && recoverPage !== "cache", page.nextCursor, label, true, event.currentTarget);

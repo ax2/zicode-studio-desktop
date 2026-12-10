@@ -79,7 +79,8 @@ async fn fetch_snapshot(
     let mut ids = BTreeSet::new();
     if cursor.is_none() {
         if let Some(start) = &previous {
-            match api::changes(client, base, token, start, label).await {
+            let cached = saved_ids(path, scope, account, label)?;
+            match api::changes(client, base, token, start, label, &cached).await {
                 Ok((end, changed)) => {
                     next = Some(end);
                     ids = changed;

@@ -539,8 +539,13 @@ async fn gmail_history_pages_reconcile_label_membership_and_recover_expiry() {
         }))
         .route("/messages/{id}",get(move |Path(id):Path<String>|async move {
             if id=="gone" {return StatusCode::NOT_FOUND.into_response()}
+            assert_ne!(id, "unrelated");
             Json(json!({"id":id,"internalDate":match id.as_str(){"a"=>"11","b"=>"22","c"=>"33","d"=>"44",_=>"5"},
-                 "labelIds":if id=="a" && metadata.load(Ordering::SeqCst)>0 {vec!["Label_B"]} else {vec!["Label_A"]},
+                 "labelIds":match id.as_str() {
+                    "a" if metadata.load(Ordering::SeqCst)>0 => vec!["Label_B"],
+                    "b" => vec!["Label_A","UNREAD"],
+                    _ => vec!["Label_A"],
+                 },
                  "payload":{"headers":[{"name":"Subject","value":id}]}})).into_response()
         }))
         .route("/history",get(move |Query(q):Query<HashMap<String,String>>|async move {
@@ -552,7 +557,8 @@ async fn gmail_history_pages_reconcile_label_membership_and_recover_expiry() {
                 return Json(json!({"historyId":"50","history":[{"labelsAdded":[{"message":{"id":"d"},"labelIds":["Label_A"]}]}]})).into_response()
             }
             Json(json!({"historyId":"50","nextPageToken":"second","history":[{
-                "messagesAdded":[{"message":{"id":"b"}}],"labelsRemoved":[{"message":{"id":"a"},"labelIds":["Label_A"]}],
+                "labelsAdded":[{"message":{"id":"b"},"labelIds":["UNREAD"]},{"message":{"id":"unrelated"},"labelIds":["UNREAD"]}],
+                "labelsRemoved":[{"message":{"id":"a"},"labelIds":["Label_A"]}],
                 "messagesDeleted":[{"message":{"id":"gone"}}]}]})).into_response()
         }));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -597,6 +603,8 @@ async fn gmail_history_pages_reconcile_label_membership_and_recover_expiry() {
     .unwrap();
     save(&fetch().await.unwrap()).unwrap();
     assert_eq!(offline(None)["items"][0]["id"], "a");
+    store::cache(&path, "w", "acct", 0, "page", "label:Label_A:member:b",
+        &json!({"items":[{"id":"b","internalDate":22,"unread":false}]})).unwrap();
     store::cache(&path, "w", "acct", 0, "body", "gone", &json!({"id":"gone"})).unwrap();
     phase.store(1, Ordering::SeqCst);
     assert!(fetch().await.is_err());
@@ -609,7 +617,9 @@ async fn gmail_history_pages_reconcile_label_membership_and_recover_expiry() {
     let head = offline(None);
     assert_eq!(head["items"][0]["id"], "d");
     assert_eq!(head["items"][1]["id"], "c");
-    assert_eq!(offline(head["nextCursor"].as_str())["items"][0]["id"], "b");
+    let older = offline(head["nextCursor"].as_str());
+    assert_eq!(older["items"][0]["id"], "b");
+    assert_eq!(older["items"][0]["unread"], true);
     assert!(store::cached(&path, "w", "acct", "body", "gone")
         .unwrap()
         .is_null());

@@ -310,7 +310,16 @@ fn serve_imap(
                     emit(s, &format!("* {seq} FETCH (UID {uid})\r\n"));
                 } else {
                     let bytes = if header { header_for(uid) } else { MSG };
-                    emit(s,&format!("* {seq} FETCH (UID {uid} RFC822.SIZE {} BODY[{part}]<0> {{{}}}\r\n{bytes})\r\n",MSG.len(),bytes.len()));
+                    let flags = if upper.contains(" FLAGS ") {
+                        match seq % 3 {
+                            1 => " FLAGS (\\Seen)",
+                            2 => " FLAGS ()",
+                            _ => "",
+                        }
+                    } else {
+                        ""
+                    };
+                    emit(s,&format!("* {seq} FETCH (UID {uid} RFC822.SIZE {}{flags} BODY[{part}]<0> {{{}}}\r\n{bytes})\r\n",MSG.len(),bytes.len()));
                 }
             }
             emit(s, &format!("{tag} OK fetched\r\n"));
@@ -826,6 +835,8 @@ fn tls_imap_clipped_headers_keep_messages_and_never_supply_a_partial_reply_addre
         page.messages.iter().map(|message| message.uid).collect::<Vec<_>>(),
         [40, 30, 20]
     );
+    assert_eq!(page.messages.iter().map(|row| row.unread).collect::<Vec<_>>(), [Some(false), None, Some(true)]);
+    assert_eq!(mail.cached_page(None, 3).unwrap().messages[2].unread, Some(true));
     assert_eq!(page.messages[0].subject, "Large header");
     assert_eq!(page.messages[0].sender, "sender@example.test");
     assert!(page.messages[0].reply_to.is_empty());
@@ -837,7 +848,7 @@ fn tls_imap_clipped_headers_keep_messages_and_never_supply_a_partial_reply_addre
     assert!(!page.messages[2].header_limited);
     assert_eq!(
         current.rx.try_iter().collect::<Vec<_>>(),
-        ["FETCH 2:4 (UID RFC822.SIZE BODY.PEEK[HEADER]<0.65536>)"]
+        ["FETCH 2:4 (UID RFC822.SIZE FLAGS BODY.PEEK[HEADER]<0.65536>)"]
     );
     assert!(matches!(
         mail.reply_draft("partial", 7, 40),
@@ -1031,7 +1042,7 @@ fn refresh_after_uidvalidity_change_does_not_search_retired_uids() {
         assert_eq!(page.uid_validity, 8);
         assert!(!page.pending);
         assert_eq!(page.messages.iter().map(|entry| entry.uid).collect::<Vec<_>>(), [90, 60]);
-        assert_eq!(commands, ["FETCH 2:3 (UID RFC822.SIZE BODY.PEEK[HEADER]<0.65536>)"]);
+        assert_eq!(commands, ["FETCH 2:3 (UID RFC822.SIZE FLAGS BODY.PEEK[HEADER]<0.65536>)"]);
 
         let older = fixture_with_uid_validity(false, false, 3, 30, true, Vec::new(), 8);
         let older_page = mail.sync(&older.adapter, "synthetic", page.next, 2).unwrap();
@@ -1101,7 +1112,7 @@ fn imap_expunged_cursor_ignores_flags_before_the_sequence_uid() {
             assert!(page.next.is_none());
             assert_eq!(
                 wire[4],
-                "FETCH 1:2 (UID RFC822.SIZE BODY.PEEK[HEADER]<0.65536>)"
+                "FETCH 1:2 (UID RFC822.SIZE FLAGS BODY.PEEK[HEADER]<0.65536>)"
             );
             assert_eq!(wire.len(), 5);
         } else {
