@@ -32,12 +32,13 @@ export function browserShortcut(event) {
   if (/^[1-9]$/.test(key)) return numberActions[Number(key) - 1];
   return key === "l" ? "address" : key === "w" ? "closeTab" : key === "r" ? "reload" : panelKeys.get(key) ?? null;
 }
-export function setupBrowserShortcuts({ available, getTab, focusChrome, find, address, tabAction = () => {}, pageAction = () => {}, fullscreen = () => {}, searchTabs = () => {}, openPanel = () => {}, openLocalPdf = () => {}, localPdfPending = () => false, translateSelection = () => {}, report = () => {} }) {
+export function setupBrowserShortcuts({ available, getTab, focusChrome, find, address, tabAction = () => {}, pageAction = () => {}, fullscreen = () => {}, searchTabs = () => {}, openCommandPalette = () => {}, openPanel = () => {}, openLocalPdf = () => {}, localPdfPending = () => false, translateSelection = () => {}, report = () => {} }) {
   const canRun = () => available() && !localPdfPending();
   const run = (action, fromPage = false) => {
     if (pageActions.has(action)) return pageAction(action, getTab()?.id);
     if (action === "fullscreen") return fullscreen();
     if (action === "searchTabs") return searchTabs(fromPage, getTab()?.id);
+    if (action === "commandPalette") return openCommandPalette(getTab()?.id);
     if (action === "find") return find();
     if (action === "openLocalPdf") return openLocalPdf(fromPage, getTab()?.id);
     if (panelActions.has(action)) return openPanel(action, fromPage, getTab()?.id);
@@ -55,7 +56,7 @@ export function setupBrowserShortcuts({ available, getTab, focusChrome, find, ad
   document.addEventListener("keydown", keydown, true);
   return {
     async native(event) {
-      if (!["find", "address", "fullscreen", "searchTabs", "translateSelection", "openLocalPdf"].includes(event.action) && !tabActions.has(event.action) && !pageActions.has(event.action) && !panelActions.has(event.action)) return;
+      if (!["find", "address", "fullscreen", "searchTabs", "translateSelection", "openLocalPdf", "commandPalette"].includes(event.action) && !tabActions.has(event.action) && !pageActions.has(event.action) && !panelActions.has(event.action)) return;
       if (!canRun() || event.tab !== getTab()?.id) return;
       try {
         if (event.action === "translateSelection") return await translateSelection(event.tab);
