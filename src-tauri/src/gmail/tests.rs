@@ -9,9 +9,118 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
+async fn management_uses_explicit_oauth_scope_and_validated_post_routes() {
+    use axum::{http::HeaderMap, routing::post, Json, Router};
+    let requested = oauth::requested_scope(false, true);
+    assert_eq!(super::consent_scope(&requested, oauth::MODIFY), oauth::MODIFY);
+    assert_eq!(super::perms(oauth::MODIFY), json!({"connected":true,"read":true,"send":false,"modify":true}));
+    assert!(!super::permitted(oauth::READ, oauth::MODIFY));
+    let url = oauth::Login::bind().await.unwrap().url("fixture", "me@example.test", false, true).unwrap();
+    assert!(url.query_pairs().any(|(k, v)| k == "scope" && v == requested));
+
+    let app = Router::new()
+        .route("/messages/fixture/modify", post(|headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
+            assert_eq!(headers["authorization"], "Bearer test-access");
+            assert_eq!(body, json!({"addLabelIds":["Label_A"],"removeLabelIds":["INBOX"]}));
+            Json(json!({"id":"fixture","labelIds":["Label_A","UNREAD"]}))
+        }))
+        .route("/messages/fixture/trash", post(|| async { Json(json!({"id":"fixture","labelIds":["TRASH"]})) }));
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    assert_eq!(api::modify_message(&client, &base, "test-access", "fixture", &["Label_A".into()], &["INBOX".into()]).await.unwrap(),
+        ["Label_A", "UNREAD"]);
+    assert_eq!(api::trash_message(&client, &base, "test-access", "fixture").await.unwrap(), ["TRASH"]);
+    assert_eq!(api::trash_message(&client, &base, "test-access", "other/path").await, Err("gmail_invalid"));
+    assert_eq!(api::modify_message(&client, &base, "test-access", "fixture", &["bad label".into()], &[]).await, Err("gmail_invalid"));
+    assert_eq!(api::validate_mutation(&(0..51).map(|id| id.to_string()).collect::<Vec<_>>(), &[], &[]), Err("gmail_invalid"));
+    assert_eq!(api::validate_mutation(&["id".into(), "id".into()], &[], &[]), Err("gmail_invalid"));
+    server.abort();
+}
+
+#[tokio::test]
+async fn management_receipt_does_not_retry_an_uncertain_or_unattempted_gmail_write() {
+    use axum::{extract::Path, http::StatusCode, response::IntoResponse, routing::{get, post}, Json, Router};
+    use std::sync::{Arc, Mutex};
+    let attempted = Arc::new(Mutex::new(Vec::new()));
+    let writes = attempted.clone();
+    let app = Router::new()
+        .route("/messages/{id}/trash", post(move |Path(id): Path<String>| {
+            let writes = writes.clone();
+            async move {
+                writes.lock().unwrap().push(id.clone());
+                if id == "first" {
+                    Json(json!({"id":id,"labelIds":["TRASH"]})).into_response()
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE.into_response()
+                }
+            }
+        }))
+        .route("/messages/{id}", get(|| async { StatusCode::SERVICE_UNAVAILABLE }));
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let file = std::env::temp_dir().join(format!("gmail-receipt-{}.sqlite", uuid::Uuid::new_v4()));
+    rusqlite::Connection::open(&file).unwrap();
+    let receipt = super::management::apply(
+        (&file, "scope", "account"), (&client, &base, "synthetic"),
+        super::Request::TrashMessages { ids: ["first", "second", "third"].map(str::to_owned).to_vec() },
+        0, || Ok(()),
+    ).await.unwrap();
+    assert_eq!(receipt.completed, ["first"]);
+    assert_eq!(receipt.unknown, ["second"]);
+    assert_eq!(receipt.incomplete, ["third"]);
+    assert_eq!(*attempted.lock().unwrap(), ["first", "second"]);
+    server.abort();
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn gmail_management_and_forward_are_scoped_to_the_same_cached_message() {
+    let file = std::env::temp_dir().join(format!("gmail-manage-{}.sqlite", uuid::Uuid::new_v4()));
+    rusqlite::Connection::open(&file).unwrap().execute_batch(
+        "CREATE TABLE accounts(scope,id,provider,address);
+         CREATE TABLE drafts(scope,account,id,revision,recipient,subject,body,PRIMARY KEY(scope,account,id));
+         INSERT INTO accounts VALUES('scene','a','gmail','a@example.test'),('scene','b','gmail','b@example.test');",
+    ).unwrap();
+    for account in ["a", "b"] {
+        let item = json!({"id":"same","subject":"fWd: Fixture","unread":true,"internalDate":1});
+        let page = json!({"items":[item, {"id":"unrelated"}],"nextCursor":"sentinel"});
+        store::cache(&file, "scene", account, 0, "page", "20:", &page).unwrap();
+        store::cache(&file, "scene", account, 0, "page", "label:Label_A:member:same", &json!({"items":[item]})).unwrap();
+        store::cache(&file, "scene", account, 0, "body", "same", &json!({
+            "id":"same","subject":"fWd: Fixture","from":"Sender <sender@example.test>","date":"test date",
+            "plainText":format!("{account} private\r\nsecond line"),"unread":true,
+            "attachments":[{"id":0}],
+        })).unwrap();
+    }
+    store::apply_membership(&file, "scene", "a", 0, "same", Some(&["Label_A".into()])).unwrap();
+    let inbox = store::cached(&file, "scene", "a", "page", "20:").unwrap();
+    assert_eq!(inbox["items"], json!([{"id":"unrelated"}]));
+    assert_eq!(inbox["nextCursor"], "sentinel");
+    let mut label = store::cached(&file, "scene", "a", "page", "label:Label_A:member:same").unwrap();
+    store::show_cached_attachments(&file, "scene", "a", &mut label).unwrap();
+    assert_eq!(label["items"][0]["unread"], false);
+    assert_eq!(label["items"][0]["hasAttachments"], true);
+    assert_eq!(store::cached(&file, "scene", "b", "page", "20:").unwrap()["items"][0]["unread"], true);
+    let forward = store::forward_draft(&file, "scene", "a", "same").unwrap();
+    assert_eq!(forward["recipient"], "");
+    assert_eq!(forward["subject"], "fWd: Fixture");
+    assert!(forward["body"].as_str().unwrap().contains("Date: test date\nSubject: fWd: Fixture\n\n> a private\n> second line"));
+    assert!(!forward["body"].as_str().unwrap().contains("b private"));
+    assert!(store::delivery(&file, "scene", "a", forward["id"].as_str().unwrap(), 1).unwrap().is_null());
+    store::apply_membership(&file, "scene", "a", 0, "same", Some(&["TRASH".into(), "Label_A".into()])).unwrap();
+    assert!(store::cached(&file, "scene", "a", "page", "label:Label_A:member:same").unwrap().is_null());
+    assert!(!store::cached(&file, "scene", "b", "page", "label:Label_A:member:same").unwrap().is_null());
+    std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
 async fn loopback_state_pkce_wrong_state_replay_and_cancel() {
     let login = oauth::Login::bind().await.unwrap();
-    let url = login.url("fixture", "me@example.test", false).unwrap();
+    let url = login.url("fixture", "me@example.test", false, false).unwrap();
     let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
     assert_eq!(query["scope"], oauth::READ);
     assert!(!url.as_str().contains(login.verifier.as_str()));
@@ -21,7 +130,7 @@ async fn loopback_state_pkce_wrong_state_replay_and_cancel() {
             .encode(Sha256::digest(login.verifier.as_bytes()))
     );
     assert!(login
-        .url("fixture", "me@example.test", true)
+        .url("fixture", "me@example.test", true, false)
         .unwrap()
         .query_pairs()
         .any(|(k, v)| k == "scope" && v.contains(oauth::SEND)));
@@ -84,7 +193,7 @@ async fn loopback_state_pkce_wrong_state_replay_and_cancel() {
 #[tokio::test]
 async fn browser_launch_failure_returns_without_waiting_and_cancel_skips_launch() {
     let login = oauth::Login::bind().await.unwrap();
-    let url = login.url("fixture", "me@example.test", false).unwrap();
+    let url = login.url("fixture", "me@example.test", false, false).unwrap();
     let stop = CancellationToken::new();
     let launch = login.open_and_wait(url.clone(), &stop, |_| Err("fake opener failure".into()));
     assert_eq!(
@@ -484,7 +593,7 @@ fn saved_connection_status_only_reports_grants_for_the_configured_client() {
     );
     assert_eq!(
         super::saved_grant_status(Some(&other_account), Some(active_client)),
-        json!({"connected":true, "read":true, "send":true}),
+        json!({"connected":true, "read":true, "send":true, "modify":false}),
     );
     let reopened: super::Saved =
         serde_json::from_value(serde_json::to_value(&old_connection).unwrap()).unwrap();
@@ -495,12 +604,12 @@ fn saved_connection_status_only_reports_grants_for_the_configured_client() {
     assert_eq!(super::saved_grant_status(Some(&old_connection), None), stale);
     assert_eq!(
         super::saved_grant_status(Some(&old_connection), Some(&old_connection.client_id)),
-        json!({"connected":true, "read":true, "send":true}),
+        json!({"connected":true, "read":true, "send":true, "modify":false}),
     );
     let read_only = super::updated_grant(&other_account, None, oauth::READ).unwrap();
     assert_eq!(
         super::saved_grant_status(Some(&read_only), Some(active_client)),
-        json!({"connected":true, "read":true, "send":false}),
+        json!({"connected":true, "read":true, "send":false, "modify":false}),
     );
     assert_eq!(super::saved_grant_status(None, Some(active_client)), json!({"connected":false}));
 }

@@ -189,6 +189,8 @@ fn serve_imap(
             })
     };
     let mut archive = false;
+    let mut seen = std::collections::HashSet::new();
+    let mut moved = std::collections::HashSet::new();
     emit(s, "* OK local synthetic IMAP\r\n");
     loop {
         let command = line(s);
@@ -200,15 +202,47 @@ fn serve_imap(
         if upper.starts_with("LOGIN ") {
             assert!(cmd.contains("synthetic"));
             emit(s, &format!("{tag} OK authenticated\r\n"));
+        } else if upper == "CAPABILITY" {
+            trace.send(upper.clone()).unwrap();
+            let extensions = if uid_validity == 8 { "" } else { " MOVE" };
+            emit(s, &format!("* CAPABILITY IMAP4rev1{extensions}\r\n{tag} OK capabilities\r\n"));
         } else if upper.starts_with("LIST ") {
             trace.send(upper.clone()).unwrap();
             emit(s, "* LIST () \"/\" inbox\r\n* LIST (\\Noselect) \"/\" Parent\r\n* LIST () \"/\" \"Parent/&bUuL1Q- &- Notes\"\r\n");
+            if uid_validity >= 9 {
+                emit(s, "* LIST (\\Trash) \"/\" \"Bin\"\r\n");
+            }
             emit(s, &format!("* LIST () \"/\" \"{LITERAL_FOLDER}\"\r\n"));
             emit(s, &format!("* LIST () \"/\" {{{}}}\r\n{LITERAL_FOLDER}\r\n", LITERAL_FOLDER.len()));
             emit(s, &format!("{tag} OK folders\r\n"));
         } else if upper == "LOGOUT" {
             emit(s, &format!("* BYE\r\n{tag} OK logout\r\n"));
             break;
+        } else if upper.starts_with("SELECT ") {
+            trace.send(upper.clone()).unwrap();
+            emit(s,&format!("* {count} EXISTS\r\n* OK [UIDVALIDITY {uid_validity}] stable\r\n{tag} OK [READ-WRITE] selected\r\n"));
+        } else if let Some(store) = upper.strip_prefix("UID STORE ") {
+            trace.send(upper.clone()).unwrap();
+            let (ids, flags) = store.split_once(' ').unwrap();
+            for uid in ids.split(',').map(|v| v.parse::<u32>().unwrap()) {
+                match flags {
+                    "+FLAGS.SILENT (\\SEEN)" => { seen.insert(uid); }
+                    "-FLAGS.SILENT (\\SEEN)" => { seen.remove(&uid); }
+                    _ => panic!("unexpected flag write {flags}"),
+                }
+            }
+            emit(s, &format!("{tag} OK stored\r\n"));
+        } else if let Some(spec) = upper.strip_prefix("UID MOVE ") {
+            trace.send(upper.clone()).unwrap();
+            let (set, _) = spec.split_once(' ').unwrap();
+            let mut ids = set.split(',').map(|v| v.parse::<u32>().unwrap());
+            if uid_validity == 9 && set.contains(',') {
+                moved.insert(ids.next().unwrap());
+                emit(s, &format!("{tag} NO some messages not moved\r\n"));
+            } else {
+                moved.extend(ids);
+                emit(s, &format!("{tag} OK moved\r\n"));
+            }
         } else if upper.starts_with("EXAMINE ") {
             archive = upper.contains("ARCHIVE");
             if cmd.starts_with("EXAMINE \"Work ") {
@@ -231,8 +265,10 @@ fn serve_imap(
                 continue;
             }
             let mut response = String::from("* SEARCH");
-            for uid in probe.split(',').map(|v| v.parse::<u32>().unwrap()) {
-                if uid > 0 && uid.is_multiple_of(stride) && uid / stride <= count {
+            let (ids, unseen_only) = probe.strip_suffix(" UNSEEN").map_or((probe, false), |ids| (ids, true));
+            for uid in ids.split(',').map(|v| v.parse::<u32>().unwrap()) {
+                if uid > 0 && uid.is_multiple_of(stride) && uid / stride <= count
+                    && !moved.contains(&uid) && (!unseen_only || !seen.contains(&uid)) {
                     response.push_str(&format!(" {uid}"));
                 }
             }
@@ -919,7 +955,8 @@ fn folders_survive_restart_decode_names_and_clear_with_the_account() {
         let f = fixture(false, false);
         let list = mail.folders(&f.adapter, "synthetic").unwrap();
         f.thread.join().unwrap();
-        assert_eq!(f.rx.try_iter().count(), 1);
+        assert_eq!(f.rx.try_iter().collect::<Vec<_>>(), ["CAPABILITY", "LIST \"\" \"*\""]);
+        assert!(list.iter().all(|folder| folder.move_supported == Some(true)));
         assert_eq!(list.len(), 4);
         assert_eq!(list[0].id, "INBOX");
         assert_eq!(list[1].id, "Parent/&bUuL1Q- &- Notes");
@@ -1239,6 +1276,89 @@ fn seed(db: &Connection) {
     db.execute_batch("CREATE TABLE accounts(scope TEXT,id TEXT,provider TEXT,address TEXT);CREATE TABLE drafts(scope TEXT,account TEXT,id TEXT,revision INTEGER,recipient TEXT,subject TEXT,body TEXT,PRIMARY KEY(scope,account,id));
     INSERT INTO accounts VALUES ('one','a','alibaba','user@example.test'),('two','b','alibaba','other@example.test'),('one','g','gmail','gmail@example.test');
     INSERT INTO drafts VALUES ('one','a','d',1,'reply@example.test','reply','synthetic reply');").unwrap();
+}
+
+#[test]
+fn management_keeps_uid_validity_scope_and_reports_partial_uid_move() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("management.sqlite3");
+    let mut db = Connection::open(&path).unwrap();
+    seed(&db);
+    let start = |epoch| fixture_with_uid_validity(false, false, 3, 10, false, vec![], epoch);
+    {
+        let mut mail = Mailbox::open(&mut db, "two", "b").unwrap();
+        let server = start(9);
+        mail.sync(&server.adapter, "synthetic", None, 3).unwrap();
+        server.thread.join().unwrap();
+    }
+    let mut mail = Mailbox::open(&mut db, "one", "a").unwrap();
+    let server = start(9);
+    mail.sync(&server.adapter, "synthetic", None, 3).unwrap();
+    server.thread.join().unwrap();
+    assert!(matches!(
+        mail.trash_messages(&Alibaba::default(), "synthetic", 9, &[30]),
+        Err("mail_trash_unavailable")
+    ));
+    let server = start(9);
+    let folders = mail.folders(&server.adapter, "synthetic").unwrap();
+    server.thread.join().unwrap();
+    assert_eq!(folders.iter().find(|folder| folder.id == "Bin").unwrap().special_use.as_deref(), Some("trash"));
+    let server = start(9);
+    let detail = mail.read(&server.adapter, "synthetic", 9, 30).unwrap();
+    server.thread.join().unwrap();
+    assert!(!detail.attachments.is_empty());
+    assert_eq!(mail.cached_page(None, 3).unwrap().messages[0].has_attachments, Some(true));
+    let forward = mail.forward_draft("forward-only", 9, 30).unwrap();
+    assert_eq!(forward["recipient"], "");
+    assert!(forward["subject"].as_str().unwrap().starts_with("Fwd: "));
+    assert!(forward["body"].as_str().unwrap().contains(&format!("> {}", detail.text)));
+    assert!(!forward["body"].as_str().unwrap().contains("proof.bin"));
+    assert_eq!(mail.delivery("forward-only", 1).unwrap(), None);
+
+    let mismatch = start(7);
+    assert!(matches!(mail.set_read(&mismatch.adapter, "synthetic", 9, &[30], true), Err("mail_inbox_changed")));
+    mismatch.thread.join().unwrap();
+    assert_eq!(mismatch.rx.try_iter().collect::<Vec<_>>(), ["SELECT \"INBOX\""]);
+    for read in [true, false] {
+        let server = start(9);
+        let receipt = mail.set_read(&server.adapter, "synthetic", 9, &[30, 20], read).unwrap();
+        server.thread.join().unwrap();
+        assert_eq!(receipt.completed, [30, 20]);
+        assert!(receipt.error.is_none());
+        let prefix = if read { '+' } else { '-' };
+        assert!(server.rx.try_iter().any(|command| command == format!("UID STORE 30,20 {prefix}FLAGS.SILENT (\\SEEN)")));
+        assert_eq!(mail.cached_page(None, 3).unwrap().messages[0].unread, Some(!read));
+    }
+
+    let unsupported = start(8);
+    assert!(matches!(mail.trash_messages(&unsupported.adapter, "synthetic", 9, &[30]), Err("mail_move_unsupported")));
+    unsupported.thread.join().unwrap();
+    assert_eq!(unsupported.rx.try_iter().collect::<Vec<_>>(), ["CAPABILITY"]);
+    let server = start(9);
+    let receipt = mail.trash_messages(&server.adapter, "synthetic", 9, &[30, 20]).unwrap();
+    server.thread.join().unwrap();
+    let commands = server.rx.try_iter().collect::<Vec<_>>();
+    assert!(commands.iter().any(|command| command == "UID MOVE 30,20 \"BIN\""));
+    assert!(!commands.iter().any(|command| command.contains("COPY") || command.contains("EXPUNGE")));
+    assert_eq!(receipt.incomplete, [20]);
+    assert_eq!(receipt.unknown, [30]);
+    assert_eq!(receipt.error, Some("mail_move_uncertain"));
+    assert!(matches!(mail.cached_body(9, 30), Err("mail_cache_empty")));
+    let server = start(9);
+    let destination = "Parent/&bUuL1Q- &- Notes";
+    let receipt = mail.move_messages(&server.adapter, "synthetic", 9, &[20], destination).unwrap();
+    server.thread.join().unwrap();
+    assert_eq!(receipt.completed, [20]);
+    assert!(receipt.error.is_none());
+    assert!(server.rx.try_iter().any(|command| command == format!("UID MOVE 20 \"{}\"", destination.to_ascii_uppercase())));
+    drop(mail);
+    drop(db);
+
+    let mut db = Connection::open(&path).unwrap();
+    let mail = Mailbox::open(&mut db, "one", "a").unwrap();
+    assert_eq!(mail.cached_page(None, 3).unwrap().messages.iter().map(|row| row.uid).collect::<Vec<_>>(), [10]);
+    let other = Mailbox::open(&mut db, "two", "b").unwrap();
+    assert_eq!(other.cached_page(None, 3).unwrap().messages[0].uid, 30);
 }
 #[test]
 fn tls_imap_local_pagination_cache_and_identity() {

@@ -1,5 +1,6 @@
 mod api;
 mod attachment;
+mod management;
 #[cfg(test)]
 mod authorization_tests;
 mod oauth;
@@ -10,7 +11,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-use oauth::{Config, Result, READ, SEND};
+use oauth::{Config, Result, MODIFY, READ, SEND};
 use crate::mail_attachment::selection as attachment_selection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -119,14 +120,20 @@ fn allowed(scope: &str, s: &str) -> bool {
     scope.split_ascii_whitespace().any(|x| x == s)
 }
 fn consent_scope(requested: &str, granted: &str) -> String {
-    [READ, SEND]
+    [READ, SEND, MODIFY]
         .into_iter()
         .filter(|s| allowed(requested, s) && allowed(granted, s))
         .collect::<Vec<_>>()
         .join(" ")
 }
 fn perms(scopes: &str) -> Value {
-    json!({"connected":true,"read":allowed(scopes,READ),"send":allowed(scopes,SEND)})
+    json!({"connected":true,"read":can_read(scopes),"send":allowed(scopes,SEND),"modify":allowed(scopes,MODIFY)})
+}
+fn can_read(scopes: &str) -> bool {
+    allowed(scopes, READ) || allowed(scopes, MODIFY)
+}
+fn permitted(scopes: &str, need: &str) -> bool {
+    if need == READ { can_read(scopes) } else { allowed(scopes, need) }
 }
 fn grant_matches_client(saved: &Saved, client_id: &str) -> bool {
     saved.client_id == client_id
@@ -151,6 +158,8 @@ pub(crate) enum Request {
     Connect {
         attempt_id: Uuid,
         send: bool,
+        #[serde(default)]
+        modify: bool,
     },
     #[serde(rename_all = "camelCase")]
     CancelConnect {
@@ -187,6 +196,18 @@ pub(crate) enum Request {
     },
     ReplyDraft {
         id: String,
+    },
+    ForwardDraft {
+        id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    ModifyMessages {
+        ids: Vec<String>,
+        add_labels: Vec<String>,
+        remove_labels: Vec<String>,
+    },
+    TrashMessages {
+        ids: Vec<String>,
     },
     DownloadAttachment {
         id: String,
@@ -231,7 +252,8 @@ pub(crate) async fn mail_gmail(
     let path = root.join("mail").join("mail.sqlite3");
     let address = store::address(&path, &scope, &account_id)?;
     let cache_epoch = match request {
-        Request::Labels | Request::List { .. } | Request::Read { .. } | Request::CachedBody { .. } | Request::DownloadAttachment { .. } => {
+        Request::Labels | Request::List { .. } | Request::Read { .. } | Request::CachedBody { .. } | Request::DownloadAttachment { .. }
+        | Request::ModifyMessages { .. } | Request::TrashMessages { .. } => {
             store::cache_generation(&path, &scope, &account_id)?
         }
         _ => 0,
@@ -267,7 +289,9 @@ pub(crate) async fn mail_gmail(
         Request::CachedLabels => return Ok(store::cached(&path, &scope, &account_id, "labels", "")?),
         Request::CachedPage { label, cursor, limit } => {
             let key = key_for(label.as_deref(), cursor, *limit)?;
-            return Ok(sync::offline_page(&path,&scope,&account_id,label.as_deref().unwrap_or("INBOX"),cursor.as_deref(),*limit,&key)?);
+            let mut page = sync::offline_page(&path,&scope,&account_id,label.as_deref().unwrap_or("INBOX"),cursor.as_deref(),*limit,&key)?;
+            store::show_cached_attachments(&path, &scope, &account_id, &mut page)?;
+            return Ok(page);
 
         }
         Request::CachedBody { id } => {
@@ -277,6 +301,16 @@ pub(crate) async fn mail_gmail(
         Request::ReplyDraft { id } => {
             return Ok(store::reply_draft(&path, &scope, &account_id, id)?)
         }
+        Request::ForwardDraft { id } => {
+            return Ok(store::forward_draft(&path, &scope, &account_id, id)?)
+        }
+        Request::ModifyMessages { ids, add_labels, remove_labels } => {
+            if add_labels.is_empty() && remove_labels.is_empty() {
+                return Err("gmail_invalid".into());
+            }
+            api::validate_mutation(ids, add_labels, remove_labels)?;
+        }
+        Request::TrashMessages { ids } => api::validate_mutation(ids, &[], &[])?,
         Request::Delivery { draft_id, revision } => {
             return Ok(store::delivery(
                 &path,
@@ -457,10 +491,19 @@ pub(crate) async fn mail_gmail(
         return Ok(json!({"connected":false,"revoked":revoked,"directoryGeneration":directory_generation}));
     }
     let cfg = Config::load(&key)?;
-    if let Request::Connect { send, .. } = request {
+    if let Request::Connect { send, modify, .. } = request {
         let result = async {
+            // Mailbox management and sending are independent opt-ins. Keep an
+            // existing grant when the user adds another permission.
+            let previous = match read_secret(&key) {
+                Ok(saved) => saved.filter(|saved| grant_matches_client(saved, &cfg.id)),
+                Err("gmail_reauthorize") => None,
+                Err(error) => return Err(error),
+            };
+            let send = send || previous.as_ref().is_some_and(|s| allowed(&s.scope, SEND));
+            let modify = modify || previous.as_ref().is_some_and(|s| allowed(&s.scope, MODIFY));
             let login = oauth::Login::bind().await?;
-            let url = login.url(&cfg.id, &address, send)?;
+            let url = login.url(&cfg.id, &address, send, modify)?;
             drop(current()?);
             let code = login
                 .open_and_wait(url, &stop, crate::pi_launch::open_external)
@@ -481,16 +524,12 @@ pub(crate) async fn mail_gmail(
             )
             .await?;
             let access = Zeroizing::new(std::mem::take(&mut tok.access_token));
-            let requested = if send {
-                format!("{READ} {SEND}")
-            } else {
-                READ.into()
-            };
+            let requested = oauth::requested_scope(send, modify);
             let scope = consent_scope(
                 &requested,
                 tok.scope.as_deref().ok_or("gmail_permission_denied")?,
             );
-            if !allowed(&scope, READ) {
+            if !can_read(&scope) {
                 return Err("gmail_permission_denied");
             }
             let identity =
@@ -524,15 +563,15 @@ pub(crate) async fn mail_gmail(
         let _g = current()?;
         read_secret(&key)?.ok_or("gmail_reauthorize")?
     };
-    let need = if matches!(request, Request::Send { .. }) {
-        SEND
-    } else {
-        READ
+    let need = match request {
+        Request::Send { .. } => SEND,
+        Request::ModifyMessages { .. } | Request::TrashMessages { .. } => MODIFY,
+        _ => READ,
     };
     if !grant_matches_client(&saved, &cfg.id) {
         return Err("gmail_reauthorize".into());
     }
-    if !allowed(&saved.scope, need) {
+    if !permitted(&saved.scope, need) {
         return Err("gmail_permission_denied".into());
     }
     if matches!(
@@ -579,10 +618,17 @@ pub(crate) async fn mail_gmail(
     }
     // Record a reduced grant before reporting it, including when Google
     // keeps the refresh token unchanged. Status must not advertise lost rights.
-    if !allowed(&token_scope, need) {
+    if !permitted(&token_scope, need) {
         return Err("gmail_permission_denied".into());
     }
     let response = match request {
+        Request::ModifyMessages { .. } | Request::TrashMessages { .. } => {
+            let result = management::apply(
+                (&path, &scope, &account_id),
+                (&client, api::BASE, &access), request, cache_epoch, || current().map(drop),
+            ).await?;
+            json!(result)
+        }
         Request::Labels => {
             let labels = api::labels(&client, api::BASE, &access).await?;
             let _g = current()?;
@@ -598,11 +644,12 @@ pub(crate) async fn mail_gmail(
                 account: &account_id,
                 label,
             };
-            let snapshot =
+            let mut snapshot =
                 sync::fetch(&client, api::BASE, &access, folder, cursor.as_deref(), limit, &stop)
                     .await?;
             let _g = current()?;
             sync::apply(&path, &scope, &account_id, label, cache_epoch, &key, &snapshot)?;
+            store::show_cached_attachments(&path, &scope, &account_id, &mut snapshot.page)?;
             snapshot.page
         }
         Request::Read { id } => {

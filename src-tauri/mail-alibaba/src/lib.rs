@@ -1,10 +1,26 @@
 //! Alibaba enterprise mail: TLS-only transport and account-scoped local state.
 pub mod directory_preferences;
+mod forward;
 mod inbox;
 mod journal;
 mod outbox;
 pub use outbox::{compose_attached, draft_attachments};
+pub use forward::save_forward_draft;
 pub const DRAFT_ATTACHMENT_SCHEMA: &str = include_str!("draft_attachments.sql");
+
+#[derive(serde::Serialize)]
+pub struct ManagementReceipt<T> {
+    pub completed: Vec<T>,
+    pub incomplete: Vec<T>,
+    pub unknown: Vec<T>,
+    pub error: Option<&'static str>,
+}
+
+impl<T> Default for ManagementReceipt<T> {
+    fn default() -> Self {
+        Self { completed: Vec::new(), incomplete: Vec::new(), unknown: Vec::new(), error: None }
+    }
+}
 
 pub fn parse_reply_headers(address: &str, subject: &str) -> Option<(String, String)> {
     if [address, subject]
