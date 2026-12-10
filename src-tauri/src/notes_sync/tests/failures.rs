@@ -103,12 +103,14 @@ async fn authentication_and_rate_limit_have_bounded_safe_errors_without_retries(
             429,
             SyncError::RateLimited {
                 retry_after_seconds: 123,
+                retry_at_unix_seconds: None,
             },
         ),
         (
             503,
             SyncError::RateLimited {
                 retry_after_seconds: 123,
+                retry_at_unix_seconds: None,
             },
         ),
     ] {
@@ -138,6 +140,7 @@ async fn retry_after_accepts_http_dates_and_keeps_existing_delay_bounds() {
             server.connect(key).await.err(),
             Some(SyncError::RateLimited {
                 retry_after_seconds: seconds,
+                retry_at_unix_seconds: None,
             }),
             "{retry}",
         );

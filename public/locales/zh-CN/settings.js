@@ -80,6 +80,8 @@ export default {
   "Could not confirm the sync action. Check the current status before trying again.": "无法确认同步操作是否生效。请查看当前状态后再试。",
   "Sync status is unavailable.": "同步状态暂不可用。",
   "Server requested a wait of {seconds} seconds. Retry manually after the wait.": "服务器要求等待 {seconds} 秒，请等待后手动重试。",
+  "Wait before retrying: {seconds} s.": "还需等待 {seconds} 秒才能重试。",
+  "The server wait has ended. You can sync again manually.": "等待结束，可以手动重新同步。",
   "Conflicting records: {count}": "冲突记录：{count}",
   "Only saved notebooks, notes, attachments and deletion records are synced. Drafts and Studio credentials stay local. Saving settings never starts sync.": "仅同步已保存的笔记本、笔记、附件和删除记录。草稿与 Studio 凭据保留在本地，保存设置不会开始同步。",
   "Leaving settings does not cancel sync. Exiting Studio stops the current run; resuming requires another explicit sync.": "离开设置不会取消同步。退出 Studio 会停止当前任务，恢复时需再次手动同步。",

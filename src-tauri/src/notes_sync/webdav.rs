@@ -276,6 +276,7 @@ fn response_error(response: &Response) -> SyncError {
         412 => SyncError::RemoteChanged,
         429 | 503 => SyncError::RateLimited {
             retry_after_seconds: retry_after_seconds(response.headers()),
+            retry_at_unix_seconds: None,
         },
         n => SyncError::Http(n),
     }

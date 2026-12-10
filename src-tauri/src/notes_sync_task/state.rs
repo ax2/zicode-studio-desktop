@@ -14,6 +14,8 @@ pub(crate) struct Status {
     pub running: bool,
     pub state: String,
     pub retry_after_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_at_unix_seconds: Option<u64>,
     pub conflict_count: usize,
     #[serde(skip_serializing_if = "disabled")]
     pub conflicts_available: bool,
@@ -130,7 +132,12 @@ impl Run {
                 }
                 Err(SyncError::RateLimited {
                     retry_after_seconds,
-                }) => ("rateLimited", Some(retry_after_seconds), 0),
+                    retry_at_unix_seconds,
+                }) => (
+                    "rateLimited",
+                    Some((retry_after_seconds, retry_at_unix_seconds)),
+                    0,
+                ),
                 Err(error) => (
                     match error {
                         SyncError::Cancelled => "cancelled",
@@ -152,7 +159,8 @@ impl Run {
             };
             record.status.running = false;
             record.status.state = state.into();
-            record.status.retry_after_seconds = retry;
+            record.status.retry_after_seconds = retry.map(|(seconds, _)| seconds);
+            record.status.retry_at_unix_seconds = retry.and_then(|(_, deadline)| deadline);
             record.status.conflict_count = conflicts;
             record.pending = None;
             record.status.conflicts_available = false;
@@ -250,10 +258,12 @@ mod tests {
         let runs = Runs::default();
         runs.begin("a").unwrap().finish(Err(SyncError::RateLimited {
             retry_after_seconds: 42,
+            retry_at_unix_seconds: Some(1_800_000_042),
         }));
         let value = serde_json::to_value(runs.status("a").unwrap()).unwrap();
         assert_eq!(value["state"], "rateLimited");
         assert_eq!(value["retryAfterSeconds"], 42);
+        assert_eq!(value["retryAtUnixSeconds"], 1_800_000_042);
         assert!(!value["running"].as_bool().unwrap());
         runs.begin("a").unwrap().finish(Err(SyncError::Http(503)));
         assert_eq!(runs.status("a").unwrap().state, "failed");
