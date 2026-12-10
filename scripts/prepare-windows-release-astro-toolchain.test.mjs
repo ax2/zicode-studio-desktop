@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { stripVTControlCharacters } from "node:util";
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const script = join(directory, "prepare-windows-release-astro-toolchain.ps1");
@@ -33,7 +34,7 @@ function prepare(args) {
     encoding: "utf8", windowsHide: true,
   });
   if (result.error) throw result.error;
-  return { error: result.stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, ""), exitCode: result.status };
+  return { error: stripVTControlCharacters(result.stderr), exitCode: result.status };
 }
 
 const windows = process.platform === "win32";
@@ -44,7 +45,7 @@ test("an existing destination is rejected before accessing the supplied runtime"
 });
 
 test("a wrong Bun digest cannot execute or create the fixture destination", { skip: !windows }, () => {
-  const fresh = join(tmpdir(), "studio-astro-invalid-" + randomUUID());
+  const fresh = join(tmpdir(), `studio-astro-invalid-${randomUUID()}`);
   const result = prepare(["-Destination", fresh, "-Bun", packageJson]);
   assert.equal(result.exitCode, 1);
   assert.match(result.error, /Locked Astro fixture integrity failure/);
@@ -52,7 +53,7 @@ test("a wrong Bun digest cannot execute or create the fixture destination", { sk
 });
 
 test("a relative destination is rejected before accessing the supplied runtime", { skip: !windows }, () => {
-  const fresh = "studio-astro-relative-" + randomUUID();
+  const fresh = `studio-astro-relative-${randomUUID()}`;
   const result = prepare(["-Destination", fresh, "-Bun", packageJson]);
   assert.equal(result.exitCode, 1);
   assert.match(result.error, /Use an absolute destination/);
