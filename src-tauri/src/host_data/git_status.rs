@@ -315,8 +315,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn serves_registered_workspace_status_through_the_real_websocket() {
-        use crate::host_server::HostServer;
+    async fn serves_workspace_git_queries_through_the_isolated_host_websocket() {
+        use crate::host_server::{enter_isolated_host_test, HostServer};
         use crate::metadata_store::MetadataStore;
         use crate::native_pi_manager::NativePiManager;
         use crate::remote_auth::RemoteAuth;
@@ -325,13 +325,61 @@ mod tests {
         use std::sync::{Arc, Mutex};
         use tokio_tungstenite::tungstenite::Message;
 
+        if !enter_isolated_host_test() {
+            return;
+        }
         let fixture =
             Fixture(std::env::temp_dir().join(format!("zicode-git-host-{}", uuid::Uuid::new_v4())));
         let public = fixture.0.join("public");
         let repo = fixture.0.join("repo");
         std::fs::create_dir_all(&public).unwrap();
         std::fs::create_dir_all(&repo).unwrap();
-        assert!(run_git(&repo, &["init", "-b", "main"]).await.unwrap().0);
+        assert!(
+            run_git(&repo, &["init", "-b", "main", "--template="])
+                .await
+                .unwrap()
+                .0
+        );
+        for (message, contents) in [("initial", "initial line\n"), ("edit", "updated line\n")] {
+            std::fs::write(repo.join("tracked.txt"), contents).unwrap();
+            assert!(
+                run_git(
+                    &repo,
+                    &["-c", "core.fsmonitor=false", "add", "--", "tracked.txt"]
+                )
+                .await
+                .unwrap()
+                .0
+            );
+            assert!(
+                run_git(
+                    &repo,
+                    &[
+                        "-c",
+                        "core.hooksPath=.git/no-hooks",
+                        "-c",
+                        "core.fsmonitor=false",
+                        "-c",
+                        "user.name=Studio Fixture",
+                        "-c",
+                        "user.email=qa@example.invalid",
+                        "commit",
+                        "--no-gpg-sign",
+                        "-m",
+                        message
+                    ]
+                )
+                .await
+                .unwrap()
+                .0
+            );
+        }
+        let head = run_git(&repo, &["rev-parse", "HEAD"]).await.unwrap().1;
+        let head = std::str::from_utf8(&head).unwrap().trim();
+        let root_commit = run_git(&repo, &["rev-parse", "HEAD^"]).await.unwrap().1;
+        let root_commit = std::str::from_utf8(&root_commit).unwrap().trim();
+        let index_path = repo.join(".git/index");
+        let index_before = std::fs::read(&index_path).unwrap();
         std::fs::write(repo.join("status.txt"), "fixture").unwrap();
         let metadata = MetadataStore::open(&fixture.0.join("metadata.sqlite3")).unwrap();
         let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(metadata)))));
@@ -354,66 +402,113 @@ mod tests {
             .await
             .unwrap();
         socket.next().await.unwrap().unwrap();
-        for (id, workspace, operation, mode, expected_error) in [
+        for (id, workspace, operation, params, expected_error) in [
             (
                 "valid",
                 Some("registered"),
                 "workspace_git_status",
-                None,
+                json!({}),
                 None,
             ),
             (
                 "unknown",
                 Some("missing"),
                 "workspace_git_status",
-                None,
+                json!({}),
                 Some("workspace_not_found"),
             ),
             (
                 "absent",
                 None,
                 "workspace_git_status",
-                None,
+                json!({}),
                 Some("invalid_workspace"),
             ),
             (
                 "diff",
                 Some("registered"),
                 "workspace_git_diff",
-                Some("unstaged"),
+                json!({"mode":"unstaged"}),
                 None,
             ),
             (
                 "diff-unknown",
                 Some("missing"),
                 "workspace_git_diff",
-                Some("staged"),
+                json!({"mode":"staged"}),
                 Some("workspace_not_found"),
             ),
             (
                 "diff-mode",
                 Some("registered"),
                 "workspace_git_diff",
-                Some("--output=unsafe"),
+                json!({"mode":"--output=unsafe"}),
                 Some("git_diff_failed"),
             ),
             (
                 "diff-no-mode",
                 Some("registered"),
                 "workspace_git_diff",
-                None,
+                json!({}),
                 Some("git_invalid_diff_mode"),
             ),
+            (
+                "history",
+                Some("registered"),
+                "workspace_git_history",
+                json!({}),
+                None,
+            ),
+            (
+                "history-cursor",
+                Some("registered"),
+                "workspace_git_history",
+                json!({"cursor":{"head":head}}),
+                Some("git_history_invalid_cursor"),
+            ),
+            (
+                "history-unknown",
+                Some("missing"),
+                "workspace_git_history",
+                json!({"cursor":{"head":head}}),
+                Some("workspace_not_found"),
+            ),
+            (
+                "commit",
+                Some("registered"),
+                "workspace_commit_diff",
+                json!({"oid":head}),
+                None,
+            ),
+            (
+                "commit-root",
+                Some("registered"),
+                "workspace_commit_diff",
+                json!({"oid":root_commit}),
+                None,
+            ),
+            (
+                "commit-no-oid",
+                Some("missing"),
+                "workspace_commit_diff",
+                json!({}),
+                Some("git_invalid_commit"),
+            ),
+            (
+                "commit-unknown",
+                Some("missing"),
+                "workspace_commit_diff",
+                json!({"oid":head}),
+                Some("workspace_not_found"),
+            ),
         ] {
-            socket
-                .send(Message::Text(
-                    json!({"type":"data_request", "requestId":id,
-                "operation":operation, "workspaceId":workspace, "mode":mode,
-                "path": fixture.0, "command":"ignored"})
-                    .to_string(),
-                ))
-                .await
-                .unwrap();
+            let mut frame = json!({"type":"data_request", "requestId":id, "operation":operation,
+                "workspaceId":workspace, "path":fixture.0, "command":"ignored"});
+            let Value::Object(params) = params else {
+                unreachable!("test case parameters must be an object")
+            };
+            frame.as_object_mut().unwrap().extend(params);
+            socket.send(Message::Text(frame.to_string())).await.unwrap();
             let response = tokio::time::timeout(Duration::from_secs(10), async {
                 loop {
                     let frame = socket.next().await.unwrap().unwrap();
@@ -428,18 +523,49 @@ mod tests {
             .await
             .unwrap();
             if let Some(code) = expected_error {
-                assert_eq!(response["error"]["code"], code);
-            } else if operation == "workspace_git_diff" {
-                assert_eq!(response["operation"], "workspace_git_diff");
-                assert_eq!(response["diff"]["mode"], "unstaged");
-                assert_eq!(response["diff"]["patch"], "");
-            } else {
-                assert_eq!(response["operation"], "workspace_git_status");
-                assert_eq!(response["status"]["branch"], "main");
-                assert_eq!(response["status"]["untracked"], 1);
-                assert_eq!(response["status"]["files"][0]["path"], "status.txt");
+                assert_eq!(response["error"]["code"], code, "{id}");
+                continue;
+            }
+            assert_eq!(response["type"], "data_response", "{id}");
+            assert_eq!(response["operation"], operation, "{id}");
+            match operation {
+                "workspace_git_diff" => {
+                    assert_eq!(response["diff"]["mode"], "unstaged");
+                    assert_eq!(response["diff"]["patch"], "");
+                }
+                "workspace_git_history" => {
+                    assert_eq!(response["history"]["head"], head);
+                    let commits = response["history"]["commits"].as_array().unwrap();
+                    assert_eq!(commits.len(), 2);
+                    assert_eq!(commits[0]["oid"], head);
+                    assert_eq!(commits[0]["message"].as_str().unwrap().trim(), "edit");
+                    assert_eq!(commits[1]["message"].as_str().unwrap().trim(), "initial");
+                }
+                "workspace_commit_diff" => {
+                    let patch = response["diff"]["patch"].as_str().unwrap();
+                    assert!(patch.contains("tracked.txt"));
+                    if id == "commit-root" {
+                        assert_eq!(response["diff"]["oid"], root_commit);
+                        assert_eq!(response["diff"]["parentCount"], 0);
+                        assert!(response["diff"]["parent"].is_null());
+                        assert!(patch.contains("+initial line"));
+                    } else {
+                        assert_eq!(response["diff"]["oid"], head);
+                        assert_eq!(response["diff"]["parentCount"], 1);
+                        assert_eq!(response["diff"]["parent"], root_commit);
+                        assert!(patch.contains("-initial line"));
+                        assert!(patch.contains("+updated line"));
+                    }
+                }
+                "workspace_git_status" => {
+                    assert_eq!(response["status"]["branch"], "main");
+                    assert_eq!(response["status"]["untracked"], 1);
+                    assert_eq!(response["status"]["files"][0]["path"], "status.txt");
+                }
+                _ => unreachable!("test operation {operation}"),
             }
         }
+        assert_eq!(std::fs::read(index_path).unwrap(), index_before);
         socket.close(None).await.unwrap();
         host.stop_and_wait().await.unwrap();
     }
