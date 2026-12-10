@@ -185,6 +185,14 @@ fn decode_image(input: &str, workspace_root: &Path) -> Result<DynamicImage, Stri
         .map_err(|_| "Cannot decode the selected photo".into())
 }
 
+fn photo_decode_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(20_000);
+    limits.max_image_height = Some(20_000);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    limits
+}
+
 fn photo_decoder(
     bytes: &[u8],
     declared: Option<image::ImageFormat>,
@@ -460,11 +468,7 @@ pub(crate) fn layout_original(
     authorize_export: impl FnOnce() -> Result<(), String>,
 ) -> Result<IdPhotoResult, String> {
     let mut decoder = photo_decoder(original, None)?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(20_000);
-    limits.max_image_height = Some(20_000);
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    decoder.limits(limits);
+    decoder.limits(photo_decode_limits());
     let source = decoder
         .decode()
         .map_err(|_| "Cannot decode the selected photo")?;

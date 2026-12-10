@@ -31,6 +31,14 @@ pub(super) fn child(parent: &Dir, name: &str) -> io::Result<Dir> {
     Ok(dir)
 }
 
+pub(super) fn verify_regular(metadata: &Metadata) -> io::Result<()> {
+    reject_link(metadata)?;
+    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > MAX_IMAGE_BYTES {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    Ok(())
+}
+
 pub(super) fn read_regular(dir: &Dir, name: &str) -> io::Result<Vec<u8>> {
     let mut options = OpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
@@ -40,10 +48,7 @@ pub(super) fn read_regular(dir: &Dir, name: &str) -> io::Result<Vec<u8>> {
     options.custom_flags(libc::O_NONBLOCK);
     let file = dir.open_with(name, &options)?;
     let metadata = file.metadata()?;
-    reject_link(&metadata)?;
-    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > MAX_IMAGE_BYTES {
-        return Err(ErrorKind::InvalidData.into());
-    }
+    verify_regular(&metadata)?;
     let mut bytes = Vec::new();
     file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_IMAGE_BYTES {

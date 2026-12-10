@@ -46,12 +46,16 @@ pub(super) fn save(root: &Path, sheet: &image::RgbaImage) -> Result<String, Stri
     Ok(name)
 }
 
-pub(crate) fn read(root: &Path, name: &str) -> io::Result<Vec<u8>> {
+fn is_sheet_name(name: &str) -> bool {
     // All Studio versions have used a UUID in simple (32 hex digit) format.
     let id = name
         .strip_prefix("idphoto-")
         .and_then(|s| s.strip_suffix(".png"));
-    if !id.is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
+    id.is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+pub(crate) fn read(root: &Path, name: &str) -> io::Result<Vec<u8>> {
+    if !is_sheet_name(name) {
         return Err(ErrorKind::InvalidInput.into());
     }
     let dir = directory(root, false)?;
@@ -60,6 +64,83 @@ pub(crate) fn read(root: &Path, name: &str) -> io::Result<Vec<u8>> {
         return Err(ErrorKind::InvalidData.into());
     }
     Ok(bytes)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HistoryItem {
+    file_name: String,
+    modified_at: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HistoryPage {
+    items: Vec<HistoryItem>,
+    has_more: bool,
+}
+
+pub(crate) fn history(root: &Path, offset: usize) -> io::Result<HistoryPage> {
+    const PAGE_SIZE: usize = 100;
+    let dir = match directory(root, false) {
+        Ok(dir) => dir,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(HistoryPage {
+                items: Vec::new(),
+                has_more: false,
+            });
+        }
+        Err(error) => return Err(error),
+    };
+    let mut items = Vec::new();
+    for entry in dir.entries()? {
+        let entry = entry?;
+        let Ok(file_name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !is_sheet_name(&file_name) {
+            continue;
+        }
+        let metadata = match dir.symlink_metadata(&file_name) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if files::verify_regular(&metadata).is_err() {
+            continue;
+        }
+        let modified_at = metadata.modified().ok().map(|time| time.into_std());
+        items.push((modified_at, file_name));
+    }
+    items.sort_unstable_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    let has_more = items.len() > offset.saturating_add(PAGE_SIZE);
+    let items = items
+        .into_iter()
+        .skip(offset)
+        .take(PAGE_SIZE)
+        .map(|(modified_at, file_name)| HistoryItem {
+            file_name,
+            modified_at: modified_at
+                .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()),
+        })
+        .collect();
+    Ok(HistoryPage { items, has_more })
+}
+
+pub(crate) fn preview(root: &Path, file: &str) -> io::Result<Vec<u8>> {
+    let original = read(root, file)?;
+    let mut decoder = super::photo_decoder(&original, Some(ImageFormat::Png))
+        .map_err(|_| ErrorKind::InvalidData)?;
+    decoder.limits(super::photo_decode_limits());
+    let thumbnail = decoder
+        .decode()
+        .map_err(|_| ErrorKind::InvalidData)?
+        .thumbnail(360, 360);
+    let mut png = std::io::Cursor::new(Vec::new());
+    thumbnail
+        .write_to(&mut png, ImageFormat::Png)
+        .map_err(|_| ErrorKind::InvalidData)?;
+    Ok(png.into_inner())
 }
 
 #[cfg(test)]

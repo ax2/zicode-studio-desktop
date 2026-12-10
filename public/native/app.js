@@ -62,6 +62,7 @@ import { setupLazyBuiltinContent } from "./plugins/lazy-builtin-content.js";
 import { PluginHostGateway } from "./plugins/plugin-host-gateway.js";
 import { createBuiltinPluginRegistry } from "./plugins/plugin-registry.js";
 import { PLUGIN_HISTORY_STATE_KEY, setupPluginShell } from "./plugins/plugin-shell.js";
+import { mountIdPhotoHistoryPackage } from "./plugins/idphoto-history-entry.js";
 import { setupPluginViewHost } from "./plugins/plugin-view-host.js";
 import { setupArticlesApp } from "./react/articles.js";
 import { setupArtifactApp } from "./react/artifacts.js";
@@ -1083,6 +1084,11 @@ const automationApp = setupAutomationApp({
   notifySystem: (title, message) => notifyDesktop(title, message),
 });
 const idphotoApp = setupIdPhotoApp({
+  mountHistory: remoteAuth.clientType === "desktop"
+    ? (container, onMounted) => mountIdPhotoHistoryPackage({
+        registry: pluginRegistry, viewHost: pluginViewHost, getTarget: () => target, container, onMounted,
+      })
+    : undefined,
   getTarget: () => ({
     sceneId: target.sceneId,
     workspaceId: target.workspaceId,
