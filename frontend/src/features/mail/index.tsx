@@ -1,23 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-
 import { t } from "../../shared/i18n";
-
-
 import {AlibabaInbox, type AlibabaActivity} from "./AlibabaInbox";
 import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
 import {MailDelivery} from "./MailDelivery";
-
-import { MailAccountManagement, type MailAccount } from "./MailAccountManagement";
-import { type AccountAction, disconnectAccount, preferredAccount, removeManagedAccount } from "./mail-account-lifecycle";
+import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
+import { MailAccountTree } from "./MailAccountTree";
+import { mailAccountActions, preferredAccount } from "./mail-account-lifecycle";
 import { MailSettings, useMailPreferences } from "./MailSettings";
-import { defaultDirectory, type MailDirectory, type MailDirectoryChange } from "./mail-directory-state";
+import { defaultDirectory, type MailDirectory, type MailDirectoryChange, type MailSource, updateDirectoryPreference } from "./mail-directory-state";
 export type Draft={id?:string,revision:number,recipient:string,subject:string,body:string,gmailReply?:boolean,attachments?:{id:string,name:string,size:number}[]};
 export type Invoke=<T>(request:Record<string,unknown>)=>Promise<T>;
 type AttachmentRefresh = { account: string; id: string; revision: number; receiptError?: string };
 type GmailAuthorization = GmailAccess & { revision: number; loss?: GmailGrantLoss };
-type AlibabaAuthorization = { configured: boolean; revision: number; readRejected: boolean };
+type AlibabaAuthorization = { configured?: boolean; revision: number; readRejected: boolean; connection?: MailConnection };
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
   mail_attachment_read: "Could not read the selected file. Check its location and permissions.",
@@ -31,7 +28,6 @@ const localMailErrors: Record<string,string> = {
   mail_invalid: "Check the address or shorten the draft.",
 };
 const attachmentPreWriteErrors = new Set(["mail_attachment_read", "mail_attachment_too_large", "mail_invalid", "mail_unavailable"]);
-
 function localMailError(reason: unknown) {
   const message = String(reason);
   const code = Object.keys(localMailErrors).find(key => message.includes(key));
@@ -51,11 +47,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
   const [draftsUnavailable, setDraftsUnavailable] = useState(false);
   const [attachmentRefresh, setAttachmentRefresh] = useState<AttachmentRefresh | null>(null);
   const lock=useRef(true);
-  const source = useRef<{
-    invoke: Invoke;
-    directories: Map<string, MailDirectory>;
-    pendingDirectories: Map<string, Promise<unknown>>;
-  } | null>(null);
+  const source = useRef<MailSource | null>(null);
   const manageAccountsButton = useRef<HTMLButtonElement>(null);
   const mailBody = useRef<HTMLDivElement>(null);
   const [focusAuthorization, setFocusAuthorization] = useState("");
@@ -71,27 +63,12 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
   const [passwordOwner,setPasswordOwner]=useState("");
   const [alibabaAuthorizations, setAlibabaAuthorizations] = useState(() => new Map<string, AlibabaAuthorization>());
   const [mailActivity,setMailActivity]=useState<{account:string;activity:AlibabaActivity}|null>(null);
-  const owner=accounts.find(a=>a.id===account);
-  const directory = owner?.directory ?? defaultDirectory;
+  const owner=accounts.find(a=>a.id===account), directory = owner?.directory ?? defaultDirectory;
   const changeDirectory = useCallback((change: MailDirectoryChange, clearedGeneration?: number | null, id = account) => {
     const binding = source.current;
     if (!binding || !id) return;
-    const current = binding.directories.get(id) ?? defaultDirectory;
-    const next = clearedGeneration === undefined
-      ? { ...current, ...change }
-      : { ...defaultDirectory, generation: clearedGeneration ?? current.generation + 1 };
-    binding.directories.set(id, next);
+    const next = updateDirectoryPreference(binding, id, change, clearedGeneration);
     setAccounts(rows => rows.map(row => row.id === id ? { ...row, directory: next } : row));
-    if (clearedGeneration !== undefined) return;
-    const previous = binding.pendingDirectories.get(id) ?? Promise.resolve();
-    const saved = previous.then(() => {
-      if (binding.directories.get(id)?.generation !== next.generation) return;
-      return binding.invoke({ kind: "writeDirectoryPreferences", account: id, generation: next.generation, ...change });
-    }).catch(() => { /* Keep the selected directory usable even if its preference cannot be saved. */ });
-    binding.pendingDirectories.set(id, saved);
-    void saved.then(() => {
-      if (binding.pendingDirectories.get(id) === saved) binding.pendingDirectories.delete(id);
-    });
   }, [account]);
   const setLabel = useCallback((current: string) => changeDirectory({ current }), [changeDirectory]);
   const setCollapsedBranches = useCallback((collapsed: readonly string[]) => changeDirectory({ collapsed }), [changeDirectory]);
@@ -99,11 +76,12 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
   const [gmailAuthorizations, setGmailAuthorizations] = useState(() => new Map<string, GmailAuthorization>());
   const latestAuthorizations = useRef({ gmail: gmailAuthorizations, alibaba: alibabaAuthorizations });
   latestAuthorizations.current = { gmail: gmailAuthorizations, alibaba: alibabaAuthorizations };
-  const gmailAuthorization = gmailAuthorizations.get(account);
-  const alibabaAuthorization = alibabaAuthorizations.get(account);
+  const gmailAuthorization = gmailAuthorizations.get(account), alibabaAuthorization = alibabaAuthorizations.get(account);
   const observedReadAccess = useMemo(() => {
     const access = new Map<string, boolean>();
-    for (const [id, grant] of alibabaAuthorizations) access.set(id, grant.configured && !grant.readRejected);
+    for (const [id, grant] of alibabaAuthorizations) {
+      if (grant.readRejected || grant.configured !== undefined) access.set(id, grant.configured === true && !grant.readRejected);
+    }
     for (const [id, grant] of gmailAuthorizations) {
       if (grant.loss === "connection") access.set(id, false);
       else if (grant.read !== undefined) access.set(id, grant.read);
@@ -133,7 +111,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
     setAccount(id);setDrafts(rows ?? []);setDraftsUnavailable(rows === null);setEdit(refreshedDraft ?? blank());
     setDirty(false);setAttachmentRefresh(null);
   }
-  async function load(id:string, isCurrent:()=>boolean, draftId?: string){
+  async function load(id:string, isCurrent:()=>boolean, draftId?: string, directoryChange?: MailDirectoryChange){
     if (!isCurrent()) return;
     const rows = id ? await invoke<Draft[]>({kind:"drafts",account:id}).catch(() => null) : [];
     if (!isCurrent()) return;
@@ -142,6 +120,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
       return;
     }
     if (id !== account) setSearchVersion(version => version + 1);
+    if (directoryChange) changeDirectory(directoryChange, undefined, id);
     applyAccount(id,rows,id === account ? draftId : undefined);
   }
   function openReply(draft:Draft){
@@ -255,6 +234,18 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
     if (next && doc.activeElement !== next) next.focus();
   }, [account, edit.id, attachmentRefresh, busy, mailBusy]);
   const discard=async()=>!dirty||await window.confirm(t("Discard unsaved draft changes?"));
+  async function switchAccount(id: string, change?: MailDirectoryChange) {
+    const target = accounts.find(row => row.id === id);
+    if (!target || id === account || accountSwitchBlocked) return false;
+    let switched = false;
+    await run(async isCurrent => {
+      if (!await discard() || !isCurrent()) return;
+      const next = target.directory?.expanded === false ? { ...change, expanded: true } : change;
+      await load(id, isCurrent, undefined, next);
+      switched = isCurrent();
+    });
+    return switched;
+  }
   function toggleAccountManagement() {
     setView(view === "accounts" ? "mail" : "accounts");
     const binding = source.current;
@@ -289,103 +280,18 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
   function invalidateManagedConnection({ id, provider }: MailAccount) {
     setConnectionRevisions(old => new Map(old).set(id, (old.get(id) ?? 0) + 1));
     if (provider === "gmail") setGmailAuthorizations(old => new Map(old).set(id, {
-      read: false, send: false, revision: (old.get(id)?.revision ?? 0) + 1,
+      read: false, send: false, connection: "not-authorized", revision: (old.get(id)?.revision ?? 0) + 1,
     }));
     if (provider === "alibaba") setAlibabaAuthorizations(old => new Map(old).set(id, {
-      configured: false, readRejected: false, revision: (old.get(id)?.revision ?? 0) + 1,
+      configured: false, readRejected: false, connection: "not-authorized", revision: (old.get(id)?.revision ?? 0) + 1,
     }));
     if (id === account) setPasswordOwner("");
   }
-  async function manageAccount(target: MailAccount, action: AccountAction): Promise<boolean> {
-    let completed = false;
-    const id = target.id;
-    const provider = target.provider === "gmail" ? gmailTransport : target.provider === "alibaba" ? transport : undefined;
-    await run(async isCurrent => {
-      setAccountFeedback(null);
-      if (action.kind === "disconnect") {
-        if (!provider) return;
-        const receipt = await disconnectAccount(provider, target, action.clearCache).catch(async reason => {
-          if (!isCurrent()) throw reason;
-          invalidateManagedConnection(target);
-          if (action.clearCache) {
-            // The provider may have cleared the cache before a vault error.
-            const rows = await invoke<MailAccount[]>({ kind: "accounts" }).catch(() => []);
-            const saved = rows.find(row => row.id === id)?.directory;
-            if (isCurrent() && saved && saved.generation !== (target.directory ?? defaultDirectory).generation) {
-              changeDirectory({}, saved.generation, id);
-              window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared", { detail: id }));
-            }
-          }
-          throw reason;
-        });
-        if (!isCurrent()) return;
-        invalidateManagedConnection(target);
-        if (action.clearCache) {
-          changeDirectory({}, receipt.directoryGeneration ?? null, id);
-          window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared", { detail: id }));
-        }
-        const message = target.provider === "gmail" && receipt.revoked === false
-          ? t("Disconnected on this device. Review Google account permissions to confirm revocation.")
-          : t("Account disconnected on this device.");
-        setAccountFeedback({ id, message, error: false });
-      } else if (action.kind === "removeAccount") {
-        if ((id === account && !await discard()) || !isCurrent()) return;
-        const revocationUnconfirmed = await removeManagedAccount({
-          invoke, provider, target, confirmDrafts: action.confirmDrafts, isCurrent,
-          onDraftCount: draftCount => setAccounts(old => old.map(row => row.id === id ? { ...row, draftCount } : row)),
-          onDisconnect: () => invalidateManagedConnection(target),
-        });
-        if (!isCurrent()) return;
-        source.current?.directories.delete(id);
-        const remaining = accounts.filter(row => row.id !== id);
-        setAccounts(rows => rows.filter(row => row.id !== id));
-        window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared", { detail: id }));
-        if (id === account) await load(preferredAccount(remaining), isCurrent);
-        if (isCurrent() && revocationUnconfirmed) setError(t("Disconnected on this device. Review Google account permissions to confirm revocation."));
-      } else if (action.kind === "updateAccount") {
-        const { displayName } = await invoke<{ displayName: string }>({ ...action, account: id });
-        if (!isCurrent()) return;
-        setAccounts(rows => rows.map(row => row.id === id ? { ...row, displayName } : row));
-      } else {
-        await invoke({ ...action, account: id });
-        if (!isCurrent()) return;
-        setAccounts(rows => rows.map(row => ({ ...row, isDefault: row.id === id })));
-      }
-      completed = isCurrent();
-    }, reason => {
-      const message = action.kind === "disconnect" ? t("Could not disconnect this account.") : localMailError(reason);
-      setAccountFeedback({ id, message, error: true });
-    });
-    return completed;
-  }
-  async function addManagedAccount(provider: "gmail" | "alibaba", address: string): Promise<boolean> {
-    let added = false;
-    await run(async isCurrent => {
-      const { id } = await invoke<{ id: string }>({ kind: "add", provider, address });
-      if (!isCurrent()) return;
-      if (!id) throw Error("mail_storage");
-      added = true;
-      try {
-        const rows = await invoke<MailAccount[]>({ kind: "accounts" });
-        const binding = source.current;
-        if (isCurrent() && binding) {
-          const refreshed = rows.map(row => {
-            const directory = binding.directories.get(row.id) ?? row.directory;
-            if (directory) binding.directories.set(row.id, directory);
-            return { ...row, directory };
-          });
-          setAccounts(refreshed);
-        }
-      } catch {
-        if (!isCurrent()) return;
-        const normalized = address.trim().replace(/[A-Z]/g, letter => letter.toLowerCase());
-        setAccounts(rows => rows.some(row => row.id === id)
-          ? rows : [...rows, { id, provider, address: normalized }]);
-        setError(t("The account was added. Reopen Mail to refresh the local account list."));
-      }
-    });
-    return added;
-  }
+  const { manageAccount, addManagedAccount } = mailAccountActions({
+    source: () => source.current, accounts, setAccounts, account, gmail: gmailTransport, alibaba: transport,
+    run, discard, load, changeDirectory, invalidateConnection: invalidateManagedConnection,
+    setFeedback: setAccountFeedback, setError, localMailError,
+  });
   function change(key:"recipient"|"subject"|"body",value:string){setEdit({...edit,[key]:value});setDirty(true)}
   async function readDraftAttachments(target: AttachmentRefresh, isCurrent: () => boolean) {
     try {
@@ -433,9 +339,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
     setGmailAuthorizations(current => {
       const previous = current.get(account);
       // Local status may return the stale scope after cancellation or switching accounts.
-      if (previous?.loss && !authorized) return new Map(current).set(account, { ...previous, read: access.read });
+      if (previous?.loss && !authorized) return new Map(current).set(account, { ...previous, read: access.read, connection: access.connection ?? previous.connection });
       const revision = previous?.revision ?? 0;
-      return new Map(current).set(account, { ...access, revision: authorized ? revision + 1 : revision });
+      return new Map(current).set(account, { ...access, connection: access.connection ?? previous?.connection, revision: authorized ? revision + 1 : revision });
     });
   }
   function gmailGrantLost(loss: GmailGrantLoss) {
@@ -446,14 +352,15 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
       return new Map(current).set(account, { ...grant, send: false, loss: grant.loss === "connection" ? "connection" : loss });
     });
   }
-  function reportAlibabaCredential(configured?: boolean, passwordChanged = false) {
+  function reportAlibabaCredential(configured?: boolean, passwordChanged = false, connection?: MailConnection) {
     setPasswordOwner(configured ? account : "");
-    if (configured === undefined) return;
     setAlibabaAuthorizations(current => {
       const previous = current.get(account);
-      if (previous?.configured === configured && !passwordChanged) return current;
+      if (configured === undefined && (!connection || connection === "checking")) return current;
+      const status = connection ?? (configured ? "password-saved" : "not-authorized");
+      if (previous && previous.configured === configured && previous.connection === status && !passwordChanged) return current;
       return new Map(current).set(account, {
-        configured,
+        configured: configured ?? previous?.configured, connection: status,
         revision: (previous?.revision ?? 0) + (passwordChanged ? 1 : 0),
         readRejected: !passwordChanged && previous?.readRejected === true,
       });
@@ -526,28 +433,25 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
     />}
     {view === "settings" && <MailSettings preferences={preferences} />}
     <div hidden={view !== "mail"} ref={mailBody}>
-    {!alibaba&&!gmail&&<p>{t("Local drafts only. No mailbox is connected.")}</p>}
-    {accounts.length > 0 && <label>{t("Mail account")}
-      <select className="ui-select" value={account} disabled={accountSwitchBlocked} onChange={event => {
-        const id = event.target.value;
-        if (id) void run(async isCurrent => { if (await discard()) await load(id, isCurrent); });
-      }}>
-        {!account && <option value="" disabled>{t("Select a mailbox")}</option>}
-        {accounts.map(row => <option value={row.id} key={row.id}>
-          {row.displayName ? `${row.displayName} · ` : ""}{row.address} · {row.provider === "gmail" ? t("Gmail") : t("Alibaba Mail")}
-        </option>)}
-      </select>
-    </label>}
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy}/>}
-    {!preferences.initializing&&gmail&&owner&&<GmailInbox key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} address={owner.address} label={directory.current} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
+    <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}
+      onSelect={switchAccount} onChange={(id, change) => changeDirectory(change, undefined, id)}
+      connection={({ id, provider }) => {
+        const grant = gmailAuthorizations.get(id), credential = alibabaAuthorizations.get(id);
+        if (provider === "gmail") return grant?.loss ? "reconnect" : grant?.connection;
+        return credential?.readRejected ? "reconnect" : credential?.connection;
+      }}>
+    {!alibaba&&!gmail&&<p>{t("Local drafts only. No mailbox is connected.")}</p>}
+    {!preferences.initializing&&gmail&&owner&&<GmailInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} address={owner.address} label={directory.current} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked} {...preferences.inbox}/>}
-    {!preferences.initializing&&alibaba&&<AlibabaInbox key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
+    {!preferences.initializing&&alibaba&&<AlibabaInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       onConfigured={reportAlibabaCredential} readRejected={alibabaAuthorization?.readRejected} onReadRejection={reportAlibabaReadRejection}
       onReply={openReply} draftBusy={draftBlocked} {...preferences.inbox}/>}
+    </MailAccountTree>
     {account&&draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
       <p role="alert">{t("Could not load this account’s saved drafts.")}</p>
       <button className="ui-button" type="button" onClick={()=>void run(isCurrent=>load(account,isCurrent))}>{t("Reload drafts")}</button>

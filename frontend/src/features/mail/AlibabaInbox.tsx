@@ -1,7 +1,8 @@
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
-import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
+import { type DirectoryEntry, loadedUnreadCount, MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
+import type { MailConnection } from "./MailAccountManagement";
 import {MailDisconnect} from "./MailDisconnect";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {t} from "../../shared/i18n";
@@ -12,7 +13,7 @@ type Cursor={folder?:string;uidValidity:number,before:number};
 type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean,unread?:boolean,snippet?:string};
 type Page={pending?:boolean;uidValidity:number,messages:Summary[],next:Cursor|null};
 type Body={summary:Summary,text:string,html?:string|null;bodyLimited?:boolean;attachments?:Attachment[]};
-type Folder = { id: string; name: string; delimiter?: string | null };
+type Folder = DirectoryEntry;
 
 function alibabaHeader(summary: Summary, body?: Summary) {
   const current = body?.uid === summary.uid ? body : undefined;
@@ -59,13 +60,14 @@ export function mailError(error:unknown) {
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
 }
-export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared}:{
+export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded}:{
   id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
-  onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean)=>void;onBusy:(activity:AlibabaActivity)=>void;
+  onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean,connection?:MailConnection)=>void;onBusy:(activity:AlibabaActivity)=>void;
   readRejected?:boolean;onReadRejection?:(rejected:boolean)=>void;autoDownloadMessageBody?:boolean;
   pageSize?: number; showMessageSnippet?: boolean;
   collapsedBranches?: readonly string[]; onCollapsedChange?: (collapsed: readonly string[]) => void;
   onDirectoryCleared?: (generation?: number | null) => void;
+  embedded?: boolean;
 }) {
   const [folders,setFolders]=useState<Folder[]>([]);
   const [savedFoldersState, setSavedFoldersState] = useState<"failed" | "empty" | null>(null);
@@ -105,7 +107,9 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     setConfigured(configured);
     setEnabled(status?.enabled ?? false);
     setCredentialError(error);
-    onConfig.current(status ? configured : undefined);
+    const connection = status ? !status.enabled ? "disabled" : configured ? "password-saved" : "not-authorized"
+      : error ? "unavailable" : "checking";
+    onConfig.current(status ? configured : undefined, false, connection);
   }, []);
   const checkCredentialStatus = useCallback(async (epoch: number) => {
     const isCurrent = () => live.current && generation.current === epoch;
@@ -314,8 +318,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const headerLimited = chosen?.headerLimited || body?.summary?.headerLimited;
   const olderPageFallback = useCachedInbox || (online && !canReadFromServer);
   const loadOlderFromServer = online && !olderPageFallback;
-  return <section aria-label={t("Alibaba Mail inbox")}>
-    <fieldset disabled={busy} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
+  const authorization = <fieldset disabled={busy} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
       {credentialPending ? <p role="status">{t("Checking saved mail connection…")}</p> : credentialError ? <>
         <p role="alert">{credentialError}</p>
         <button className="ui-button" type="button" onClick={() => void checkCredentialStatus(generation.current)}>{t("Retry")}</button>
@@ -330,10 +333,12 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
             if(clear){applySavedFolders([]);if (onDirectoryCleared) onDirectoryCleared(receipt.directoryGeneration); else setFolder("INBOX");setUseCachedInbox(false);setPage(null);setSelected(null);setBody(null);setAttachmentRefresh(null);window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
           })}/>
       </form>
-    </fieldset>
+    </fieldset>;
+  return <section aria-label={embedded ? undefined : t("Alibaba Mail inbox")}>
+    {!embedded && authorization}
     <fieldset disabled={busy}><legend>{t("Inbox")}</legend>
       <MailInboxLayout
-        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => load(false, null, id)} keepCurrent>
+        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => load(false, null, id)} keepCurrent disabled={busy} unreadCount={loadedUnreadCount(page?.messages)}>
           <button className="ui-button" type="button" disabled={!canReadFromServer} onClick={refreshFolders}>{t("Refresh folder list")}</button>
           {savedFoldersState === "failed" && <>
             <p role="status">{t("Could not read saved IMAP folders.")}</p>
@@ -377,5 +382,6 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         </article>}
       />
     </fieldset>{error&&<p role="alert">{error}</p>}
+    {embedded && authorization}
   </section>;
 }

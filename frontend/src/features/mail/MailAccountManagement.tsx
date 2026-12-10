@@ -17,10 +17,10 @@ export type MailAccount = {
 };
 type SupportedProvider = "gmail" | "alibaba";
 type GrantLoss = "connection" | "sending";
-type Connection = "checking" | "disabled" | "local-only" | "unavailable" | "not-authorized" |
+export type MailConnection = "checking" | "disabled" | "local-only" | "unavailable" | "not-authorized" |
   "reconnect" | "read" | "send" | "read-send" | "password-saved";
 
-const statusCopy: Record<Connection, string> = {
+export const mailConnectionCopy: Record<MailConnection, string> = {
   checking: "Checking saved mail authorization…",
   disabled: "System credentials are disabled in this profile.",
   "local-only": "Only local mail data is available.",
@@ -33,13 +33,13 @@ const statusCopy: Record<Connection, string> = {
   "password-saved": "Client password saved",
 };
 
-function providerName(provider: string): string {
+export function providerName(provider: string): string {
   if (provider === "gmail") return t("Gmail");
   if (provider === "alibaba") return t("Alibaba Mail");
   return provider;
 }
 
-async function readConnection(invoke: Invoke, account: string, provider: SupportedProvider): Promise<Connection> {
+export async function readConnection(invoke: Invoke, account: string, provider: SupportedProvider): Promise<MailConnection> {
   try {
     if (provider === "gmail") {
       const status = await invoke<{ connected: boolean; read?: boolean; send?: boolean; needsReconnect?: boolean }>({
@@ -70,7 +70,7 @@ function AccountConnection({ account, provider, invoke, loss }: {
   loss?: GrantLoss;
 }) {
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ attempt: number; invoke: Invoke; connection: Connection } | null>(null);
+  const [result, setResult] = useState<{ attempt: number; invoke: Invoke; connection: MailConnection } | null>(null);
   const supported = provider === "gmail" || provider === "alibaba";
   useEffect(() => {
     if (!invoke || !supported) return;
@@ -81,7 +81,7 @@ function AccountConnection({ account, provider, invoke, loss }: {
     return () => { current = false; };
   }, [account, attempt, invoke, provider, supported]);
 
-  let connection: Connection = !invoke || !supported ? "local-only"
+  let connection: MailConnection = !invoke || !supported ? "local-only"
     : result?.attempt === attempt && result.invoke === invoke ? result.connection : "checking";
   // A provider can still report a saved key after a foreground operation rejected it.
   if (loss && (connection === "read" || connection === "read-send" ||
@@ -90,7 +90,7 @@ function AccountConnection({ account, provider, invoke, loss }: {
   }
   return (
     <div className="mail-account-status">
-      <span className="ui-badge">{t(statusCopy[connection])}</span>
+      <span className="ui-badge">{t(mailConnectionCopy[connection])}</span>
       {connection === "unavailable" && (
         <button className="ui-button ui-button--sm" type="button" onClick={() => setAttempt(value => value + 1)}>
           {t("Retry mail authorization check")}

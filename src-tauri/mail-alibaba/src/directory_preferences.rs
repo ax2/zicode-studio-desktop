@@ -17,6 +17,13 @@ CREATE TABLE IF NOT EXISTS mail_account_profiles (
     is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)),
     PRIMARY KEY(scope,account),
     FOREIGN KEY(scope,account) REFERENCES accounts(scope,id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS mail_account_tree_preferences (
+    scope TEXT NOT NULL,
+    account TEXT NOT NULL,
+    expanded INTEGER NOT NULL CHECK(expanded IN (0,1)),
+    PRIMARY KEY(scope,account),
+    FOREIGN KEY(scope,account) REFERENCES accounts(scope,id) ON DELETE CASCADE
 );";
 
 fn unsent_draft_count_sql(db: &Connection) -> Result<String> {
@@ -57,11 +64,13 @@ pub fn accounts(db: &Connection, scope: &str) -> Result<Vec<Value>> {
     let mut statement = db.prepare(&format!(
         "SELECT a.id,a.provider,a.address,p.current,p.collapsed,p.generation,
                 COALESCE(profile.display_name,''),COALESCE(profile.is_default,0),
-                ({count})
+                ({count}),tree.expanded
          FROM accounts a LEFT JOIN mail_directory_preferences p
            ON a.scope=p.scope AND a.id=p.account
          LEFT JOIN mail_account_profiles profile
            ON a.scope=profile.scope AND a.id=profile.account
+         LEFT JOIN mail_account_tree_preferences tree
+           ON a.scope=tree.scope AND a.id=tree.account
          WHERE a.scope=? ORDER BY a.address,a.provider",
     ))?;
     let rows = statement.query_map([scope], |row| {
@@ -79,6 +88,9 @@ pub fn accounts(db: &Connection, scope: &str) -> Result<Vec<Value>> {
             account["directory"] = json!({
                 "current": current, "collapsed": collapsed, "generation": row.get::<_, i64>(5)?,
             });
+            if let Some(expanded) = row.get::<_, Option<bool>>(9)? {
+                account["directory"]["expanded"] = json!(expanded);
+            }
         }
         Ok(account)
     })?;
@@ -103,6 +115,15 @@ pub fn save(
         params![scope, account, generation, current, collapsed],
     )?;
     Ok(changed == 1)
+}
+
+pub fn save_expansion(db: &Connection, scope: &str, account: &str, expanded: bool) -> Result<()> {
+    db.execute(
+        "INSERT INTO mail_account_tree_preferences(scope,account,expanded) VALUES(?1,?2,?3)
+         ON CONFLICT(scope,account) DO UPDATE SET expanded=excluded.expanded",
+        params![scope, account, expanded],
+    )?;
+    Ok(())
 }
 
 /// Called from the provider's cache-clear transaction. Incrementing the
@@ -174,13 +195,14 @@ mod tests {
             Some(r#"["Projects"]"#)
         )
         .unwrap());
+        save_expansion(&writer, "default", "same-id", false).unwrap();
         drop(writer);
         let reopened = open(&first);
         let rows = accounts(&reopened, "default").unwrap();
         let first_account = rows.iter().find(|row| row["id"] == "same-id").unwrap();
         assert_eq!(
             first_account["directory"],
-            json!({"current":"Archive","collapsed":["Projects"],"generation":0})
+            json!({"current":"Archive","collapsed":["Projects"],"generation":0,"expanded":false})
         );
         assert!(rows
             .iter()
@@ -216,16 +238,16 @@ mod tests {
         add(&writer, "default", "cleared");
         add(&writer, "default", "neighbor");
         assert!(save(&writer, "default", "neighbor", 0, Some("Keep"), None).unwrap());
+        save_expansion(&writer, "default", "cleared", true).unwrap();
         let cleanup = writer.transaction().unwrap();
         assert_eq!(reset(&cleanup, "default", "cleared").unwrap(), Some(1));
         cleanup.commit().unwrap();
         assert!(!save(&subsequent, "default", "cleared", 0, Some("Stale"), None).unwrap());
         assert!(save(&subsequent, "default", "cleared", 1, Some("New"), None).unwrap());
         let rows = accounts(&writer, "default").unwrap();
-        assert_eq!(
-            rows.iter().find(|row| row["id"] == "cleared").unwrap()["directory"]["current"],
-            "New"
-        );
+        let cleared = rows.iter().find(|row| row["id"] == "cleared").unwrap();
+        assert_eq!(cleared["directory"]["current"], "New");
+        assert_eq!(cleared["directory"]["expanded"], true);
         assert_eq!(
             rows.iter().find(|row| row["id"] == "neighbor").unwrap()["directory"]["current"],
             "Keep"
