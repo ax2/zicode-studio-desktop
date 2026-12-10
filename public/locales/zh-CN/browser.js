@@ -413,6 +413,7 @@ export default {
   "Choose bookmarks to send": "选择待发送书签",
   "Pair this browser profile in the window whose bookmarks you want to transfer": "请在要传输书签的窗口中为此浏览器配置完成配对",
   "Choose fewer bookmarks for this transfer": "请选择更少的书签以完成本次传输",
+  "Bookmarks changed. Open the bookmark chooser again.": "书签已变更，请重新打开书签选择器。",
   "Invalid bookmark transfer": "书签传输码无效",
   "A selected bookmark already exists; review a different selection": "所选书签已存在，请重新选择",
   "Choose at least one bookmark or folder and at most 128 items including parent folders": "请选择至少一个书签或文件夹，含上级文件夹最多 128 项",

@@ -122,13 +122,27 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
   }
 
   async function reviewOperation(kind, args) {
-    await discard();
+    // Keep the sender choices visible until the Host returns a valid preview.
+    const bookmarkSend = kind === "previewBookmarkSend";
+    if (!bookmarkSend) await discard();
     const at = revision;
-    const result = await call(kind, args);
-    if (!dialog.open || at !== revision || result.profileId !== target.value) {
+    const expectedProfile = target.value;
+    const current = () => dialog.open && at === revision && target.value === expectedProfile;
+    let result;
+    try {
+      result = await call(kind, args);
+    } catch (cause) {
+      if (bookmarkSend && current() && (cause?.message ?? cause) === "Browser sync changed; review the operation again") {
+        preview.replaceChildren();
+        throw new Error("Bookmarks changed. Open the bookmark chooser again.", { cause });
+      }
+      throw cause;
+    }
+    if (!current() || result.profileId !== expectedProfile) {
       await request({ kind: "cancel", reviewId: result.reviewId });
       return;
     }
+    if (bookmarkSend) preview.replaceChildren();
     review = result;
     const { peerFingerprint, peerProfileId, preview: details, reviewId } = result;
     const peer = checkDevice(peerFingerprint);
