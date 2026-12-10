@@ -29,7 +29,7 @@ afterEach(async () => {
   }
 });
 
-function setup({ tabs = [page], active = tabs[0].id, privateWindow = false, list, save, hide, present, stateError } = {}) {
+function setup({ tabs = [page], active = tabs[0].id, privateWindow = false, list, save, hide, present, snapshot, stateError } = {}) {
   setLocale("en");
   vi.stubGlobal("ResizeObserver", class { observe() {} });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 20, y: 50, width: 900, height: 580 });
@@ -48,7 +48,7 @@ function setup({ tabs = [page], active = tabs[0].id, privateWindow = false, list
     }
     if (args?.request?.kind === "url") return { url: tabs.find(tab => tab.id === args.request.tab)?.url ?? "about:blank" };
     if (args?.request?.kind === "status") return { surfaceRevision: 0, tabs: structuredClone(tabs) };
-    if (args?.request?.kind === "snapshot") return "data:image/jpeg;base64,AA==";
+    if (args?.request?.kind === "snapshot") return snapshot ? snapshot() : "data:image/jpeg;base64,AA==";
     if (args?.request?.kind === "present" && present) return present(args.request.tab);
     if (args?.request?.kind === "hide" && hide) return hide();
     return {};
@@ -331,4 +331,79 @@ it("can add the first shortcut from a blank tab menu and then add another from t
   await waitFor(() => expect(document.activeElement).toBe(host.querySelector(".browser-address")));
   expect(save).toHaveBeenCalledOnce();
   expect(calls("navigate")).toHaveLength(0);
+});
+
+
+function showMoreApps() {
+  const menu = document.createElement("section");
+  menu.setAttribute("data-mobile-activity-menu", "");
+  menu.getClientRects = () => [{ width: 150, height: 220 }];
+  document.body.append(menu);
+  return menu;
+}
+
+it("hides the native browser for More Apps before a stalled preview returns", async () => {
+  let finishCapture;
+  const snapshot = vi.fn(() => new Promise(resolve => { finishCapture = resolve; }));
+  const { host, calls } = setup({ snapshot });
+  await waitFor(() => expect(calls("present").at(-1)?.tab).toBe(page.id));
+
+  const menu = showMoreApps();
+  try {
+    await waitFor(() => expect(calls("snapshot")).toHaveLength(1));
+    await waitFor(() => expect(calls("hide")).toHaveLength(1), { timeout: 300 });
+    finishCapture("data:image/jpeg;base64,AA==");
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(host.querySelector(".browser-overlay-preview")).toBeNull();
+
+    menu.hidden = true;
+    await waitFor(() => expect(calls("present").map(entry => entry.tab)).toEqual([page.id, page.id]));
+    expect(calls("hide")).toHaveLength(1);
+  } finally {
+    finishCapture?.("data:image/jpeg;base64,AA==");
+  }
+});
+
+it("keeps browser menu previews available after the More Apps preview timed out", async () => {
+  let finishMoreCapture;
+  const snapshot = vi.fn()
+    .mockImplementationOnce(() => new Promise(resolve => { finishMoreCapture = resolve; }))
+    .mockResolvedValue("data:image/jpeg;base64,AA==");
+  const { host, calls } = setup({ snapshot });
+  await waitFor(() => expect(calls("present").at(-1)?.tab).toBe(page.id));
+
+  const menu = showMoreApps();
+  try {
+    await waitFor(() => expect(calls("hide")).toHaveLength(1));
+    menu.hidden = true;
+    await waitFor(() => expect(calls("present")).toHaveLength(2));
+
+    const quickTools = document.createElement("details");
+    quickTools.className = "quick-tools-menu";
+    quickTools.getClientRects = () => [{ width: 150, height: 220 }];
+    document.body.append(quickTools);
+    quickTools.open = true;
+    await waitFor(() => expect(calls("hide")).toHaveLength(2));
+    const shown = host.querySelector(".browser-overlay-preview");
+    expect(shown?.getAttribute("src")).toBe("data:image/jpeg;base64,AA==");
+
+    finishMoreCapture("data:image/jpeg;base64,AQ==");
+    await Promise.resolve();
+    expect(host.querySelector(".browser-overlay-preview")).toBe(shown);
+  } finally {
+    finishMoreCapture?.("data:image/jpeg;base64,AQ==");
+  }
+});
+
+it("avoids a delayed hide when More Apps is dismissed during capture", async () => {
+  let finishCapture;
+  const { host, calls } = setup({ snapshot: () => new Promise(resolve => { finishCapture = resolve; }) });
+  await waitFor(() => expect(calls("present").at(-1)?.tab).toBe(page.id));
+  const menu = showMoreApps();
+  await waitFor(() => expect(finishCapture).toBeTypeOf("function"));
+  menu.hidden = true;
+  finishCapture("data:image/jpeg;base64,AA==");
+  await new Promise(resolve => setTimeout(resolve, 48));
+  expect(calls("hide")).toHaveLength(0);
+  expect(host.querySelector(".browser-overlay-preview")).toBeNull();
 });
