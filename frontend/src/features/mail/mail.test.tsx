@@ -191,6 +191,106 @@ it("reloads the same selected draft at its current revision or clears it if remo
   expect(body.value).toBe("");
 });
 
+it("lists three local accounts and retries only the selected authorization status", async () => {
+  setLocale("en");
+  const accounts = [
+    { id: "gmail-a", address: "shared@example.test", provider: "gmail" },
+    { id: "gmail-b", address: "second@example.test", provider: "gmail" },
+    { id: "ali-a", address: "shared@example.test", provider: "alibaba" },
+  ];
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return accounts;
+    if (request.kind === "drafts") return [];
+    throw Error("Unexpected local mail operation");
+  });
+  let peerStatusReads = 0;
+  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedPage") return { items: [], nextCursor: null };
+    if (request.kind === "status" && request.accountId === "gmail-a") return { connected: true, read: true, send: true };
+    if (request.kind === "status" && request.accountId === "gmail-b") {
+      if (++peerStatusReads === 1) throw Error("gmail_credentials_unavailable");
+      return { connected: true, needsReconnect: true };
+    }
+    throw Error("Unexpected Gmail operation");
+  });
+  const alibaba = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "credentialStatus" && request.accountId === "ali-a") return { enabled: true, configured: true };
+    throw Error("Unexpected Alibaba operation");
+  });
+  render(<Mail invoke={local as Invoke} gmailTransport={gmail as Invoke} transport={alibaba as Invoke} />);
+  await screen.findByRole("button", { name: "Disconnect Gmail" });
+  expect(gmail).not.toHaveBeenCalledWith({ kind: "status", accountId: "gmail-b" });
+  expect(alibaba).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
+  const management = within(screen.getByRole("region", { name: "Mail account management" }));
+  expect(management.getAllByRole("listitem")).toHaveLength(3);
+  const first = management.getByRole("button", { name: "Open mailbox shared@example.test (Gmail)" });
+  expect(first.getAttribute("aria-current")).toBe("true");
+  expect(management.getByRole("button", { name: "Open mailbox shared@example.test (Alibaba Mail)" })).toBeTruthy();
+  expect(await management.findByText("Reading and sending authorized")).toBeTruthy();
+  expect(await management.findByText("Client password saved")).toBeTruthy();
+  fireEvent.click(await management.findByRole("button", { name: "Retry mail authorization check" }));
+  expect(await management.findByText("Mail authorization needs attention")).toBeTruthy();
+  expect(peerStatusReads).toBe(2);
+  expect(alibaba.mock.calls).toEqual([[{ kind: "credentialStatus", accountId: "ali-a" }]]);
+  expect(gmail.mock.calls.every(([request]) => ["status", "cachedLabels", "cachedPage"].includes(String(request.kind)))).toBe(true);
+
+  fireEvent.click(first);
+  expect(screen.queryByRole("region", { name: "Mail account management" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Manage mail accounts" }));
+  expect(local.mock.calls.filter(([request]) => request.kind === "drafts")).toEqual([
+    [{ kind: "drafts", account: "gmail-a" }],
+  ]);
+});
+
+it("adds an account without touching a draft, confirms switching, and keeps each saved draft scoped", async () => {
+  setLocale("en");
+  const accounts = [{ id: "first", address: "first@example.test", provider: "gmail" }];
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return [...accounts];
+    if (request.kind === "drafts") {
+      const subject = request.account === "second" ? "Second private draft" : "First private draft";
+      return [{ id: "shared-draft-id", revision: 1, recipient: "", subject, body: subject }];
+    }
+    if (request.kind === "add") {
+      accounts.push({ id: "second", address: String(request.address), provider: String(request.provider) });
+      return { id: "second" };
+    }
+    throw Error("Unexpected account or draft mutation");
+  });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  render(<Mail invoke={local as Invoke} />);
+  const first = await screen.findByRole("button", { name: "First private draft" });
+  await act(async () => fireEvent.click(first));
+  fireEvent.change(screen.getByLabelText("Message body"), { target: { value: "First draft with unsaved edits" } });
+  fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
+  const manager = within(screen.getByRole("region", { name: "Mail account management" }));
+  fireEvent.change(manager.getByLabelText("Mail provider"), { target: { value: "alibaba" } });
+  fireEvent.change(manager.getByLabelText("Email address"), { target: { value: "second@example.test" } });
+  await act(async () => fireEvent.click(manager.getByRole("button", { name: "Add local account" })));
+  const second = await manager.findByRole("button", { name: "Open mailbox second@example.test (Alibaba Mail)" });
+  expect(confirm).not.toHaveBeenCalled();
+  expect(local.mock.calls.filter(([request]) => request.kind === "drafts")).toHaveLength(1);
+
+  await act(async () => fireEvent.click(second));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(screen.getByRole("region", { name: "Mail account management" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message body").value).toBe("First draft with unsaved edits");
+
+  fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open mailbox second@example.test (Alibaba Mail)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Second private draft" }));
+  await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>("Message body").value).toBe("Second private draft"));
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Mail account" }).value).toBe("second");
+  expect(screen.queryByRole("button", { name: "First private draft" })).toBeNull();
+  expect(local.mock.calls.filter(([request]) => request.kind === "drafts")).toEqual([
+    [{ kind: "drafts", account: "first" }], [{ kind: "drafts", account: "second" }],
+  ]);
+});
+
 it("locks account creation until the initial mailbox and drafts have both loaded",async()=>{
   setLocale("en");
   let finishAccounts:(v:unknown)=>void=()=>{},finishDrafts:(v:unknown)=>void=()=>{};
@@ -200,6 +300,7 @@ it("locks account creation until the initial mailbox and drafts have both loaded
     else throw Error("unexpected mutation during initialization");
   }));
   render(<Mail invoke={invoke as Parameters<typeof Mail>[0]["invoke"]}/>);
+  fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   const add=screen.getByRole("button",{name:"Add local account"});
   expect(add.matches(":disabled")).toBe(true);
   await act(async()=>finishAccounts([{id:"old",address:"old@example.test",provider:"gmail"}]));
@@ -244,7 +345,9 @@ it.each(["success", "failure"] as const)("switches accounts during a local Aliba
   await screen.findByText("Loading…");
   const account = screen.getByLabelText<HTMLSelectElement>("Mail account");
   expect(account.matches(":disabled")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   expect(screen.getByRole("button", { name: "Add local account" }).matches(":disabled")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
   fireEvent.change(account, { target: { value: "gmail" } });
   fireEvent.click(await screen.findByRole("button", { name: /Gmail result/ }));
   await screen.findByText("Current cached body");

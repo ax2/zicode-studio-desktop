@@ -9,7 +9,7 @@ import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
 import {MailDelivery} from "./MailDelivery";
 
-type Account={id:string,address:string,provider:string};
+import { MailAccountManagement, type MailAccount } from "./MailAccountManagement";
 export type Draft={id?:string,revision:number,recipient:string,subject:string,body:string,gmailReply?:boolean,attachments?:{id:string,name:string,size:number}[]};
 export type Invoke=<T>(request:Record<string,unknown>)=>Promise<T>;
 type AttachmentRefresh = { account: string; id: string; revision: number; receiptError?: string };
@@ -33,16 +33,17 @@ function localMailError(reason: unknown) {
 }
 
 export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke}) {
-  const [accounts,setAccounts]=useState<Account[]>([]), [account,setAccount]=useState("");
+  const [accounts,setAccounts]=useState<MailAccount[]>([]), [account,setAccount]=useState("");
   // Opening a reply can switch the draft account while the same search stays open.
   const [searchVersion, setSearchVersion] = useState(0);
-  const [provider,setProvider]=useState("gmail"), [address,setAddress]=useState("");
+  const [managingAccounts, setManagingAccounts] = useState(false);
   const [drafts,setDrafts]=useState<Draft[]>([]), [edit,setEdit]=useState<Draft>(blank);
   const [dirty,setDirty]=useState(false),[busy,setBusy]=useState(true),[error,setError]=useState("");
   const [draftsUnavailable, setDraftsUnavailable] = useState(false);
   const [attachmentRefresh, setAttachmentRefresh] = useState<AttachmentRefresh | null>(null);
   const lock=useRef(true);
   const source = useRef<{ invoke: Invoke } | null>(null);
+  const manageAccountsButton = useRef<HTMLButtonElement>(null);
   const composeBody=useRef<HTMLTextAreaElement>(null);
   const addAttachmentButton = useRef<HTMLButtonElement>(null);
   const reloadDraftButton = useRef<HTMLButtonElement>(null);
@@ -127,6 +128,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     lock.current = true;
     setBusy(true);
     setError("");
+    setManagingAccounts(false);
     setAccounts([]);
     setAccount("");
     setDrafts([]);
@@ -143,7 +145,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     attachmentFocus.current = null;
     void (async () => {
       try {
-        const rows = await nextSource.invoke<Account[]>({ kind: "accounts" });
+        const rows = await nextSource.invoke<MailAccount[]>({ kind: "accounts" });
         if (source.current !== nextSource) return;
         const id = rows[0]?.id ?? "";
         const drafts = id ? await nextSource.invoke<Draft[]>({ kind: "drafts", account: id }).catch(() => null) : [];
@@ -203,6 +205,40 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     if (next && doc.activeElement !== next) next.focus();
   }, [account, edit.id, attachmentRefresh, busy, mailBusy]);
   const discard=async()=>!dirty||await window.confirm(t("Discard unsaved draft changes?"));
+  function closeAccountManagement() {
+    setManagingAccounts(false);
+    manageAccountsButton.current?.focus();
+  }
+  function openManagedMailbox(id: string) {
+    if (id === account) {
+      closeAccountManagement();
+      return;
+    }
+    void run(async isCurrent => {
+      if (!await discard() || !isCurrent()) return;
+      await load(id, isCurrent);
+      if (isCurrent()) closeAccountManagement();
+    });
+  }
+  async function addManagedAccount(provider: "gmail" | "alibaba", address: string): Promise<boolean> {
+    let added = false;
+    await run(async isCurrent => {
+      const { id } = await invoke<{ id: string }>({ kind: "add", provider, address });
+      if (!isCurrent()) return;
+      if (!id) throw Error("mail_storage");
+      added = true;
+      try {
+        const rows = await invoke<MailAccount[]>({ kind: "accounts" });
+        if (isCurrent()) setAccounts(rows);
+      } catch {
+        if (!isCurrent()) return;
+        const normalized = address.trim().replace(/[A-Z]/g, letter => letter.toLowerCase());
+        setAccounts(rows => [...rows, { id, provider, address: normalized }]);
+        setError(t("The account was added. Reopen Mail to refresh the local account list."));
+      }
+    });
+    return added;
+  }
   function change(key:"recipient"|"subject"|"body",value:string){setEdit({...edit,[key]:value});setDirty(true)}
   async function readDraftAttachments(target: AttachmentRefresh, isCurrent: () => boolean) {
     try {
@@ -315,19 +351,35 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
   const canDownloadFromCurrent = gmail
     ? observedReadAccess.get(account) === true
     : alibaba ? passwordOwner === account && !alibabaAuthorization?.readRejected : undefined;
-  return <section className="mail-local"><h2>{t("Mail")}</h2>
+  return <section className="mail-local">
+    <header className="ui-toolbar mail-header">
+      <h2>{t("Mail")}</h2>
+      <button
+        className="ui-button ui-button--secondary"
+        type="button"
+        ref={manageAccountsButton}
+        onClick={() => setManagingAccounts(previous => !previous)}
+      >{t(managingAccounts ? "Back to mail" : "Manage mail accounts")}</button>
+    </header>
+    {managingAccounts && <MailAccountManagement
+      accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport}
+      gmailLoss={id => gmailAuthorizations.get(id)?.loss}
+      alibabaReadRejected={id => alibabaAuthorizations.get(id)?.readRejected === true}
+      busy={accountSwitchBlocked} addingBlocked={busy || mailBusy} onOpen={openManagedMailbox} onAdd={addManagedAccount}
+    />}
+    <div hidden={managingAccounts}>
     {!alibaba&&!gmail&&<p>{t("Local drafts only. No mailbox is connected.")}</p>}
-    <fieldset disabled={busy}><legend>{t("Mail accounts")}</legend>
-    {accounts.length>0&&<label>{t("Mail account")}<select className="ui-select" value={account} disabled={accountSwitchBlocked} onChange={e=>{const id=e.target.value;void run(async isCurrent=>{if(await discard())await load(id,isCurrent)})}}>{accounts.map(a=><option value={a.id} key={a.id}>{a.address} · {a.provider==="gmail"?t("Gmail"):t("Alibaba Mail")}</option>)}</select></label>}
-    <form onSubmit={e=>{e.preventDefault();void run(async isCurrent=>{if(!await discard()||!isCurrent())return;
-      const added=await invoke<{id:string}>({kind:"add",provider,address});
-      if (!isCurrent()) return;
-      const accounts=await invoke<Account[]>({kind:"accounts"});
-      if (!isCurrent()) return;
-      setAccounts(accounts);setAddress("");await load(added.id,isCurrent);
-    })}}><label>{t("Mail provider")}<select className="ui-select" value={provider} disabled={mailBusy} onChange={e=>setProvider(e.target.value)}><option value="gmail">{t("Gmail")}</option><option value="alibaba">{t("Alibaba Mail")}</option></select></label>
-    <label>{t("Email address")}<input className="ui-input" disabled={mailBusy} required type="email" value={address} onChange={e=>setAddress(e.target.value)} /></label>
-    <button className="ui-button ui-button--primary" type="submit" disabled={mailBusy}>{t("Add local account")}</button></form></fieldset>
+    {accounts.length > 0 && <label>{t("Mail account")}
+      <select className="ui-select" value={account} disabled={accountSwitchBlocked} onChange={event => {
+        const id = event.target.value;
+        if (id) void run(async isCurrent => { if (await discard()) await load(id, isCurrent); });
+      }}>
+        {!account && <option value="" disabled>{t("Select a mailbox")}</option>}
+        {accounts.map(row => <option value={row.id} key={row.id}>
+          {row.address} · {row.provider === "gmail" ? t("Gmail") : t("Alibaba Mail")}
+        </option>)}
+      </select>
+    </label>}
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy}/>}
@@ -367,6 +419,7 @@ export function Mail({invoke,transport,gmailTransport}:{invoke:Invoke,transport?
     {savedDraftReady&&<button className="ui-button" type="button" onClick={()=>{void run(async()=>{if(!await window.confirm(t("Delete this local draft?")))return;
       await invoke({kind:"delete",account,id:edit.id,revision:edit.revision});setDrafts(old=>old.filter(item=>item.id!==edit.id));setEdit(blank());setDirty(false);
     })}}>{t("Delete draft")}</button>}</fieldset>}
+    </div>
     {error&&<p role="alert">{error}</p>}</section>;
 }
 export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke) {
