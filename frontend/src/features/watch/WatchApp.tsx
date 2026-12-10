@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { type KeyboardEvent, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { FirstRunGuide } from "../../shared/FirstRunGuide";
 import { t } from "../../shared/i18n";
@@ -21,7 +21,28 @@ function WatchNav() {
   return <nav className="watch-nav" aria-label={t("Web Watch")} />;
 }
 
-export function WatchMain({ store }: { store: WatchStore }) {
+type WatchViewOptions = {
+  confirmDelete?: (message: string) => boolean | undefined | Promise<boolean>;
+  sandboxed?: boolean;
+};
+
+function submitFromKeyboard(event: KeyboardEvent, submit: () => void) {
+  if (
+    event.key === "Enter" &&
+    event.target instanceof HTMLInputElement &&
+    !event.nativeEvent.isComposing &&
+    event.nativeEvent.keyCode !== 229
+  ) {
+    event.preventDefault();
+    submit();
+  }
+}
+
+export function WatchMain({
+  store,
+  confirmDelete = (message) => globalThis.confirm?.(message),
+  sandboxed = false,
+}: { store: WatchStore } & WatchViewOptions) {
   const items = store((state) => state.items);
   const networkAllowed = store((state) => state.networkAllowed);
   const accessDenied = store((state) => state.accessDenied);
@@ -32,6 +53,8 @@ export function WatchMain({ store }: { store: WatchStore }) {
   const draftName = store((state) => state.draftName);
   const draftUrl = store((state) => state.draftUrl);
   const editingId = store((state) => state.editingId);
+  const add = () => void store.getState().add();
+  const save = () => void store.getState().saveEdit();
 
   useEffect(() => {
     void store.getState().load();
@@ -47,6 +70,7 @@ export function WatchMain({ store }: { store: WatchStore }) {
       {networkAllowed && (
         <FirstRunGuide
           storageKey="watch"
+          storage={sandboxed ? null : undefined}
           title={t("Watch pages for changes")}
           steps={[
             t("Add a public web page you care about."),
@@ -64,10 +88,9 @@ export function WatchMain({ store }: { store: WatchStore }) {
             className="watch-composer-row"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!busy && draftName.trim() && draftUrl.trim()) {
-                void store.getState().add();
-              }
+              add();
             }}
+            onKeyDown={sandboxed ? (event) => submitFromKeyboard(event, add) : undefined}
           >
             <input
               className="watch-name-input"
@@ -89,7 +112,8 @@ export function WatchMain({ store }: { store: WatchStore }) {
               onChange={(event) => store.getState().setDraft({ draftUrl: event.target.value })}
             />
             <button
-              type="submit"
+              type={sandboxed ? "button" : "submit"}
+              onClick={sandboxed ? add : undefined}
               className="ui-button ui-button--primary ui-button--sm"
               disabled={busy || !draftName.trim() || !draftUrl.trim()}
             >
@@ -148,10 +172,11 @@ export function WatchMain({ store }: { store: WatchStore }) {
                           className="watch-edit"
                           onSubmit={(event) => {
                             event.preventDefault();
-                            if (!busy && draftName.trim() && draftUrl.trim()) {
-                              void store.getState().saveEdit();
-                            }
+                            save();
                           }}
+                          onKeyDown={
+                            sandboxed ? (event) => submitFromKeyboard(event, save) : undefined
+                          }
                         >
                           <input
                             className="watch-name-input"
@@ -176,7 +201,8 @@ export function WatchMain({ store }: { store: WatchStore }) {
                           />
                           <div className="watch-edit-actions">
                             <button
-                              type="submit"
+                              type={sandboxed ? "button" : "submit"}
+                              onClick={sandboxed ? save : undefined}
                               className="ui-button ui-button--primary ui-button--sm"
                               disabled={busy || !draftName.trim() || !draftUrl.trim()}
                             >
@@ -194,7 +220,7 @@ export function WatchMain({ store }: { store: WatchStore }) {
                       ) : (
                         <div className="watch-item-body">
                           <strong className="watch-item-name">{item.name}</strong>
-                          {networkAllowed ? (
+                          {networkAllowed && !sandboxed ? (
                             <a
                               className="watch-item-url"
                               href={item.url}
@@ -246,9 +272,7 @@ export function WatchMain({ store }: { store: WatchStore }) {
                           aria-label={`${t("Delete")} ${item.name}`}
                           onClick={async () => {
                             if (
-                              await globalThis.confirm?.(
-                                t("Delete this watcher? This cannot be undone."),
-                              )
+                              await confirmDelete(t("Delete this watcher? This cannot be undone."))
                             ) {
                               if (store.getState().items.includes(item))
                                 void store.getState().remove(item.id);
@@ -272,8 +296,9 @@ export function WatchMain({ store }: { store: WatchStore }) {
   );
 }
 
-export function createWatchApp(options: WatchOptions): WatchAppApi {
+export function createWatchApp(options: WatchOptions & WatchViewOptions): WatchAppApi {
   const store = createWatchStore(options);
+  if (options.sandboxed) store.getState().resetScope();
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
   let active = false;
@@ -284,7 +309,15 @@ export function createWatchApp(options: WatchOptions): WatchAppApi {
     renderContent(container) {
       const reopening = !active && contentRoot !== null;
       active = true;
-      contentRoot = mountPluginSurface(container, <WatchMain store={store} />, contentRoot);
+      contentRoot = mountPluginSurface(
+        container,
+        <WatchMain
+          store={store}
+          confirmDelete={options.confirmDelete}
+          sandboxed={options.sandboxed}
+        />,
+        contentRoot,
+      );
       if (reopening) void store.getState().load();
     },
     deactivate() {
