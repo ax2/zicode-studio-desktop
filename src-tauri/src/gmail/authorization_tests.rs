@@ -25,7 +25,7 @@ fn sign_in_requests_require_the_same_attempt_id_shape() {
     ));
     assert!(matches!(
         serde_json::from_value::<Request>(json!({ "kind": "connect", "attemptId": id, "send": false })),
-        Ok(Request::Connect { attempt_id, send: false }) if attempt_id == id
+        Ok(Request::Connect { attempt_id, send: false, modify: false }) if attempt_id == id
     ));
     assert!(matches!(
         serde_json::from_value::<Request>(json!({ "kind": "cancelConnect", "attemptId": id })),
