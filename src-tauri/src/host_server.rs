@@ -51,6 +51,7 @@ mod manual_tool_calls;
 mod manual_tool_catalog;
 mod model_gateway_http;
 mod model_tools_http;
+mod notebook_routes;
 mod notes_backup_routes;
 mod notes_create;
 mod notes_sync_task;
@@ -943,10 +944,7 @@ impl HostServer {
             .route("/v2/notes", get(list_notes))
             .route("/v2/notes/knowledge", get(list_note_knowledge))
             .route("/v2/notes/changes", get(list_note_changes))
-            .route("/v2/notes/notebooks", post(create_notebook))
-            .route("/v2/notes/notebooks/update", post(update_notebook))
-            .route("/v2/notes/notebooks/order", post(save_notebook_order))
-            .route("/v2/notes/notebooks/delete", post(delete_notebook))
+            .merge(notebook_routes::routes())
             .route("/v2/notes/move", post(move_note))
             .route("/v2/notes/note", get(get_note))
             .route("/v2/notes/create", post(notes_create::create_note))
@@ -1951,48 +1949,6 @@ fn default_note_changes_limit() -> usize {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateNotebookRequest {
-    workspace_id: String,
-    scene_id: String,
-    title: String,
-    #[serde(default)]
-    icon: Option<String>,
-    #[serde(default)]
-    parent_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateNotebookRequest {
-    workspace_id: String,
-    scene_id: String,
-    notebook_id: String,
-    #[serde(default)]
-    title: Option<String>,
-    #[serde(default)]
-    icon: Option<String>,
-    #[serde(default)]
-    parent_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DeleteNotebookRequest {
-    workspace_id: String,
-    scene_id: String,
-    notebook_id: String,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct NotebookOrderRequest {
-    workspace_id: String,
-    scene_id: String,
-    expected_order: Option<Vec<String>>,
-    order: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct SaveNoteRequest {
     workspace_id: String,
     scene_id: String,
@@ -2271,71 +2227,6 @@ async fn empty_trash(
         .empty_trash(request.notebook_id.as_deref())
         .map_err(notes_api_error)?;
     Ok(Json(json!({ "emptied": emptied })))
-}
-
-async fn create_notebook(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<CreateNotebookRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes
-        .scoped(&request.workspace_id)
-        .map_err(notes_api_error)?;
-    let notebook = scoped
-        .create_notebook(&request.title, request.icon, request.parent_id)
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "notebook": notebook })))
-}
-
-async fn update_notebook(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<UpdateNotebookRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes
-        .scoped(&request.workspace_id)
-        .map_err(notes_api_error)?;
-    let notebook = scoped
-        .update_notebook(
-            &request.notebook_id,
-            request.title,
-            request.icon,
-            request.parent_id,
-        )
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "notebook": notebook })))
-}
-
-async fn save_notebook_order(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<NotebookOrderRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes.scoped(&request.workspace_id).map_err(notes_api_error)?;
-    scoped
-        .save_notebook_order(request.expected_order.as_deref(), &request.order)
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "saved": true })))
-}
-
-async fn delete_notebook(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<DeleteNotebookRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes
-        .scoped(&request.workspace_id)
-        .map_err(notes_api_error)?;
-    scoped
-        .delete_notebook(&request.notebook_id)
-        .map_err(notes_api_error)?;
-    Ok(Json(
-        json!({ "deleted": true, "notebookId": request.notebook_id }),
-    ))
 }
 
 async fn get_note(
@@ -6410,65 +6301,158 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deletes_a_notebook_through_the_host_api() {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let temp = std::env::temp_dir().join(format!("zicode-host-notebook-delete-{nonce}"));
-        let public = temp.join("public");
+    async fn manages_notebooks_through_the_host_api() {
+        if !enter_isolated_host_test() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let public = temp.path().join("public");
         fs::create_dir_all(&public).unwrap();
         fs::write(public.join("index.html"), "ZiCode Studio Desktop").unwrap();
-        let metadata = MetadataStore::open(&temp.join("picot.sqlite3")).unwrap();
+        let metadata = MetadataStore::open(&temp.path().join("picot.sqlite3")).unwrap();
         let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(metadata)))));
         let host = HostServer::start(public, NativePiManager::new(32), auth)
             .await
             .unwrap();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let workspace_id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-
-        let created: serde_json::Value = client
-            .post(format!("{}/v2/notes/notebooks", host.origin()))
-            .json(&json!({
-                "workspaceId": workspace_id,
-                "sceneId": "programming",
-                "title": "Temp notebook"
-            }))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let notebook_id = created["notebook"]["id"].as_str().unwrap();
-
-        let deleted = client
-            .post(format!("{}/v2/notes/notebooks/delete", host.origin()))
-            .json(&json!({
-                "workspaceId": workspace_id,
-                "sceneId": "programming",
-                "notebookId": notebook_id
-            }))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(deleted.status(), reqwest::StatusCode::OK);
-
-        let listed: serde_json::Value = client
-            .get(format!(
-                "{}/v2/notes?workspaceId={workspace_id}&sceneId=programming",
-                host.origin()
+        let workspace = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        let base = host.origin();
+        let post = |suffix: &str, fields: Value| {
+            let mut fields = fields.as_object().unwrap().clone();
+            fields.insert("workspaceId".into(), json!(workspace));
+            fields.insert("sceneId".into(), json!("programming"));
+            client
+                .post(format!("{base}/v2/notes/notebooks{suffix}"))
+                .json(&fields)
+        };
+        let list = || {
+            client.get(format!(
+                "{base}/v2/notes?workspaceId={workspace}&sceneId=programming"
             ))
+        };
+
+        host.state
+            .plugins
+            .lock()
+            .unwrap()
+            .set_permission("programming", "com.zicode.notes", "storage.plugin", false)
+            .unwrap();
+        let denied = post("", json!({ "title": "Denied notebook" }))
             .send()
             .await
+            .unwrap();
+        assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(
+            denied.json::<Value>().await.unwrap()["error"]["code"],
+            "plugin_not_enabled"
+        );
+        {
+            let mut plugins = host.state.plugins.lock().unwrap();
+            plugins
+                .set_permission("programming", "com.zicode.notes", "storage.plugin", true)
+                .unwrap();
+            plugins
+                .set_enabled("programming", "com.zicode.notes", true)
+                .unwrap();
+        }
+
+        let first: Value = post("", json!({ "title": "First notebook" }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
             .unwrap()
             .json()
             .await
             .unwrap();
-        assert_eq!(listed["snapshot"]["notebooks"].as_array().unwrap().len(), 0);
+        let second: Value = post("", json!({ "title": "Second notebook" }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let first_id = first["notebook"]["id"].as_str().unwrap();
+        let second_id = second["notebook"]["id"].as_str().unwrap();
+        let updated: Value = post(
+            "/update",
+            json!({ "notebookId": first_id, "title": "Renamed notebook" }),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(updated["notebook"]["id"], first_id);
+        assert_eq!(updated["notebook"]["title"], "Renamed notebook");
+
+        let order = json!([second_id, first_id]);
+        let saved: Value = post("/order", json!({ "order": order }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(saved, json!({ "saved": true }));
+        let stale = post("/order", json!({ "order": [first_id, second_id] }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stale.status(), reqwest::StatusCode::CONFLICT);
+        assert_eq!(
+            stale.json::<Value>().await.unwrap()["error"]["code"],
+            "notebook_order_changed"
+        );
+
+        let listed: Value = list()
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listed["snapshot"]["notebookOrder"], order);
+        let notebooks = listed["snapshot"]["notebooks"].as_array().unwrap();
+        assert_eq!(notebooks.len(), 2);
+        assert!(notebooks
+            .iter()
+            .any(|book| book["id"] == first_id && book["title"] == "Renamed notebook"));
+
+        let deleted: Value = post("/delete", json!({ "notebookId": first_id }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(deleted, json!({ "deleted": true, "notebookId": first_id }));
+        let listed: Value = list()
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let notebooks = listed["snapshot"]["notebooks"].as_array().unwrap();
+        assert_eq!(notebooks.len(), 1);
+        assert_eq!(notebooks[0]["id"], second_id);
 
         host.stop_and_wait().await.unwrap();
-        remove_temp_dir_when_released(&temp).await;
+        temp.close().unwrap();
     }
 
     #[tokio::test]
@@ -7288,13 +7272,13 @@ mod tests {
 
     // Studio's profile is process-wide. Run only this test in the child before
     // starting the Host, so other tests keep their own profiles and credentials.
-    fn enter_isolated_websocket_test() -> bool {
-        const CHILD: &str = "ZICODE_TEST_WEBSOCKET_CHILD";
+    fn enter_isolated_host_test() -> bool {
+        const CHILD: &str = "ZICODE_TEST_HOST_CHILD";
         let thread = std::thread::current();
         let name = thread.name().expect("named Rust test thread");
         if std::env::var(CHILD).as_deref() == Ok(name) {
             let sandbox = std::env::temp_dir().canonicalize().unwrap();
-            assert!(sandbox.join("websocket-fixture").is_file());
+            assert!(sandbox.join("host-fixture").is_file());
             let profile = sandbox.join("profile");
             crate::desktop_profile::initialize([
                 "--isolated-profile".into(),
@@ -7309,10 +7293,10 @@ mod tests {
             return true;
         }
         let sandbox = tempfile::Builder::new()
-            .prefix("studio-host-websocket-")
+            .prefix("studio-host-test-")
             .tempdir()
             .unwrap();
-        fs::write(sandbox.path().join("websocket-fixture"), b"isolated test").unwrap();
+        fs::write(sandbox.path().join("host-fixture"), b"isolated test").unwrap();
         let child = crate::process_command::new_command(std::env::current_exe().unwrap())
             .args(["--exact", name, "--nocapture"])
             .env(CHILD, name)
@@ -7333,7 +7317,7 @@ mod tests {
 
     #[tokio::test]
     async fn sends_runtime_events_only_after_an_explicit_target_subscription() {
-        if !enter_isolated_websocket_test() {
+        if !enter_isolated_host_test() {
             return;
         }
         let nonce = SystemTime::now()
@@ -7414,7 +7398,7 @@ mod tests {
         use webrtc::peer_connection::configuration::RTCConfiguration;
         use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 
-        if !enter_isolated_websocket_test() {
+        if !enter_isolated_host_test() {
             return;
         }
         let nonce = SystemTime::now()
@@ -7636,7 +7620,7 @@ mod tests {
     async fn rejects_unauthenticated_websocket_upgrades_from_a_foreign_web_origin() {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-        if !enter_isolated_websocket_test() {
+        if !enter_isolated_host_test() {
             return;
         }
         let nonce = SystemTime::now()
@@ -7679,7 +7663,7 @@ mod tests {
 
     #[tokio::test]
     async fn replays_startup_extension_ui_and_routes_the_owners_response_exactly_once() {
-        if !enter_isolated_websocket_test() {
+        if !enter_isolated_host_test() {
             return;
         }
         let nonce = SystemTime::now()
