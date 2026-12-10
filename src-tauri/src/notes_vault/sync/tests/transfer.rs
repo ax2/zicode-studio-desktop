@@ -135,10 +135,14 @@ async fn persisted_retry_deadline_checks_before_any_webdav_request_and_survives_
         "Sun, 06 Nov 1994 08:49:37 GMT",
         "Sun, 06 Nov 1994 08:51:40 GMT",
     );
+    let first_error = sync_fixture(&first, &mut local, &cancel).await.err();
+    let path = scope_dir(&local.vault).join("retry-at");
+    let stored_deadline = u64::from_le_bytes(fs::read(&path).unwrap().try_into().unwrap());
     assert_eq!(
-        sync_fixture(&first, &mut local, &cancel).await.err(),
+        first_error,
         Some(SyncError::RateLimited {
-            retry_after_seconds: 123
+            retry_after_seconds: 123,
+            retry_at_unix_seconds: Some(stored_deadline),
         })
     );
     let before = server.request_count();
@@ -154,11 +158,11 @@ async fn persisted_retry_deadline_checks_before_any_webdav_request_and_survives_
     assert!(matches!(
         error,
         Some(SyncError::RateLimited {
-            retry_after_seconds: 1..=123
-        })
+            retry_after_seconds: 1..=123,
+            retry_at_unix_seconds: Some(deadline),
+        }) if deadline == stored_deadline
     ));
     assert_eq!(server.request_count(), before);
-    let path = scope_dir(&local.vault).join("retry-at");
     fs::write(&path, 0_u64.to_le_bytes()).unwrap();
     sync_fixture(&next, &mut local, &cancel).await.unwrap();
     assert!(server.request_count() > before);
@@ -186,12 +190,13 @@ async fn throttled_object_downloads_resume_serially_after_reopen() {
     let first = server
         .configured(SyncKey::from_recovery(&recovery).unwrap())
         .unwrap();
-    assert_eq!(
+    assert!(matches!(
         sync_fixture(&first, &mut reader, &cancel).await.err(),
         Some(SyncError::RateLimited {
-            retry_after_seconds: 123
+            retry_after_seconds: 123,
+            retry_at_unix_seconds: Some(_),
         })
-    );
+    ));
     assert!(reader.vault.capture_sync().unwrap().records.is_empty());
     drop(first);
 
@@ -202,7 +207,8 @@ async fn throttled_object_downloads_resume_serially_after_reopen() {
     assert!(matches!(
         sync_fixture(&next, &mut reader, &cancel).await.err(),
         Some(SyncError::RateLimited {
-            retry_after_seconds: 1..=123
+            retry_after_seconds: 1..=123,
+            retry_at_unix_seconds: Some(_),
         })
     ));
     assert_eq!(server.request_count(), before);

@@ -9,6 +9,29 @@ export interface SavedSyncConnection { endpoint: string; username: string; vault
 type Invoke = (command: string, args: { request: Record<string, unknown> }) => Promise<unknown>;
 type Confirmation = { workspaceId: string; sceneId: string; revision: string; endpoint: string; username: string; vaultId: string };
 
+function RetryWait({ deadline }: { deadline: number }) {
+  const [now, setNow] = useState(Date.now);
+  const deadlineMs = deadline * 1000;
+  const seconds = Math.ceil((deadlineMs - now) / 1000);
+
+  useEffect(() => {
+    if (deadlineMs <= Date.now()) {
+      setNow(Date.now());
+      return;
+    }
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= deadlineMs) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [deadlineMs]);
+
+  return <p>{seconds > 0
+    ? t("Wait before retrying: {seconds} s.").replace("{seconds}", String(seconds))
+    : t("The server wait has ended. You can sync again manually.")}</p>;
+}
+
 export function NotesSyncRunControl({ workspaceId, revision, connection, ready, getWorkspaceId, getSceneId, onRefreshSettings, invoke }: {
   workspaceId?: string; revision: string | null; connection: SavedSyncConnection; ready: boolean;
   getWorkspaceId?: () => string | undefined; getSceneId?: () => string;
@@ -108,7 +131,9 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
   return <section className="settings-section" aria-label={t("Manual notes sync")}>
     {status && !status.running && status.state !== "idle" && <h3 className="settings-section-title">{t("Last sync result")}</h3>}
     <p role="status">{error ? t("Sync status is unavailable.") : status ? t(status.state === "conflicts" && status.conflictsAvailable ? "Conflicting changes are kept. Review each version to choose what to save." : notesSyncMessage(status.state)) : t("Loading...")}</p>
-    {status?.state === "rateLimited" && status.retryAfterSeconds !== null && <p>{t("Server requested a wait of {seconds} seconds. Retry manually after the wait.").replace("{seconds}", String(status.retryAfterSeconds))}</p>}
+    {status?.state === "rateLimited" && (status.retryAtUnixSeconds !== undefined
+      ? <RetryWait key={status.retryAtUnixSeconds} deadline={status.retryAtUnixSeconds} />
+      : status.retryAfterSeconds !== null && <p>{t("Server requested a wait of {seconds} seconds. Retry manually after the wait.").replace("{seconds}", String(status.retryAfterSeconds))}</p>)}
     {status?.state === "conflicts" && <p>{t("Conflicting records: {count}").replace("{count}", String(status.conflictCount))}</p>}
     {error ? <p role="alert">{error}</p> : unconfirmedAction && <p role="alert">{t("Could not confirm the sync action. Check the current status before trying again.")}</p>}
     <p className="ui-muted">{t("Only saved notebooks, notes, attachments and deletion records are synced. Drafts and Studio credentials stay local. Saving settings never starts sync.")}</p>

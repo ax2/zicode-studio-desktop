@@ -18,7 +18,10 @@ pub enum SyncError {
     LocalChanged,
     ConfigurationChanged,
     Authentication,
-    RateLimited { retry_after_seconds: u64 },
+    RateLimited {
+        retry_after_seconds: u64,
+        retry_at_unix_seconds: Option<u64>,
+    },
     RemoteChanged,
     RemoteReset,
     UnsupportedServer,

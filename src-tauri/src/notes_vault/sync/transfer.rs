@@ -139,6 +139,7 @@ impl Transfer {
         if remaining != 0 {
             return Err(SyncError::RateLimited {
                 retry_after_seconds: remaining,
+                retry_at_unix_seconds: Some(time),
             });
         }
         self.store
@@ -146,9 +147,10 @@ impl Transfer {
             .map_err(storage_error)
     }
 
-    pub(crate) fn defer(&self, seconds: u64) -> Result<(), SyncError> {
+    pub(crate) fn defer(&self, seconds: u64) -> Result<u64, SyncError> {
         let time = now()?.checked_add(seconds).ok_or(SyncError::LocalStorage)?;
-        self.publish(&self.root.join("retry-at"), &time.to_le_bytes())
+        self.publish(&self.root.join("retry-at"), &time.to_le_bytes())?;
+        Ok(time)
     }
 
     pub(crate) fn requires_serial_downloads(&self) -> Result<bool, SyncError> {

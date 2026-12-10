@@ -126,10 +126,12 @@ impl SyncRepository {
         let mut outcome = match result {
             Err(SyncError::RateLimited {
                 retry_after_seconds,
+                ..
             }) => {
-                transfer.defer(retry_after_seconds)?;
+                let retry_at = transfer.defer(retry_after_seconds)?;
                 return Err(SyncError::RateLimited {
                     retry_after_seconds,
+                    retry_at_unix_seconds: Some(retry_at),
                 });
             }
             other => other?,

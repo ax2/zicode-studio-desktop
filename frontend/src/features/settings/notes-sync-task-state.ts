@@ -4,6 +4,7 @@ export interface NotesSyncRunStatus {
   state: string;
   conflictCount: number;
   retryAfterSeconds: number | null;
+  retryAtUnixSeconds?: number;
   conflictsAvailable?: boolean;
 }
 
@@ -36,12 +37,15 @@ export function parseNotesSyncRunStatus(value: unknown): NotesSyncRunStatus {
     || typeof row.running !== "boolean" || (row.running && !row.runId)
     || (row.conflictsAvailable !== undefined && typeof row.conflictsAvailable !== "boolean")
     || typeof row.state !== "string" || !row.state || row.state.length > 64
+    || (row.retryAtUnixSeconds !== undefined && (!Number.isSafeInteger(row.retryAtUnixSeconds) || row.retryAtUnixSeconds < 0))
     || !Number.isSafeInteger(row.conflictCount) || (row.conflictCount as number) < 0
     || (row.retryAfterSeconds !== null && (!Number.isSafeInteger(row.retryAfterSeconds) || (row.retryAfterSeconds as number) < 0))) {
     throw new Error("Invalid sync status");
   }
   return { runId: row.runId, running: row.running, state: row.state,
-    conflictCount: row.conflictCount, retryAfterSeconds: row.retryAfterSeconds, ...(row.conflictsAvailable === true ? { conflictsAvailable: true } : {}) } as NotesSyncRunStatus;
+    conflictCount: row.conflictCount, retryAfterSeconds: row.retryAfterSeconds,
+    ...(row.retryAtUnixSeconds === undefined ? {} : { retryAtUnixSeconds: row.retryAtUnixSeconds }),
+    ...(row.conflictsAvailable === true ? { conflictsAvailable: true } : {}) } as NotesSyncRunStatus;
 }
 
 export function notesSyncMessage(state: string): string {

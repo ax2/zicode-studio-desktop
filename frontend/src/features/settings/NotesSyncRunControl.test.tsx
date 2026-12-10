@@ -199,6 +199,30 @@ it("ignores a previous scope's late status and blocks an unrendered workspace sw
   expect(view.getByRole("alert").textContent).toContain("Workspace or scene changed"); expect(invoke).toHaveBeenCalledTimes(2);
 });
 
+it("stops showing the expired WebDAV wait without automatically syncing", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-10T00:00:00Z"));
+  const invoke = vi.fn().mockResolvedValue({
+    ...idle, runId: "limited", state: "rateLimited", retryAfterSeconds: 42,
+    retryAtUnixSeconds: Date.now() / 1000 + 3,
+  });
+  const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
+  await act(async () => {});
+  expect(view.getByText(/3 s\./)).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  expect(view.getByText(/1 s\./)).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(view.getByText("The server wait has ended. You can sync again manually.")).toBeTruthy();
+  expect((view.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(invoke).toHaveBeenCalledTimes(1);
+
+  view.unmount();
+  const reopened = render(<NotesSyncRunControl {...base} invoke={invoke} />);
+  await act(async () => {});
+  expect(reopened.getByText("The server wait has ended. You can sync again manually.")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+
 it.each(["authentication", "network", "rateLimited", "settingsChanged", "localChanged", "conflicts", "remoteReset", "unsupportedServer", "invalidKey", "tooLarge"])("shows the actual %s result without claiming success", async state => {
   const invoke = vi.fn().mockResolvedValue({ ...idle, runId: "run-one", state, retryAfterSeconds: state === "rateLimited" ? 42 : null, conflictCount: state === "conflicts" ? 3 : 0 });
   const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
@@ -233,7 +257,7 @@ it("wires the real settings component to task status and explicit start, disabli
 });
 
 it("rejects malformed Host results and safely handles unknown state names", async () => {
-  for (const value of [null, {}, { ...idle, running: true }, { ...idle, conflictCount: -1 }, { ...idle, retryAfterSeconds: 0.5 }]) expect(() => parseNotesSyncRunStatus(value)).toThrow();
+  for (const value of [null, {}, { ...idle, running: true }, { ...idle, conflictCount: -1 }, { ...idle, retryAfterSeconds: 0.5 }, { ...idle, retryAtUnixSeconds: -1 }]) expect(() => parseNotesSyncRunStatus(value)).toThrow();
   expect(notesSyncMessage("toString")).toBe(notesSyncMessages.failed);
   const invoke = vi.fn().mockResolvedValue({ ...idle, running: true });
   const view = render(<NotesSyncRunControl {...base} invoke={invoke} />);
