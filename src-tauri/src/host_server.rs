@@ -53,6 +53,7 @@ mod model_gateway_http;
 mod model_tools_http;
 mod notebook_routes;
 mod notes_backup_routes;
+mod notes_trash_routes;
 mod notes_create;
 mod notes_sync_task;
 mod notes_sync_repository;
@@ -961,10 +962,7 @@ impl HostServer {
             .route("/v2/notes/create", post(notes_create::create_note))
             .route("/v2/notes/save", post(save_note))
             .route("/v2/notes/delete", post(delete_note))
-            .route("/v2/notes/trash", get(list_trash))
-            .route("/v2/notes/trash/restore", post(restore_trashed_note))
-            .route("/v2/notes/trash/purge", post(purge_trashed_note))
-            .route("/v2/notes/trash/empty", post(empty_trash))
+            .merge(notes_trash_routes::routes())
             .route("/v2/notes/capture", post(capture_note))
             .route("/v2/notes/capture-preview", post(capture_preview_note))
             .route("/v2/notes/summarize", post(summarize_note))
@@ -1926,36 +1924,6 @@ struct NotesChangesQuery {
     limit: usize,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TrashQuery {
-    workspace_id: String,
-    scene_id: String,
-    #[serde(default)]
-    notebook_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TrashNoteRequest {
-    workspace_id: String,
-    scene_id: String,
-    notebook_id: String,
-    note_id: String,
-    expected_version: Option<String>,
-    expected_deleted_at: Option<String>,
-    expected_trash_token: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EmptyTrashRequest {
-    workspace_id: String,
-    scene_id: String,
-    #[serde(default)]
-    notebook_id: Option<String>,
-}
-
 fn default_note_changes_limit() -> usize {
     100
 }
@@ -2166,86 +2134,6 @@ async fn list_note_changes(
         "sceneId": query.scene_id,
         "snapshot": snapshot,
     })))
-}
-
-async fn list_trash(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<TrashQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &query.scene_id, false)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes.scoped(&query.workspace_id).map_err(notes_api_error)?;
-    let trash = scoped
-        .list_trash(query.notebook_id.as_deref())
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({
-        "schemaVersion": 1,
-        "sceneId": query.scene_id,
-        "trash": trash,
-    })))
-}
-
-async fn restore_trashed_note(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<TrashNoteRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes
-        .scoped(&request.workspace_id)
-        .map_err(notes_api_error)?;
-    scoped
-        .validate_trash_entry(
-            &request.notebook_id,
-            &request.note_id,
-            request.expected_version.as_deref(),
-            request.expected_deleted_at.as_deref(),
-            request.expected_trash_token.as_deref(),
-        )
-        .map_err(notes_api_error)?;
-    let note = scoped
-        .restore_note(&request.notebook_id, &request.note_id)
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "restored": true, "note": note })))
-}
-
-async fn purge_trashed_note(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<TrashNoteRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes
-        .scoped(&request.workspace_id)
-        .map_err(notes_api_error)?;
-    scoped
-        .validate_trash_entry(
-            &request.notebook_id,
-            &request.note_id,
-            request.expected_version.as_deref(),
-            request.expected_deleted_at.as_deref(),
-            request.expected_trash_token.as_deref(),
-        )
-        .map_err(notes_api_error)?;
-    scoped
-        .purge_note(&request.notebook_id, &request.note_id)
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "purged": true, "noteId": request.note_id })))
-}
-
-async fn empty_trash(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<EmptyTrashRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes
-        .scoped(&request.workspace_id)
-        .map_err(notes_api_error)?;
-    let emptied = scoped
-        .empty_trash(request.notebook_id.as_deref())
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "emptied": emptied })))
 }
 
 async fn get_note(
@@ -5969,6 +5857,9 @@ mod tests {
 
     #[tokio::test]
     async fn manages_markdown_notes_with_optimistic_versions_through_the_host_api() {
+        if !enter_isolated_host_test() {
+            return;
+        }
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -6242,6 +6133,48 @@ mod tests {
         assert_eq!(trash["trash"][0]["note"]["id"], note_id);
         assert_eq!(trash["trash"][0]["note"]["title"], "P5 roadmap");
 
+        let trash_operation = |operation: &str, input: Value| {
+            client
+                .post(format!("{}/v2/notes/trash/{operation}", host.origin()))
+                .json(&input)
+        };
+        let other_workspace = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let peer_trash: Value = client
+            .get(format!(
+                "{}/v2/notes/trash?workspaceId={other_workspace}&sceneId=programming",
+                host.origin()
+            ))
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(peer_trash["trash"], json!([]));
+        let stale = trash_operation("purge", json!({
+            "workspaceId": workspace_id,
+            "sceneId": "programming",
+            "notebookId": notebook_id,
+            "noteId": note_id,
+            "expectedVersion": trash["trash"][0]["note"]["version"],
+            "expectedDeletedAt": trash["trash"][0]["deletedAt"],
+            "expectedTrashToken": "stale-token",
+        })).send().await.unwrap();
+        assert_eq!(stale.status(), reqwest::StatusCode::CONFLICT);
+        assert_eq!(stale.json::<Value>().await.unwrap()["error"]["code"], "version_conflict");
+
+        let empty = json!({
+            "workspaceId": workspace_id,
+            "sceneId": "programming",
+            "notebookId": notebook_id,
+        });
+        host.state.plugins.lock().unwrap()
+            .set_permission("programming", "com.zicode.notes", "storage.plugin", false)
+            .unwrap();
+        let denied = trash_operation("empty", empty.clone()).send().await.unwrap();
+        assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(denied.json::<Value>().await.unwrap()["error"]["code"], "plugin_not_enabled");
+        {
+            let mut plugins = host.state.plugins.lock().unwrap();
+            plugins.set_permission("programming", "com.zicode.notes", "storage.plugin", true).unwrap();
+            plugins.set_enabled("programming", "com.zicode.notes", true).unwrap();
+        }
+
         let restored: serde_json::Value = client
             .post(format!("{}/v2/notes/trash/restore", host.origin()))
             .json(&json!({
@@ -6308,6 +6241,19 @@ mod tests {
             .unwrap();
         assert!(trash_after_purge["trash"].as_array().unwrap().is_empty());
         assert!(!markdown_path.exists());
+
+        {
+            let vault = host.notes_vault().unwrap().scoped(workspace_id).unwrap();
+            let note = vault
+                .create_note(notebook_id, "To empty", "Synthetic", vec![], None, None)
+                .unwrap();
+            vault
+                .delete_note(notebook_id, &note.summary.id, &note.summary.version)
+                .unwrap();
+        }
+        let empty_result = trash_operation("empty", empty).send().await.unwrap();
+        assert_eq!(empty_result.status(), reqwest::StatusCode::OK);
+        assert_eq!(empty_result.json::<Value>().await.unwrap()["emptied"], 1);
 
         let private_capture = client
             .post(format!("{}/v2/notes/capture", host.origin()))
