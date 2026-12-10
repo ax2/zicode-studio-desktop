@@ -259,3 +259,53 @@ it("blocks the normal sync route in private browser windows", async () => {
   const { requests } = await openSync(() => null, true);
   expect(requests).toEqual([]);
 });
+
+it("reviews device-wide identity recovery, permits cancellation and only rebuilds after confirmation", async () => {
+  let sequence = 0;
+  let recovered = false;
+  const { screen, requests } = await openSync(({ kind, profileId }) => {
+    if (kind === "state") {
+      return recovered
+        ? { card: "new-public-code", deviceFingerprint: fingerprint }
+        : { identityRecovery: "keyUnreadable", canReviewRecovery: profileId === source };
+    }
+    if (kind === "previewRecovery") return { profileId, reviewId: `recovery-${++sequence}`, affectedProfileCount: 2 };
+    if (kind === "approveRecovery") {
+      recovered = true;
+      return { kind: "identityRecovered" };
+    }
+    return null;
+  });
+  await screen.findByText("Windows could not read this browser sync identity.");
+  expect(screen.queryByRole("textbox", { name: "Public pairing code" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Review sync recovery" }));
+  const approve = await screen.findByRole("button", { name: "Rebuild sync identity" });
+  expect(approve.disabled).toBe(true);
+  expect(screen.getByText("This affects all browser profiles on this device. Older transfer codes cannot be recovered.")).toBeTruthy();
+  expect(screen.getByText("Browser profiles with saved sync information · 2")).toBeTruthy();
+  expect(screen.getByText("Your bookmarks, settings, tabs and website data are kept.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(requests).toContainEqual({ kind: "cancel", reviewId: "recovery-1" }));
+  expect(requests.some(request => request.kind === "approveRecovery")).toBe(false);
+
+  const pick = screen.getByRole("combobox", { name: "Browser profile" });
+  await waitFor(() => expect(pick.disabled).toBe(false));
+  fireEvent.change(pick, { target: { value: target } });
+  await screen.findByText("Select this window's active browser profile to review recovery.");
+  expect(screen.queryByRole("button", { name: "Review sync recovery" })).toBeNull();
+  await waitFor(() => expect(pick.disabled).toBe(false));
+  fireEvent.change(pick, { target: { value: source } });
+  const review = await screen.findByRole("button", { name: "Review sync recovery" });
+  await waitFor(() => expect(pick.disabled).toBe(false));
+  fireEvent.click(review);
+  const confirmed = await screen.findByRole("checkbox", {
+    name: "I understand that all browser sync pairings on this device must be set up again.",
+  });
+  confirmed.click();
+  fireEvent.click(screen.getByRole("button", { name: "Rebuild sync identity" }));
+  expect((await screen.findByRole("textbox", { name: "Public pairing code" })).value).toBe("new-public-code");
+  expect(screen.getByRole("status").textContent).toBe("Browser sync identity rebuilt. Pair your devices again.");
+  expect(requests.filter(request => request.kind === "approveRecovery")).toEqual([
+    { kind: "approveRecovery", profileId: source, reviewId: "recovery-2", confirmed: true },
+  ]);
+});
