@@ -25,6 +25,7 @@ pub(crate) mod runtime_contract;
 mod scene_contributions;
 mod signed_install;
 mod signed_integrity;
+mod signed_metadata;
 mod view_document;
 mod view_operation_directory;
 pub(crate) use developer_install::{CommittedDeveloperInstall, PreparedDeveloperInstall};
@@ -38,6 +39,7 @@ use builtin_catalog::builtin_manifests;
 use manifest::{load_manifest, valid_plugin_id, valid_semver, validate_resource_path};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use signed_metadata::SignedInstallMetadata;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -224,17 +226,6 @@ struct RegistryState {
     authorization_migrated: bool,
     #[serde(default)]
     scenes: HashMap<String, HashMap<String, PluginSceneState>>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SignedInstallMetadata {
-    plugin_id: String,
-    version: String,
-    publisher_key_id: String,
-    publisher_public_key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    integrity: Option<Value>,
 }
 
 impl Default for RegistryState {
@@ -719,7 +710,7 @@ impl PluginRegistry {
         } else {
             None
         };
-        let previous_metadata = self.read_signed_metadata(&manifest.id).ok();
+        let previous_metadata = signed_metadata::read_active(&self.root, &manifest.id).ok();
         let same_version = previous
             .as_ref()
             .is_some_and(|old| old.version == manifest.version);
@@ -903,7 +894,7 @@ impl PluginRegistry {
         if rollback.id != plugin_id || rollback.version != version {
             return Err("Signed plugin rollback package identity does not match".into());
         }
-        let previous_metadata = self.read_signed_metadata(plugin_id)?;
+        let previous_metadata = signed_metadata::read_active(&self.root, plugin_id)?;
         let rollback_metadata = self.read_signed_version_metadata(plugin_id, version)?;
         self.verify_signed_installation(plugin_id, version, &target, &rollback_metadata)?;
         if rollback_metadata.version != version
@@ -964,7 +955,7 @@ impl PluginRegistry {
             .values()
             .filter(|plugin| plugin.origin == PluginOrigin::Signed)
             .filter_map(|plugin| {
-                let metadata = self.read_signed_metadata(&plugin.manifest.id).ok()?;
+                let metadata = signed_metadata::read_active(&self.root, &plugin.manifest.id).ok()?;
                 (metadata.publisher_key_id == key_id).then(|| plugin.manifest.id.clone())
             })
             .collect();
@@ -1005,7 +996,7 @@ impl PluginRegistry {
         fs::remove_dir_all(&package_root)
             .map_err(|error| format!("Cannot uninstall plugin {plugin_id}: {error}"))?;
         if plugin.origin == PluginOrigin::Signed {
-            let metadata = self.signed_metadata_path(plugin_id);
+            let metadata = signed_metadata::active_path(&self.root, plugin_id);
             if metadata.is_file() {
                 fs::remove_file(metadata)
                     .map_err(|error| format!("Cannot remove signed plugin metadata: {error}"))?;
@@ -1135,7 +1126,7 @@ impl PluginRegistry {
                         continue;
                     }
                     let verified =
-                        self.read_signed_metadata(&manifest.id)
+                        signed_metadata::read_active(&self.root, &manifest.id)
                             .ok()
                             .and_then(|metadata| {
                                 let valid = metadata.plugin_id == manifest.id
@@ -1205,121 +1196,6 @@ impl PluginRegistry {
             }
         }
         Ok(())
-    }
-
-    fn signed_metadata_path(&self, plugin_id: &str) -> PathBuf {
-        self.root
-            .join("signed-metadata")
-            .join(format!("{plugin_id}.json"))
-    }
-
-    fn signed_retained_versions(&self, plugin_id: &str) -> Vec<String> {
-        let root = self.root.join("signed-versions").join(plugin_id);
-        let Ok(entries) = fs::read_dir(root) else {
-            return Vec::new();
-        };
-        let mut versions: Vec<String> = entries
-            .flatten()
-            .filter(|entry| entry.path().is_dir())
-            .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
-            .filter(|version| valid_semver(version))
-            .filter(|version| {
-                self.read_signed_version_metadata(plugin_id, version)
-                    .is_ok_and(|metadata| {
-                        metadata.version == *version
-                            && publisher_is_trusted(
-                                &self.root,
-                                &metadata.publisher_key_id,
-                                &metadata.publisher_public_key,
-                            )
-                    })
-            })
-            .collect();
-        versions.sort();
-        versions.reverse();
-        versions
-    }
-
-    fn read_signed_metadata(&self, plugin_id: &str) -> Result<SignedInstallMetadata, String> {
-        let bytes = signed_integrity::read_metadata_file(&self.signed_metadata_path(plugin_id))
-            .map_err(|error| format!("Cannot read signed plugin metadata: {error}"))?;
-        serde_json::from_slice(&bytes)
-            .map_err(|error| format!("Signed plugin metadata is invalid: {error}"))
-    }
-
-    fn signed_version_metadata_path(&self, plugin_id: &str, version: &str) -> PathBuf {
-        self.root
-            .join("signed-version-metadata")
-            .join(plugin_id)
-            .join(format!("{version}.json"))
-    }
-
-    fn read_signed_version_metadata(
-        &self,
-        plugin_id: &str,
-        version: &str,
-    ) -> Result<SignedInstallMetadata, String> {
-        let bytes = signed_integrity::read_metadata_file(
-            &self.signed_version_metadata_path(plugin_id, version),
-        )
-        .map_err(|error| format!("Cannot read signed rollback metadata: {error}"))?;
-        serde_json::from_slice(&bytes)
-            .map_err(|error| format!("Signed rollback metadata is invalid: {error}"))
-    }
-
-    fn write_signed_version_metadata(
-        &self,
-        metadata: &SignedInstallMetadata,
-    ) -> Result<(), String> {
-        let path = self.signed_version_metadata_path(&metadata.plugin_id, &metadata.version);
-        let parent = path
-            .parent()
-            .ok_or_else(|| "Signed rollback metadata path is invalid".to_string())?;
-        fs::create_dir_all(parent).map_err(|error| {
-            format!("Cannot create signed rollback metadata directory: {error}")
-        })?;
-        let bytes = serde_json::to_vec_pretty(metadata)
-            .map_err(|error| format!("Cannot serialize signed rollback metadata: {error}"))?;
-        let temporary = parent.join(format!(".rollback-{}.tmp", uuid::Uuid::new_v4().simple()));
-        fs::write(&temporary, bytes)
-            .map_err(|error| format!("Cannot write signed rollback metadata: {error}"))?;
-        fs::rename(&temporary, path).map_err(|error| {
-            let _ = fs::remove_file(&temporary);
-            format!("Cannot commit signed rollback metadata: {error}")
-        })
-    }
-
-    fn write_signed_metadata(&self, metadata: &SignedInstallMetadata) -> Result<(), String> {
-        let path = self.signed_metadata_path(&metadata.plugin_id);
-        let parent = path
-            .parent()
-            .ok_or_else(|| "Signed plugin metadata path is invalid".to_string())?;
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("Cannot create signed plugin metadata directory: {error}"))?;
-        let temporary = parent.join(format!(
-            ".{}-{}.tmp",
-            metadata.plugin_id,
-            uuid::Uuid::new_v4().simple()
-        ));
-        let bytes = serde_json::to_vec_pretty(metadata)
-            .map_err(|error| format!("Cannot serialize signed plugin metadata: {error}"))?;
-        fs::write(&temporary, bytes)
-            .map_err(|error| format!("Cannot write signed plugin metadata: {error}"))?;
-        fs::rename(&temporary, &path).map_err(|error| {
-            let _ = fs::remove_file(&temporary);
-            format!("Cannot commit signed plugin metadata: {error}")
-        })
-    }
-
-    fn restore_signed_metadata(&self, plugin_id: &str, metadata: Option<&SignedInstallMetadata>) {
-        if let Some(metadata) = metadata {
-            let _ = self.write_signed_metadata(metadata);
-        } else {
-            let path = self.signed_metadata_path(plugin_id);
-            if path.is_file() {
-                let _ = fs::remove_file(path);
-            }
-        }
     }
 
     #[cfg(test)]
@@ -2188,7 +2064,7 @@ mod tests {
         assert!(listed
             .iter()
             .any(|plugin| { plugin["id"] == plugin_id && plugin["publisherKeyId"].is_string() }));
-        fs::remove_file(registry.signed_metadata_path(plugin_id)).unwrap();
+        fs::remove_file(super::signed_metadata::active_path(&registry.root, plugin_id)).unwrap();
         assert_eq!(registry.list_summary("programming"), listed);
         assert!(registry
             .signed_integrity_snapshot(plugin_id)

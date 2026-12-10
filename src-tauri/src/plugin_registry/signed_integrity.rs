@@ -11,14 +11,7 @@ pub(crate) struct SignedIntegritySnapshot {
 
 impl SignedIntegritySnapshot {
     pub(crate) fn verify(&self) -> Result<(), String> {
-        let path = self
-            .root
-            .join("signed-metadata")
-            .join(format!("{}.json", self.plugin_id));
-        let bytes = read_metadata_file(&path)
-            .map_err(|error| format!("Cannot read signed plugin metadata: {error}"))?;
-        let metadata: SignedInstallMetadata = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("Signed plugin metadata is invalid: {error}"))?;
+        let metadata = signed_metadata::read_active(&self.root, &self.plugin_id)?;
         if metadata.plugin_id != self.plugin_id
             || metadata.version != self.version
             || !publisher_is_trusted(
@@ -39,33 +32,6 @@ impl SignedIntegritySnapshot {
             &metadata.publisher_public_key,
         )
     }
-}
-
-pub(super) fn read_metadata_file(path: &Path) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|error| format!("Cannot inspect signed metadata: {error}"))?;
-    #[cfg(windows)]
-    let linked = {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
-    };
-    #[cfg(not(windows))]
-    let linked = metadata.file_type().is_symlink();
-    const MAX_METADATA_BYTES: u64 = 2 * 1024 * 1024;
-    if linked || !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES {
-        return Err("Signed metadata must be a regular file no larger than 2 MiB".into());
-    }
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .map_err(|error| format!("Cannot open signed metadata: {error}"))?
-        .take(MAX_METADATA_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("Cannot read signed metadata: {error}"))?;
-    if bytes.len() as u64 > MAX_METADATA_BYTES {
-        return Err("Signed metadata exceeds 2 MiB".into());
-    }
-    Ok(bytes)
 }
 
 impl PluginRegistry {
