@@ -461,7 +461,7 @@ export default {
   "Website shortcuts": "网站快捷入口",
   "Add website shortcut": "添加网站快捷入口",
   "Open local PDF…": "打开本机 PDF…",
-  "Studio exports and printing are unavailable for local PDFs.": "本机 PDF 暂不支持通过 Studio 导出或打印。",
+  "Studio exports are unavailable for local PDFs.": "本机 PDF 暂不支持通过 Studio 导出。",
   "Print page…": "打印页面…",
   "Developer tools": "开发者工具",
   "Save page PDF to Downloads": "将网页 PDF 保存到下载文件夹",

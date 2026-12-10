@@ -70,6 +70,18 @@ pub(super) fn ready_web_document<'a>(
     expected_url: &str,
     expected_document_revision: &str,
 ) -> Result<&'a wry::WebView, String> {
+    if engine.is_local_pdf(tab) {
+        return Err("This browser action is not available yet".into());
+    }
+    ready_output_document(engine, tab, expected_url, expected_document_revision)
+}
+
+fn ready_output_document<'a>(
+    engine: &'a NativeBrowserEngine,
+    tab: &str,
+    expected_url: &str,
+    expected_document_revision: &str,
+) -> Result<&'a wry::WebView, String> {
     let view = engine.view(tab)?;
     let url = view.url().map_err(|e| e.to_string())?;
     if !engine.export_ready(tab)
@@ -367,7 +379,16 @@ pub(super) fn execute_with_local_pdf(
             }
             Request::FindStop { tab } => super::native_find::stop(browser.engine.view(&tab)?)?,
             Request::PrintPage { tab, expected_url, expected_document_revision } => {
-                let view = ready_web_document(&browser.engine, &tab, &expected_url, &expected_document_revision)?;
+                let engine = &browser.engine;
+                if !engine.is_selected(&tab) {
+                    return Err("Browser page is not visible".into());
+                }
+                // A user-selected local file can print from its loaded PDF viewer.
+                // Studio export and developer tools still use the web-only gate.
+                if engine.is_local_pdf(&tab) && !engine.is_pdf_document(&tab) {
+                    return Err("Wait for the current page to finish loading".into());
+                }
+                let view = ready_output_document(engine, &tab, &expected_url, &expected_document_revision)?;
                 super::page_output::show_print_dialog(view)?;
             }
             Request::OpenDeveloperTools { tab, expected_url, expected_document_revision } => {
