@@ -33,6 +33,60 @@ it("filters the cached Gmail labels of another account without changing the acti
   expect(local).toHaveBeenLastCalledWith({ kind: "search", account: null, query: "invoice", offset: 0 });
 });
 
+it("falls back to the active mailbox when the selected search account is removed", async () => {
+  setLocale("en");
+  const first = { id: "a", address: "first@example.test", provider: "alibaba" };
+  const second = { id: "b", address: "second@example.test", provider: "gmail" };
+  const hit = { account: "b", address: second.address, provider: "gmail", id: "7", epoch: null,
+    subject: "Invoice from the removed account", sender: "Fixture" };
+  const page = { items: [hit], more: false };
+  const labels = [{ id: "Label_42", name: "Invoices" }];
+  let finishSearch!: (value: typeof page) => void;
+  let finishDirectory!: (value: typeof labels) => void;
+  const pendingSearch = new Promise<typeof page>(resolve => { finishSearch = resolve; });
+  const pendingDirectory = new Promise<typeof labels>(resolve => { finishDirectory = resolve; });
+  const invoke = vi.fn((_request: Record<string, unknown>) => Promise.resolve({ items: [] as typeof hit[], more: false }))
+    .mockResolvedValueOnce(page).mockReturnValueOnce(pendingSearch);
+  let labelReads = 0;
+  const gmail = vi.fn((request: Record<string, unknown>) => request.kind === "cachedLabels"
+    ? ++labelReads === 1 ? Promise.resolve(labels) : pendingDirectory
+    : Promise.resolve({ plainText: "Body from the removed account" }));
+  const alibaba = vi.fn(async (_request: Record<string, unknown>) => [{ id: "Archive", name: "Archive" }]);
+  const props = { current: "a", observedReadAccess, invoke: invoke as Invoke, gmail: gmail as Invoke, alibaba: alibaba as Invoke };
+  const { rerender } = render(<CachedMailSearch {...props} accounts={[first, second]} />);
+  fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "b" } });
+  await screen.findByRole("option", { name: "Invoices" });
+  fireEvent.change(screen.getByLabelText("Search Gmail label"), { target: { value: "Label_42" } });
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "invoice" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Invoice from the removed account/ }));
+  await screen.findByText("Body from the removed account");
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ kind: "search", account: "b", label: "Label_42", query: "invoice", offset: 0 });
+
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: "b" }));
+    window.dispatchEvent(new CustomEvent("studio-mail-directory-updated", { detail: "b" }));
+  });
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(labelReads).toBe(2);
+  rerender(<CachedMailSearch {...props} accounts={[first]} />);
+  expect((screen.getByLabelText("Search scope") as HTMLSelectElement).value).toBe("a");
+  expect(screen.queryByText("Body from the removed account")).toBeNull();
+  expect(screen.queryByLabelText("Search Gmail label")).toBeNull();
+  expect(screen.getByDisplayValue("invoice")).toBeTruthy();
+
+  await act(async () => {
+    finishSearch(page);
+    finishDirectory(labels);
+  });
+  expect(screen.queryByRole("button", { name: /Invoice from the removed account/ })).toBeNull();
+  expect(screen.queryByRole("option", { name: "Invoices" })).toBeNull();
+  expect(invoke).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await screen.findByText("No matching cached messages.");
+  expect(invoke).toHaveBeenLastCalledWith({ kind: "search", account: "a", query: "invoice", offset: 0 });
+});
+
 it("shows which IMAP folder each match belongs to and searches only the chosen folder", async () => {
   setLocale("en");
   const account = { id: "a", address: "first@example.test", provider: "alibaba" };

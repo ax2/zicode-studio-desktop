@@ -185,7 +185,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       window.removeEventListener("studio-mail-cache-cleared", directoryChanged);
     };
   }, [scope, directoryInvoke, readDirectory]);
-  function changeScope(next: string) {
+  const changeScope = useCallback((next: string) => {
     ++directoryGeneration.current;
     clear();
     setFolder("");
@@ -193,7 +193,12 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     setDirectoryFailed(false);
     setDirectoryLoading(false);
     setScope(next);
-  }
+  }, [clear]);
+  useLayoutEffect(() => {
+    if (scope && !accounts.some(account => account.id === scope)) {
+      changeScope(accounts.some(account => account.id === current) ? current : "");
+    }
+  }, [accounts, current, scope, changeScope]);
   useEffect(() => {
     if (folder && folder !== "INBOX" && !folders.some(item => item.id === folder)) {
       setFolder("");
