@@ -212,7 +212,7 @@ Desktop plugin package commands live in `src-tauri/src/desktop_plugin_packages.r
 ### `src-tauri/src/plugin_registry.rs`
 
 Built-in manifests and default flags live in `plugin_registry/builtin_catalog.rs`.
-The registry retains manifest validation and registration.
+`plugin_registry/manifest.rs` reads `plugin.json` and validates declarations and package paths. The registry uses that admission contract for installation, registration, and rollback.
 
 ### `src-tauri/src/native_pi_manager.rs` and `src-tauri/src/pi_launch.rs`
 
