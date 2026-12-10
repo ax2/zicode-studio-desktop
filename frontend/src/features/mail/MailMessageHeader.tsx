@@ -59,9 +59,10 @@ export function MailUnreadFilter({ checked, onChange }: { checked: boolean; onCh
   </label>;
 }
 
-export function MailMessageListHeading({ details, unread }: { details: MessageDetails; unread?: boolean }) {
+export function MailMessageListHeading({ details, unread, snippet }: { details: MessageDetails; unread?: boolean; snippet?: string }) {
   const sender = senderText(details);
   const date = messageTime(details);
+  const preview = headerText(snippet);
   return <>
     <strong><HeaderSubject subject={details.subject} /></strong>
     {(sender || date || typeof unread === "boolean") && <small className="mail-message-list-meta">
@@ -71,6 +72,7 @@ export function MailMessageListHeading({ details, unread }: { details: MessageDe
         {t(unread ? "Unread" : "Read")}
       </span>}
     </small>}
+    {preview && <bdi className="mail-message-list-snippet" translate="no">{preview}</bdi>}
   </>;
 }
 

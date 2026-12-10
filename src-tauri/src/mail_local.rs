@@ -1,4 +1,4 @@
-use rusqlite::{functions::FunctionFlags, params, Connection, OptionalExtension};
+use rusqlite::{functions::FunctionFlags, params, Connection};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -9,6 +9,7 @@ use uuid::Uuid;
 mod accounts;
 #[cfg(test)]
 mod account_tests;
+mod preferences;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -36,7 +37,11 @@ pub(crate) enum Request {
     },
     WritePreferences {
         #[serde(rename = "autoDownloadMessageBody")]
-        auto_download_message_body: bool,
+        auto_download_message_body: Option<bool>,
+        #[serde(rename = "pageSize", default, deserialize_with = "preferences::present_field")]
+        page_size: Option<Value>,
+        #[serde(rename = "showMessageSnippet")]
+        show_message_snippet: Option<bool>,
     },
     PickAttachment { account: String, id: String, revision: i64 },
     RemoveAttachment { account: String, id: String, revision: i64, attachment: String },
@@ -129,10 +134,6 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
     db.busy_timeout(std::time::Duration::from_secs(3))
         .map_err(|_| "mail_storage")?;
     db.execute_batch("PRAGMA foreign_keys=ON;
-      CREATE TABLE IF NOT EXISTS mail_preferences (
-        singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-        auto_download_message_body INTEGER NOT NULL CHECK(auto_download_message_body IN (0, 1))
-      );
       CREATE TABLE IF NOT EXISTS accounts(scope TEXT NOT NULL,id TEXT NOT NULL,provider TEXT NOT NULL,address TEXT NOT NULL,PRIMARY KEY(scope,id),UNIQUE(scope,provider,address));
       CREATE TABLE IF NOT EXISTS drafts(scope TEXT NOT NULL,account TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,recipient TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(scope,account,id),FOREIGN KEY(scope,account) REFERENCES accounts(scope,id));").map_err(|_|"mail_storage")?;
     db.execute_batch(directory_preferences::SCHEMA)
@@ -147,22 +148,9 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
     let mut db = open_mail(file)?;
     match req {
         Request::PickAttachment { .. } => Err("mail_invalid".into()),
-        Request::ReadPreferences => {
-            let enabled = db.query_row(
-                "SELECT auto_download_message_body FROM mail_preferences WHERE singleton = 1",
-                [],
-                |row| row.get::<_, bool>(0),
-            ).optional().map_err(|_| "mail_storage")?;
-            Ok(json!({ "autoDownloadMessageBody": enabled.unwrap_or(true) }))
-        }
-        Request::WritePreferences { auto_download_message_body } => {
-            db.execute(
-                "INSERT INTO mail_preferences(singleton, auto_download_message_body) VALUES(1, ?1)
-                 ON CONFLICT(singleton) DO UPDATE SET auto_download_message_body = excluded.auto_download_message_body",
-                [auto_download_message_body],
-            ).map_err(|_| "mail_storage")?;
-            Ok(json!({ "autoDownloadMessageBody": auto_download_message_body }))
-        }
+        Request::ReadPreferences => preferences::read(&mut db),
+        Request::WritePreferences { auto_download_message_body, page_size, show_message_snippet } =>
+            preferences::write(&mut db, auto_download_message_body, page_size, show_message_snippet),
         Request::WriteDirectoryPreferences { account, generation, current, collapsed } => {
             let valid_id = |value: &str| !value.is_empty() && !value.chars().any(char::is_control);
             if generation < 0 || (current.is_none() && collapsed.is_none()) ||
@@ -336,19 +324,48 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let profile = directory.path().join("mail.sqlite3");
         let other_profile = directory.path().join("other-mail.sqlite3");
-        let defaults = json!({ "autoDownloadMessageBody": true });
-        let manual = json!({ "autoDownloadMessageBody": false });
+        let defaults = json!({ "autoDownloadMessageBody": true, "pageSize": 20, "showMessageSnippet": true });
+        let manual = json!({ "autoDownloadMessageBody": false, "pageSize": 10, "showMessageSnippet": false });
         assert_eq!(operate(&profile, "first", Request::ReadPreferences).unwrap(), defaults);
         let save = serde_json::from_value(json!({
-            "kind": "writePreferences", "autoDownloadMessageBody": false
+            "kind": "writePreferences", "autoDownloadMessageBody": false, "pageSize": 10, "showMessageSnippet": false
         })).unwrap();
         assert_eq!(operate(&profile, "first", save).unwrap(), manual);
         assert_eq!(operate(&profile, "second", Request::ReadPreferences).unwrap(), manual);
         assert_eq!(operate(&other_profile, "first", Request::ReadPreferences).unwrap(), defaults);
-        assert_eq!(operate(&profile, "first", Request::WritePreferences {
-            auto_download_message_body: true,
-        }).unwrap(), defaults);
-        assert_eq!(operate(&profile, "first", Request::ReadPreferences).unwrap(), defaults);
+        let legacy_write = serde_json::from_value(json!({
+            "kind": "writePreferences", "autoDownloadMessageBody": true
+        })).unwrap();
+        let mixed = json!({ "autoDownloadMessageBody": true, "pageSize": 10, "showMessageSnippet": false });
+        assert_eq!(operate(&profile, "first", legacy_write).unwrap(), mixed);
+        for value in [json!(0), json!(15), json!(31), json!(30.0), json!("20"), Value::Null] {
+            let invalid = serde_json::from_value(json!({
+                "kind": "writePreferences", "autoDownloadMessageBody": false, "pageSize": value
+            })).unwrap();
+            assert_eq!(operate(&profile, "first", invalid).unwrap_err(), "mail_invalid");
+        }
+        assert_eq!(operate(&profile, "first", Request::ReadPreferences).unwrap(), mixed);
+    }
+
+    #[test]
+    fn mail_preferences_migrate_the_old_table_without_overwriting_auto_download() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("mail.sqlite3");
+        Connection::open(&file).unwrap().execute_batch(
+            "CREATE TABLE mail_preferences (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                auto_download_message_body INTEGER NOT NULL CHECK(auto_download_message_body IN (0, 1))
+             );
+             INSERT INTO mail_preferences VALUES(1, 0);",
+        ).unwrap();
+        assert_eq!(operate(&file, "main", Request::ReadPreferences).unwrap(),
+            json!({ "autoDownloadMessageBody": false, "pageSize": 20, "showMessageSnippet": true }));
+        let save = serde_json::from_value(json!({
+            "kind": "writePreferences", "pageSize": 30, "showMessageSnippet": false
+        })).unwrap();
+        let expected = json!({ "autoDownloadMessageBody": false, "pageSize": 30, "showMessageSnippet": false });
+        assert_eq!(operate(&file, "main", save).unwrap(), expected);
+        assert_eq!(operate(&file, "main", Request::ReadPreferences).unwrap(), expected);
     }
 
     #[test]

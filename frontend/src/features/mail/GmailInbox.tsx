@@ -62,9 +62,10 @@ export function gmailError(e: unknown): string {
     default:return t("Mail operation failed. Check the account and try again.");
   }
 }
-export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,collapsedBranches,onCollapsedChange,onDirectoryCleared}:{
+export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared}:{
   id:string;address:string;label:string;setLabel:(label:string)=>void;invoke:Invoke;onGrant:(access: GmailAccess, authorized?: boolean) => void;
   onGrantLost:(loss:GmailGrantLoss)=>void;onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;autoDownloadMessageBody?:boolean;
+  pageSize?: number; showMessageSnippet?: boolean;
   collapsedBranches?: readonly string[]; onCollapsedChange?: (collapsed: readonly string[]) => void;
   onDirectoryCleared?: (generation?: number | null) => void;
 }) {
@@ -91,6 +92,8 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const epoch=useRef(0),operation=useRef("init"),grantCallback=useRef(onGrant);
   const activeLabel = useRef(label);
   activeLabel.current = label;
+  const activePageSize = useRef(pageSize);
+  activePageSize.current = pageSize;
   const signInAttempt = useRef<string | null>(null);
   grantCallback.current=onGrant;
   const primaryAuthorization = useRef<HTMLButtonElement>(null);
@@ -148,8 +151,9 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     setPageRecovery(null);
     setLabels([]);setCachedLabelsFailed(false);
     const savedLabel = activeLabel.current;
+    const limit = activePageSize.current;
     const readCachedPage = (directory: string) => invoke<Page | null>({
-      kind: "cachedPage", accountId: id, cursor: null, limit: 20,
+      kind: "cachedPage", accountId: id, cursor: null, limit,
       ...(directory === "INBOX" ? {} : { label: directory }),
     });
     void Promise.allSettled([
@@ -297,7 +301,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   ) {
     const resumeFromCache = append && serverPage && !server;
     const readPage = (position: string | null) => invoke<Page | null>({
-      kind: server ? "list" : "cachedPage", accountId: id, label: selected, cursor: position, limit: 20,
+      kind: server ? "list" : "cachedPage", accountId: id, label: selected, cursor: position, limit: pageSize,
     });
     void run(server ? "refresh" : "list", async isCurrent => {
       let result = await readPage(resumeFromCache ? null : cursor).catch((error: unknown) => {
@@ -364,7 +368,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       setBody(null);
       setReplyRefresh(false);
       setServerPage(false);
-      const inbox = await invoke<Page | null>({ kind: "cachedPage", accountId: id, label: "INBOX", cursor: null, limit: 20 });
+      const inbox = await invoke<Page | null>({ kind: "cachedPage", accountId: id, label: "INBOX", cursor: null, limit: pageSize });
       if (isCurrent()) setPage(inbox);
     }, () => {});
   }
@@ -485,7 +489,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
             {!visibleMessages?.length && <p role={unreadOnly ? "status" : undefined}>
               {t(unreadOnly ? "No known unread messages loaded." : "No messages on this page.")}
             </p>}
-            <ul className="mail-inbox-list">{visibleMessages?.map(m=><li key={m.id}><button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}><MailMessageListHeading details={gmailHeader(m)} unread={m.unread} /></button></li>)}</ul>
+            <ul className="mail-inbox-list">{visibleMessages?.map(m=><li key={m.id}><button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}><MailMessageListHeading details={gmailHeader(m)} unread={m.unread} snippet={showMessageSnippet ? m.snippet : undefined} /></button></li>)}</ul>
             {page.nextCursor && <button className="ui-button" type="button" onClick={event => {
               if (recoverPage === "refresh") load(true, null, label, false, event.currentTarget);
               else load(readFromServer && recoverPage !== "cache", page.nextCursor, label, true, event.currentTarget);

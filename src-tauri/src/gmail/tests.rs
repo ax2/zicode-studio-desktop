@@ -810,6 +810,51 @@ async fn cancelling_gmail_refresh_releases_account_during_expired_history_recove
 }
 
 #[test]
+fn gmail_legacy_cache_keeps_mail_available_when_the_preferred_page_size_changes() {
+    use super::sync;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("mail.sqlite3");
+    drop(rusqlite::Connection::open(&path).unwrap());
+    let entries = |first: u32, last: u32| -> Vec<serde_json::Value> {
+        (first..=last)
+            .rev()
+            .map(|date| json!({ "id": format!("message_{date}"), "internalDate": date }))
+            .collect()
+    };
+    for (key, items, cursor) in [
+        ("20:", entries(21, 40), Some("legacy-next")),
+        ("20:legacy-next", entries(1, 20), None),
+        ("label:Other:20:", entries(41, 60), None),
+    ] {
+        store::cache(
+            &path,
+            "workspace",
+            "account",
+            0,
+            "page",
+            key,
+            &json!({ "items": items, "nextCursor": cursor }),
+        )
+        .unwrap();
+    }
+
+    let page = |cursor: Option<&str>, key: &str| {
+        sync::offline_page(&path, "workspace", "account", "INBOX", cursor, 10, key).unwrap()
+    };
+    let first = page(None, "10:");
+    assert_eq!(first["items"], json!(entries(31, 40)));
+    assert_eq!(
+        page(first["nextCursor"].as_str(), "unused")["items"],
+        json!(entries(21, 30))
+    );
+    assert_eq!(
+        page(Some("legacy-next"), "10:legacy-next")["items"],
+        json!(entries(11, 20))
+    );
+}
+
+#[test]
 fn disconnect_retries_cache_cleanup_with_the_original_revocation_credential() {
     use std::cell::{Cell, RefCell};
 

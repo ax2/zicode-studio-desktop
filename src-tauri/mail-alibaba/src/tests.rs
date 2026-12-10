@@ -587,6 +587,8 @@ fn imap_empty_headers_keep_their_page_and_do_not_supply_reply_recipients() {
         [40, 30, 20, 10]
     );
     assert_eq!(cached.messages[0].reply_to, "");
+    assert_eq!(cached.messages[0].snippet, None);
+    assert_eq!(cached.messages[1].snippet.as_deref(), Some("Other"));
     assert_eq!(cached.messages[2].reply_to, "reply@example.test");
     assert_eq!(mailbox.cached_body(epoch, 30).unwrap().text, "Other");
     mailbox.select_folder("INBOX").unwrap();
