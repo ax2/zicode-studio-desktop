@@ -1,11 +1,14 @@
 import { t } from "../../i18n.js";
 import { searchProviders } from "./browser-address.js";
+import { createBookmarkSyncTree } from "./browser-bookmark-sync-tree.js";
 
 const labels = { userAgent: "User-Agent", searchEngine: "Search engine", verticalTabs: "Tab layout" };
 const approvals = {
   pair: "Approve pairing",
   send: "Approve and create transfer",
   receive: "Approve and apply settings",
+  sendBookmarks: "Approve bookmark transfer",
+  receiveBookmarks: "Approve and add bookmarks",
   revoke: "Revoke pairing",
 };
 
@@ -18,7 +21,7 @@ function node(tag, text) {
 function button(label, action, primary = false) {
   const control = node("button", label);
   control.type = "button";
-  control.className = "ui-button ui-button--" + (primary ? "primary" : "secondary");
+  control.className = `ui-button ui-button--${primary ? "primary" : "secondary"}`;
   control.onclick = action;
   return control;
 }
@@ -50,7 +53,7 @@ function renderChanges(changes) {
     const description = node("dd");
     description.textContent = current === undefined
       ? settingValue(field, value)
-      : settingValue(field, current) + " → " + settingValue(field, value);
+      : `${settingValue(field, current)} → ${settingValue(field, value)}`;
     list.append(description);
   }
   return list;
@@ -129,15 +132,17 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     review = result;
     const { peerFingerprint, peerProfileId, preview: details, reviewId } = result;
     const peer = checkDevice(peerFingerprint);
+    let bookmarkSelection;
     const information = node("p", "Other device's browser profile");
     const profile = node("code");
     profile.textContent = peerProfileId;
     information.append(document.createTextNode(" "), profile);
     const selected = node("p", "Selected profile");
-    selected.append(document.createTextNode(" · " + target.selectedOptions[0].textContent));
+    selected.append(document.createTextNode(` · ${target.selectedOptions[0].textContent}`));
     const approve = button(approvals[details.kind], () => void run(async () => {
       const approved = await call("approve", {
         reviewId, fingerprint: peerFingerprint, confirmed: peer.input.checked,
+        ...(bookmarkSelection && { bookmarkIds: bookmarkSelection.selection() }),
       });
       await discard();
       if (approved.kind === "send") {
@@ -147,16 +152,29 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
         if (approved.kind === "receive") {
           await onRestore(result.profileId);
           status.textContent = t("Browser sync settings applied");
+        } else if (approved.kind === "receiveBookmarks") {
+          status.textContent = t("Browser bookmarks added");
         } else {
           status.textContent = t(approved.kind === "pair" ? "Browser sync device paired" : "Browser sync device revoked");
         }
       }
     }), true);
     const cancel = button("Cancel", () => void run(discard));
-    approve.disabled = true;
-    peer.input.onchange = () => { approve.disabled = !peer.input.checked; };
+    const updateApproval = () => {
+      approve.disabled = !peer.input.checked || Boolean(bookmarkSelection && !bookmarkSelection.selection().length);
+    };
+    updateApproval();
+    peer.input.onchange = updateApproval;
     preview.append(node("h3", approvals[details.kind]), selected, information, peer.code);
     if (details.changes) preview.append(renderChanges(details.changes));
+    if (details.kind === "sendBookmarks") preview.append(createBookmarkSyncTree(details.tree).element);
+    if (details.kind === "receiveBookmarks") {
+      bookmarkSelection = createBookmarkSyncTree(details.tree, { selectable: true, onSelection: updateApproval });
+      preview.append(node("p", "Selected entries will be added to this window's bookmarks."), bookmarkSelection.element);
+    }
+    if (details.kind === "pair" && details.bookmarkScope) {
+      preview.append(node("p", "This pairing can transfer bookmarks in this window."));
+    }
     if (details.kind === "revoke") {
       preview.append(node("p", "Revoke the pairing on the other device too."));
     }
@@ -165,6 +183,20 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     actions.append(cancel, approve);
     preview.append(peer.text, actions);
     nextFocus = peer.input;
+  }
+
+  async function showBookmarkCatalog() {
+    await discard();
+    const { revision: expectedRevision, tree } = await call("bookmarkCatalog");
+    const choose = createBookmarkSyncTree(tree, { selectable: true, onSelection: selected => {
+      reviewBookmarks.disabled = !selected.length;
+    } });
+    const reviewBookmarks = button("Review bookmarks to send", () => void run(() => reviewOperation("previewBookmarkSend", {
+      expectedRevision, bookmarkIds: choose.selection(),
+    })));
+    reviewBookmarks.disabled = true;
+    preview.append(node("p", "Web addresses are shared without query parameters or fragments."), choose.element,
+      button("Cancel", () => void run(discard)), reviewBookmarks);
   }
 
   async function refresh() {
@@ -203,11 +235,17 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     const send = button("Review settings to send", () => void run(() => reviewOperation("previewSend", {
       fields: fields.filter(input => input.checked).map(input => input.value),
     })));
-    const [wrapper, transfer] = textField("Received encrypted transfer code", "", false, 16 * 1024);
+    const [wrapper, transfer] = textField("Received encrypted transfer code", "", false, 132 * 1024);
     const receive = button("Review received settings", () => void run(
       () => reviewOperation("previewReceive", { transfer: transfer.value.trim() })));
     const revoke = button("Review revocation", () => void run(() => reviewOperation("previewRevoke")));
-    content.append(peer, paired, scope, send, wrapper, receive, revoke);
+    content.append(peer, paired, scope, send);
+    if (state.bookmarkReady) {
+      content.append(button("Choose bookmarks to send", () => void run(showBookmarkCatalog)));
+    } else if (state.bookmarkScope) {
+      content.append(node("p", "Pair this browser profile in the window whose bookmarks you want to transfer"));
+    }
+    content.append(wrapper, receive, revoke);
   }
 
   target.onchange = () => { revision++; void run(refresh); };

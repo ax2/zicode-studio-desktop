@@ -22,8 +22,53 @@ const VERSION: u32 = 1;
 const CARD_DOMAIN: &[u8] = b"zicode.browser.profile.sync.card.v1";
 const TRANSFER_DOMAIN: &[u8] = b"zicode.browser.profile.sync.transfer.v1";
 const MAX_CARD_BYTES: usize = 4096;
-const MAX_TRANSFER_BYTES: usize = 16 * 1024;
-const MAX_PAYLOAD_BYTES: usize = 4096;
+const SETTINGS_MAX_TRANSFER_BYTES: usize = 16 * 1024;
+const SETTINGS_MAX_PAYLOAD_BYTES: usize = 4096;
+const BOOKMARK_MAX_TRANSFER_BYTES: usize = 132 * 1024;
+const BOOKMARK_MAX_PAYLOAD_BYTES: usize = 32 * 1024;
+
+#[derive(Clone, Copy)]
+pub(super) enum Content {
+    Settings,
+    Bookmarks,
+}
+
+impl Content {
+    fn from_version(version: u32) -> Result<Self, String> {
+        match version {
+            VERSION => Ok(Self::Settings),
+            2 => Ok(Self::Bookmarks),
+            _ => Err("Unsupported browser sync transfer version".into()),
+        }
+    }
+
+    fn version(self) -> u32 {
+        match self {
+            Self::Settings => VERSION,
+            Self::Bookmarks => 2,
+        }
+    }
+
+    fn max_transfer(self) -> usize {
+        match self {
+            Self::Settings => SETTINGS_MAX_TRANSFER_BYTES,
+            Self::Bookmarks => BOOKMARK_MAX_TRANSFER_BYTES,
+        }
+    }
+
+    pub(super) fn max_payload(self) -> usize {
+        match self {
+            Self::Settings => SETTINGS_MAX_PAYLOAD_BYTES,
+            Self::Bookmarks => BOOKMARK_MAX_PAYLOAD_BYTES,
+        }
+    }
+}
+
+pub(super) struct OpenTransfer {
+    pub(super) content: Content,
+    pub(super) sequence: i64,
+    pub(super) payload: Zeroizing<Vec<u8>>,
+}
 const INVALID: &str = "Invalid browser sync device or transfer";
 
 pub(super) struct Keys {
@@ -168,13 +213,14 @@ pub(super) fn seal(
     sender: Endpoint,
     recipient: Endpoint,
     sequence: i64,
+    content: Content,
     payload: &[u8],
 ) -> Result<String, String> {
-    if payload.len() > MAX_PAYLOAD_BYTES || sequence <= 0 {
+    if payload.len() > content.max_payload() || sequence <= 0 {
         return Err(INVALID.into());
     }
     let header = Header {
-        version: VERSION,
+        version: content.version(),
         sender,
         recipient,
         sequence,
@@ -203,7 +249,7 @@ pub(super) fn seal(
         signature: signature.to_bytes().to_vec(),
     })
     .map_err(|_| INVALID)?;
-    if result.len() > MAX_TRANSFER_BYTES {
+    if result.len() > content.max_transfer() {
         return Err(INVALID.into());
     }
     Ok(result)
@@ -215,17 +261,18 @@ pub(super) fn open(
     peer: &Endpoint,
     received: i64,
     raw: &str,
-) -> Result<(i64, Zeroizing<Vec<u8>>), String> {
-    if raw.len() > MAX_TRANSFER_BYTES {
+) -> Result<OpenTransfer, String> {
+    if raw.len() > BOOKMARK_MAX_TRANSFER_BYTES {
         return Err(INVALID.into());
     }
     let envelope: Envelope = serde_json::from_str(raw).map_err(|_| INVALID)?;
     let header = &envelope.header;
-    if header.version != VERSION
+    let content = Content::from_version(header.version)?;
+    if raw.len() > content.max_transfer()
         || &header.sender != peer
         || &header.recipient != local
         || header.sequence <= received
-        || envelope.ciphertext.len() > MAX_PAYLOAD_BYTES + 16
+        || envelope.ciphertext.len() > content.max_payload() + 16
     {
         return Err(INVALID.into());
     }
@@ -247,7 +294,11 @@ pub(super) fn open(
             },
         )
         .map_err(|_| INVALID)?;
-    Ok((header.sequence, Zeroizing::new(bytes)))
+    Ok(OpenTransfer {
+        content,
+        sequence: header.sequence,
+        payload: Zeroizing::new(bytes),
+    })
 }
 
 fn signed_bytes(domain: &[u8], value: &impl Serialize) -> Result<Vec<u8>, String> {

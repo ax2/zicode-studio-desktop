@@ -1,10 +1,12 @@
 //! Explicit, offline handoffs of selected browser preferences between approved profiles.
 use super::{
+    bookmarks,
     profile_settings::Preview,
-    profile_sync_crypto::{self as crypto, Endpoint, Keys},
+    profile_sync_bookmarks::Tree,
+    profile_sync_crypto::{self as crypto, Content, Endpoint, Keys},
     Store,
 };
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -13,9 +15,14 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "profile_sync_storage.rs"]
+mod storage;
+
 const STALE: &str = "Browser sync changed; review the operation again";
 const APPROVAL: &str = "Confirm the reviewed browser sync operation and device fingerprint";
 const NO_PEER: &str = "Pair both browser profiles before transferring settings";
+const WRONG_LIBRARY: &str =
+    "Pair this browser profile in the window whose bookmarks you want to transfer";
 const REVIEW_LIFETIME: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Hash)]
@@ -63,6 +70,14 @@ pub(crate) enum Request {
         profile_id: Uuid,
         fields: Vec<Field>,
     },
+    BookmarkCatalog {
+        profile_id: Uuid,
+    },
+    PreviewBookmarkSend {
+        profile_id: Uuid,
+        expected_revision: i64,
+        bookmark_ids: Vec<String>,
+    },
     PreviewReceive {
         profile_id: Uuid,
         transfer: String,
@@ -75,6 +90,7 @@ pub(crate) enum Request {
         review_id: Uuid,
         fingerprint: String,
         confirmed: bool,
+        bookmark_ids: Option<Vec<String>>,
     },
     Cancel {
         review_id: Uuid,
@@ -85,6 +101,7 @@ struct Pair {
     peer: Endpoint,
     sent: i64,
     received: i64,
+    bookmark_owner: Option<String>,
 }
 
 struct Binding {
@@ -94,7 +111,10 @@ struct Binding {
 }
 
 enum Operation {
-    Pair(Endpoint),
+    Pair {
+        peer: Endpoint,
+        bookmark_scope: bool,
+    },
     Send {
         peer: Endpoint,
         changes: Vec<Change>,
@@ -104,16 +124,53 @@ enum Operation {
         sequence: i64,
         preview: Preview,
     },
+    BookmarkSend {
+        peer: Endpoint,
+        revision: i64,
+        tree: Tree,
+    },
+    BookmarkReceive {
+        peer: Endpoint,
+        sequence: i64,
+        revision: i64,
+        tree: Tree,
+    },
     Revoke(Endpoint),
 }
 
 impl Operation {
     fn peer(&self) -> &Endpoint {
         match self {
-            Self::Pair(peer)
+            Self::Pair { peer, .. }
             | Self::Send { peer, .. }
             | Self::Receive { peer, .. }
+            | Self::BookmarkSend { peer, .. }
+            | Self::BookmarkReceive { peer, .. }
             | Self::Revoke(peer) => peer,
+        }
+    }
+
+    fn apply_bookmark_selection(self, selected: Option<Vec<String>>) -> Result<Self, String> {
+        match (self, selected) {
+            (
+                Self::BookmarkReceive {
+                    peer,
+                    sequence,
+                    revision,
+                    tree,
+                },
+                Some(ids),
+            ) => {
+                let tree = Tree::select(tree.into_library(), &ids)?;
+                Ok(Self::BookmarkReceive {
+                    peer,
+                    sequence,
+                    revision,
+                    tree,
+                })
+            }
+            (Self::BookmarkReceive { .. }, None) | (_, Some(_)) => Err(APPROVAL.into()),
+            (operation, None) => Ok(operation),
         }
     }
 }
@@ -195,6 +252,8 @@ impl Store {
             Request::State { profile_id }
             | Request::PreviewPeer { profile_id, .. }
             | Request::PreviewSend { profile_id, .. }
+            | Request::BookmarkCatalog { profile_id }
+            | Request::PreviewBookmarkSend { profile_id, .. }
             | Request::PreviewReceive { profile_id, .. }
             | Request::PreviewRevoke { profile_id }
             | Request::Approve { profile_id, .. } => *profile_id,
@@ -207,11 +266,15 @@ impl Store {
         let response = match request {
             Request::State { .. } => {
                 reviews.0.remove(owner);
+                let bookmark_scope = self.is_current_sync_profile(owner, profile)?;
+                let bookmark_ready = self.bookmark_scope_matches(owner, profile, pair.as_ref())?;
                 json!({
                     "deviceFingerprint": local.fingerprint(),
                     "card": crypto::card(&keys, local)?,
                     "peerFingerprint": pair.as_ref().map(|pair| pair.peer.fingerprint()),
                     "peerProfileId": pair.map(|pair| pair.peer.profile),
+                    "bookmarkScope": bookmark_scope,
+                    "bookmarkReady": bookmark_ready,
                 })
             }
             Request::PreviewPeer { card, .. } => {
@@ -224,11 +287,15 @@ impl Store {
                 if peer.fingerprint() == local.fingerprint() {
                     return Err("Select a different device to pair".into());
                 }
+                let bookmark_scope = self.is_current_sync_profile(owner, profile)?;
                 reviews.add(
                     owner,
                     local,
-                    Operation::Pair(peer),
-                    json!({ "kind": "pair" }),
+                    Operation::Pair {
+                        peer,
+                        bookmark_scope,
+                    },
+                    json!({ "kind": "pair", "bookmarkScope": bookmark_scope }),
                 )
             }
             Request::PreviewSend { fields, .. } => {
@@ -244,31 +311,90 @@ impl Store {
                 let preview = json!({ "kind": "send", "changes": &changes });
                 reviews.add(owner, local, Operation::Send { peer, changes }, preview)
             }
-            Request::PreviewReceive { transfer, .. } => {
-                let Pair { peer, received, .. } = pair.ok_or(NO_PEER)?;
-                let (sequence, payload) = crypto::open(&keys, &local, &peer, received, &transfer)?;
-                let changes: Vec<Change> = serde_json::from_slice(&payload)
-                    .map_err(|_| "Invalid browser settings transfer")?;
-                check_fields(changes.iter().map(|change| change.field))?;
-                let preview = self.preview_sync_patch(
-                    &profile.to_string(),
-                    changes
-                        .iter()
-                        .map(|change| (change.field.key(), change.value.clone())),
-                )?;
-                let rows: Vec<_> = changes.into_iter().map(|change| json!({
-                    "field": change.field, "current": &values[change.field.key()], "value": change.value,
-                })).collect();
+            Request::BookmarkCatalog { .. } => {
+                self.require_bookmark_scope(owner, profile, pair.as_ref())?;
+                let current = self.read_sync_bookmarks(owner)?;
+                let revision = current.revision;
+                json!({ "revision": revision, "tree": Tree::catalog(current)? })
+            }
+            Request::PreviewBookmarkSend {
+                expected_revision,
+                bookmark_ids,
+                ..
+            } => {
+                self.require_bookmark_scope(owner, profile, pair.as_ref())?;
+                let Pair { peer, .. } = pair.ok_or(NO_PEER)?;
+                let current = self.read_sync_bookmarks(owner)?;
+                if current.revision != expected_revision {
+                    return Err(STALE.into());
+                }
+                let tree = Tree::select(current, &bookmark_ids)?;
+                let size = serde_json::to_vec(&tree).map_err(|_| STALE)?.len();
+                if size > Content::Bookmarks.max_payload() {
+                    return Err("Choose fewer bookmarks for this transfer".into());
+                }
+                let preview = json!({ "kind": "sendBookmarks", "tree": &tree });
                 reviews.add(
                     owner,
                     local,
-                    Operation::Receive {
+                    Operation::BookmarkSend {
                         peer,
-                        sequence,
-                        preview,
+                        revision: expected_revision,
+                        tree,
                     },
-                    json!({ "kind": "receive", "changes": rows }),
+                    preview,
                 )
+            }
+            Request::PreviewReceive { transfer, .. } => {
+                let Pair { peer, received, .. } = pair.as_ref().ok_or(NO_PEER)?;
+                let incoming = crypto::open(&keys, &local, peer, *received, &transfer)?;
+                let sequence = incoming.sequence;
+                let peer = peer.clone();
+                match incoming.content {
+                    Content::Bookmarks => {
+                        self.require_bookmark_scope(owner, profile, pair.as_ref())?;
+                        let tree: Tree = serde_json::from_slice(&incoming.payload)
+                            .map_err(|_| "Invalid bookmark transfer")?;
+                        tree.validate()?;
+                        let revision = self.read_sync_bookmarks(owner)?.revision;
+                        let preview = json!({ "kind": "receiveBookmarks", "tree": &tree });
+                        reviews.add(
+                            owner,
+                            local,
+                            Operation::BookmarkReceive {
+                                peer,
+                                sequence,
+                                revision,
+                                tree,
+                            },
+                            preview,
+                        )
+                    }
+                    Content::Settings => {
+                        let changes: Vec<Change> = serde_json::from_slice(&incoming.payload)
+                            .map_err(|_| "Invalid browser settings transfer")?;
+                        check_fields(changes.iter().map(|change| change.field))?;
+                        let preview = self.preview_sync_patch(
+                            &profile.to_string(),
+                            changes
+                                .iter()
+                                .map(|change| (change.field.key(), change.value.clone())),
+                        )?;
+                        let rows: Vec<_> = changes.into_iter().map(|change| json!({
+                    "field": change.field, "current": &values[change.field.key()], "value": change.value,
+                })).collect();
+                        reviews.add(
+                            owner,
+                            local,
+                            Operation::Receive {
+                                peer,
+                                sequence,
+                                preview,
+                            },
+                            json!({ "kind": "receive", "changes": rows }),
+                        )
+                    }
+                }
             }
             Request::PreviewRevoke { .. } => {
                 let Pair { peer, .. } = pair.ok_or(NO_PEER)?;
@@ -283,10 +409,13 @@ impl Store {
                 review_id,
                 fingerprint,
                 confirmed,
+                bookmark_ids,
                 ..
             } => {
-                let operation = reviews.take(owner, &local, review_id, &fingerprint, confirmed)?;
-                self.approve_sync(&keys, local, pair, operation, &values)?
+                let operation = reviews
+                    .take(owner, &local, review_id, &fingerprint, confirmed)?
+                    .apply_bookmark_selection(bookmark_ids)?;
+                self.approve_sync(owner, &keys, local, pair, operation, &values)?
             }
             Request::Profiles | Request::Cancel { .. } => {
                 unreachable!("handled before opening device state")
@@ -295,147 +424,6 @@ impl Store {
         tx.commit().map_err(database_error)?;
         Ok(response)
     }
-
-    fn sync_binding(&self, profile: Uuid) -> Result<Binding, String> {
-        self.0
-            .execute_batch(
-                "CREATE TABLE IF NOT EXISTS browser_sync_device (
-                id INTEGER PRIMARY KEY CHECK(id = 1), signing BLOB NOT NULL, exchange BLOB NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS browser_sync_bindings (
-                profile TEXT PRIMARY KEY, generation TEXT NOT NULL, peer TEXT,
-                sent INTEGER NOT NULL DEFAULT 0, received INTEGER NOT NULL DEFAULT 0
-             );",
-            )
-            .map_err(database_error)?;
-        let keys = match self
-            .0
-            .query_row(
-                "SELECT signing, exchange FROM browser_sync_device WHERE id = 1",
-                [],
-                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
-            )
-            .optional()
-            .map_err(database_error)?
-        {
-            Some((signing, exchange)) => Keys::unprotect(&signing, &exchange)?,
-            None => {
-                let keys = Keys::generate();
-                let (signing, exchange) = keys.protect()?;
-                self.0
-                    .execute(
-                        "INSERT INTO browser_sync_device VALUES(1, ?1, ?2)",
-                        params![signing, exchange],
-                    )
-                    .map_err(database_error)?;
-                keys
-            }
-        };
-        let profile_id = profile.to_string();
-        self.0
-            .execute(
-                "INSERT OR IGNORE INTO browser_sync_bindings(profile, generation) VALUES(?1, ?2)",
-                params![profile_id, Uuid::new_v4().to_string()],
-            )
-            .map_err(database_error)?;
-        let (generation, peer, sent, received): (String, Option<String>, i64, i64) = self.0.query_row(
-            "SELECT generation, peer, sent, received FROM browser_sync_bindings WHERE profile = ?1", [profile_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        ).map_err(database_error)?;
-        let generation = Uuid::parse_str(&generation).map_err(|_| STALE)?;
-        let pair = peer
-            .map(|data| {
-                let peer = serde_json::from_str(&data).map_err(|_| STALE)?;
-                Ok::<_, String>(Pair {
-                    peer,
-                    sent,
-                    received,
-                })
-            })
-            .transpose()?;
-        Ok(Binding {
-            local: keys.endpoint(profile, generation),
-            keys,
-            pair,
-        })
-    }
-
-    fn approve_sync(
-        &self,
-        keys: &Keys,
-        local: Endpoint,
-        pair: Option<Pair>,
-        operation: Operation,
-        values: &Value,
-    ) -> Result<Value, String> {
-        let profile = local.profile.to_string();
-        match operation {
-            Operation::Pair(peer) => {
-                if pair.is_some() {
-                    return Err(STALE.into());
-                }
-                let serialized = serde_json::to_string(&peer).map_err(|_| STALE)?;
-                self.0
-                    .execute(
-                        "UPDATE browser_sync_bindings SET peer = ?2 WHERE profile = ?1",
-                        params![profile, serialized],
-                    )
-                    .map_err(database_error)?;
-                Ok(json!({ "kind": "pair", "peerFingerprint": peer.fingerprint() }))
-            }
-            Operation::Send { peer, changes } => {
-                let pair = current_pair(pair, &peer)?;
-                if changes
-                    .iter()
-                    .any(|change| values[change.field.key()] != change.value)
-                {
-                    return Err(STALE.into());
-                }
-                let sequence = pair.sent.checked_add(1).ok_or(STALE)?;
-                let payload =
-                    zeroize::Zeroizing::new(serde_json::to_vec(&changes).map_err(|_| STALE)?);
-                let transfer = crypto::seal(keys, local, peer, sequence, &payload)?;
-                self.0
-                    .execute(
-                        "UPDATE browser_sync_bindings SET sent = ?2 WHERE profile = ?1",
-                        params![profile, sequence],
-                    )
-                    .map_err(database_error)?;
-                Ok(json!({ "kind": "send", "transfer": transfer }))
-            }
-            Operation::Receive {
-                peer,
-                sequence,
-                preview,
-            } => {
-                let pair = current_pair(pair, &peer)?;
-                if sequence <= pair.received {
-                    return Err(STALE.into());
-                }
-                let changed = self.apply_portable_settings_in_transaction(&profile, preview)?;
-                self.0
-                    .execute(
-                        "UPDATE browser_sync_bindings SET received = ?2 WHERE profile = ?1",
-                        params![profile, sequence],
-                    )
-                    .map_err(database_error)?;
-                Ok(json!({ "kind": "receive", "changed": changed }))
-            }
-            Operation::Revoke(peer) => {
-                current_pair(pair, &peer)?;
-                self.0.execute(
-                    "UPDATE browser_sync_bindings SET generation = ?2, peer = NULL, sent = 0, received = 0 WHERE profile = ?1",
-                    params![profile, Uuid::new_v4().to_string()],
-                ).map_err(database_error)?;
-                Ok(json!({ "kind": "revoke" }))
-            }
-        }
-    }
-}
-
-fn current_pair(pair: Option<Pair>, peer: &Endpoint) -> Result<Pair, String> {
-    pair.filter(|pair| &pair.peer == peer)
-        .ok_or_else(|| STALE.into())
 }
 
 fn check_fields(fields: impl Iterator<Item = Field>) -> Result<(), String> {

@@ -238,3 +238,225 @@ fn profile_sync_cancel_and_stale_preview_preserve_changes() {
     assert!(b.approve(&receive, true).is_err());
     assert_eq!(b.settings(), newer);
 }
+
+const OWNER: &str = "normal-workspace";
+
+fn folder(id: Uuid, title: &str, parent: Option<Uuid>, position: u32) -> bookmarks::Folder {
+    bookmarks::Folder {
+        id: id.to_string(),
+        title: title.into(),
+        parent_id: parent.map(|id| id.to_string()),
+        position: Some(position),
+    }
+}
+
+fn link(
+    id: Uuid,
+    title: &str,
+    url: &str,
+    parent: Option<Uuid>,
+    position: u32,
+) -> bookmarks::Bookmark {
+    bookmarks::Bookmark {
+        id: id.to_string(),
+        title: title.into(),
+        url: url.into(),
+        folder_id: parent.map(|id| id.to_string()),
+        position: Some(position),
+        shortcut: false,
+    }
+}
+
+fn library(device: &mut Device) -> bookmarks::Library {
+    device
+        .store
+        .bookmarks(OWNER, bookmarks::Request::List)
+        .unwrap()
+}
+
+fn save(
+    device: &mut Device,
+    folders: Vec<bookmarks::Folder>,
+    bookmarks: Vec<bookmarks::Bookmark>,
+) -> bookmarks::Library {
+    let expected_revision = library(device).revision;
+    device
+        .store
+        .bookmarks(
+            OWNER,
+            bookmarks::Request::Save {
+                expected_revision,
+                folders,
+                bookmarks,
+            },
+        )
+        .unwrap()
+}
+
+fn send_bookmarks(device: &mut Device, ids: &[Uuid]) -> Value {
+    let expected_revision = library(device).revision;
+    let review = device.request(json!({
+        "kind": "previewBookmarkSend", "expectedRevision": expected_revision, "bookmarkIds": ids,
+    })).unwrap();
+    device.approve(&review, true).unwrap()["transfer"].clone()
+}
+
+fn approve_bookmarks(
+    device: &mut Device,
+    review: &Value,
+    ids: &[Uuid],
+    confirmed: bool,
+) -> Result<Value, String> {
+    device.request(json!({
+        "kind": "approve", "reviewId": review["reviewId"], "fingerprint": review["peerFingerprint"],
+        "confirmed": confirmed, "bookmarkIds": ids,
+    }))
+}
+
+#[test]
+fn profile_sync_bookmarks_preserves_window_scope_and_partial_tree_through_restart() {
+    let (mut a, mut b) = (Device::new(), Device::new());
+    let [parent, empty, nested, first, second, skipped, original] =
+        std::array::from_fn(|_| Uuid::new_v4());
+    let mut first_row = link(
+        first,
+        "合成书签一",
+        "https://example.invalid/path?removed=value#fragment",
+        Some(nested),
+        3,
+    );
+    first_row.shortcut = true;
+    let source = save(
+        &mut a,
+        vec![
+            folder(parent, "父目录", None, 0),
+            folder(empty, "空目录", Some(parent), 2),
+            folder(nested, "子目录", Some(parent), 1),
+        ],
+        vec![
+            first_row,
+            link(
+                second,
+                "同址书签二",
+                "https://example.invalid/path",
+                Some(nested),
+                4,
+            ),
+            link(
+                skipped,
+                "发送端排除",
+                "https://excluded.invalid/",
+                Some(parent),
+                5,
+            ),
+        ],
+    );
+    let destination = save(
+        &mut b,
+        vec![],
+        vec![link(original, "目标原件", "https://keep.invalid/", None, 0)],
+    );
+    pair(&mut a, &mut b);
+    let send = a.request(json!({
+        "kind": "previewBookmarkSend", "expectedRevision": source.revision, "bookmarkIds": [second, empty, first],
+    })).unwrap();
+    let rows = send["preview"]["tree"]["bookmarks"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["url"], "https://example.invalid/path");
+    assert!(rows[0].get("shortcut").is_none());
+    assert!(a.approve(&send, false).is_err());
+    let transfer = a.approve(&send, true).unwrap()["transfer"].clone();
+    assert!(!transfer.as_str().unwrap().contains("example.invalid"));
+    let same_device_wrong_window = serde_json::from_value(json!({
+        "kind": "previewReceive", "profileId": b.profile, "transfer": transfer,
+    }))
+    .unwrap();
+    assert_eq!(
+        b.store
+            .handle_profile_sync(
+                "another-workspace",
+                same_device_wrong_window,
+                &mut b.reviews
+            )
+            .unwrap_err(),
+        WRONG_LIBRARY
+    );
+    let mut wrong_version: Value = serde_json::from_str(transfer.as_str().unwrap()).unwrap();
+    wrong_version["header"]["version"] = json!(8);
+    assert!(b
+        .request(json!({ "kind": "previewReceive", "transfer": wrong_version.to_string() }))
+        .is_err());
+    let review = b
+        .request(json!({ "kind": "previewReceive", "transfer": transfer }))
+        .unwrap();
+    assert_eq!(review["preview"]["kind"], "receiveBookmarks");
+    assert!(approve_bookmarks(&mut b, &review, &[first, empty], false).is_err());
+    assert_eq!(library(&mut b), destination);
+    b.request(json!({ "kind": "cancel", "reviewId": review["reviewId"] }))
+        .unwrap();
+    assert!(approve_bookmarks(&mut b, &review, &[first, empty], true).is_err());
+    let review = b
+        .request(json!({ "kind": "previewReceive", "transfer": transfer }))
+        .unwrap();
+    approve_bookmarks(&mut b, &review, &[first, empty], true).unwrap();
+    b.open();
+    let updated = library(&mut b);
+    assert_eq!(updated.revision, destination.revision + 1);
+    assert_eq!(updated.bookmarks.len(), 2);
+    assert_eq!(updated.bookmarks[0], destination.bookmarks[0]);
+    assert_eq!(updated.bookmarks[1].id, first.to_string());
+    assert_eq!(updated.bookmarks[1].folder_id, Some(nested.to_string()));
+    assert_eq!(updated.bookmarks[1].url, "https://example.invalid/path");
+    assert_eq!(
+        updated
+            .folders
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry.position))
+            .collect::<Vec<_>>(),
+        [
+            (&*parent.to_string(), Some(1)),
+            (&*empty.to_string(), Some(3)),
+            (&*nested.to_string(), Some(2))
+        ]
+    );
+    assert!(b
+        .request(json!({ "kind": "previewReceive", "transfer": transfer }))
+        .is_err());
+    assert_eq!(library(&mut a), source);
+}
+
+#[test]
+fn profile_sync_bookmarks_rejects_stale_and_existing_ids_and_keeps_the_transfer_retriable() {
+    let (mut a, mut b) = (Device::new(), Device::new());
+    let id = Uuid::new_v4();
+    let original = link(id, "原作品", "https://original.invalid/", None, 0);
+    let source = save(&mut a, vec![], vec![original.clone()]);
+    pair(&mut a, &mut b);
+    let stale_send = a
+        .request(json!({
+            "kind": "previewBookmarkSend", "expectedRevision": source.revision, "bookmarkIds": [id],
+        }))
+        .unwrap();
+    let mut updated = original.clone();
+    updated.title = "新版本".into();
+    save(&mut a, vec![], vec![updated]);
+    assert!(a.approve(&stale_send, true).is_err());
+    let transfer = send_bookmarks(&mut a, &[id]);
+    let pending = b
+        .request(json!({ "kind": "previewReceive", "transfer": transfer }))
+        .unwrap();
+    let existing = save(&mut b, vec![], vec![original]);
+    assert!(approve_bookmarks(&mut b, &pending, &[id], true).is_err());
+    assert_eq!(library(&mut b), existing);
+    let pending = b
+        .request(json!({ "kind": "previewReceive", "transfer": transfer }))
+        .unwrap();
+    assert!(approve_bookmarks(&mut b, &pending, &[id], true).is_err());
+    assert_eq!(library(&mut b), existing);
+    save(&mut b, vec![], vec![]);
+    let pending = b
+        .request(json!({ "kind": "previewReceive", "transfer": transfer }))
+        .unwrap();
+    approve_bookmarks(&mut b, &pending, &[id], true).unwrap();
+    assert_eq!(library(&mut b).bookmarks[0].title, "新版本");
+}

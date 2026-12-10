@@ -59,7 +59,7 @@ pub(crate) fn validate_url(value: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn validate(library: &Library) -> Result<(), String> {
+pub(super) fn validate(library: &Library) -> Result<(), String> {
     let mut ids = HashSet::new();
     if library.folders.len() > MAX_FOLDERS {
         return Err("Too many bookmark folders".into());
@@ -123,7 +123,9 @@ struct Placement {
     parent: Option<String>,
 }
 
-fn entries(library: &mut Library) -> impl Iterator<Item = (&str, Option<&str>, &mut Option<u32>)> {
+pub(super) fn entries(
+    library: &mut Library,
+) -> impl Iterator<Item = (&str, Option<&str>, &mut Option<u32>)> {
     library
         .folders
         .iter_mut()
@@ -193,7 +195,17 @@ impl Store {
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        let current: Option<(i64, String)> = tx
+        let result = Self::bookmarks_in_transaction(&tx, owner, request)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(result)
+    }
+
+    pub(super) fn bookmarks_in_transaction(
+        db: &rusqlite::Connection,
+        owner: &str,
+        request: Request,
+    ) -> Result<Library, String> {
+        let current: Option<(i64, String)> = db
             .query_row(
                 "SELECT revision,payload FROM browser_bookmarks WHERE owner=?1",
                 [owner],
@@ -205,7 +217,7 @@ impl Store {
             .map(|(rev, payload)| decode(rev, &payload))
             .transpose()?
             .unwrap_or_default();
-        if let Some(order) = tx
+        if let Some(order) = db
             .query_row(
                 "SELECT payload FROM browser_bookmark_order WHERE owner=?1",
                 [owner],
@@ -243,17 +255,16 @@ impl Store {
         if payload.len() > MAX_PAYLOAD_BYTES {
             return Err("Bookmarks exceed storage limit".into());
         }
-        tx.execute("INSERT INTO browser_bookmarks(owner,revision,payload) VALUES(?1,?2,?3) ON CONFLICT(owner) DO UPDATE SET revision=excluded.revision,payload=excluded.payload",params![owner,revision,payload]).map_err(|e|e.to_string())?;
+        db.execute("INSERT INTO browser_bookmarks(owner,revision,payload) VALUES(?1,?2,?3) ON CONFLICT(owner) DO UPDATE SET revision=excluded.revision,payload=excluded.payload",params![owner,revision,payload]).map_err(|e|e.to_string())?;
         if let Some(order) = order {
             let payload = serde_json::to_string(&order).map_err(|err| err.to_string())?;
-            tx.execute("INSERT INTO browser_bookmark_order(owner,payload) VALUES(?1,?2) ON CONFLICT(owner) DO UPDATE SET payload=excluded.payload",
+            db.execute("INSERT INTO browser_bookmark_order(owner,payload) VALUES(?1,?2) ON CONFLICT(owner) DO UPDATE SET payload=excluded.payload",
                 params![owner, payload]).map_err(|err| err.to_string())?;
             apply_order(&mut next, &order);
         } else {
-            tx.execute("DELETE FROM browser_bookmark_order WHERE owner=?1", [owner])
+            db.execute("DELETE FROM browser_bookmark_order WHERE owner=?1", [owner])
                 .map_err(|err| err.to_string())?;
         }
-        tx.commit().map_err(|e| e.to_string())?;
         Ok(next)
     }
 }

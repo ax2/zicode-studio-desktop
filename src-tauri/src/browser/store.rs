@@ -73,6 +73,9 @@ pub(crate) mod profile_sync;
 #[cfg(windows)]
 #[path = "profile_sync_crypto.rs"]
 mod profile_sync_crypto;
+#[cfg(windows)]
+#[path = "profile_sync_bookmarks.rs"]
+mod profile_sync_bookmarks;
 #[path = "startup_portability.rs"]
 pub(crate) mod startup_portability;
 #[path = "profile_preferences.rs"]
