@@ -13,8 +13,9 @@ function setup() {
   let current = target; const confirm = vi.fn(() => false);
   const container = document.createElement("div"); document.body.append(container);
   const panel = createResourceCallRecords({ container, gateway, scope: target, getTarget: () => current, confirm });
-  const click = name => [...container.querySelectorAll("button")].find(button => button.textContent === name).click();
-  return { gateway, record, panel, click, confirm, container, change() { current = { ...target, workspaceId: "other" }; } };
+  const button = name => [...container.querySelectorAll("button")].find(button => button.textContent === name);
+  const click = name => button(name).click();
+  return { gateway, record, panel, button, click, confirm, container, change() { current = { ...target, workspaceId: "other" }; } };
 }
 describe("project call record recovery", () => {
   it("loads only on explicit request and removes only after a bound completion proof", async () => {
@@ -36,11 +37,50 @@ describe("project call record recovery", () => {
     expect(f.gateway.resourceCalls.remove).not.toHaveBeenCalled(); expect(f.container.querySelector("article")).not.toBeNull();
     expect(f.container.textContent).not.toContain("private"); f.panel.destroy();
   });
-  it("requires explicit confirmation to forget and never sends a cancellation for forgetting", async () => {
+  it.each(["cancelled", "unavailable"])("waits for confirmation and keeps the record when the dialog is %s", async outcome => {
     const f = setup(); f.click("Review tool call records"); await vi.waitFor(() => expect(f.container.querySelector("article")).not.toBeNull());
-    f.click("Forget call record"); expect(f.gateway.resourceCalls.remove).not.toHaveBeenCalled();
-    f.confirm.mockReturnValue(true); f.click("Forget call record"); await vi.waitFor(() => expect(f.gateway.resourceCalls.remove).toHaveBeenCalledOnce());
-    expect(f.gateway.reconcileResourceCall).not.toHaveBeenCalled(); f.panel.destroy();
+    const cancelled = Promise.withResolvers();
+    f.confirm.mockReturnValueOnce(cancelled.promise);
+    f.click("Forget call record");
+    f.click("Forget call record");
+    expect(f.confirm).toHaveBeenCalledOnce();
+    expect(f.gateway.resourceCalls.remove).not.toHaveBeenCalled();
+    if (outcome === "cancelled") cancelled.resolve(false);
+    else cancelled.reject(new Error("native dialog unavailable"));
+    await vi.waitFor(() => expect(f.button("Forget call record").disabled).toBe(false));
+    expect(f.gateway.resourceCalls.remove).not.toHaveBeenCalled();
+    expect(f.container.querySelector("article")).not.toBeNull();
+
+    const approved = Promise.withResolvers();
+    f.confirm.mockReturnValueOnce(approved.promise);
+    f.click("Forget call record");
+    expect(f.gateway.resourceCalls.remove).not.toHaveBeenCalled();
+    approved.resolve(true);
+    await vi.waitFor(() => expect(f.container.querySelector("article")).toBeNull());
+    expect(f.gateway.resourceCalls.remove).toHaveBeenCalledExactlyOnceWith(f.record);
+    expect(f.gateway.reconcileResourceCall).not.toHaveBeenCalled();
+    f.panel.destroy();
+  });
+  it.each(["reopened", "changed workspace", "destroyed"])("ignores a late confirmation when the panel was %s", async change => {
+    const f = setup(); f.click("Review tool call records"); await vi.waitFor(() => expect(f.container.querySelector("article")).not.toBeNull());
+    const approval = Promise.withResolvers();
+    f.confirm.mockReturnValueOnce(approval.promise);
+    f.click("Forget call record");
+    if (change === "reopened") {
+      f.click("Review tool call records");
+      f.click("Review tool call records");
+      await vi.waitFor(() => expect(f.container.querySelector("article")).not.toBeNull());
+    } else if (change === "changed workspace") {
+      f.change();
+    } else {
+      f.panel.destroy();
+    }
+    approval.resolve(true);
+    await approval.promise;
+    expect(f.gateway.resourceCalls.remove).not.toHaveBeenCalled();
+    expect(f.gateway.reconcileResourceCall).not.toHaveBeenCalled();
+    if (change === "reopened") expect(f.container.querySelector("article")).not.toBeNull();
+    f.panel.destroy();
   });
   it("retains a record if its request completes after teardown or workspace change", async () => {
     const f = setup(); f.click("Review tool call records"); await vi.waitFor(() => expect(f.container.querySelector("article")).not.toBeNull());
