@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { classify, readCheckPlan } from "./windows-light-checks.mjs";
 import { planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
 
 const frontend = "frontend/src/features/blog";
@@ -98,6 +99,37 @@ test("version metadata without a mapped product change still plans full", t => {
   assert.deepEqual(result.tests, ["release.full"]);
 });
 
+test("ordinary Windows checks omit Cargo only for synchronized versions and release notes", t => {
+  const { cwd, git, write, commit, base, next } = versionFixture(t);
+  write("docs/releases/v0.8.8.md", "Release notes");
+  write("docs/releases/v0.8.8.issues.json", "[]");
+  const release = commit();
+  write("package.json", "Uncommitted work does not change the plan");
+  const ordinaryChecks = () => readCheckPlan({ before: base }, "push", cwd);
+  const plan = ordinaryChecks();
+  assert.deepEqual(plan, { ...classify(plan.files), rust: false, releaseVersionOnly: true });
+  assert.equal(plan.types.length > 0 && plan.lintAll && plan.design && plan.piAlignment, true);
+  assert.equal(planWindowsReleaseTests({ cwd, baseline: base, candidate: release }).mode, "full");
+  write("package.json", next["package.json"]);
+
+  for (const path of [
+    "src-tauri/src/main.rs", "src-tauri/permissions/default.toml", "bun.lock",
+    ".github/workflows/release.yml", `${frontend}/Blog.tsx`,
+  ]) {
+    git("switch", "-q", "--detach", release);
+    write(path);
+    commit();
+    assert.equal(ordinaryChecks().rust, true, path);
+  }
+});
+
+test("ordinary Windows checks keep Cargo when synchronized versions exceed Windows bounds", t => {
+  const { cwd, base, write, commit } = versionFixture(t);
+  for (const [path, content] of Object.entries(versionFiles("0.8.65536"))) write(path, content);
+  commit();
+  assert.equal(readCheckPlan({ before: base }, "push", cwd).rust, true);
+});
+
 test("version metadata does not hide another shared path such as bun.lock", t => {
   const { write, commit, base, plan } = versionFixture(t);
   write(`${frontend}/Article.tsx`);
@@ -119,8 +151,10 @@ for (const [label, path, change] of [
   ["unreadable Git blob text", "src-tauri/tauri.conf.json", () => Buffer.from([0xff])],
 ]) {
   test(`version bump with ${label} still plans full`, t => {
-    const { write, commit, base, plan, next } = versionFixture(t);
+    const { cwd, write, commit, base, plan, next } = versionFixture(t);
     write(path, change(next[path]));
+    commit();
+    assert.equal(readCheckPlan({ before: base }, "push", cwd).rust, true);
     write(`${frontend}/Article.tsx`);
     const result = plan(base, commit());
     assert.equal(result.mode, "full");
@@ -131,11 +165,13 @@ for (const [label, path, change] of [
 }
 
 test("a version file with a changed Git mode is still a full gate", t => {
-  const { git, write, commit, base, plan } = versionFixture(t);
-  write(`${frontend}/Article.tsx`);
+  const { cwd, git, write, commit, base, plan } = versionFixture(t);
   commit();
   git("update-index", "--chmod=+x", "package.json");
   git("commit", "-qm", "Change version file mode");
+  assert.equal(readCheckPlan({ before: base }, "push", cwd).rust, true);
+  write(`${frontend}/Article.tsx`);
+  commit();
   const result = plan(base, git("rev-parse", "HEAD"));
   assert.equal(result.mode, "full");
   assert.deepEqual(result.reasons[0], { code: "file-type-or-mode-change", path: "package.json" });

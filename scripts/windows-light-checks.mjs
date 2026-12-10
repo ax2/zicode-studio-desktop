@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import featureEntries from "./react-feature-entries.cjs";
+import { isWindowsReleaseVersionOnly } from "./windows-release-test-plan.mjs";
 
 const platformTypes = [
   "typecheck",
@@ -97,6 +98,10 @@ export function classify(paths) {
       vitest.add(`${stem}.test.js`);
       nodeTests.add(`${stem}.test.mjs`);
     }
+    if (/^scripts\/(?:windows-light-checks|windows-release-(?:test-plan|version-metadata)|strict-json-keys)\.mjs$/.test(file)) {
+      nodeTests.add(plannerTests);
+      nodeTests.add("scripts/windows-release-test-plan.test.mjs");
+    }
   }
 
   return {
@@ -112,13 +117,13 @@ export function classify(paths) {
   };
 }
 
-function invokeGit(...args) {
+function invokeGit(cwd, ...args) {
   // Git sends UTF-8 names when -z is used. Never interpolate paths into a shell.
-  return spawnSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, windowsHide: true,
+  return spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, windowsHide: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
 }
 
-export function changedFiles(event, name, git = invokeGit) {
+function readChangedPaths(event, name, git) {
   const pullRequest = name === "pull_request" ? event.pull_request : undefined;
   let before = name === "pull_request" ? pullRequest?.base?.sha : event.before;
   if (!isCommit(before)) return null;
@@ -135,12 +140,26 @@ export function changedFiles(event, name, git = invokeGit) {
     if (git("fetch", "--no-tags", "--depth=1", "origin", before).status !== 0) return null;
   }
   const diff = git("diff", "--no-renames", "--name-only", "-z", before, "HEAD", "--");
-  return diff.status === 0 ? diff.stdout.split("\0").filter(Boolean) : null;
+  return diff.status === 0 ? { before, files: diff.stdout.split("\0").filter(Boolean) } : null;
+}
+
+export function changedFiles(event, name, git = (...args) => invokeGit(process.cwd(), ...args)) {
+  return readChangedPaths(event, name, git)?.files ?? null;
+}
+
+export function readCheckPlan(event, name, cwd = process.cwd()) {
+  const changes = readChangedPaths(event, name, (...args) => invokeGit(cwd, ...args));
+  if (changes === null) return null;
+  const plan = classify(changes.files);
+  if (plan.rust && plan.files.includes("package.json") && isWindowsReleaseVersionOnly(cwd, changes.before, "HEAD")) {
+    return { ...plan, rust: false, releaseVersionOnly: true };
+  }
+  return plan;
 }
 
 const needsDependencies = plan => plan.lintAll || plan.lint.length > 0 ||
   plan.types.length > 0 || plan.vitest.length > 0;
-const hasBunChecks = plan => plan.rust || plan.design || plan.piAlignment || needsDependencies(plan);
+const hasBunChecks = plan => plan.rust || plan.releaseVersionOnly || plan.design || plan.piAlignment || needsDependencies(plan);
 const localFile = path => existsSync(`./${path}`);
 
 function report(plan) {
@@ -152,6 +171,7 @@ function report(plan) {
     plan.vitest.length > 0 && "Targeted Vitest",
     plan.nodeTests.some(localFile) && "Targeted Node tests",
     plan.rust && "Windows Cargo check and host policy",
+    plan.releaseVersionOnly && "Host policy (verified release versions only, Cargo check skipped)",
   ].filter(Boolean);
   const note =
     sections.length ? `Selected ${sections.join(", ")} for ${plan.files.length} changed path(s).` :
@@ -185,7 +205,7 @@ export function checks(plan) {
   }
   const nodeTests = plan.nodeTests.filter(localFile);
   if (nodeTests.length) run(process.execPath, ["--test", ...nodeTests]);
-  if (plan.rust) {
+  if (plan.rust || plan.releaseVersionOnly) {
     run("bun", ["run", "check:permissions"]);
     run("bun", ["run", "check:windows-subprocesses"]);
   }
@@ -196,11 +216,10 @@ function main() {
   if (!file) throw new Error("Specify a check plan path");
   if (mode === "plan") {
     const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-    const changes = changedFiles(event, process.env.GITHUB_EVENT_NAME);
-    if (changes === null) {
+    const plan = readCheckPlan(event, process.env.GITHUB_EVENT_NAME);
+    if (plan === null) {
       throw new Error("Cannot read the exact Git change range for Windows lightweight checks");
     }
-    const plan = classify(changes);
     writeFileSync(file, `${JSON.stringify(plan, null, 2)}\n`);
     report(plan);
     if (process.env.GITHUB_OUTPUT) {
