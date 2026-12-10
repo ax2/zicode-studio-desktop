@@ -89,7 +89,6 @@ export default {
   "Mark as read": "标记已读",
   "Mark as unread": "标记未读",
   "Archive messages": "归档",
-  "Archive": "归档",
   "Move to folder": "移动到文件夹",
   "Move to Trash": "移至废纸篓",
   "Move {count} message(s) to Trash?": "将 {count} 封邮件移至废纸篓？",
