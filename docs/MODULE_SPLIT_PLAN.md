@@ -218,6 +218,7 @@ The registry retains manifest validation and registration.
 
 - Split process spawning, environment construction, RPC IO loop, and shutdown policy into separate helpers only when changing that area.
 - Keep public APIs stable to avoid wide Rust churn.
+- NativePiManager tests live in `src-tauri/src/native_pi_manager/tests.rs`. The manager builds without a module-wide dead-code exemption.
 
 ## Incremental execution plan
 
