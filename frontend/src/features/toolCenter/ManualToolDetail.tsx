@@ -14,7 +14,7 @@ import { ManualToolResultActions } from "./ManualToolResultActions";
 import { ManualToolResultView } from "./ManualToolResultView";
 import { isInspectConversionPolicy, isTextWorkerOutputLimit } from "./worker-error-protocol";
 import { downloadFile } from "../../shared/download-file";
-import { type ManualToolResult, manualToolResult, asciiBannerResult } from "./manual-tool-result";
+import { type ManualToolResult, manualToolResult, asciiBannerResult, symbolSearchResult } from "./manual-tool-result";
 import { useManualToolCall } from "./use-manual-tool-call";
 import { ResourceToolRunner, type ResourceTargetProvider, type ReceiveNoteDraft } from "./ResourceToolRunner";
 import type { ResourceSessionOwner } from "./resource-session-owner";
@@ -283,12 +283,14 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
   const traceReport = javaTrace || pythonTrace;
   const textProfile = textFileProfiles.get(tool.version);
   const textSchema = detail?.capability.inputSchema as { additionalProperties?: unknown; minProperties?: unknown; maxProperties?: unknown } | undefined;
-  const asciiBanner = boundedTextTool && computePlugin && (tool.version === "0.1.0" || tool.version === "0.2.0") &&
-    tool.capabilityId === "devtools.compute.art.banner" && detail?.pluginId === tool.pluginId &&
+  const computeTextOptions = boundedTextTool && computePlugin && (tool.version === "0.1.0" || tool.version === "0.2.0") &&
+    detail?.pluginId === tool.pluginId &&
     detail.capability.id === tool.capabilityId && fields?.length === 2 && textField.required &&
     !textField.choices && textSchema?.additionalProperties === false &&
     fields.some(field => field.key === "options" && field.kind === "string" &&
       !field.required && !field.choices && field.maxLength === 16384);
+  const asciiBanner = computeTextOptions && tool.capabilityId === "devtools.compute.art.banner";
+  const symbolSearch = computeTextOptions && tool.capabilityId === "devtools.compute.symbols.search";
   const textPlugin = boundedTextTool && tool.enabled && tool.pluginId === "com.zicode.devtools.text" &&
     detail?.pluginId === tool.pluginId && detail.capability.id === tool.capabilityId && Boolean(textProfile) &&
     textField.required && textField.minLength === 0 && !textField.choices && textSchema?.additionalProperties === false &&
@@ -485,7 +487,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
       const response = await call.run({ ...scope, pluginId: tool.pluginId, capabilityId: tool.capabilityId,
         input: prepared.input, catalogRevision: detail.revision, ...(supportsResultActions(api) ? { captureResult: true } : {}) });
       if (!isLatest() || ((independentMerge || workbenchApply) && !ownsExecution())) return;
-      const outcome = asciiBanner ? asciiBannerResult(response.result) :
+      const outcome = asciiBanner ? asciiBannerResult(response.result) : symbolSearch ? symbolSearchResult(response.result) :
         manualToolResult(response.result, jsonObject ? { reference: response.resultRef } : undefined);
       const wire = response.result;
       const declared = wire !== null && typeof wire === "object" && "contractVersion" in wire &&

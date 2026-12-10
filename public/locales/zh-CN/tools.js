@@ -30,6 +30,11 @@ export default {
   "Copy displayed text": "复制当前文本",
   "Select result text": "选中结果文本",
   "Displayed text copied.": "已复制当前文本。",
+  "Matching symbols": "匹配的符号",
+  "Copy symbol": "复制符号",
+  "Copy symbol: {name}": "复制符号：{name}",
+  "No symbols matched.": "未找到匹配的符号。",
+  "Could not copy the symbol.": "无法复制该符号。",
   "Copy failed. Text selected; use your system copy shortcut.":
     "复制失败，已选中文本，请使用系统复制快捷键。",
   "Only folder tools": "仅显示文件夹工具",

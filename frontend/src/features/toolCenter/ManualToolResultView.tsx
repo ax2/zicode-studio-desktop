@@ -1,5 +1,6 @@
 import { ToolResultText } from "./ToolResultText";
 import { ToolResultImage } from "./ToolResultImage";
+import { SymbolSearchResult } from "./SymbolSearchResult";
 import { DataTransformResult } from "./DataTransformResult";
 import { dataMergePreview, dataTransformPreview, type MergePreview, type TransformPreview } from "./data-transform-result";
 import { dataTransformRowFailure } from "./worker-error-protocol";
@@ -33,6 +34,7 @@ export function ManualToolResultView({ result, dataTransform = false, dataMerge 
       </p>}
       {actions}
       {preview ? <DataTransformResult key={result.text} result={preview} text={result.text} />
+        : result.symbols ? <SymbolSearchResult key={result.text} symbols={result.symbols} />
         : image ? <ToolResultImage key={result.text} image={image} text={result.text} />
         : <ToolResultText key={result.text} text={result.text} fixedColumns={Boolean(result.asciiBanner)} />}
     </> : <div role="alert">
