@@ -336,10 +336,81 @@ async fn desktop_and_pi_watch_capabilities_revalidate_before_saving_and_replay_o
         StatusCode::OK,
     )
     .await;
-    response_json(permission("network.fetch", true), StatusCode::OK).await;
+    response_json(permission("network.fetch", false), StatusCode::OK).await;
     response_json(permission("pi.tools.register", true), StatusCode::OK).await;
 
     let unknown = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    let denied_fetch = Arc::new(AtomicBool::new(false));
+    let observed = denied_fetch.clone();
+    *host.state.watch_fetch.lock().unwrap() = Some(Arc::new(move |_| {
+        observed.store(true, Ordering::Release);
+        Err("a rejected request reached the fetch step".into())
+    }));
+    for workspace_id in [WORKSPACE, unknown] {
+        let blocked_http = response_json(
+            desktop(
+                "/v2/watch/check",
+                json!({
+                    "sceneId":SCENE, "workspaceId":workspace_id, "id":WATCH_ID
+                }),
+            ),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+        assert_eq!(blocked_http["error"]["code"], "permission_denied");
+        let blocked_capability = response_json(
+            desktop(
+                "/v2/plugin-capabilities/invoke",
+                json!({
+                    "sceneId":SCENE, "workspaceId":workspace_id, "pluginId":WATCH_PLUGIN_ID,
+                    "capabilityId":"watch.check", "input":{"id":WATCH_ID}
+                }),
+            ),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+        assert_eq!(
+            blocked_capability["error"]["code"],
+            "capability_unavailable"
+        );
+        assert!(!host
+            .state
+            .workspace_write_gates
+            .0
+            .lock()
+            .unwrap()
+            .contains_key(workspace_id));
+    }
+    response_json(permission("network.fetch", true), StatusCode::OK).await;
+
+    let rejected_capture = response_json(
+        client
+            .post(format!("{}/v2/plugin-capabilities/invoke", host.origin()))
+            .json(&json!({
+                "sceneId":SCENE, "workspaceId":unknown, "pluginId":WATCH_PLUGIN_ID,
+                "capabilityId":"watch.check", "input":{"id":WATCH_ID}, "captureResult":true
+            })),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_eq!(rejected_capture["error"]["code"], "desktop_only");
+    let stale_catalog = response_json(desktop("/v2/plugin-capabilities/invoke", json!({
+        "sceneId":SCENE, "workspaceId":unknown, "pluginId":WATCH_PLUGIN_ID,
+        "capabilityId":"watch.check", "input":{"id":WATCH_ID}, "catalogRevision":"0".repeat(64)
+    })), StatusCode::CONFLICT).await;
+    assert_eq!(stale_catalog["error"]["code"], "catalog_changed");
+    let invalid_input = response_json(
+        desktop(
+            "/v2/plugin-capabilities/invoke",
+            json!({
+                "sceneId":SCENE, "workspaceId":unknown, "pluginId":WATCH_PLUGIN_ID,
+                "capabilityId":"watch.check", "input":{"id":65}
+            }),
+        ),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(invalid_input["error"]["code"], "invalid_parameters");
     for (path, request) in [
         (
             "/v2/watch/check",
@@ -363,6 +434,8 @@ async fn desktop_and_pi_watch_capabilities_revalidate_before_saving_and_replay_o
         .lock()
         .unwrap()
         .contains_key(unknown));
+    assert!(!denied_fetch.load(Ordering::Acquire));
+    assert_eq!(fs::read(&file).unwrap(), original);
 
     let stale = DelayedCapability::begin(&host.state, capability()).await;
     assert!(host.state.capability_broker.try_lock().is_ok());
@@ -482,11 +555,20 @@ async fn desktop_and_pi_watch_capabilities_revalidate_before_saving_and_replay_o
     let reopened_direct = DelayedCapability::begin(&host.state, check_http()).await;
     let current_direct = reopened_direct.finish(StatusCode::OK).await;
     assert_eq!(current_direct["hash"], saved["result"]["hash"]);
-    let final_history: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let final_bytes = fs::read(&file).unwrap();
+    let final_history: Value = serde_json::from_slice(&final_bytes).unwrap();
     assert_eq!(
         final_history["items"][0]["lastCheckedAt"],
         current_direct["checkedAt"]
     );
+
+    host.close_workspace(WORKSPACE).unwrap();
+    response_json(permission("network.fetch", false), StatusCode::OK).await;
+    let closed_http = response_json(check_http(), StatusCode::FORBIDDEN).await;
+    assert_eq!(closed_http["error"]["code"], "permission_denied");
+    let closed_capability = response_json(capability(), StatusCode::NOT_FOUND).await;
+    assert_eq!(closed_capability["error"]["code"], "capability_unavailable");
+    assert_eq!(fs::read(&file).unwrap(), final_bytes);
 
     host.stop_and_wait().await.unwrap();
     temp.close().unwrap();

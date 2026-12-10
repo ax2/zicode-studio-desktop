@@ -252,8 +252,7 @@ impl CapabilityBroker {
         outcome
     }
 
-    fn current_capability(
-        &self,
+    pub(crate) fn current_capability(
         registry: &PluginRegistry,
         invocation: &CapabilityInvocation,
     ) -> Result<PluginCapabilityDescriptor, CapabilityError> {
@@ -292,7 +291,7 @@ impl CapabilityBroker {
         invocation: &CapabilityInvocation,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Value, CapabilityError> {
-        let capability = self.current_capability(registry, invocation)?;
+        let capability = Self::current_capability(registry, invocation)?;
         validate_value(&capability.input_schema, &invocation.input, "$")?;
         let result = self.dispatch(registry, &capability, invocation, cancelled)?;
         let output = serde_json::to_vec(&result).map_err(|_| {

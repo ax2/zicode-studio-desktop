@@ -1,6 +1,6 @@
 //! Native View/tool calls share the detached Worker lifecycle used by Pi.
 use super::*;
-use crate::plugin_capabilities::detached_worker::Dispatch;
+use crate::plugin_capabilities::{detached_worker::Dispatch, validate_value};
 use std::sync::atomic::AtomicBool;
 
 type ApiError = (StatusCode, Json<Value>);
@@ -28,9 +28,19 @@ pub(super) async fn invoke(
             .map(|lease| lease.flag.clone())
             .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
         let result = (|| {
+            let desktop = desktop_http_token_authorized(&headers, &state.desktop_token);
+            let invocation = CapabilityInvocation {
+                caller: "chat".into(),
+                scene_id: request.scene_id.clone(),
+                workspace_id: request.workspace_id.clone(),
+                plugin_id: request.plugin_id.clone(),
+                capability_id: request.capability_id.clone(),
+                tool_call_id: None,
+                idempotency_scope: None,
+                input: request.input.clone(),
+            };
             let (dispatch, result_proof) = {
-                let watch_gate = (request.plugin_id == watch_routes::WATCH_PLUGIN_ID
-                    && request.capability_id == "watch.check")
+                let watch_gate = authorize_watch_check(&state, &request, &invocation, desktop)?
                     .then(|| watch_routes::watch_workspace_gate(&state, &request.workspace_id))
                     .transpose()?;
                 let watch_workspace = watch_gate
@@ -38,16 +48,7 @@ pub(super) async fn invoke(
                     .map(watch_routes::lock_watch_workspace)
                     .transpose()?;
                 let registry = state.plugins.lock().map_err(|_| registry_unavailable())?;
-                let desktop = desktop_http_token_authorized(&headers, &state.desktop_token);
-                if !desktop
-                    && (request.capture_result
-                        || registry
-                            .plugin_origin(&request.plugin_id)
-                            .is_some_and(|origin| origin != PluginOrigin::BuiltIn))
-                {
-                    return Err(plugin_api_error(StatusCode::FORBIDDEN, "desktop_only", ""));
-                }
-                validate_catalog(&registry, &request)?;
+                validate_access(&registry, &request, desktop)?;
                 let proof = request
                     .capture_result
                     .then(|| plugin_results::source_proof(&registry, &request));
@@ -57,16 +58,7 @@ pub(super) async fn invoke(
                     .map_err(|_| broker_unavailable())?;
                 let dispatch = broker.prepare_worker_invocation(
                     &registry,
-                    CapabilityInvocation {
-                        caller: "chat".into(),
-                        scene_id: request.scene_id.clone(),
-                        workspace_id: request.workspace_id.clone(),
-                        plugin_id: request.plugin_id.clone(),
-                        capability_id: request.capability_id.clone(),
-                        tool_call_id: None,
-                        idempotency_scope: None,
-                        input: request.input.clone(),
-                    },
+                    invocation,
                     &cancelled,
                     watch_workspace
                         .as_ref()
@@ -137,10 +129,48 @@ fn broker_unavailable() -> ApiError {
 #[path = "plugin_desktop_execution_tests.rs"]
 mod tests;
 
+fn authorize_watch_check(
+    state: &HostState,
+    request: &CapabilityInvokeRequest,
+    invocation: &CapabilityInvocation,
+    desktop: bool,
+) -> Result<bool, ApiError> {
+    if request.plugin_id != watch_routes::WATCH_PLUGIN_ID || request.capability_id != "watch.check"
+    {
+        return Ok(false);
+    }
+    let registry = state.plugins.lock().map_err(|_| registry_unavailable())?;
+    if registry.plugin_origin(&request.plugin_id) != Some(PluginOrigin::BuiltIn) {
+        return Ok(false);
+    }
+    validate_access(&registry, request, desktop)?;
+    let capability = CapabilityBroker::current_capability(&registry, invocation)
+        .map_err(capability_api_error)?;
+    validate_value(&capability.input_schema, &invocation.input, "$")
+        .map_err(capability_api_error)?;
+    Ok(true)
+}
+
+fn validate_access(
+    registry: &PluginRegistry,
+    request: &CapabilityInvokeRequest,
+    desktop: bool,
+) -> Result<(), ApiError> {
+    if !desktop
+        && (request.capture_result
+            || registry
+                .plugin_origin(&request.plugin_id)
+                .is_some_and(|origin| origin != PluginOrigin::BuiltIn))
+    {
+        return Err(plugin_api_error(StatusCode::FORBIDDEN, "desktop_only", ""));
+    }
+    validate_catalog(registry, request)
+}
+
 fn validate_catalog(
     registry: &PluginRegistry,
     request: &CapabilityInvokeRequest,
-) -> Result<(), (StatusCode, Json<Value>)> {
+) -> Result<(), ApiError> {
     let Some(revision) = &request.catalog_revision else {
         return Ok(());
     };

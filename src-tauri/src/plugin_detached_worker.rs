@@ -187,7 +187,7 @@ impl CapabilityBroker {
                     "Too many active plugin Workers",
                 ));
             }
-            let capability = self.current_capability(registry, &request)?;
+            let capability = Self::current_capability(registry, &request)?;
             validate_value(&capability.input_schema, &request.input, "$")?;
             let (target, launch) = if let Some(generation) = watch_generation {
                 (
@@ -299,7 +299,7 @@ impl CapabilityBroker {
                     "Plugin call was cancelled",
                 ));
             }
-            let current = self.current_capability(registry, &job.request)?;
+            let current = Self::current_capability(registry, &job.request)?;
             if registry.execution_revision(&job.request.scene_id, &job.request.plugin_id)
                 != job.epoch
                 || serde_json::to_value(&current).ok() != serde_json::to_value(&job.capability).ok()

@@ -241,6 +241,7 @@ async fn run_watch_check(
     request: WatchIdRequest,
     fetch: impl FnOnce(&reqwest::Url) -> Result<(Vec<u8>, Option<String>), String> + Send + 'static,
 ) -> Result<Json<Value>, WatchApiError> {
+    ensure_watch_authorized(&state, &request.scene_id, WatchAccess::Network)?;
     let scope = {
         let gate = watch_workspace_gate(&state, &request.workspace_id)?;
         let workspace = lock_watch_workspace(&gate)?;

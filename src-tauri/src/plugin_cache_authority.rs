@@ -74,7 +74,7 @@ impl CapabilityBroker {
         cancelled: Option<&AtomicBool>,
         watch_generation: Option<uuid::Uuid>,
     ) -> Result<Value, CapabilityError> {
-        let capability = self.current_capability(registry, request)?;
+        let capability = Self::current_capability(registry, request)?;
         if let Some(cached) = self.idempotency.get(key) {
             if cached.request_hash != request_hash {
                 return Err(CapabilityError::new(
@@ -93,7 +93,7 @@ impl CapabilityBroker {
         }
         let authority = Authority::current(self, registry, request, &capability, watch_generation)?;
         let result = self.invoke_uncached(registry, request, cancelled)?;
-        let current = self.current_capability(registry, request)?;
+        let current = Self::current_capability(registry, request)?;
         if Authority::current(self, registry, request, &current, watch_generation)? != authority {
             return Err(CapabilityError::new(
                 "capability_changed",
