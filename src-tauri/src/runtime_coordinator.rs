@@ -1,5 +1,3 @@
-#![cfg_attr(not(test), allow(dead_code))]
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -45,15 +43,18 @@ impl RuntimeTarget {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, allow(dead_code))]
 pub enum RuntimeState {
     Starting,
+    #[allow(dead_code)] // Retain the serialized state while no runtime emits it.
     Trusting,
     Ready,
     Working,
     Idle,
+    #[cfg_attr(not(test), allow(dead_code))] // Read by the production runtime reaper.
     Suspended,
+    #[allow(dead_code)] // Read by production runtime ownership checks.
     Crashed,
+    #[allow(dead_code)] // Read by production runtime ownership checks.
     Stopped,
 }
 
@@ -91,6 +92,7 @@ pub enum CoordinatorError {
     UnknownInstance,
     IdentityMismatch,
     DuplicateSession,
+    #[cfg(test)]
     InvalidState,
     ForbiddenIdentityReplacement,
     InvalidCommand,
@@ -307,35 +309,39 @@ impl RuntimeCoordinator {
         self.instances.remove(&target.instance_id);
         Ok(())
     }
-
-    pub fn resume(
-        &mut self,
-        suspended: &RuntimeTarget,
-        new_instance_id: impl Into<String>,
-    ) -> Result<RuntimeTarget, CoordinatorError> {
-        self.validate(suspended)?;
-        let record = self.instances.get(&suspended.instance_id).unwrap();
-        if record.state != RuntimeState::Suspended {
-            return Err(CoordinatorError::InvalidState);
-        }
-        let new_target = RuntimeTarget::new(
-            &suspended.workspace_id,
-            &suspended.session_id,
-            new_instance_id,
-        );
-        if self.instances.contains_key(&new_target.instance_id) {
-            return Err(CoordinatorError::IdentityMismatch);
-        }
-        self.instances.remove(&suspended.instance_id);
-        self.register(new_target.clone(), RuntimeState::Starting)?;
-        Ok(new_target)
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MutationAcceptance, RuntimeCoordinator, RuntimeState, RuntimeTarget};
+    use super::{
+        CoordinatorError, MutationAcceptance, RuntimeCoordinator, RuntimeState, RuntimeTarget,
+    };
     use serde_json::json;
+
+    impl RuntimeCoordinator {
+        fn resume(
+            &mut self,
+            suspended: &RuntimeTarget,
+            new_instance_id: impl Into<String>,
+        ) -> Result<RuntimeTarget, CoordinatorError> {
+            self.validate(suspended)?;
+            let record = self.instances.get(&suspended.instance_id).unwrap();
+            if record.state != RuntimeState::Suspended {
+                return Err(CoordinatorError::InvalidState);
+            }
+            let new_target = RuntimeTarget::new(
+                &suspended.workspace_id,
+                &suspended.session_id,
+                new_instance_id,
+            );
+            if self.instances.contains_key(&new_target.instance_id) {
+                return Err(CoordinatorError::IdentityMismatch);
+            }
+            self.instances.remove(&suspended.instance_id);
+            self.register(new_target.clone(), RuntimeState::Starting)?;
+            Ok(new_target)
+        }
+    }
 
     fn target(instance: &str) -> RuntimeTarget {
         RuntimeTarget::new("workspace-a", "session-a", instance)
