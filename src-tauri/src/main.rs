@@ -1038,8 +1038,8 @@ fn main() {
             check_beta_update,
             install_beta_update
         ])
-        .plugin(
-            tauri_plugin_log::Builder::new()
+        .plugin({
+            let logger = tauri_plugin_log::Builder::new()
                 .clear_targets()
                 .target(tauri_plugin_log::Target::new(
                     tauri_plugin_log::TargetKind::Folder {
@@ -1050,9 +1050,14 @@ fn main() {
                 ))
                 .level(log::LevelFilter::Info)
                 .level_for("tokio_util", log::LevelFilter::Warn)
-                .level_for("hyper", log::LevelFilter::Warn)
-                .build(),
-        )
+                .level_for("hyper", log::LevelFilter::Warn);
+            #[cfg(windows)]
+            let logger = logger.level_for(
+                browser::snapshot_timing::TARGET,
+                browser::snapshot_timing::trace_level(),
+            );
+            logger.build()
+        })
         .setup(move |app| {
             if !desktop_profile::owns_lock() {
                 return Err(std::io::Error::other(

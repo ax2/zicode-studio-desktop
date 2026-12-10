@@ -1,8 +1,8 @@
 //! Native page output for temporary viewport previews and explicit local exports.
-use super::engine::native_downloads::Record;
+use super::{engine::native_downloads::Record, snapshot_timing::SnapshotTiming};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
-use std::{io::Write, path::Path, time::Duration};
+use std::{io::Write, path::Path, sync::Arc, time::Duration};
 use tauri::{Manager, WebviewWindow};
 use webview2_com::{
     CapturePreviewCompletedHandler,
@@ -53,13 +53,17 @@ async fn request(
     tab: String,
     expected: Option<ExpectedDocument>,
     format: Format,
+    timing: Option<Arc<SnapshotTiming>>,
 ) -> Result<Vec<u8>, String> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let owner = window.clone();
     window
         .app_handle()
         .run_on_main_thread(move || {
-            super::runtime::page_output(&owner, tab, expected, format, sender);
+            if let Some(timing) = &timing {
+                timing.dispatched();
+            }
+            super::runtime::page_output(&owner, tab, expected, format, timing, sender);
         })
         .map_err(|error| error.to_string())?;
     let (seconds, timeout) = match format {
@@ -73,11 +77,16 @@ async fn request(
 }
 
 pub(super) async fn snapshot(window: WebviewWindow, tab: String) -> Result<Value, String> {
-    let bytes = request(&window, tab, None, Format::Jpeg).await?;
-    Ok(Value::String(format!(
-        "data:image/jpeg;base64,{}",
-        STANDARD.encode(bytes)
-    )))
+    let timing = SnapshotTiming::start();
+    let bytes = request(&window, tab, None, Format::Jpeg, timing.clone()).await;
+    let measurements = timing.as_deref().map(SnapshotTiming::before_encoding);
+    let response = bytes.map(|bytes| {
+        Value::String(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)))
+    });
+    if let Some(measurements) = measurements {
+        measurements.log(response.is_ok());
+    }
+    response
 }
 
 pub(super) async fn save(
@@ -96,7 +105,7 @@ pub(super) async fn save(
         url: expected_url.clone(),
         revision: expected_document_revision,
     };
-    let bytes = request(&window, tab.clone(), Some(expected), format).await?;
+    let bytes = request(&window, tab.clone(), Some(expected), format, None).await?;
     crate::require_workspace_window(&window)?;
     let completed = tauri::async_runtime::spawn_blocking(move || {
         publish(&directory, tab, &expected_url, format, &bytes)
@@ -180,6 +189,7 @@ pub(super) fn publish(
 pub(super) fn capture(
     view: &wry::WebView,
     format: Format,
+    timing: Option<Arc<SnapshotTiming>>,
     complete: impl FnOnce(Result<Vec<u8>, String>) + 'static,
 ) -> Result<(), String> {
     let mut visible = BOOL::default();
@@ -213,7 +223,11 @@ pub(super) fn capture(
             8 * 1024 * 1024,
         )
     };
+    let callback_timing = timing.clone();
     let handler = CapturePreviewCompletedHandler::create(Box::new(move |status| {
+        if let Some(timing) = &callback_timing {
+            timing.capture_callback();
+        }
         complete(status.map_err(|error| error.to_string()).and_then(|_| {
             unsafe { result_stream.Seek(0, STREAM_SEEK_SET, None) }
                 .map_err(|error| error.to_string())?;
@@ -221,6 +235,9 @@ pub(super) fn capture(
         }));
         Ok(())
     }));
+    if let Some(timing) = &timing {
+        timing.capture_started();
+    }
     unsafe { view.webview().CapturePreview(format, &stream, &handler) }
         .map_err(|error| error.to_string())
 }
