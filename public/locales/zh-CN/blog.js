@@ -127,7 +127,14 @@ export default {
   "This file exceeds the editor size limit.": "此文件超过编辑器大小上限。",
   "Save or commit local changes before pulling.": "请先提交或处理本地更改，再拉取文章。",
   "Finish the staged changes in Git first.": "请先在 Git 中处理已暂存的更改。",
-  "The branches diverged. Resolve the conflict in Git.": "分支已分叉，请在 Git 中处理后再同步。",
+  "Studio could not fast-forward the current branch. Review it in Git before syncing again.":
+    "Studio 无法快进当前分支。请先在 Git 中核对分支，再同步。",
+  "The local and remote branches have separate commits. Review them in Git before syncing again.":
+    "本地和远程分支都有各自的提交。请在 Git 中核对两边提交后再同步。",
+  "Studio could not compare the files changed on both branches.": "Studio 无法比较两边修改的文件。",
+  "The file list is incomplete.": "文件清单不完整。",
+  "No shared file changes were found in this site.": "站点内未发现两边都修改过的文件。",
+  "Files changed in both branches": "两边都修改过的文件",
   "Committed locally. Retry the push when GitHub is available.": "已在本地提交，GitHub 可用时可重新推送。",
   "Push the pending blog commit first.": "请先推送待同步的博客提交。",
   "There are other unpublished commits. Review them in Git.": "另有尚未推送的提交，请在 Git 中核对。",

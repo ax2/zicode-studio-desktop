@@ -1,5 +1,15 @@
 import type { Framework } from "./article";
 
+const divergenceCode = "blog_git_diverged";
+const divergencePrefix = `${divergenceCode}:`;
+const fastForwardMessage =
+  "Studio could not fast-forward the current branch. Review it in Git before syncing again.";
+const divergenceMessage =
+  "The local and remote branches have separate commits. Review them in Git before syncing again.";
+const divergencePathLimit = 20;
+
+export type PullDivergence = { paths: string[] | null; truncated: boolean; message: string };
+
 const messages: Record<string, string> = {
   blog_build_unsupported_config:
     "Local Hugo builds require a simple JSON or TOML config and site layouts. Themes, modules, additional configs and custom paths use your external build tools.",
@@ -44,7 +54,7 @@ const messages: Record<string, string> = {
   blog_file_too_large: "This file exceeds the editor size limit.",
   blog_git_dirty: "Save or commit local changes before pulling.",
   blog_git_index_busy: "Finish the staged changes in Git first.",
-  blog_git_diverged: "The branches diverged. Resolve the conflict in Git.",
+  blog_git_diverged: fastForwardMessage,
   blog_git_push_pending: "Committed locally. Retry the push when GitHub is available.",
   blog_git_retry_pending: "Push the pending blog commit first.",
   blog_git_unpublished: "There are other unpublished commits. Review them in Git.",
@@ -76,8 +86,51 @@ const astroBuildMessages: Record<string, string> = {
   blog_build_start_failed: "Studio could not start the verified Astro toolchain.",
 };
 
+function errorCode(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isSiteRelative(path: unknown): path is string {
+  return (
+    typeof path === "string" &&
+    path.length <= 1_024 &&
+    !/[\\:<>|"*?\p{Cc}\p{Cf}]/u.test(path) &&
+    path.split("/").every((part) => {
+      const segment = part.trimEnd();
+      return segment.length > 0 && !/^(?:\.{1,2}|\.git)$/i.test(segment);
+    })
+  );
+}
+
+export function readPullDivergence(error: unknown): PullDivergence | null {
+  const code = errorCode(error);
+  if (code !== divergenceCode && !code.startsWith(divergencePrefix)) return null;
+  const unavailable = { paths: null, truncated: false, message: fastForwardMessage };
+  if (code === divergenceCode || code.length > 32_768) return unavailable;
+  try {
+    const details = JSON.parse(code.slice(divergencePrefix.length));
+    if (!Array.isArray(details?.paths) || typeof details.truncated !== "boolean") {
+      return unavailable;
+    }
+    const candidates: unknown[] = details.paths.slice(0, divergencePathLimit);
+    const safePaths = candidates.filter(isSiteRelative);
+    if (candidates.length && !safePaths.length) return unavailable;
+    return {
+      paths: [...new Set(safePaths)],
+      message: divergenceMessage,
+      truncated:
+        details.truncated ||
+        details.paths.length > divergencePathLimit ||
+        safePaths.length !== candidates.length,
+    };
+  } catch {
+    return unavailable;
+  }
+}
+
 export function messageForError(error: unknown, buildFramework?: Framework) {
-  const code = error instanceof Error ? error.message : String(error);
+  const code = errorCode(error);
   if (buildFramework === "astro" && astroBuildMessages[code]) return astroBuildMessages[code];
+  if (code.startsWith(divergencePrefix)) return fastForwardMessage;
   return messages[code] ?? code;
 }

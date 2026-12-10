@@ -429,6 +429,99 @@ it("keeps an unsaved edit when switching is declined and prevents pulling", asyn
     confirm.mockRestore();
   }
 });
+const pullSite: Site = {
+  root: "C:/fixture/astro",
+  paths: ["draft.md"],
+  changedPaths: [],
+  gitAvailable: true,
+  homepagePicks: false,
+  pendingPush: false,
+};
+
+it("shows shared edits on a divergent pull and keeps the open draft until a successful retry", async () => {
+  setLocale("en");
+  const paths = ["src/content/blog/\u4e2d\u6587.md", "public/images/diagram.webp"];
+  const pull = vi.fn()
+    .mockRejectedValueOnce(`blog_git_diverged:${JSON.stringify({ paths, truncated: false })}`)
+    .mockResolvedValueOnce({ ...pullSite, paths: ["updated.md"] });
+  const invoke = vi.fn(async request => {
+    if (request.action === "list") return pullSite;
+    if (request.action === "read")
+      return "---\ntitle: Current draft\nslug: draft\npubDate: 2026-12-01\n---\nDraft body";
+    if (request.action === "pull") return pull();
+    throw Error("unexpected request");
+  }) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  fireEvent.click(await view.findByRole("button", { name: "draft.md" }));
+  await view.findByLabelText("Title");
+  fireEvent.click(view.getByRole("button", { name: "Pull changes" }));
+  const label = await view.findByText("Files changed in both branches (2)");
+  expect(view.getByRole("status").textContent).toContain("Review them in Git before syncing again.");
+  expect((view.getByLabelText("Title") as HTMLInputElement).value).toBe("Current draft");
+  expect((view.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toBe("Draft body");
+  expect(vi.mocked(invoke).mock.calls.map(([request]) => request.action)).toEqual(["list", "read", "pull"]);
+
+  fireEvent.click(label);
+  const list = view.getByRole("list", { name: "Files changed in both branches" });
+  expect(within(list).getAllByRole("listitem").map(item => item.textContent)).toEqual(paths);
+
+  fireEvent.click(view.getByRole("button", { name: "Pull changes" }));
+  await view.findByRole("button", { name: "updated.md" });
+  expect(view.getByRole("status").textContent).toBe("Pulled latest articles");
+  expect(view.queryByText("Files changed in both branches (2)")).toBeNull();
+  expect(view.queryByLabelText("Title")).toBeNull();
+});
+
+it("distinguishes an empty overlap from unavailable detail in Chinese", async () => {
+  setLocale("zh-CN");
+  const pull = vi.fn()
+    .mockRejectedValueOnce(new Error('blog_git_diverged:{"paths":[],"truncated":false}'))
+    .mockRejectedValueOnce(new Error("blog_git_diverged"))
+    .mockRejectedValueOnce(new Error("blog_git_dirty"));
+  const invoke = vi.fn(async request => request.action === "list" ? pullSite : pull()) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  const pullButton = await view.findByRole("button", { name: "\u62c9\u53d6\u66f4\u6539" });
+  fireEvent.click(pullButton);
+  await view.findByText(/\u7ad9\u70b9\u5185\u672a\u53d1\u73b0\u4e24\u8fb9\u90fd\u4fee\u6539\u8fc7\u7684\u6587\u4ef6/);
+  expect(view.queryByRole("list", { name: /Files changed in both branches|两边都修改过的文件/ })).toBeNull();
+
+  fireEvent.click(pullButton);
+  await view.findByText(/Studio \u65e0\u6cd5\u6bd4\u8f83\u4e24\u8fb9\u4fee\u6539\u7684\u6587\u4ef6/);
+  expect(view.getByRole("status").textContent).toContain("Studio \u65e0\u6cd5\u5feb\u8fdb\u5f53\u524d\u5206\u652f");
+  expect(view.getByRole("status").textContent).not.toContain("\u5404\u81ea\u7684\u63d0\u4ea4");
+  expect(view.queryByText(/\u7ad9\u70b9\u5185\u672a\u53d1\u73b0\u4e24\u8fb9\u90fd\u4fee\u6539\u8fc7\u7684\u6587\u4ef6/)).toBeNull();
+  expect(view.queryByRole("list", { name: /Files changed in both branches|两边都修改过的文件/ })).toBeNull();
+
+  fireEvent.click(pullButton);
+  await view.findByText(/请先提交或处理本地更改/);
+  expect(view.queryByText(/Studio 无法比较两边修改的文件/)).toBeNull();
+});
+
+it("bounds truncated pull details and never shows absolute or malformed paths", async () => {
+  setLocale("en");
+  const safePaths = Array.from({ length: 20 }, (_, index) => `public/image-${index}.png`);
+  const paths = ["C:/private/host-secret.txt", "../private/relative-secret.txt", "site/   /invalid.txt", ...safePaths];
+  const pull = vi.fn()
+    .mockRejectedValueOnce(`blog_git_diverged:${JSON.stringify({ paths, truncated: true })}`)
+    .mockRejectedValueOnce('blog_git_diverged:{"paths":"D:/private/parser-secret.txt"');
+  const invoke = vi.fn(async request => request.action === "list" ? pullSite : pull()) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  const pullButton = await view.findByRole("button", { name: "Pull changes" });
+  fireEvent.click(pullButton);
+  const heading = await view.findByText("Files changed in both branches (17)");
+  expect(view.getByRole("status").textContent).toContain("The file list is incomplete.");
+  fireEvent.click(heading);
+  expect(within(view.getByRole("list", { name: "Files changed in both branches" })).getAllByRole("listitem").map(item => item.textContent))
+    .toEqual(safePaths.slice(0, 17));
+  expect(view.container.textContent).not.toContain("private");
+
+  fireEvent.click(pullButton);
+  await view.findByText(/Studio could not compare the files changed on both branches/);
+  expect(view.container.textContent).not.toContain("parser-secret");
+  expect(view.getByRole("status").textContent).toContain("Studio could not fast-forward the current branch");
+  expect(view.queryByRole("list", { name: /Files changed in both branches|两边都修改过的文件/ })).toBeNull();
+});
+
 it("writes locally, then pushes only the article the author selects", async () => {
   setLocale("en");
   const site: Site = {
