@@ -1009,6 +1009,7 @@ export function GeneralTab({
   });
   const [sessionImportMessage, setSessionImportMessage] = useState("");
   const sessionImportInputRef = useRef<HTMLInputElement | null>(null);
+  const sessionImportPending = useRef(false);
   const exportSessions = async () => {
     const workspaceId = controller.getWorkspaceId?.();
     if (!workspaceId) {
@@ -1039,11 +1040,25 @@ export function GeneralTab({
     }
   };
   const importSessions = async (file: File) => {
+    if (sessionImportPending.current) return;
     const workspaceId = controller.getWorkspaceId?.();
     if (!workspaceId) {
       setSessionImportState("error");
       return;
     }
+    const sceneId = controller.getSceneId?.();
+    const input = sessionImportInputRef.current;
+    const inImportView = () => {
+      const { open, embedded, activeTab } = store.getState();
+      return (open || embedded) && activeTab === "general";
+    };
+    let leftImportView = false;
+    const unsubscribe = store.subscribe(() => {
+      if (!inImportView()) leftImportView = true;
+    });
+    const isCurrent = () => !leftImportView && inImportView() && sessionImportInputRef.current === input &&
+      controller.getWorkspaceId?.() === workspaceId && controller.getSceneId?.() === sceneId;
+    sessionImportPending.current = true;
     setSessionImportState("busy");
     setSessionImportMessage("");
     try {
@@ -1075,11 +1090,13 @@ export function GeneralTab({
       )
         throw new Error("session_backup_invalid");
       if (
-        !window.confirm(
+        !isCurrent() ||
+        !(await window.confirm(
           t(
             "Import sessions from {path} into the current workspace? Session headers will use this workspace; historical message text and file paths stay unchanged.",
           ).replace("{path}", () => sourcePath),
-        )
+        )) ||
+        !isCurrent()
       ) {
         setSessionImportState("idle");
         return;
@@ -1104,6 +1121,9 @@ export function GeneralTab({
       setSessionImportState("done");
     } catch {
       setSessionImportState("error");
+    } finally {
+      unsubscribe();
+      sessionImportPending.current = false;
     }
   };
   return (

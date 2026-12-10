@@ -380,8 +380,10 @@ describe("settings React panel", () => {
     }
   });
 
-  it("imports a session backup from the general tab", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  it.each(["cancel", "change workspace", "leave settings", "approve"])("waits for desktop session import confirmation: %s", async (choice) => {
+    let decide!: (accept: boolean) => void;
+    const decision = new Promise<boolean>(resolve => { decide = resolve; });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(decision as unknown as boolean);
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -390,11 +392,15 @@ describe("settings React panel", () => {
         errors: [],
       }),
     } as Response);
+    const requests = () => fetchSpy.mock.calls.filter(([url]) => url === "/v2/sessions/import");
     try {
       const store = createSettingsStore();
-      renderApp(store);
+      const { controller } = renderApp(store);
+      let workspaceId = "workspace-a";
+      controller.getWorkspaceId = () => workspaceId;
       act(() => store.getState().openSettings());
       const input = required<HTMLInputElement>("#import-sessions-input");
+      const button = required<HTMLButtonElement>("#import-sessions");
       const file = new File(
         [
           JSON.stringify({
@@ -413,6 +419,25 @@ describe("settings React panel", () => {
         { type: "application/json" },
       );
       fireEvent.change(input, { target: { files: [file] } });
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(requests()).toHaveLength(0);
+      expect(button.disabled).toBe(true);
+      fireEvent.change(input, { target: { files: [file] } });
+      if (choice === "change workspace") workspaceId = "workspace-b";
+      if (choice === "leave settings") {
+        act(() => {
+          store.getState().closeSettings();
+          store.getState().openSettings();
+        });
+      }
+      await act(async () => decide(choice !== "cancel"));
+      await waitFor(() => expect(button.disabled).toBe(false));
+      expect(confirm).toHaveBeenCalledTimes(1);
+      if (choice !== "approve") {
+        expect(requests()).toHaveLength(0);
+        return;
+      }
+      expect(requests()).toHaveLength(1);
       const expected = t("Imported {imported}, skipped {skipped}, errors {errors}")
         .replace("{imported}", "1")
         .replace("{skipped}", "1")
@@ -431,6 +456,7 @@ describe("settings React panel", () => {
       const body = JSON.parse(String((importCall?.[1] as RequestInit).body));
       expect(body.sessions[0].sessionId).toBe("session-a");
       expect(body.relinkSourcePath).toBe("/workspace");
+      expect(body.workspaceId).toBe("workspace-a");
     } finally {
       fetchSpy.mockRestore();
       confirm.mockRestore();
