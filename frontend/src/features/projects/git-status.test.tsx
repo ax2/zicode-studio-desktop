@@ -30,6 +30,7 @@ function deferred<T>() {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   setLocale("zh-CN");
 });
 
@@ -74,6 +75,73 @@ describe("project Git status", () => {
     view.rerender(<GitStatusPanel workspaceId={null} revision={3} readStatus={readStatus} />);
     expect(screen.queryByText("project-b")).toBeNull();
     expect(screen.getByText("Open a project folder to inspect Git changes.")).toBeTruthy();
+  });
+
+  it.each([
+    "Stage file",
+    "Unstage file",
+  ])("waits for desktop confirmation for %s in the current project", async (action) => {
+    setLocale("en");
+    const file = {
+      path: "local.txt",
+      originalPath: null,
+      indexStatus: "M",
+      worktreeStatus: "M",
+      stageable: true,
+      unstageable: true,
+    };
+    const readStatus = vi.fn(async () => ({
+      ...clean,
+      totalFiles: 1,
+      staged: 1,
+      unstaged: 1,
+      files: [file],
+    }));
+    const stageFile = vi.fn(async () => clean);
+    const unstageFile = vi.fn(async () => clean);
+    const callback = action === "Stage file" ? stageFile : unstageFile;
+    let dialog = deferred<boolean>();
+    const confirm = vi
+      .spyOn(window, "confirm")
+      .mockImplementation(() => dialog.promise as unknown as boolean);
+    const view = render(
+      <GitStatusPanel
+        workspaceId="old"
+        revision={1}
+        readStatus={readStatus}
+        stageFile={stageFile}
+        unstageFile={unstageFile}
+      />,
+    );
+    const button = await screen.findByRole("button", { name: action });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(callback).not.toHaveBeenCalled();
+    await act(async () => dialog.resolve(false));
+    expect(callback).not.toHaveBeenCalled();
+    expect(screen.getByText("local.txt")).toBeTruthy();
+
+    dialog = deferred<boolean>();
+    fireEvent.click(button);
+    view.rerender(
+      <GitStatusPanel
+        workspaceId="new"
+        revision={2}
+        readStatus={readStatus}
+        stageFile={stageFile}
+        unstageFile={unstageFile}
+      />,
+    );
+    await act(async () => dialog.resolve(true));
+    expect(callback).not.toHaveBeenCalled();
+
+    dialog = deferred<boolean>();
+    const current = await screen.findByRole("button", { name: action });
+    fireEvent.click(current);
+    await act(async () => dialog.resolve(true));
+    expect(callback).toHaveBeenCalledExactlyOnceWith("new", file);
+    expect(action === "Stage file" ? unstageFile : stageFile).not.toHaveBeenCalled();
   });
 
   it("reports failure without a clean claim and refreshes independently", async () => {
