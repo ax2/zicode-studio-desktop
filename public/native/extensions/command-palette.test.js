@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setupCommandPalette } from "../react/command-palette.js";
@@ -44,6 +45,17 @@ describe("command palette", () => {
     expect(palette.classList.contains("hidden")).toBe(true);
     expect(document.activeElement).toBe(more);
   });
+  it("paints the command panel at full visibility over a simple dim backdrop", () => {
+    const css = readFileSync("public/native/extensions/command-palette.css", "utf8");
+    const panelRules = css.match(/\.command-palette\s*\{([^}]+)\}/)?.[1];
+    const backdropRules = css.match(/\.command-palette-overlay\s*\{([^}]+)\}/)?.[1];
+
+    expect(panelRules).toContain("background: var(--bg-solid)");
+    expect(panelRules).not.toMatch(/animation|backdrop-filter|opacity/);
+    expect(backdropRules).toContain("background:");
+    expect(backdropRules).not.toContain("backdrop-filter");
+  });
+
   it("opens command actions from the command button", () => {
     const action = vi.fn();
     setupCommandPalette({
