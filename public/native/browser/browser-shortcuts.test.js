@@ -180,3 +180,28 @@ it("prints only the active source and ignores modified or repeated print keys", 
   await shortcuts.native({ action: "print", tab: "a" });
   expect(pageAction.mock.calls).toEqual([["print", "a"], ["print", "a"]]);
 });
+it("hands the native Command Palette to the current tab without claiming the shell key", async () => {
+  let current = "active", available = true, finishFocus;
+  const openCommandPalette = vi.fn();
+  const args = setup({ getTab: () => ({ id: current }), available: () => available, openCommandPalette,
+    focusChrome: () => new Promise(resolve => { finishFocus = resolve; }) });
+
+  const shellKey = new KeyboardEvent("keydown", { key: "P", ctrlKey: true, shiftKey: true, cancelable: true });
+  expect(document.dispatchEvent(shellKey)).toBe(true);
+  expect(openCommandPalette).not.toHaveBeenCalled();
+
+  const stale = shortcuts.native({ tab: "active", action: "commandPalette" });
+  current = "replaced";
+  finishFocus();
+  await stale;
+  expect(openCommandPalette).not.toHaveBeenCalled();
+
+  const valid = shortcuts.native({ tab: "replaced", action: "commandPalette" });
+  finishFocus();
+  await valid;
+  expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith("replaced");
+
+  available = false;
+  await shortcuts.native({ tab: "replaced", action: "commandPalette" });
+  expect(args.openCommandPalette).toHaveBeenCalledOnce();
+});

@@ -116,4 +116,22 @@ describe("command palette", () => {
     );
     expect(document.activeElement).toBe(button);
   });
+
+  it("restores native focus only when the initiating palette is dismissed", () => {
+    const restore = vi.fn();
+    const other = vi.fn();
+    const handle = setupCommandPalette({ button, palette, overlay, list });
+
+    handle.open({ onRestoreFocus: restore });
+    handle.open({ onRestoreFocus: other });
+    handle.close();
+    expect(restore).toHaveBeenCalledOnce();
+    expect(other).not.toHaveBeenCalled();
+
+    handle.open({ onRestoreFocus: restore });
+    handle.close({ restoreFocus: false });
+    button.click();
+    handle.close();
+    expect(restore).toHaveBeenCalledOnce();
+  });
 });

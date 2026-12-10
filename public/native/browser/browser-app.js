@@ -44,7 +44,7 @@ import { t } from "../../i18n.js";
 const LAUNCHER_PREVIEW_WAIT_MS = 96;
 
 export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
-  listen = globalThis.__TAURI__?.event?.listen, nativeWindow = globalThis.__TAURI__?.window?.getCurrentWindow?.(), notify = () => {}, getTarget = () => null, onPrepareDraft, canOpenDraftConversation, openDraftConversation, onTranslateSelection, modelGateway } = {}) {
+  listen = globalThis.__TAURI__?.event?.listen, nativeWindow = globalThis.__TAURI__?.window?.getCurrentWindow?.(), notify = () => {}, getTarget = () => null, onPrepareDraft, canOpenDraftConversation, openDraftConversation, onTranslateSelection, onOpenCommandPalette, modelGateway } = {}) {
   let startupState, searchSettings, ordering, tabStripControls, tabMenu, tabSearch, pageControls, find, shortcuts, fullscreen;
   let refreshOpenPageControls, siteSettingsPanel, libraryPanel, readerPanel;
   let panelGeneration = 0;
@@ -1109,6 +1109,13 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       openLocalPdf: (fromPage, source) => openLocalPdf(document.activeElement, source, fromPage),
       localPdfPending: () => openingLocalPdf,
       translateSelection: tab => act(() => translatePageSelection(tab, true)),
+      openCommandPalette: tab => {
+        const current = libraryOwner();
+        onOpenCommandPalette?.({ onRestoreFocus: () => {
+          const focused = document.activeElement;
+          restorePanelPage(tab, () => current() && document.activeElement === focused);
+        } });
+      },
       searchTabs: (fromPage, source) => queueTabSearch(options, fromPage, () => !blocked() && selected()?.id === source),
       openPanel: (action, fromPage, source) => act(() => {
         if (blocked() || selected()?.id !== source) return;

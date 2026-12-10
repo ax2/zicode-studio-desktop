@@ -34,6 +34,7 @@ fn shortcut(key: u16, control: bool, alt: bool, shift: bool) -> Option<&'static 
         (0x4c, false) => Some("address"),
         (0x4f, false) => Some("openLocalPdf"),
         (0x50, false) => Some("print"),
+        (0x50, true) => Some("commandPalette"),
         (0x52, false) => Some("reload"),
         (0x54, false) => Some("newTab"),
         (0x54, true) => Some("reopenTab"),
@@ -81,7 +82,7 @@ pub fn install(
                 ) else {
                     return Ok(());
                 };
-                if action == "openLocalPdf"
+                if matches!(action, "openLocalPdf" | "commandPalette")
                     && (GetKeyState(VK_LWIN.0 as i32) < 0 || GetKeyState(VK_RWIN.0 as i32) < 0)
                 {
                     return Ok(());
@@ -112,6 +113,11 @@ mod tests {
         assert_eq!(shortcut(0x4c, true, false, false), Some("address"));
         assert_eq!(shortcut(0x4f, true, false, false), Some("openLocalPdf"));
         assert_eq!(shortcut(0xe5, true, false, false), None); // IME process key
+        assert_eq!(shortcut(0xe5, true, false, true), None);
+        assert_eq!(shortcut(0x50, true, false, false), Some("print"));
+        assert_eq!(shortcut(0x50, true, false, true), Some("commandPalette"));
+        assert_eq!(shortcut(0x50, false, false, true), None);
+        assert_eq!(shortcut(0x50, true, true, true), None);
         for key in [0x46, 0x4c, 0x4f] {
             assert_eq!(shortcut(key, false, false, false), None);
             assert_eq!(shortcut(key, true, true, false), None);
