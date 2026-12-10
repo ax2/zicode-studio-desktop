@@ -6,6 +6,24 @@ mod names;
 pub use names::filename;
 use names::prefix;
 
+#[allow(dead_code)] // Standalone engine probes can have no known-folder handling.
+pub const DEFAULT_FOLDER_UNAVAILABLE: &str =
+    "Downloads folder is unavailable. Choose a save location instead.";
+
+#[allow(dead_code)] // Standalone engine probes can have no known-folder handling.
+pub fn existing_directory(path: Option<PathBuf>) -> Option<PathBuf> {
+    path.filter(|path| path.is_absolute() && path.is_dir())
+}
+
+#[allow(dead_code)] // Standalone engine probes can have no known-folder handling.
+pub fn default_folder_error(directory: &Path, error: String) -> String {
+    if directory.is_dir() {
+        error
+    } else {
+        DEFAULT_FOLDER_UNAVAILABLE.to_owned()
+    }
+}
+
 #[allow(dead_code)] // The standalone engine probe has no trusted save/list chrome.
 pub fn default_target(folder: &Path, name: &str) -> Result<PathBuf, String> {
     let name = filename(name);
@@ -28,13 +46,24 @@ pub fn prepare(target: &Path, id: &str) -> Result<PathBuf, String> {
 }
 
 pub fn reserve(target: &Path, id: &str) -> Result<(PathBuf, std::fs::File), String> {
+    reserve_file(target, id, true)
+}
+
+#[allow(dead_code)] // Standalone engine probes do not choose the default download folder.
+pub fn prepare_existing_parent(target: &Path, id: &str) -> Result<PathBuf, String> {
+    reserve_file(target, id, false).map(|(staging, _file)| staging)
+}
+
+fn reserve_file(target: &Path, id: &str, create_parent: bool) -> Result<(PathBuf, std::fs::File), String> {
     let name = target.file_name().and_then(|p| p.to_str()).ok_or("Invalid download filename")?;
     if !target.is_absolute() || filename(name) != name || uuid::Uuid::parse_str(id).is_err() {
         return Err("Invalid download destination".into());
     }
     if target.try_exists().map_err(|e| e.to_string())? { return Err("A file already exists at this location".into()); }
     let parent = target.parent().ok_or("Invalid download destination")?;
-    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    if create_parent {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
     // Keep the real extension for the engine's file-type/security checks.
     let staging = parent.join(format!(".zicode-download-{id}-{name}"));
     // Reserve only our unique temporary file. The requested destination stays absent
@@ -56,6 +85,42 @@ pub fn finish(staging: &Path, target: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quick_save_requires_an_existing_directory_and_never_recreates_it() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("downloads");
+        let file = root.path().join("not-a-directory");
+        let target = directory.join("file.txt");
+        let id = uuid::Uuid::new_v4().to_string();
+
+        assert!(existing_directory(None).is_none());
+        assert!(existing_directory(Some(directory.clone())).is_none());
+        std::fs::write(&file, b"unchanged").unwrap();
+        assert!(existing_directory(Some(file.clone())).is_none());
+        assert_eq!(std::fs::read(file).unwrap(), b"unchanged");
+
+        std::fs::create_dir(&directory).unwrap();
+        assert_eq!(existing_directory(Some(directory.clone())), Some(directory.clone()));
+        let staging = prepare_existing_parent(&target, &id).unwrap();
+        assert_eq!(staging.parent(), Some(directory.as_path()));
+        assert!(!target.exists());
+        std::fs::remove_file(staging).unwrap();
+
+        std::fs::write(&target, b"retained").unwrap();
+        let collision = prepare_existing_parent(&target, &id).unwrap_err();
+        assert_eq!(
+            default_folder_error(&directory, collision),
+            "A file already exists at this location"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"retained");
+        std::fs::remove_file(&target).unwrap();
+        std::fs::remove_dir(&directory).unwrap();
+
+        let vanished = prepare_existing_parent(&target, &id).unwrap_err();
+        assert_eq!(default_folder_error(&directory, vanished), DEFAULT_FOLDER_UNAVAILABLE);
+        assert!(!directory.exists());
+    }
+
     #[test]
     fn names_and_finalization_cannot_overwrite_existing_data() {
         assert_eq!(filename("C:\\private\\CON.txt"), "download.bin");
@@ -85,6 +150,7 @@ mod tests {
         assert_eq!(filename(basename), basename); assert!(basename.ends_with(" (1).txt"));
         let long_extension = format!("a.{}", "x".repeat(178));
         std::fs::write(root.join(&long_extension), b"existing").unwrap();
-        assert!(default_target(&root, &long_extension).is_err());
+        let filename_error = default_target(&root, &long_extension).unwrap_err();
+        assert_eq!(default_folder_error(&root, filename_error), "Choose another download filename");
     }
 }

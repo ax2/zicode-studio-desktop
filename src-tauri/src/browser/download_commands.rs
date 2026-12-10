@@ -1,8 +1,16 @@
 //! Trusted workspace-window download requests; destinations never come from webpages.
-use super::{engine::native_downloads::active, runtime, Request};
+use super::{
+    engine::native_downloads::{active, files},
+    runtime, Request,
+};
 use serde_json::{json, Value};
-use tauri::{Manager, WebviewWindow};
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
+
+pub(super) fn default_download_directory(app: &AppHandle) -> Option<PathBuf> {
+    files::existing_directory(app.path().download_dir().ok())
+}
 
 async fn live(window: WebviewWindow, request: Request) -> Result<Value, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -30,7 +38,12 @@ pub async fn list(window: WebviewWindow, before: Option<i64>, query: Option<Stri
     let mut page = super::download_journal::list(window.label().into(), before, query.clone()).await?;
     let live = live(window.clone(), Request::DownloadLive).await?;
     merge_history(&mut page, &live, before, query.as_deref())?;
-    page["directory"] = json!(window.app_handle().path().download_dir().map_err(|e| e.to_string())?);
+    let app = window.app_handle().clone();
+    let directory = tauri::async_runtime::spawn_blocking(move || default_download_directory(&app))
+        .await
+        .ok()
+        .flatten();
+    page["directory"] = json!(directory);
     Ok(page)
 }
 fn merge_history(
@@ -84,9 +97,16 @@ pub async fn choose(window: WebviewWindow, id: String) -> Result<Value, String> 
     let name = live(window.clone(),Request::DownloadName { id: id.clone() }).await?;
     let name = name.as_str().ok_or("Invalid download filename")?.to_owned();
     let app = window.app_handle().clone();
-    let directory = app.path().download_dir().map_err(|e| e.to_string())?;
-    let picked = tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_directory(directory).set_file_name(name).blocking_save_file())
-        .await.map_err(|_| "Download file picker unavailable")?;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let picker = app.dialog().file().set_file_name(name);
+        match default_download_directory(&app) {
+            Some(directory) => picker.set_directory(directory),
+            None => picker,
+        }
+        .blocking_save_file()
+    })
+    .await
+    .map_err(|_| "Download file picker unavailable")?;
     let Some(picked) = picked else { return Ok(Value::Null); };
     let path = picked.into_path().map_err(|_| "Invalid download destination")?;
     let (tx, rx) = tokio::sync::oneshot::channel();

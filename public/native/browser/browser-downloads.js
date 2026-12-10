@@ -171,7 +171,9 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
       const entries = page.entries.map(record => liveUpdates.get(record.id) ?? record);
       const focusOlder = before !== null && document.activeElement === more;
       let firstAdded;
-      directory.textContent = `${t("Default download location")}: ${page.directory}`;
+      directory.textContent = typeof page.directory === "string" && page.directory
+        ? `${t("Default download location")}: ${page.directory}`
+        : t("Downloads folder is unavailable. Choose a save location instead.");
       if (before === null) {
         // The first page is authoritative for current ordering. Keep any
         // already-loaded history after it, without replacing their row nodes.

@@ -112,6 +112,7 @@ export default {
   "Remove this record; keep the downloaded file": "只移除记录，保留已下载的文件",
   "Partial file": "未完成的文件",
   "Default download location": "默认下载位置",
+  "Downloads folder is unavailable. Choose a save location instead.": "下载文件夹不可用，请选择其他保存位置。",
   "Search downloads": "搜索下载记录",
   "No matching downloads": "没有匹配的下载记录",
   "Show in File Explorer": "在资源管理器中显示",
