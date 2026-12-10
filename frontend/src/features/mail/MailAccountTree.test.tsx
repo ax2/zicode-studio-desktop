@@ -13,7 +13,7 @@ afterEach(() => {
   setLocale("en");
 });
 
-function fixture() {
+function fixture(unreadFlags?: readonly (boolean | undefined)[]) {
   const accounts: MailAccount[] = [
     { id: "personal", provider: "gmail", displayName: "Personal", address: "me@example.test", isDefault: true },
     { id: "team", provider: "alibaba", address: "team@example.test" },
@@ -44,7 +44,12 @@ function fixture() {
       { id: "TRASH", name: "Trash", type: "system" },
       { id: "SENT", name: "Sent", type: "system" },
     ];
-    if (request.kind === "cachedPage") return { items: [{ id: "same", subject: "Personal mail", unread: true }], nextCursor: null };
+    if (request.kind === "cachedPage") return {
+      items: unreadFlags?.map((unread, index) => ({
+        id: "same-" + index, subject: "Gmail fixture " + index, ...(unread !== undefined && { unread }),
+      })) ?? [{ id: "same", subject: "Personal mail", unread: true }],
+      nextCursor: null,
+    };
     throw Error(`Unexpected Gmail request: ${request.kind}`);
   });
   const alibaba = vi.fn(async (request: Record<string, unknown>) => {
@@ -54,7 +59,11 @@ function fixture() {
       { id: archive, name: "Archive", delimiter: "/", specialUse: "archive" },
     ];
     if (request.kind === "cachedPage") return {
-      uidValidity: 1, messages: [{ uid: 1, subject: request.folder === archive ? "Team archive mail" : "Team inbox mail", unread: false }], next: null,
+      uidValidity: 1,
+      messages: unreadFlags?.map((unread, index) => ({
+        uid: index + 1, subject: "Alibaba fixture " + index, ...(unread !== undefined && { unread }),
+      })) ?? [{ uid: 1, subject: request.folder === archive ? "Team archive mail" : "Team inbox mail", unread: false }],
+      next: null,
     };
     throw Error(`Unexpected Alibaba request: ${request.kind}`);
   });
@@ -69,7 +78,7 @@ it("expands accounts independently, exposes only cached folders and restores exp
   const personal = await tree.findByRole("button", { name: "Open mailbox Personal (Gmail)", current: true });
   expect(within(personal).getByText("Default sender")).toBeTruthy();
   const inbox = tree.getByRole("button", { name: "Inbox", current: "page" });
-  await waitFor(() => expect(inbox.getAttribute("aria-description")).toBe("1 unread in loaded messages"));
+  await waitFor(() => expect(inbox.getAttribute("aria-description")).toBe("1 confirmed unread in loaded messages"));
   expect(tree.getByText("Mail authorization needs attention")).toBeTruthy();
   const activeFolders = within(tree.getByRole("navigation", { name: "Mailbox folders" }));
   expect(activeFolders.getAllByRole("button").slice(0, 3).map(button => button.querySelector("span")?.textContent))
@@ -128,7 +137,7 @@ it("honors draft confirmation on either account or folder switch and keeps the s
   expect(subject).toHaveProperty("value", "");
   expect(mail.preferences.get("team")?.current).toBe(mail.archive);
   expect(tree.getByRole("button", { name: `Archive ${mail.archive}`, current: "page" }).getAttribute("aria-description"))
-    .toBe("0 unread in loaded messages");
+    .toBe("0 confirmed unread in loaded messages");
 });
 
 it("does not switch from the tree while a draft operation blocks account changes", async () => {
@@ -157,6 +166,28 @@ it("renders account actions and folder badges in Chinese", async () => {
   expect(tree.getByRole("button", { name: "折叠账号 Personal" }).ariaExpanded).toBe("true");
   expect(within(tree.getByRole("button", { name: "打开邮箱 Personal（Gmail 邮箱）" })).getByText("默认")).toBeTruthy();
   const inbox = await tree.findByRole("button", { name: "收件箱" });
-  await waitFor(() => expect(inbox.getAttribute("aria-description")).toBe("已加载的邮件中有 1 封未读"));
+  await waitFor(() => expect(inbox.getAttribute("aria-description")).toBe("已加载的邮件中已确认 1 封未读"));
   expect(tree.getByRole("combobox", { name: "当前邮箱" })).toHaveProperty("value", "personal");
+});
+
+it.each([
+  { flags: [undefined, undefined], description: null },
+  { flags: [false, undefined], description: null },
+  { flags: [false, false], description: "0 confirmed unread in loaded messages" },
+  { flags: [true, undefined], description: "1 confirmed unread in loaded messages" },
+])("announces only confirmed counts for $flags in both accounts", async ({ flags, description }) => {
+  fixture(flags).mount();
+  const tree = within(await screen.findByRole("navigation", { name: "Mailbox accounts" }));
+  await screen.findByRole("button", { name: /^Gmail fixture 0/ });
+  function expectCount(picker: string) {
+    const folder = tree.getByRole("button", { name: "Inbox", current: "page" });
+    expect(folder.getAttribute("aria-description")).toBe(description);
+    expect(folder.querySelector(".mail-directory-unread")?.getAttribute("title") ?? null).toBe(description);
+    expect(screen.getByRole("combobox", { name: picker }).getAttribute("aria-description")).toBe(description);
+  }
+  expectCount("Gmail label");
+
+  fireEvent.click(tree.getByRole("button", { name: "Open mailbox team@example.test (Alibaba Mail)" }));
+  await screen.findByRole("button", { name: /^Alibaba fixture 0/ });
+  expectCount("IMAP folder");
 });

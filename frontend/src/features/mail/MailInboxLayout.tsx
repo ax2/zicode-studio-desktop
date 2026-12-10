@@ -17,8 +17,9 @@ function shortcutRank(row: DirectoryEntry, provider: DirectoryProvider) {
 }
 
 export function loadedUnreadCount(messages: readonly { unread?: boolean }[] | undefined) {
-  if (!messages?.some(message => typeof message.unread === "boolean")) return undefined;
-  return messages.filter(message => message.unread === true).length;
+  if (!messages?.length) return undefined;
+  const count = messages.filter(message => message.unread === true).length;
+  return count > 0 || messages.every(message => message.unread === false) ? count : undefined;
 }
 
 function buildDirectoryTree(options: DirectoryEntry[], provider: DirectoryProvider) {
@@ -74,6 +75,8 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   unreadCount?: number;
 }) {
   const baseId = useId();
+  const unreadDescription = !inactive && unreadCount !== undefined
+    ? t("{count} confirmed unread in loaded messages").replace("{count}", String(unreadCount)) : undefined;
   const collapsed = new Set(collapsedBranches);
   const byId = new Map(directories.map(row => [row.id, row]));
   const inbox = byId.get("INBOX");
@@ -129,17 +132,14 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
             className="ui-button ui-button--ghost mail-directory-open"
             type="button"
             aria-label={caption === row.name ? undefined : folderLabel(row)}
-            aria-description={!inactive && current === row.id && unreadCount !== undefined
-              ? t("{count} unread in loaded messages").replace("{count}", String(unreadCount)) : undefined}
+            aria-description={current === row.id ? unreadDescription : undefined}
             aria-current={!inactive && current === row.id ? "page" : undefined}
             onClick={() => chooseFolder(row.id)}
           >
             <span translate={row.id === "INBOX" ? undefined : "no"}>{caption}</span>
             {labels.get(row.name) !== 1 && <small translate="no">{row.id}</small>}
-            {!inactive && current === row.id && unreadCount !== undefined && (
-              <span className="ui-badge mail-directory-unread" title={t("{count} unread in loaded messages").replace("{count}", String(unreadCount))}>
-                <span aria-hidden="true">{unreadCount}</span>
-              </span>
+            {current === row.id && unreadDescription && (
+              <span className="ui-badge mail-directory-unread" title={unreadDescription} aria-hidden="true">{unreadCount}</span>
             )}
           </button>
         </div>
@@ -151,7 +151,8 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   const controls = (
     <fieldset className="mail-directory-controls" disabled={disabled}>
         {!inactive && <label className="mail-directory-picker">{label}
-          <select className="ui-select ui-select--sm" value={options.some(row => row.id === current) ? current : ""} onChange={event => chooseFolder(event.target.value)}>
+          <select className="ui-select ui-select--sm" value={options.some(row => row.id === current) ? current : ""}
+            aria-description={unreadDescription} onChange={event => chooseFolder(event.target.value)}>
             {!options.some(row => row.id === current) && <option value="" disabled>{t("Select a folder")}</option>}
             {options.map(row => <option key={row.id} value={row.id} translate={row.id === "INBOX" ? undefined : "no"}>
               {folderLabel(row)}
