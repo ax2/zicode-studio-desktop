@@ -13,6 +13,7 @@ export function createPluginResourceSelection({
   onResource,
   catalogRevision,
   includePreviewSource,
+  showConfirmedSource = false,
   maxBytes = 32 * 1024 * 1024,
 }) {
   const panel = document.createElement("section");
@@ -216,6 +217,7 @@ export function createPluginResourceSelection({
     panel.setAttribute("aria-busy", "true");
     status.textContent = t("Preparing the confirmed file…");
     const preview = selected.projectPreview;
+    const sourceName = selected.name;
     let checkAfterFailure = false;
     try {
       // Retain the grant while commit is in flight so Cancel/destroy can request
@@ -241,7 +243,9 @@ export function createPluginResourceSelection({
       granted = result.access;
       if (includePreviewSource && !preview) onResource(result.reference, { mimeType: selected.type, byteLength: selected.size });
       else onResource(result.reference);
-      status.textContent = t("Confirmed file shared. You can revoke it with Cancel.");
+      status.textContent = showConfirmedSource && sourceName
+        ? t("Confirmed source file: {name}").replace("{name}", () => sourceName)
+        : t("Confirmed file shared. You can revoke it with Cancel.");
     } catch {
       if (valid()) {
         checkAfterFailure = Boolean(preview);
@@ -268,6 +272,7 @@ export function createPluginResourceSelection({
     }
   });
   panel.prepend(label, description, input, capability);
+  if (showConfirmedSource && capability.options.length === 1) capability.hidden = true;
   if (projectChoice) capability.after(projectChoice);
   panel.append(confirm, cancel, status);
   panel.append(fileStatus.element);
