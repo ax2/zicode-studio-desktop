@@ -21,7 +21,6 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 use tauri::{Manager, WebviewWindow};
-use tauri_plugin_shell::ShellExt;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
@@ -459,64 +458,67 @@ pub(crate) async fn mail_gmail(
     }
     let cfg = Config::load(&key)?;
     if let Request::Connect { send, .. } = request {
-        let login = oauth::Login::bind().await?;
-        let url = login.url(&cfg.id, &address, send)?;
-        {
-            let _g = current()?;
-            #[allow(deprecated)]
-            window
-                .shell()
-                .open(url.to_string(), None)
-                .map_err(|_| "gmail_browser_unavailable")?;
+        let result = async {
+            let login = oauth::Login::bind().await?;
+            let url = login.url(&cfg.id, &address, send)?;
+            drop(current()?);
+            let code = login
+                .open_and_wait(url, &stop, crate::pi_launch::open_external)
+                .await?;
+            let mut tok = oauth::until_cancelled(
+                &stop,
+                oauth::tokens(
+                    &client,
+                    TOKEN,
+                    &cfg,
+                    &[
+                        ("grant_type", "authorization_code"),
+                        ("code", code.as_str()),
+                        ("code_verifier", login.verifier.as_str()),
+                        ("redirect_uri", login.redirect.as_str()),
+                    ],
+                ),
+            )
+            .await?;
+            let access = Zeroizing::new(std::mem::take(&mut tok.access_token));
+            let requested = if send {
+                format!("{READ} {SEND}")
+            } else {
+                READ.into()
+            };
+            let scope = consent_scope(
+                &requested,
+                tok.scope.as_deref().ok_or("gmail_permission_denied")?,
+            );
+            if !allowed(&scope, READ) {
+                return Err("gmail_permission_denied");
+            }
+            let identity =
+                oauth::until_cancelled(&stop, api::profile(&client, api::BASE, &access)).await?;
+            if !identity.eq_ignore_ascii_case(&address) {
+                return Err("gmail_account_mismatch");
+            }
+            let _guard = current()?;
+            let refresh = tok
+                .refresh_token
+                .filter(|v| !v.is_empty())
+                .ok_or("gmail_refresh_missing")?;
+            save_secret(
+                &key,
+                &Saved {
+                    refresh,
+                    scope: scope.clone(),
+                    client_id: cfg.id,
+                },
+            )?;
+            Ok(perms(&scope))
         }
-        let code = login.wait(&stop).await?;
-        let mut tok = oauth::until_cancelled(
-            &stop,
-            oauth::tokens(
-                &client,
-                TOKEN,
-                &cfg,
-                &[
-                    ("grant_type", "authorization_code"),
-                    ("code", code.as_str()),
-                    ("code_verifier", login.verifier.as_str()),
-                    ("redirect_uri", login.redirect.as_str()),
-                ],
-            ),
-        )
-        .await?;
-        let access = Zeroizing::new(std::mem::take(&mut tok.access_token));
-        let requested = if send {
-            format!("{READ} {SEND}")
-        } else {
-            READ.into()
-        };
-        let scope = consent_scope(
-            &requested,
-            tok.scope.as_deref().ok_or("gmail_permission_denied")?,
-        );
-        if !allowed(&scope, READ) {
-            return Err("gmail_permission_denied".into());
+        .await;
+        if current().is_ok() {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
         }
-        let identity =
-            oauth::until_cancelled(&stop, api::profile(&client, api::BASE, &access)).await?;
-        if !identity.eq_ignore_ascii_case(&address) {
-            return Err("gmail_account_mismatch".into());
-        }
-        let _guard = current()?;
-        let refresh = tok
-            .refresh_token
-            .filter(|v| !v.is_empty())
-            .ok_or("gmail_refresh_missing")?;
-        save_secret(
-            &key,
-            &Saved {
-                refresh,
-                scope: scope.clone(),
-                client_id: cfg.id,
-            },
-        )?;
-        return Ok(perms(&scope));
+        return result.map_err(Into::into);
     }
     let saved = {
         let _g = current()?;

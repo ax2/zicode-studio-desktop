@@ -6,12 +6,28 @@ use studio_alibaba_mail::directory_preferences;
 use tauri::{Manager, WebviewWindow};
 use uuid::Uuid;
 
+mod accounts;
+#[cfg(test)]
+mod account_tests;
 mod preferences;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
     Accounts,
+    UpdateAccount {
+        account: String,
+        #[serde(rename = "displayName")]
+        display_name: String,
+    },
+    SetDefaultAccount {
+        account: String,
+    },
+    RemoveAccount {
+        account: String,
+        #[serde(rename = "confirmDrafts")]
+        confirm_drafts: bool,
+    },
     ReadPreferences,
     WriteDirectoryPreferences {
         account: String,
@@ -165,6 +181,9 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
         Request::Accounts => Ok(json!(
             directory_preferences::accounts(&db, scope).map_err(|_| "mail_storage")?
         )),
+        Request::UpdateAccount { account, display_name } => accounts::update(&db, scope, &account, &display_name),
+        Request::SetDefaultAccount { account } => accounts::set_default(&mut db, scope, &account),
+        Request::RemoveAccount { account, confirm_drafts } => accounts::remove(&mut db, scope, &account, confirm_drafts),
         Request::Add { provider, address } => {
             let address = address.trim().to_ascii_lowercase();
             if !matches!(provider.as_str(), "gmail" | "alibaba")

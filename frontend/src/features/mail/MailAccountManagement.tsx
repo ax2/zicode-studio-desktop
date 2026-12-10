@@ -2,9 +2,19 @@
 import { useEffect, useId, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
+import { MailAccountActions } from "./MailAccountActions";
+import type { AccountAction } from "./mail-account-lifecycle";
 import type { MailDirectory } from "./mail-directory-state";
 
-export type MailAccount = { id: string; address: string; provider: string; directory?: MailDirectory };
+export type MailAccount = {
+  id: string;
+  address: string;
+  provider: string;
+  directory?: MailDirectory;
+  displayName?: string;
+  isDefault?: boolean;
+  draftCount?: number;
+};
 type SupportedProvider = "gmail" | "alibaba";
 type GrantLoss = "connection" | "sending";
 type Connection = "checking" | "disabled" | "local-only" | "unavailable" | "not-authorized" |
@@ -90,17 +100,21 @@ function AccountConnection({ account, provider, invoke, loss }: {
   );
 }
 
-export function MailAccountManagement({ accounts, current, gmail, alibaba, gmailLoss, alibabaReadRejected, busy, addingBlocked, onOpen, onAdd }: {
+export function MailAccountManagement({ accounts, current, gmail, alibaba, gmailLoss, alibabaReadRejected,
+  connectionRevision, feedback, busy, addingBlocked, onOpen, onAdd, onAction }: {
   accounts: MailAccount[];
   current: string;
   gmail?: Invoke;
   alibaba?: Invoke;
   gmailLoss: (id: string) => GrantLoss | undefined;
   alibabaReadRejected: (id: string) => boolean;
+  connectionRevision: (id: string) => number;
+  feedback: { id: string; message: string; error: boolean } | null;
   busy: boolean;
   addingBlocked: boolean;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, authorization?: boolean) => void;
   onAdd: (provider: SupportedProvider, address: string) => Promise<boolean>;
+  onAction: (account: MailAccount, action: AccountAction) => Promise<boolean>;
 }) {
   const title = useId();
   const [provider, setProvider] = useState<SupportedProvider>("gmail");
@@ -112,28 +126,42 @@ export function MailAccountManagement({ accounts, current, gmail, alibaba, gmail
         <ul className="mail-account-list">
           {accounts.map(account => {
             const name = providerName(account.provider);
+            const providerTransport = account.provider === "gmail" ? gmail : account.provider === "alibaba" ? alibaba : undefined;
             return (
               <li className="ui-panel mail-account-entry" key={account.id}>
                 <div className="mail-account-identity">
-                  <strong translate="no">{account.address}</strong>
-                  <span>{name}</span>
+                  {account.displayName && <strong translate="no">{account.displayName}</strong>}
+                  <div className="mail-account-meta">
+                    <bdi translate="no">{account.address}</bdi>
+                    <span>{name}</span>
+                    {account.isDefault && <span className="ui-badge">{t("Default sender")}</span>}
+                  </div>
                   <AccountConnection
+                    key={connectionRevision(account.id)}
                     account={account.id}
                     provider={account.provider}
-                    invoke={account.provider === "gmail" ? gmail : account.provider === "alibaba" ? alibaba : undefined}
+                    invoke={providerTransport}
                     loss={account.provider === "gmail" ? gmailLoss(account.id) : alibabaReadRejected(account.id) ? "connection" : undefined}
                   />
+                  {!!account.draftCount && <span>{t("{count} unsent draft(s)").replace("{count}", String(account.draftCount))}</span>}
                 </div>
-                <button
-                  className="ui-button ui-button--secondary"
-                  type="button"
-                  disabled={busy}
-                  aria-current={account.id === current ? "true" : undefined}
-                  aria-label={t("Open mailbox {address} ({provider})").replace("{address}", () => account.address).replace("{provider}", () => name)}
-                  onClick={() => onOpen(account.id)}
-                >
-                  {t("Open mailbox")}
-                </button>
+                <div className="mail-account-actions">
+                  <button
+                    className="ui-button ui-button--secondary"
+                    type="button"
+                    disabled={busy}
+                    aria-current={account.id === current ? "true" : undefined}
+                    aria-label={t("Open mailbox {address} ({provider})").replace("{address}", () => account.address).replace("{provider}", () => name)}
+                    onClick={() => onOpen(account.id)}
+                  >
+                    {t("Open mailbox")}
+                  </button>
+                  {providerTransport && <button className="ui-button" type="button" disabled={busy} onClick={() => onOpen(account.id, true)}>
+                    {t("Manage authorization")}
+                  </button>}
+                </div>
+                <MailAccountActions account={account} provider={name} busy={addingBlocked} canDisconnect={!!providerTransport} onAction={onAction} />
+                {feedback?.id === account.id && <p role={feedback.error ? "alert" : "status"}>{feedback.message}</p>}
               </li>
             );
           })}

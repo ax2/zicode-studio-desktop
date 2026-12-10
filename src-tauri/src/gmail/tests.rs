@@ -30,7 +30,15 @@ async fn loopback_state_pkce_wrong_state_replay_and_cancel() {
         .socket_addrs(|| None)
         .unwrap()[0];
     let state = login.state.clone();
-    let wait = tokio::spawn(async move { login.wait(&CancellationToken::new()).await });
+    let expected_url = url.to_string();
+    let wait = tokio::spawn(async move {
+        login
+            .open_and_wait(url, &CancellationToken::new(), move |opened| {
+                assert_eq!(opened, expected_url);
+                Ok(())
+            })
+            .await
+    });
     let request = |target: String, host: String| async move {
         let mut stream = TcpStream::connect(address).await.unwrap();
         stream
@@ -71,6 +79,31 @@ async fn loopback_state_pkce_wrong_state_replay_and_cancel() {
     let stop = CancellationToken::new();
     stop.cancel();
     assert_eq!(other.wait(&stop).await.unwrap_err(), "gmail_cancelled");
+}
+
+#[tokio::test]
+async fn browser_launch_failure_returns_without_waiting_and_cancel_skips_launch() {
+    let login = oauth::Login::bind().await.unwrap();
+    let url = login.url("fixture", "me@example.test", false).unwrap();
+    let stop = CancellationToken::new();
+    let launch = login.open_and_wait(url.clone(), &stop, |_| Err("fake opener failure".into()));
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), launch)
+            .await
+            .expect("launch failure should not wait for a callback")
+            .unwrap_err(),
+        "gmail_browser_unavailable"
+    );
+
+    stop.cancel();
+    let unexpected_open = |_: &str| panic!("cancelled attempt opened the browser");
+    assert_eq!(
+        login
+            .open_and_wait(url, &stop, unexpected_open)
+            .await
+            .unwrap_err(),
+        "gmail_cancelled"
+    );
 }
 
 #[tokio::test]

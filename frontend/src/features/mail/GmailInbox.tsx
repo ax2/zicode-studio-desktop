@@ -12,6 +12,9 @@ export type GmailGrantLoss = "connection" | "sending";
 export type GmailAccess = { read?: boolean; send: boolean };
 
 const gmailErrorCode = (error: unknown) => String(error).replace(/^Error:\s*/, "");
+const retryableAuthorization = new Set([
+  "gmail_browser_unavailable", "gmail_authorization_denied", "gmail_authorization_timeout",
+]);
 
 export function gmailReplyNeedsRefresh(reason: unknown): boolean {
   return gmailErrorCode(reason) === "gmail_reply_metadata_missing";
@@ -41,11 +44,13 @@ export function gmailError(e: unknown): string {
     case "gmail_client_not_configured":return t("Configure a Google OAuth client in Gmail OAuth client settings.");
     case "gmail_client_invalid":return t("Check the Google OAuth client ID and secret.");
     case "gmail_authorization_denied":return t("Google authorization was declined. Your drafts are unchanged.");
-    case "gmail_authorization_timeout":case "gmail_cancelled":return t("Sign-in expired or was canceled. You can start again.");
+    case "gmail_authorization_timeout":return t("Google sign-in timed out. Try signing in again.");
+    case "gmail_cancelled":return t("Sign-in expired or was canceled. You can start again.");
     case "gmail_credentials_disabled":return t("System credentials are disabled in this profile.");
     case "gmail_permission_denied":case "gmail_reauthorize":return t("Reconnect Gmail with the permission needed for this action.");
     case "gmail_account_mismatch":return t("Choose the same Google account as this local mail address.");
-    case "gmail_identity_unavailable":case "gmail_browser_unavailable":return t("Could not open Google sign-in.");
+    case "gmail_browser_unavailable":return t("Could not open your default browser for Google sign-in.");
+    case "gmail_identity_unavailable":return t("Could not open Google sign-in.");
     case "gmail_invalid_draft":return t("Check the recipient address and saved draft before sending.");
     case "gmail_reply_metadata_missing":return t("Refresh this Gmail message before replying.");
     case "gmail_reply_unavailable":return t("This Gmail message has no valid reply address or thread information.");
@@ -67,6 +72,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
+  const [authorizationFailure, setAuthorizationFailure] = useState<{ code: string; send: boolean } | null>(null);
   const [savedGrantUnavailable, setSavedGrantUnavailable] = useState(false);
   const grant = grantLoss === "connection" ? none :
     grantLoss === "sending" ? { ...savedGrant, send: false } : savedGrant;
@@ -91,6 +97,8 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const signInAttempt = useRef<string | null>(null);
   grantCallback.current=onGrant;
   const primaryAuthorization = useRef<HTMLButtonElement>(null);
+  const clientSettings = useRef<HTMLDetailsElement>(null);
+  const clientIdInput = useRef<HTMLInputElement>(null);
   const cancelOperation = useRef<HTMLButtonElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const operationFocus = useRef<{ origin: HTMLButtonElement; kind: string; cancel?: HTMLButtonElement } | undefined>(undefined);
@@ -107,6 +115,10 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       request.cancel.focus({ preventScroll: true });
     } else if (!busy) {
       operationFocus.current = undefined;
+      if (request.kind === "connect" && authorizationFailure?.code === "gmail_client_not_configured") {
+        clientIdInput.current?.focus();
+        return;
+      }
       const fallback = request.kind === "refresh" ? refreshButton.current : primaryAuthorization.current;
       const action = request.origin.isConnected ? request.origin : fallback;
       if (action && !action.matches(":disabled")) action.focus({ preventScroll: true });
@@ -134,6 +146,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     operation.current="init"; setBusy("init");setGrant(none);setSavedGrantUnavailable(false);
     grantCallback.current({ send: false });
     setPage(null);setMessage(null);setBody(null);setServerPage(false);setNotice("");
+    setAuthorizationFailure(null);
     setStaleAttachments(new Set());
     setPageRecovery(null);
     setLabels([]);setCachedLabelsFailed(false);
@@ -180,15 +193,18 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     task: (isCurrent: () => boolean) => Promise<T>,
     apply: (result: T) => void,
     origin?: HTMLButtonElement,
+    onError?: (code: string) => void,
   ) {
     if (operation.current) return false;
-    if (origin && origin.ownerDocument.activeElement === origin) {
+    if (origin && (origin.ownerDocument.activeElement === origin ||
+      (kind === "connect" && origin.ownerDocument.activeElement === origin.ownerDocument.body))) {
       operationFocus.current = { origin, kind };
     }
     const gen = ++epoch.current;
     operation.current = kind;
     setBusy(kind);
     setNotice("");
+    setAuthorizationFailure(null);
     try {
       const value = await task(() => epoch.current === gen);
       if (epoch.current !== gen) return false;
@@ -203,6 +219,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           if (unavailable) return false;
         }
         setNotice(gmailError(error));
+        onError?.(code);
         if (kind === "reply") setReplyRefresh(gmailReplyNeedsRefresh(error));
         const remoteRead = kind === "refresh" || kind === "labels" || kind === "read";
         if (code.includes("gmail_reauthorize")) {
@@ -241,7 +258,10 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     }, g => {
       saveGrant(g,g.connected);
       if (send && !g.send) setNotice(t("Google did not grant sending permission."));
-    }, origin);
+    }, origin, code => {
+      setAuthorizationFailure({ code, send });
+      if (code === "gmail_client_not_configured" && clientSettings.current) clientSettings.current.open = true;
+    });
   }
   async function cancel() {
     const kind = operation.current;
@@ -395,18 +415,22 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     : grant.read === false ? (grant.send ? "Gmail is connected for sending only." : "Reconnect Gmail with the permission needed for this action.")
     : grant.send ? "Gmail is connected for reading and sending." : "Gmail is connected for reading.";
   const readFromServer = serverPage && !disconnected && grant.read === true;
+  const authorizationLabel = (send: boolean, label: string) =>
+    authorizationFailure?.send === send && retryableAuthorization.has(authorizationFailure.code)
+      ? t("Retry Gmail sign-in") : label;
   const attachmentsNeedRefresh = message !== null && staleAttachments.has(message.id);
   const recoverPage = readFromServer && pageRecovery?.cursor === page?.nextCursor ? pageRecovery?.next : undefined;
   return <section aria-label={t("Gmail inbox")}>
-    <fieldset disabled={Boolean(busy)}><legend>{t("Mail connection")}</legend>
+    <fieldset disabled={Boolean(busy)} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
       <p translate="no">{address}</p>
       <p>{t(connectionStatus)}</p>
       {savedGrantUnavailable
         ? <button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => retrySavedConnection(event.currentTarget)}>{t("Retry saved Gmail connection")}</button>
-        : disconnected && <button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(false, event.currentTarget)}>{t("Sign in to read Gmail")}</button>}
-      {!disconnected&&<button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(grant.send === true, event.currentTarget)}>{t("Reconnect Gmail")}</button>}
-      {!disconnected&&!grant.send&&<button className="ui-button" type="button" onClick={event => connect(true, event.currentTarget)}>{t("Authorize sending with Gmail")}</button>}
-      <details>
+        : disconnected && <button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(false, event.currentTarget)}>{authorizationLabel(false, t("Sign in to read Gmail"))}</button>}
+      {!disconnected&&<button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(grant.send === true, event.currentTarget)}>{authorizationLabel(grant.send === true, t("Reconnect Gmail"))}</button>}
+      {!disconnected&&!grant.send&&<button className="ui-button" type="button" onClick={event => connect(true, event.currentTarget)}>{authorizationLabel(true, t("Authorize sending with Gmail"))}</button>}
+      {authorizationFailure && notice && <p role="status">{notice}</p>}
+      <details ref={clientSettings}>
         <summary>{t("Gmail OAuth client settings")}</summary>
         <p>{t("Enter the Desktop app client credentials from Google Cloud. They are saved in this device's credential store.")}</p>
         <form onSubmit={event => {
@@ -421,7 +445,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
             setNotice(t("Gmail client settings saved. Sign in to authorize this account."));
           });
         }}>
-          <label>{t("Google OAuth client ID")} <input className="ui-input" value={clientId} onChange={event => setClientId(event.target.value)} autoComplete="off" required /></label>
+          <label>{t("Google OAuth client ID")} <input ref={clientIdInput} className="ui-input" value={clientId} onChange={event => setClientId(event.target.value)} autoComplete="off" required /></label>
           <label>{t("Google OAuth client secret")} <input className="ui-input" type="password" value={clientSecret} onChange={event => setClientSecret(event.target.value)} autoComplete="new-password" required /></label>
           <button className="ui-button" type="submit">{t("Save Gmail client settings")}</button>
         </form>
@@ -497,6 +521,6 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
         </article>}
       />
     </fieldset>
-    {notice&&<p role="status">{notice}</p>}
+    {!authorizationFailure&&notice&&<p role="status">{notice}</p>}
   </section>
 }

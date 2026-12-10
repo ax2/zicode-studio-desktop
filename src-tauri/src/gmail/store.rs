@@ -27,7 +27,11 @@ pub fn address(p: &Path, scope: &str, account: &str) -> Result<String> {
         .map_err(|_| "gmail_account_unavailable")
 }
 pub fn cache_generation(p: &Path, scope: &str, account: &str) -> Result<i64> {
-    db(p)?.query_row("SELECT COALESCE((SELECT generation FROM gmail_cache_generation WHERE workspace=? AND account=?),0)",params![scope,account],|r|r.get(0)).map_err(|_|"gmail_storage")
+    let generation = db(p)?.query_row("SELECT COALESCE((SELECT generation FROM gmail_cache_generation WHERE workspace=? AND account=?),0)",params![scope,account],|r|r.get(0)).map_err(|_|"gmail_storage")?;
+    if generation < 0 {
+        return Err("gmail_account_unavailable");
+    }
+    Ok(generation)
 }
 pub fn cache(
     p: &Path,

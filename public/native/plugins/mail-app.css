@@ -27,10 +27,11 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-account-management, .mail-settings { margin-block-start: var(--space-4); }
 .mail-account-management > h3, .mail-settings > h3 { margin: 0; font-size: var(--font-size-lg); }
 .mail-account-list { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
-.mail-account-entry, .mail-account-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.mail-account-entry { padding: var(--space-3); justify-content: space-between; }
+.mail-account-entry { display: grid; gap: var(--space-2); padding: var(--space-3); }
 .mail-account-identity { display: grid; gap: var(--space-1); min-inline-size: 0; }
 .mail-account-identity > span { color: var(--text-secondary); }
+.mail-account-meta, .mail-account-status, .mail-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.mail-account-entry > p { margin: 0; }
 .mail-local legend { padding-inline: var(--space-2); font-size: var(--font-size-lg); font-weight: 600; }
 .mail-local .mail-inbox-list button {
   align-items: start;
