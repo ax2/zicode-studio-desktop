@@ -289,7 +289,10 @@ it("saves a Gmail client for the selected account without starting authorization
   expect(inbox.getByText("Reconnect Gmail with the permission needed for this action.")).toBeTruthy();
 });
 it("removes only the selected Gmail client's stored configuration after confirmation", async () => {
-  const confirmation = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  let decide!: (allow: boolean) => void;
+  const decision = new Promise<boolean>(resolve => { decide = resolve; });
+  const confirmation = vi.spyOn(window, "confirm")
+    .mockReturnValueOnce(decision as unknown as boolean).mockReturnValueOnce(true);
   const { calls } = fixture(async request => {
     if (request.kind === "status") return { connected: true, read: true };
     if (request.kind === "cachedLabels") return [];
@@ -301,9 +304,14 @@ it("removes only the selected Gmail client's stored configuration after confirma
   await inbox.findByText("Gmail is connected for reading.");
   fireEvent.click(inbox.getByText("Gmail OAuth client settings"));
   calls.mockClear();
-  fireEvent.click(inbox.getByRole("button", { name: "Remove Gmail client settings" }));
+  const remove = inbox.getByRole("button", { name: "Remove Gmail client settings" });
+  fireEvent.click(remove);
+  fireEvent.click(remove);
+  expect(confirmation).toHaveBeenCalledTimes(1);
   expect(calls).not.toHaveBeenCalled();
-  fireEvent.click(inbox.getByRole("button", { name: "Remove Gmail client settings" }));
+  await act(async () => decide(false));
+  expect(calls).not.toHaveBeenCalled();
+  fireEvent.click(remove);
   await inbox.findByText("Saved Gmail client settings removed. Environment settings, if present, still apply.");
   expect(confirmation).toHaveBeenCalledTimes(2);
   expect(calls.mock.calls.map(([request]) => request)).toEqual([{kind: "clearClient", accountId: "one"}]);

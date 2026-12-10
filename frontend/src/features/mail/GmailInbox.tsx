@@ -76,6 +76,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
+  const confirmingClientRemoval = useRef(false);
   const [authorizationFailure, setAuthorizationFailure] = useState<{ code: string; send: boolean; modify: boolean } | null>(null);
   const [savedGrantUnavailable, setSavedGrantUnavailable] = useState(false);
   const grant = grantLoss === "connection" ? none :
@@ -261,6 +262,23 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       return false;
     }
     finally {if(epoch.current===gen){operation.current="";setBusy("")}}
+  }
+  async function removeSavedClientSettings() {
+    if (confirmingClientRemoval.current || operation.current) return;
+    confirmingClientRemoval.current = true;
+    const gen = epoch.current;
+    try {
+      if (!await window.confirm(t("Remove the Gmail client settings saved for this account?")) || epoch.current !== gen) return;
+      await run("clearClient", () => invoke<Grant>({ kind: "clearClient", accountId: id }), result => {
+        setClientId("");
+        setClientSecret("");
+        setSavedGrantUnavailable(false);
+        saveGrant(result);
+        setNotice(t("Saved Gmail client settings removed. Environment settings, if present, still apply."));
+      });
+    } finally {
+      confirmingClientRemoval.current = false;
+    }
   }
   function retrySavedConnection(origin: HTMLButtonElement) {
     void run("status", () => invoke<Grant>({ kind: "status", accountId: id }), status => {
@@ -507,16 +525,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           <label>{t("Google OAuth client secret")} <input className="ui-input" type="password" value={clientSecret} onChange={event => setClientSecret(event.target.value)} autoComplete="new-password" required /></label>
           <button className="ui-button" type="submit">{t("Save Gmail client settings")}</button>
         </form>
-        <button className="ui-button" type="button" onClick={() => {
-          if (!window.confirm(t("Remove the Gmail client settings saved for this account?"))) return;
-          void run("clearClient", () => invoke<Grant>({kind: "clearClient", accountId: id}), result => {
-            setClientId("");
-            setClientSecret("");
-            setSavedGrantUnavailable(false);
-            saveGrant(result);
-            setNotice(t("Saved Gmail client settings removed. Environment settings, if present, still apply."));
-          });
-        }}>{t("Remove Gmail client settings")}</button>
+        <button className="ui-button" type="button" onClick={() => void removeSavedClientSettings()}>{t("Remove Gmail client settings")}</button>
       </details>
       <MailDisconnect connected={!disconnected} label={t("Disconnect Gmail")} prompt={t("Disconnect Gmail on this device? Saved drafts will remain.")}
         disconnect={clear=>run("disconnect",()=>invoke<{revoked:boolean; directoryGeneration?: number | null}>({kind:"disconnect",accountId:id,clearCache:clear}),r=>{
