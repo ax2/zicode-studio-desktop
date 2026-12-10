@@ -551,7 +551,27 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
       {!detail.enabled && <p>{t("Enable this plugin in Plugin Manager before running its tools.")}</p>}
       {resourceTool ? <ResourceToolRunner tool={tool} detail={detail} api={api} getTarget={getResourceTarget} scope={scope}
         accessStore={accessStore} onBusy={setResourceBusy} onRecentChange={onRecentChange} session={resourceSession} receiveNoteDraft={receiveNoteDraft} fileOffer={fileOffer} /> : supported ? <form ref={formRef} tabIndex={-1} aria-label={t("Tool inputs")} onSubmit={event => { event.preventDefault(); void execute(); }}>
-        {springConfig && <div className="ui-toolbar">{documentFileButtons}</div>}
+        <h3>{t("Tool inputs")}</h3>
+        {(singleFileTarget || documentFileButtons.length > 0 || tableMerge || ownsUndo) && <div className="ui-toolbar">
+          {singleFileTarget && <FileImportButton key={transformIdentity}
+            label={t(jsonPath ? "Import JSON file…" : "Import table file…")}
+            inputLabel={t(jsonPath ? "JSON input file" : "Table file")}
+            accept={jsonPath ? ".json" : qualityFormat && "." + qualityFormat}
+            loadingLabel={jsonPath ? "Reading JSON file…" : undefined}
+            disabled={editingLocked || !detail.enabled} loading={fileLoading === singleFileTarget}
+            onPick={file => { void importFile(file, singleFileTarget); }} />}
+          {documentFileButtons}
+          {tableMerge && <>
+            <FileImportButton key={"left:" + transformIdentity} label={t("Import left table…")}
+              inputLabel={t("Left table file")} disabled={editingLocked || !detail.enabled} loading={fileLoading === leftMergeTarget}
+              onPick={file => { void importFile(file, leftMergeTarget); }} />
+            <FileImportButton key={"right:" + transformIdentity} label={t("Import right table…")}
+              inputLabel={t("Right table file")} disabled={editingLocked || !detail.enabled} loading={fileLoading === rightMergeTarget}
+              onPick={file => { void importFile(file, rightMergeTarget); }} />
+          </>}
+          {ownsUndo && <button type="button" className="ui-button ui-button--secondary" disabled={editingLocked}
+            onClick={undoDraft}>{t(undo?.kind === "import" ? "Undo last import" : "Undo last application")}</button>}
+        </div>}
         {fields.map(field => {
           const side = documentFileTargets.find(target => target.field === field.key);
           const sqlOption = sqlWithOptions ? sqlOptions.get(field.key) : undefined;
@@ -577,32 +597,11 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
         {textSha256 && <p className="tool-center-source">{t("The digest uses the current text. Import preserves the UTF-8 BOM, line endings, and trailing spaces.")}</p>}
         {draftFileTool && workbenchDraftActive && <WorkbenchDraftFileActions key={transformIdentity}
           tool={tool} values={values} disabled={!canReadDraft} onRestore={restoreDraftFile} />}
-        {jsonSchema && <>
-          <div className="ui-toolbar">{documentFileButtons}</div>
-          <p className="tool-center-source">{t("Choose Draft 4, 6 or 7 with $schema. Without it, Draft 7 is used. References must stay in the same schema document.")}</p>
-        </>}
+        {jsonSchema && <p className="tool-center-source">{t("Choose Draft 4, 6 or 7 with $schema. Without it, Draft 7 is used. References must stay in the same schema document.")}</p>}
         <div className="ui-toolbar">
           <button type="submit" className="ui-button ui-button--primary" disabled={editingLocked || !detail.enabled || call.supported === null}>
             <span key={running ? call.phase : "idle"}>{t(running ? call.phase === "preparing" ? "Preparing tool…" : "Running…" : "Execute tool")}</span>
           </button>
-          {singleFileTarget && <FileImportButton key={transformIdentity}
-            label={t(jsonPath ? "Import JSON file…" : "Import table file…")}
-            inputLabel={t(jsonPath ? "JSON input file" : "Table file")}
-            accept={jsonPath ? ".json" : qualityFormat && "." + qualityFormat}
-            loadingLabel={jsonPath ? "Reading JSON file…" : undefined}
-            disabled={editingLocked || !detail.enabled} loading={fileLoading === singleFileTarget}
-            onPick={file => { void importFile(file, singleFileTarget); }} />}
-          {!jsonSchema && !springConfig && documentFileButtons}
-          {tableMerge && <>
-            <FileImportButton key={"left:" + transformIdentity} label={t("Import left table…")}
-              inputLabel={t("Left table file")} disabled={editingLocked || !detail.enabled} loading={fileLoading === leftMergeTarget}
-              onPick={file => { void importFile(file, leftMergeTarget); }} />
-            <FileImportButton key={"right:" + transformIdentity} label={t("Import right table…")}
-              inputLabel={t("Right table file")} disabled={editingLocked || !detail.enabled} loading={fileLoading === rightMergeTarget}
-              onPick={file => { void importFile(file, rightMergeTarget); }} />
-          </>}
-          {ownsUndo && <button type="button" className="ui-button ui-button--secondary" disabled={editingLocked}
-            onClick={undoDraft}>{t(undo?.kind === "import" ? "Undo last import" : "Undo last application")}</button>}
           {result !== null && <button type="button" className="ui-button ui-button--secondary" onClick={() => jumpTo(resultRef.current)}>{t("View latest execution")}</button>}
           {call.supported && call.busy && <button type="button" className="ui-button ui-button--danger"
             disabled={call.phase === "preparing" || call.phase === "cancelling"} onClick={() => { void call.cancel(); }}>

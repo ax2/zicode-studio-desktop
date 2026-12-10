@@ -50,6 +50,11 @@ const file = (name: string, content: string | Uint8Array<ArrayBuffer>) => new No
 it("imports the source, handles BOM and undo, then submits the exact UTF-8 draft only on request", async () => {
   const { api, form, pick } = await open();
   const editor = form.getByRole<HTMLTextAreaElement>("textbox", { name: /SQL text/ });
+  const importButton = form.getByRole("button", { name: "Import SQL file…" });
+  const executeButton = form.getByRole("button", { name: "Execute tool" });
+  expect(form.getByRole("heading", { name: "Tool inputs" })).toBeTruthy();
+  expect(importButton.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(editor.compareDocumentPosition(executeButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(form.getByLabelText<HTMLInputElement>("SQL file", { exact: true }).accept).toBe(".sql");
   fireEvent.change(editor, { target: { value: "select 'previous source';" } });
   const source = "-- 原文\r\nselect '你好; literal' as text from synthetic;\r\n  ";
