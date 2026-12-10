@@ -127,7 +127,7 @@ export function createMultiResourceSelection({ container, plugin, target, gatewa
         new Set(paths).size === paths.length ? paths : [];
       opened.hidden = entryPaths.length === 0;
       opened.textContent = entryPaths.length === 1
-        ? t("Use opened file: {name}").replace("{name}", entryPaths[0])
+        ? t("Use opened file: {name}").replace("{name}", () => entryPaths[0])
         : t("Use opened selection ({count} files)").replace("{count}", String(entryPaths.length));
     }).catch(() => { if (active && request === entryRequest) { entryPaths = []; opened.hidden = true; } });
   }

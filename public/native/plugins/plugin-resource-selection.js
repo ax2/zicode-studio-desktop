@@ -23,6 +23,11 @@ export function createPluginResourceSelection({
   let active = true;
   let uploading = false;
   let selected = null;
+  function selectedFileStatus(file) {
+    const fields = { name: file.name, bytes: String(file.size), plugin: `${plugin.name} ${plugin.version}` };
+    return t("Selected: {name} · {bytes} bytes · plugin {plugin}")
+      .replace(/\{(name|bytes|plugin)\}/g, (_, key) => fields[key]);
+  }
   const allowedSize = file => Number.isSafeInteger(file?.size) && file.size >= 0 && file.size <= maxBytes;
   const limitText = () => t("Choose a file up to {limit} MiB and a receiving tool.").replace("{limit}", String(maxBytes / (1024 * 1024)));
   let granted = null;
@@ -67,7 +72,7 @@ export function createPluginResourceSelection({
       if (!active || !isCurrent() || request !== entryRequest) return;
       entryPath = typeof path === "string" && path ? path : null;
       projectChoice.textContent = entryPath
-        ? t("Use opened file: {name}").replace("{name}", entryPath)
+        ? t("Use opened file: {name}").replace("{name}", () => entryPath)
         : t("Choose from Studio files");
     }).catch(() => {});
   }
@@ -95,8 +100,7 @@ export function createPluginResourceSelection({
         if (!valid()) { void gateway.projectFiles.cancel(preview.owner, preview.grantId).catch(() => {}); return; }
         projectGrant = preview;
         selected = { name: preview.relativePath, size: preview.byteLength, projectPreview: preview };
-        status.textContent = !allowedSize(selected) ? limitText() : t("Selected: {name} · {bytes} bytes · plugin {plugin}")
-          .replace("{name}", selected.name).replace("{bytes}", selected.size).replace("{plugin}", `${plugin.name} ${plugin.version}`);
+        status.textContent = !allowedSize(selected) ? limitText() : selectedFileStatus(selected);
       } catch {
         if (valid()) status.textContent = t("Could not select this file. Choose a Studio file again.");
       } finally {
@@ -123,8 +127,7 @@ export function createPluginResourceSelection({
       cancelProjectGrant();
       revision++; release(); selected = file; input.value = "";
       confirm.disabled = !allowedSize(file) || !capability.value;
-      status.textContent = file && !allowedSize(file) ? limitText() : file ? t("Selected: {name} · {bytes} bytes · plugin {plugin}")
-        .replace("{name}", file.name).replace("{bytes}", file.size).replace("{plugin}", `${plugin.name} ${plugin.version}`) : "";
+      status.textContent = file && !allowedSize(file) ? limitText() : file ? selectedFileStatus(file) : "";
     },
   });
   function release() {
@@ -166,10 +169,7 @@ export function createPluginResourceSelection({
     status.textContent = !selected
       ? ""
       : allowed
-        ? t("Selected: {name} · {bytes} bytes · plugin {plugin}")
-            .replace("{name}", selected.name)
-            .replace("{bytes}", selected.size)
-            .replace("{plugin}", `${plugin.name} ${plugin.version}`)
+        ? selectedFileStatus(selected)
         : limitText();
     const token = revision;
     return () => {
