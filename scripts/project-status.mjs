@@ -103,7 +103,10 @@ try {
   if (process.argv.includes("--check-planning-fields") && (planningFields.missingFields.length || planningFields.issuesWithoutType.length)) {
     process.exitCode = 1;
   }
-  if (process.argv.includes("--check-milestones") && (issuesWithoutVersionMilestone.length || activeReleaseMilestonesWithoutView.length)) {
+  if (process.argv.includes("--check-milestones") &&
+    (issuesWithoutVersionMilestone.length ||
+      activeReleaseMilestonesWithoutView.length ||
+      openPublishedMilestoneIssues.length)) {
     process.exitCode = 1;
   }
 } catch (reason) {
