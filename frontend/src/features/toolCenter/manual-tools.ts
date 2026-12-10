@@ -25,7 +25,7 @@ export interface ToolFileOffer {
   files: File[] | null;
   discard?: () => void;
 }
-export interface ToolSource { pluginId: string; title: string; count: number; enabled: boolean }
+export interface ToolSource { pluginId: string; publisher?: string; title: string; count: number; enabled: boolean }
 export interface ToolPage { items: DirectoryItem[]; total: number; revision: string; nextOffset: number | null; accessRevision?: number | null; sources?: ToolSource[]; categories?: { id: string; count: number }[] }
 export interface ToolDetail {
   resourceInputProfile?: string | null;

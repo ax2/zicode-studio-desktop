@@ -26,6 +26,22 @@ it("projects persisted favorites to the menu and opens fresh metadata only after
   expect(api.invoke).not.toHaveBeenCalled();
 });
 
+it("projects a verified package's shorter favorite label and still opens the original catalog entry", async () => {
+  const { api, handle, openTool, invoke } = setup();
+  const tool = { accessId: "manual.tool:manifest", toolId: "stored-manifest", title: "ZiDevTools 插件清单预览",
+    pluginId: "com.zicode.devtools.plugin-manifest-preview", publisher: "zicode", capabilityId: "devtools.plugin-manifest.preview", enabled: true };
+  api.searchTools.mockResolvedValue({ items: [tool], revision: "r2" });
+  await handle.refresh();
+  expect(invoke).toHaveBeenLastCalledWith("set_desktop_tool_shortcuts", { shortcuts: [{ id: tool.accessId, title: "插件清单预览 · ZiDevTools" }] });
+  const update = vi.fn();
+  window.addEventListener("zicode:quick-tools-changed", update, { once: true });
+  window.dispatchEvent(new Event("zicode:quick-tools-request"));
+  expect(update.mock.calls[0][0].detail.items).toEqual([{ id: tool.accessId, title: "插件清单预览", sourceLabel: "ZiDevTools" }]);
+  expect(await handle.launcher.openFavorite(tool.accessId)).toBe(true);
+  expect(openTool).toHaveBeenLastCalledWith(tool, "r2", { sceneId: "programming", workspaceId: "project" });
+  expect(api.invoke).not.toHaveBeenCalled();
+});
+
 it("ignores arbitrary IDs and tools unfavorited since the menu was drawn", async () => {
   const { api, openTool } = setup(); await settle();
   window.dispatchEvent(new CustomEvent("zicode:open-quick-tool", { detail: "untrusted" })); await settle();

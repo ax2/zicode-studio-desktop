@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { toolDirectoryDisplay } from "../../../../public/native/plugins/tool-directory-display.js";
 import { matchesSearchQuery } from "../../shared/catalog-search";
 import { t } from "../../shared/i18n";
 import { isWorkspaceEntryVisible } from "../../shared/workspaceMode";
@@ -18,7 +19,7 @@ export interface ToolLauncherApi {
   setFavorite(id: string, enabled: boolean, result: LauncherResult): Promise<unknown>;
 }
 
-export interface QuickTool { id: string; title: string }
+export interface QuickTool { id: string; title: string; sourceLabel?: string }
 const firstPage: LauncherCursor = { offset: 0, revision: null };
 const translatorId = "com.zicode.translate:open";
 const invalidates = ["zicode:tool-access-changed", "zicode:tool-target-changed", "zicode:plugin-catalog-changed", "zicode:locale-changed"];
@@ -31,13 +32,14 @@ function LauncherIcon({ kind }: { kind: "translate" | "app" | "tool" }) {
   </svg>;
 }
 
-function LaunchButton({ title, subtitle, kind, id, onClick }: {
-  title: string; subtitle?: string; kind: "translate" | "app" | "tool"; id: string; onClick(): void;
+function LaunchButton({ title, subtitle, sourceLabel, kind, id, onClick }: {
+  title: string; subtitle?: string; sourceLabel?: string; kind: "translate" | "app" | "tool"; id: string; onClick(): void;
 }) {
+  const metadata = [sourceLabel, subtitle].filter(Boolean).join(" · ");
   return <button type="button" className="ui-button ui-button--ghost tool-launcher-entry"
-    data-tool-launcher-open={id} title={kind === "translate" ? t("Translate (Ctrl+Shift+Y)") : subtitle ? `${title} · ${subtitle}` : title}
+    data-tool-launcher-open={id} title={kind === "translate" ? t("Translate (Ctrl+Shift+Y)") : metadata ? `${title} · ${metadata}` : title}
     aria-keyshortcuts={kind === "translate" ? "Control+Shift+Y Meta+Shift+Y" : undefined} onClick={onClick}>
-    <LauncherIcon kind={kind} /><span><strong>{title}</strong>{subtitle && <small>{subtitle}</small>}</span>
+    <LauncherIcon kind={kind} /><span><strong>{title}</strong>{metadata && <small>{metadata}</small>}</span>
   </button>;
 }
 
@@ -178,7 +180,7 @@ export function ToolLauncher({ api, favorites, loadingFavorites, errorFavorites,
     </div>
     {list === "favorites" ? <>
       <div className="tool-launcher-grid">{translation()}
-        {favorites.filter(tool => tool.id !== translatorId).map(tool => <LaunchButton key={tool.id} id={tool.id} title={tool.title} kind="tool"
+        {favorites.filter(tool => tool.id !== translatorId).map(tool => <LaunchButton key={tool.id} id={tool.id} title={tool.title} sourceLabel={tool.sourceLabel} kind="tool"
           onClick={() => { void launch(() => api.openFavorite(tool.id)); }} />)}
       </div>
       {loadingFavorites && <p role="status" className="ui-muted">{t("Loading tools…")}</p>}
@@ -197,12 +199,14 @@ export function ToolLauncher({ api, favorites, loadingFavorites, errorFavorites,
             <button type="button" className="ui-button ui-button--secondary" onClick={restart}>{t("Retry")}</button></div>
             : tools.length ? <><h2>{t("Tools")}</h2><div className="tool-launcher-grid">
               {tools.map(item => {
+                const { title, applicationName, sourceLabel } = toolDirectoryDisplay(item);
                 const pinned = page?.favoriteIds?.includes(item.accessId) ?? false;
                 return <div className="tool-launcher-tile" key={item.accessId}>
-                  <LaunchButton id={item.accessId} title={item.title} subtitle={item.applicationName || toolCategoryTitle(item.categoryId ?? "uncategorized")} kind="tool"
+                  <LaunchButton id={item.accessId} title={title} sourceLabel={sourceLabel}
+                    subtitle={sourceLabel && applicationName === title ? undefined : applicationName || toolCategoryTitle(item.categoryId ?? "uncategorized")} kind="tool"
                     onClick={() => { if (page) void launch(() => api.open(item, page)); }} />
                   <button type="button" className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost"
-                    title={t(pinned ? "Remove favorite" : "Favorite")} aria-label={`${t(pinned ? "Remove favorite" : "Favorite")}: ${item.title}`}
+                    title={t(pinned ? "Remove favorite" : "Favorite")} aria-label={`${t(pinned ? "Remove favorite" : "Favorite")}: ${title}`}
                     aria-pressed={pinned} disabled={pinning || !page?.favoriteIds}
                     onClick={() => { input.current?.focus(); void toggleFavorite(item.accessId, !pinned); }}>{pinned ? "★" : "☆"}</button>
                 </div>;
