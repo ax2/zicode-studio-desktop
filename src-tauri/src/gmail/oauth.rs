@@ -13,7 +13,16 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 pub const READ: &str = "https://www.googleapis.com/auth/gmail.readonly";
 pub const SEND: &str = "https://www.googleapis.com/auth/gmail.send";
+pub const MODIFY: &str = "https://www.googleapis.com/auth/gmail.modify";
 pub type Result<T> = std::result::Result<T, &'static str>;
+
+pub(super) fn requested_scope(send: bool, modify: bool) -> String {
+    [(READ, true), (SEND, send), (MODIFY, modify)]
+        .into_iter()
+        .filter_map(|(scope, requested)| requested.then_some(scope))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 pub(super) async fn until_cancelled<T>(
     stop: &CancellationToken,
@@ -127,14 +136,10 @@ impl Login {
             )),
         })
     }
-    pub fn url(&self, id: &str, address: &str, send: bool) -> Result<Url> {
+    pub fn url(&self, id: &str, address: &str, send: bool, modify: bool) -> Result<Url> {
         let mut url =
             Url::parse("https://accounts.google.com/o/oauth2/v2/auth").map_err(|_| "gmail_url")?;
-        let scope = if send {
-            format!("{READ} {SEND}")
-        } else {
-            READ.into()
-        };
+        let scope = requested_scope(send, modify);
         url.query_pairs_mut().extend_pairs([
             ("client_id", id),
             ("response_type", "code"),

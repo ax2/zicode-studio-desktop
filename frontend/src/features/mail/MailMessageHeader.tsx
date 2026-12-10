@@ -59,18 +59,21 @@ export function MailUnreadFilter({ checked, onChange }: { checked: boolean; onCh
   </label>;
 }
 
-export function MailMessageListHeading({ details, unread, snippet }: { details: MessageDetails; unread?: boolean; snippet?: string }) {
+export function MailMessageListHeading({ details, unread, snippet, hasAttachments }: {
+  details: MessageDetails; unread?: boolean; snippet?: string; hasAttachments?: boolean;
+}) {
   const sender = senderText(details);
   const date = messageTime(details);
   const preview = headerText(snippet);
   return <>
     <strong><HeaderSubject subject={details.subject} /></strong>
-    {(sender || date || typeof unread === "boolean") && <small className="mail-message-list-meta">
+    {(sender || date || typeof unread === "boolean" || hasAttachments) && <small className="mail-message-list-meta">
       {sender && <bdi translate="no">{sender}</bdi>}
       {date && <HeaderTime date={date} compact />}
       {typeof unread === "boolean" && <span className={unread ? "mail-message-unread" : undefined}>
         {t(unread ? "Unread" : "Read")}
       </span>}
+      {hasAttachments && <span>{t("Has attachments")}</span>}
     </small>}
     {preview && <bdi className="mail-message-list-snippet" translate="no">{preview}</bdi>}
   </>;

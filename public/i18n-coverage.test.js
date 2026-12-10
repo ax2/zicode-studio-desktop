@@ -87,7 +87,8 @@ describe("Chinese translation coverage", () => {
     ];
     for (const path of roots.flatMap((root) => javascriptFiles(root))) {
       const source = readFileSync(path, "utf8");
-      for (const match of source.matchAll(/\bt\(\s*(["'`])([^\n]*?)\1\s*\)/g)) {
+      // An explicit locale can follow the first argument.
+      for (const match of source.matchAll(/\bt\(\s*(["'`])((?:\\.|(?!\1)[^\\\r\n])*)\1\s*(?=[,)])/g)) {
         const key = match[2];
         if (!key.includes("${") && t(key) === key) missing.add(key);
       }

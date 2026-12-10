@@ -37,6 +37,108 @@ function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody
 }
 const button=(name:string)=>screen.getByRole("button",{name});
 
+it("uses advertised IMAP move support and the declared Trash, with scoped rereads after partial failure", async () => {
+  setLocale("en");
+  const other = { ...summary, uid: 20, subject: "Second fixture", unread: true };
+  const first = { ...summary, unread: true, hasAttachments: true };
+  const folders = [
+    { id: "server-archive", name: "Server archive", specialUse: "archive", moveSupported: true },
+    { id: "server-bin", name: "Wastebasket", specialUse: "trash", moveSupported: true },
+    { id: "Project", name: "Project", moveSupported: true },
+  ];
+  let rows = [first, other];
+  let writable = true;
+  const local = vi.fn(async (request: Record<string, unknown>) => request.kind === "accounts"
+    ? ["a", "b"].map(id => ({ id, address: `${id}@example.test`, provider: "alibaba" }))
+    : []);
+  const transport = vi.fn(async (request: Record<string, unknown>) => {
+    switch (request.kind) {
+      case "credentialStatus": return { enabled: true, configured: true };
+      case "cachedFolders": return folders;
+      case "cachedPage": return { uidValidity: 7, messages: request.accountId === "a" ? rows : [first], next: null };
+      case "cachedBody": return { summary: first, text: "Saved body" };
+      case "forwardDraft": return { id: "new-forward", revision: 1, subject: "Fwd: Inbox fixture", recipient: "", body: "> Saved body" };
+      case "delivery": return { status: null };
+      case "setRead":
+        rows = rows.map(row => (request.uids as number[]).includes(row.uid) ? { ...row, unread: !request.read } : row);
+        return { completed: request.uids, incomplete: [], unknown: [], error: null };
+      case "moveMessages":
+        if (!writable) throw Error("mail_move_unsupported");
+        rows = rows.filter(row => row.uid !== 20);
+        return { completed: [], incomplete: [30], unknown: [20], error: "mail_move_uncertain" };
+      case "sync":
+        throw Error("mail_connect");
+      case "trashMessages":
+        rows = [];
+        return { completed: [30], incomplete: [], unknown: [], error: null };
+      default: throw Error("unexpected request");
+    }
+  });
+  render(<Mail invoke={local as Invoke} transport={transport as Invoke} />);
+  const firstRow = await screen.findByRole("button", { name: /Inbox fixture/ });
+  expect(within(firstRow).getByText("Has attachments")).toBeTruthy();
+  fireEvent.click(firstRow);
+  await screen.findByText("Saved body");
+  fireEvent.click(button("Create forward draft"));
+  await waitFor(() => expect(screen.getByLabelText("Message body")).toHaveProperty("value", "> Saved body"));
+  expect(transport).toHaveBeenCalledWith({ kind: "forwardDraft", accountId: "a", uidValidity: 7, uid: 30 });
+  const select = (subject: string) => fireEvent.click(screen.getByRole("checkbox", { name: `Select message: ${subject}` }));
+  const batch = (count: number) => within(screen.getByRole("region", { name: `Selected messages: ${count}` }));
+  select("Inbox fixture");
+  fireEvent.click(batch(1).getByRole("button", { name: "Mark as read" }));
+  await waitFor(() => expect(within(firstRow).getByText("Read")).toBeTruthy());
+  fireEvent.click(within(screen.getByRole("region", { name: "Manage this message" })).getByRole("button", { name: "Mark as unread" }));
+  await waitFor(() => expect(within(firstRow).getByText("Unread")).toBeTruthy());
+  expect(transport).toHaveBeenCalledWith({ kind: "setRead", accountId: "a", folder: "INBOX", uidValidity: 7, uids: [30], read: false });
+  select("Second fixture"); select("Inbox fixture");
+  fireEvent.click(batch(2).getByRole("button", { name: "Archive messages" }));
+  await screen.findByText(/Completed: 0; not completed: 1; unknown: 1/);
+  expect(transport).toHaveBeenCalledWith({
+    kind: "moveMessages", accountId: "a", folder: "INBOX", uidValidity: 7, uids: [20, 30], targetFolder: "server-archive",
+  });
+  expect(screen.queryByRole("button", { name: /Second fixture/ })).toBeNull();
+  expect(transport.mock.calls.filter(([request]) => request.kind === "moveMessages")).toHaveLength(1);
+
+  writable = false;
+  select("Inbox fixture");
+  fireEvent.change(batch(1).getByRole("combobox", { name: "Move to folder" }), { target: { value: "Project" } });
+  await screen.findByText("The IMAP server does not advertise message moves.");
+  expect(transport).toHaveBeenCalledWith({
+    kind: "moveMessages", accountId: "a", folder: "INBOX", uidValidity: 7, uids: [30], targetFolder: "Project",
+  });
+  select("Inbox fixture");
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  fireEvent.click(batch(1).getByRole("button", { name: "Move to Trash" }));
+  expect(transport.mock.calls.some(([request]) => request.kind === "trashMessages")).toBe(false);
+  fireEvent.click(batch(1).getByRole("button", { name: "Move to Trash" }));
+  await screen.findByText("No messages on this page.");
+  expect(confirm).toHaveBeenCalledWith("Move 1 message(s) to Trash?");
+  expect(transport).toHaveBeenCalledWith({ kind: "trashMessages", accountId: "a", folder: "INBOX", uidValidity: 7, uids: [30] });
+  fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: "b" } });
+  const sameUid = await screen.findByRole("checkbox", { name: "Select message: Inbox fixture" });
+  expect(sameUid).toHaveProperty("checked", false);
+  expect(transport.mock.calls.some(([request]) => request.kind === "send")).toBe(false);
+});
+
+it("recognizes a legacy Archive but does not guess IMAP Trash from its display name", async () => {
+  setLocale("en");
+  const remote = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "credentialStatus") return { enabled: true, configured: true };
+    if (request.kind === "cachedFolders") return [
+      { id: "Trash", name: "Trash", moveSupported: true },
+      { id: "LegacyArchive", name: "归档", moveSupported: true },
+    ];
+    if (request.kind === "cachedPage") return { uidValidity: 7, messages: [summary], next: null };
+    throw Error("unexpected request");
+  });
+  render(<AlibabaInbox id="a" folder="INBOX" invoke={remote as Invoke} setFolder={vi.fn()} discard={() => true}
+    onReply={vi.fn()} onConfigured={vi.fn()} onBusy={vi.fn()} />);
+  await screen.findByText("The IMAP server has not declared an available Trash folder.");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select message: Inbox fixture" }));
+  expect(button("Archive messages")).toHaveProperty("disabled", false);
+  expect(button("Move to Trash")).toHaveProperty("disabled", true);
+});
+
 it("shows saved Alibaba headers without carrying metadata across equal folder UIDs", async () => {
   setLocale("en");
   const actual = {

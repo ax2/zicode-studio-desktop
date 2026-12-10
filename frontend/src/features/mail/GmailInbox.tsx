@@ -3,6 +3,7 @@ import { MailBody } from "./MailBody";
 import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
 import { loadedUnreadCount, MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
+import { MailDraftActions, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Draft, Invoke } from "./index";
@@ -21,8 +22,8 @@ export function gmailReplyNeedsRefresh(reason: unknown): boolean {
   return gmailErrorCode(reason) === "gmail_reply_metadata_missing";
 }
 
-type Grant = { connected: boolean; read?: boolean; send?: boolean; needsReconnect?: boolean };
-type Message = MailHeaderFields & { id: string; from: string; subject: string; date: string; internalDate?: number; snippet: string; unread?: boolean };
+type Grant = { connected: boolean; read?: boolean; send?: boolean; modify?: boolean; needsReconnect?: boolean };
+type Message = MailHeaderFields & { id: string; from: string; subject: string; date: string; internalDate?: number; snippet: string; unread?: boolean; hasAttachments?: boolean };
 
 function gmailHeader(message: Message, body?: Message | null) {
   const current = body?.id === message.id ? body : undefined;
@@ -54,6 +55,7 @@ export function gmailError(e: unknown): string {
     case "gmail_identity_unavailable":return t("Could not open Google sign-in.");
     case "gmail_invalid_draft":return t("Check the recipient address and saved draft before sending.");
     case "gmail_reply_metadata_missing":return t("Refresh this Gmail message before replying.");
+    case "mail_cache_empty":return t("This cached message is unavailable. Refresh the message list and try again.");
     case "gmail_reply_unavailable":return t("This Gmail message has no valid reply address or thread information.");
     case "gmail_draft_changed":return t("Draft changed in another window. Reload before editing.");
     case "gmail_page_expired":return t("This mail page expired. Refresh from the server to continue.");
@@ -74,7 +76,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
-  const [authorizationFailure, setAuthorizationFailure] = useState<{ code: string; send: boolean } | null>(null);
+  const [authorizationFailure, setAuthorizationFailure] = useState<{ code: string; send: boolean; modify: boolean } | null>(null);
   const [savedGrantUnavailable, setSavedGrantUnavailable] = useState(false);
   const grant = grantLoss === "connection" ? none :
     grantLoss === "sending" ? { ...savedGrant, send: false } : savedGrant;
@@ -82,11 +84,26 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const [unreadLabel, setUnreadLabel] = useState<string | null>(null);
   const unreadOnly = unreadLabel === label;
   const visibleMessages = unreadOnly ? page?.items.filter(message => message.unread === true) : page?.items;
+  const managementSelection = useMailMessageSelection(JSON.stringify([id, label, unreadOnly]), visibleMessages?.map(item => item.id) ?? []);
+  const manageOptions = {
+    disabled: grant.modify !== true,
+    archive: label === "INBOX",
+    trash: label !== "TRASH",
+    targets: (label === "INBOX" || labels.some(item => item.id === label && item.type === "user"))
+      ? labels.filter(item => item.type === "user" && item.id !== label) : [],
+  };
   const [cachedLabelsFailed, setCachedLabelsFailed] = useState(false);
   const [message,setMessage]=useState<Message|null>(null),[body,setBody]=useState<Body|null>(null);
   const [staleAttachments, setStaleAttachments] = useState(() => new Set<string>());
   const activeBody = useRef(body);
   activeBody.current = body;
+  useEffect(() => {
+    if (!body?.attachments?.length) return;
+    setPage(current => current && {
+      ...current,
+      items: current.items.map(item => item.id === body.id ? { ...item, hasAttachments: true } : item),
+    });
+  }, [body]);
   const [localBodyFailed, setLocalBodyFailed] = useState(false);
   const [replyRefresh,setReplyRefresh]=useState(false);
   const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[notice,setNotice]=useState("");
@@ -226,7 +243,8 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           setSavedGrantUnavailable(unavailable);
           if (unavailable) return false;
         }
-        setNotice(gmailError(error));
+        setNotice(kind === "manage" ? mailManagementError(error, reason => gmailErrorCode(reason) === "gmail_network"
+          ? t("The mail server could not be reached. Check the refreshed list before retrying.") : gmailError(reason)) : gmailError(error));
         onError?.(code);
         if (kind === "reply") setReplyRefresh(gmailReplyNeedsRefresh(error));
         const remoteRead = kind === "refresh" || kind === "labels" || kind === "read";
@@ -234,7 +252,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           saveGrant(none);
           if (remoteRead) onGrantLost("connection");
         }
-        if (code === "gmail_permission_denied" && remoteRead) {
+        if (code === "gmail_permission_denied" && (remoteRead || kind === "manage")) {
           // A refresh may have saved reduced scopes, while a server policy can deny an otherwise valid grant.
           const status = await invoke<Grant>({ kind: "status", accountId: id }).catch(() => null);
           if (status && epoch.current === gen) saveGrant(status);
@@ -250,7 +268,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       saveGrant(status);
     }, origin);
   }
-  function connect(send: boolean, origin: HTMLButtonElement) {
+  function connect(send: boolean, origin: HTMLButtonElement, modify = grant.modify === true) {
     void run("connect", async isCurrent => {
       const { attemptId } = await invoke<{ attemptId: string }>({ kind: "prepareConnect", accountId: id });
       if (!isCurrent()) {
@@ -259,15 +277,16 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       }
       signInAttempt.current = attemptId;
       try {
-        return await invoke<Grant>({ kind: "connect", send, accountId: id, attemptId });
+        return await invoke<Grant>({ kind: "connect", send, accountId: id, attemptId, ...(modify && { modify }) });
       } finally {
         if (signInAttempt.current === attemptId) signInAttempt.current = null;
       }
     }, g => {
       saveGrant(g,g.connected);
-      if (send && !g.send) setNotice(t("Google did not grant sending permission."));
+      if (modify && !g.modify) setNotice(t("Google did not grant mail management permission."));
+      else if (send && !g.send) setNotice(t("Google did not grant sending permission."));
     }, origin, code => {
-      setAuthorizationFailure({ code, send });
+      setAuthorizationFailure({ code, send, modify });
       if (code === "gmail_client_not_configured" && clientSettings.current) clientSettings.current.open = true;
     });
   }
@@ -416,6 +435,32 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       else setBody(result.body);
     });
   }
+  function manage(action: MailManagementAction, ids: string[]) {
+    if (!grant.modify || operation.current) return;
+    const target = { accountId: id, label, cursor: null, limit: 20 };
+    const write = action.kind === "trash" ? { kind: "trashMessages", ids }
+      : {
+        kind: "modifyMessages", ids,
+        addLabels: action.kind === "move" ? [action.target] : action.kind === "read" && action.read === false ? ["UNREAD"] : [],
+        removeLabels: action.kind === "move" ? [label] : action.kind === "archive" ? ["INBOX"] : action.read ? ["UNREAD"] : [],
+      };
+    void run("manage", active => reconcileMailMutation(
+      () => invoke<MailManagementReceipt | null>({ ...write, accountId: id }),
+      () => invoke<Page | null>({ kind: "list", ...target }),
+      () => invoke<Page | null>({ kind: "cachedPage", ...target }),
+      () => active() && activeLabel.current === label,
+      (next, server) => {
+        setPage(next);
+        setServerPage(server);
+        setPageRecovery(null);
+        const retained = next?.items.find(item => item.id === message?.id);
+        setMessage(retained ?? null);
+        if (!retained) setBody(null);
+        managementSelection.clear();
+        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
+      },
+    ), () => {});
+  }
   const disconnected=!grant.connected;
   const connectionStatus = savedGrantUnavailable ? "Could not read the saved Gmail connection."
     : grant.needsReconnect ? "Reconnect Gmail with the permission needed for this action."
@@ -423,8 +468,8 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     : grant.read === false ? (grant.send ? "Gmail is connected for sending only." : "Reconnect Gmail with the permission needed for this action.")
     : grant.send ? "Gmail is connected for reading and sending." : "Gmail is connected for reading.";
   const readFromServer = serverPage && !disconnected && grant.read === true;
-  const authorizationLabel = (send: boolean, label: string) =>
-    authorizationFailure?.send === send && retryableAuthorization.has(authorizationFailure.code)
+  const authorizationLabel = (send: boolean, label: string, modify = grant.modify === true) =>
+    authorizationFailure?.send === send && authorizationFailure.modify === modify && retryableAuthorization.has(authorizationFailure.code)
       ? t("Retry Gmail sign-in") : label;
   const attachmentsNeedRefresh = message !== null && staleAttachments.has(message.id);
   const recoverPage = readFromServer && pageRecovery?.cursor === page?.nextCursor ? pageRecovery?.next : undefined;
@@ -436,6 +481,12 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
         : disconnected && <button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(false, event.currentTarget)}>{authorizationLabel(false, t("Sign in to read Gmail"))}</button>}
       {!disconnected&&<button className="ui-button" type="button" ref={primaryAuthorization} onClick={event => connect(grant.send === true, event.currentTarget)}>{authorizationLabel(grant.send === true, t("Reconnect Gmail"))}</button>}
       {!disconnected&&!grant.send&&<button className="ui-button" type="button" onClick={event => connect(true, event.currentTarget)}>{authorizationLabel(true, t("Authorize sending with Gmail"))}</button>}
+      {!savedGrantUnavailable && !grant.modify && (grant.connected || Boolean(page?.items.length)) && <div>
+        <p>{t("Gmail requires permission to mark, move, or trash messages.")}</p>
+        <button className="ui-button" type="button" onClick={event => connect(grant.send === true, event.currentTarget, true)}>
+          {authorizationLabel(grant.send === true, t("Authorize mail management"), true)}
+        </button>
+      </div>}
       {authorizationFailure && notice && <p role="status">{notice}</p>}
       <details ref={clientSettings}>
         <summary>{t("Gmail OAuth client settings")}</summary>
@@ -498,7 +549,14 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
             {!visibleMessages?.length && <p role={unreadOnly ? "status" : undefined}>
               {t(unreadOnly ? "No known unread messages loaded." : "No messages on this page.")}
             </p>}
-            <ul className="mail-inbox-list">{visibleMessages?.map(m=><li key={m.id}><button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}><MailMessageListHeading details={gmailHeader(m)} unread={m.unread} snippet={showMessageSnippet ? m.snippet : undefined} /></button></li>)}</ul>
+            <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} />
+            <ul className="mail-inbox-list">{visibleMessages?.map(m=><li className="mail-message-row" key={m.id}>
+              <MailMessageCheckbox subject={m.subject} {...managementSelection.checkbox(m.id)} />
+              <button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}>
+                <MailMessageListHeading details={gmailHeader(m)} unread={m.unread} snippet={showMessageSnippet ? m.snippet : undefined}
+                  hasAttachments={m.hasAttachments || Boolean(body?.id === m.id && body.attachments?.length)} />
+              </button>
+            </li>)}</ul>
             {page.nextCursor && <button className="ui-button" type="button" onClick={event => {
               if (recoverPage === "refresh") load(true, null, label, false, event.currentTarget);
               else load(readFromServer && recoverPage !== "cache", page.nextCursor, label, true, event.currentTarget);
@@ -507,6 +565,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
         </>}
         reader={message && <article aria-label={t("Selected message")}><MailMessageHeader details={gmailHeader(message, body)} />
+             <MailMessageActions ids={[message.id]} onAction={manage} {...manageOptions} />
             {body?<><MailBody text={body.plainText} html={body.html}/>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}}
                 canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
@@ -522,10 +581,14 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
               <button className="ui-button" type="button" onClick={()=>select(message,"cache")}>{t("Try again")}</button>
             </>:!busy&&<p>{t("This message is not available offline. Download it explicitly to read it.")}</p>}
             {!body&&!replyRefresh&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!grant.read} onClick={()=>select(message,"download")}>{t("Download message body")}</button>}
-            {onReply&&<button className="ui-button" type="button" disabled={draftBusy} onClick={()=>{
-              setReplyRefresh(false);
-              void run("reply",active=>onReply(id,()=>invoke<Draft>({kind:"replyDraft",accountId:id,id:message.id}),active),()=>{});
-            }}>{t("Create reply draft")}</button>}
+             {onReply && <MailDraftActions disabled={draftBusy} forward={() => {
+               void run("forward", active => onReply(id, () => invoke<Draft>({kind:"forwardDraft",accountId:id,id:message.id}), active), () => {});
+             }}>
+               <button className="ui-button" type="button" disabled={draftBusy} onClick={()=>{
+                 setReplyRefresh(false);
+                 void run("reply",active=>onReply(id,()=>invoke<Draft>({kind:"replyDraft",accountId:id,id:message.id}),active),()=>{});
+               }}>{t("Create reply draft")}</button>
+             </MailDraftActions>}
             {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message to reply")}</button>}
         </article>}
       />

@@ -1,6 +1,9 @@
 use super::*;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
+
+#[path = "journal_management.rs"]
+mod management;
 #[derive(Serialize)]
 pub struct Account {
     pub id: String,
@@ -111,7 +114,7 @@ impl<'a> Mailbox<'a> {
         })
     }
     pub fn select_folder(&mut self, folder: &str) -> Result<()> {
-        if folder.is_empty() || folder.chars().any(char::is_control) { return Err("mail_invalid_folder"); }
+        if !inbox::management::valid_folder(folder) { return Err("mail_invalid_folder"); }
         self.folder = if folder.eq_ignore_ascii_case("INBOX") { "INBOX".into() } else { folder.into() };
         Ok(())
     }
@@ -272,6 +275,7 @@ impl<'a> Mailbox<'a> {
                 VALUES(?,?,?,?,?,?) ON CONFLICT(scope,account,folder,epoch,uid) DO UPDATE SET meta=excluded.meta
                 RETURNING NULLIF(substr(body,1,200),'')").map_err(db_err)?;
             for item in &mut page.messages {
+                self_attachment_flag(&tx, (&self.scope, &self.account.id, &self.folder), page.uid_validity, item)?;
                 if gap_floor.is_some_and(|floor| item.uid <= floor) { continue; }
                 let meta = serde_json::to_string(item).map_err(|_| "mail_storage")?;
                 item.snippet = save.query_row(
@@ -322,6 +326,7 @@ impl<'a> Mailbox<'a> {
             let (meta, snippet) = row.map_err(db_err)?;
             let mut message: Summary = serde_json::from_str(&meta).map_err(|_| "mail_storage")?;
             message.snippet = snippet;
+            self_attachment_flag(self.db, (&self.scope, &self.account.id, &self.folder), epoch, &mut message)?;
             messages.push(message);
         }
         let more = messages.len() > usize::from(limit);
@@ -487,4 +492,20 @@ impl<'a> Mailbox<'a> {
         self.db.execute("UPDATE alibaba_send SET status=? WHERE scope=? AND account=? AND draft=? AND revision=?",params![outcome,self.scope,self.account.id,draft,revision]).map_err(db_err)?;
         Ok(outcome.into())
     }
+}
+
+fn self_attachment_flag(
+    db: &Connection, (scope, account, folder): (&str, &str, &str), epoch: u32, item: &mut Summary,
+) -> Result<()> {
+    let present: Option<bool> = db.query_row(
+        "SELECT CASE WHEN json_valid(items) THEN
+             CASE WHEN json_type(items,'$[1]')='array' THEN json_array_length(items,'$[1]') > 0 END
+         END FROM alibaba_attachments
+         WHERE scope=? AND account=? AND folder=? AND epoch=? AND uid=?",
+        params![scope, account, folder, epoch, item.uid], |r| r.get::<_, Option<bool>>(0),
+    ).optional().map_err(db_err)?.flatten();
+    if let Some(present) = present {
+        item.has_attachments = Some(present);
+    }
+    Ok(())
 }
