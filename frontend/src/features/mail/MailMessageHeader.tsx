@@ -52,14 +52,24 @@ function HeaderTime({ date, compact = false }: { date: Date; compact?: boolean }
   return <time dateTime={date.toISOString()}>{text}</time>;
 }
 
-export function MailMessageListHeading({ details }: { details: MessageDetails }) {
+export function MailUnreadFilter({ checked, onChange }: { checked: boolean; onChange: (value: boolean) => void }) {
+  return <label className="mail-unread-filter">
+    <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} />
+    {t("Unread only")}
+  </label>;
+}
+
+export function MailMessageListHeading({ details, unread }: { details: MessageDetails; unread?: boolean }) {
   const sender = senderText(details);
   const date = messageTime(details);
   return <>
     <strong><HeaderSubject subject={details.subject} /></strong>
-    {(sender || date) && <small className="mail-message-list-meta">
+    {(sender || date || typeof unread === "boolean") && <small className="mail-message-list-meta">
       {sender && <bdi translate="no">{sender}</bdi>}
       {date && <HeaderTime date={date} compact />}
+      {typeof unread === "boolean" && <span className={unread ? "mail-message-unread" : undefined}>
+        {t(unread ? "Unread" : "Read")}
+      </span>}
     </small>}
   </>;
 }

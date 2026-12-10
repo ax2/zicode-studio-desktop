@@ -297,3 +297,56 @@ it.each(["gmail", "alibaba"] as const)("falls back to Inbox when the saved %s fo
   await screen.findByRole("button", { name: "Inbox mail" });
   expect(remote.mock.calls.filter(([request]) => request.kind === "cachedPage").map(([request]) => request[folderField] ?? "INBOX")).toEqual(["INBOX"]);
 });
+
+it.each(["gmail", "alibaba"] as const)("filters only known unread %s rows in the current account and still opens cached mail", async provider => {
+  const isGmail = provider === "gmail";
+  const local = vi.fn(async (request: Record<string, unknown>) => request.kind === "accounts"
+    ? ["first", "second"].map(id => ({ id, provider, address: id + "@example.test" })) : []);
+  const entry = (number: number, subject: string, unread?: boolean) => ({
+    id: "same-" + number, uid: number, subject, unread, from: "", sender: "", date: "", snippet: "",
+  });
+  const remote = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "credentialStatus") return { enabled: true, configured: false };
+    if (request.kind === "cachedLabels" || request.kind === "cachedFolders") return [];
+    if (request.kind === "cachedPage") {
+      const first = request.accountId === "first";
+      const tail = Boolean(request.cursor);
+      const messages = tail ? [entry(1, "Older confirmed unread", true)] : first
+        ? [entry(8, "New subject", true), entry(7, "Prior subject", false), entry(6, "Legacy subject")]
+        : [entry(8, "Same ID, different account", false), entry(6, "Other legacy subject")];
+      return isGmail ? { items: messages, nextCursor: first || tail ? null : "older" }
+        : { uidValidity: 2, messages, next: first || tail ? null : { uidValidity: 2, before: 6 } };
+    }
+    if (request.kind === "cachedBody") return { id: "same-8", summary: { uid: 8 }, plainText: "Saved unread body", text: "Saved unread body" };
+    throw Error("Unexpected provider operation");
+  });
+  render(<Mail invoke={local as Invoke}
+    gmailTransport={isGmail ? remote as Invoke : undefined} transport={isGmail ? undefined : remote as Invoke} />);
+  const filter = await screen.findByRole("checkbox", { name: "Unread only" });
+  const unread = screen.getByRole("button", { name: "New subject Unread" });
+  expect(screen.getByRole("button", { name: "Prior subject Read" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Legacy subject" })).toBeTruthy();
+  filter.focus();
+  fireEvent.click(filter);
+  expect(document.activeElement).toBe(filter);
+  expect(screen.queryByRole("button", { name: "Prior subject Read" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Legacy subject" })).toBeNull();
+  fireEvent.click(unread);
+  await screen.findByText("Saved unread body");
+  fireEvent.click(screen.getByRole("button", { name: "Back to message list" }));
+  expect(document.activeElement).toBe(unread);
+  expect(unread.textContent).toContain("Unread");
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: "second" } });
+  await screen.findByRole("button", { name: "Same ID, different account Read" });
+  const second = screen.getByRole("checkbox", { name: "Unread only" });
+  expect(second).toHaveProperty("checked", false);
+  fireEvent.click(second);
+  await screen.findByText("No known unread messages loaded.");
+  fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+  await screen.findByRole("button", { name: "Older confirmed unread Unread" });
+  expect(screen.queryByRole("button", { name: "Other legacy subject" })).toBeNull();
+  expect(remote.mock.calls.every(([request]) =>
+    ["status", "credentialStatus", "cachedLabels", "cachedFolders", "cachedPage", "cachedBody"].includes(String(request.kind)))).toBe(true);
+});

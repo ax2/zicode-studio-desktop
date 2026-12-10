@@ -77,6 +77,8 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 }
 .mail-message-list-meta bdi { overflow-wrap: anywhere; }
 .mail-message-list-meta time { white-space: nowrap; }
+.mail-message-unread { color: var(--text-primary); font-weight: 600; }
+.mail-unread-filter { inline-size: fit-content; }
 .mail-message-header dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

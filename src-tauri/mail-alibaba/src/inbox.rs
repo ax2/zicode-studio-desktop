@@ -29,6 +29,8 @@ pub struct Summary {
     pub to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cc: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<bool>,
     pub reply_to: String,
     pub message_id: Option<String>,
     pub size: u32,
@@ -300,30 +302,16 @@ impl Alibaba {
             Some(c) => older_end(&mut session, exists, c.before)?,
         };
         let start = end.saturating_sub(u32::from(limit) - 1).max(1);
-        let mut messages = Vec::new();
-        if end > 0 {
-            let rows = session
-                .fetch(
-                    format!("{start}:{end}"),
-                    format!("(UID RFC822.SIZE BODY.PEEK[HEADER]<0.{MAX_HEADER}>)"),
-                )
+        let messages = if end > 0 {
+            let response = session
+                .run_command_and_read_response(format!(
+                    "FETCH {start}:{end} (UID RFC822.SIZE FLAGS BODY.PEEK[HEADER]<0.{MAX_HEADER}>)"
+                ))
                 .map_err(|_| "mail_list_failed")?;
-            for r in rows.iter() {
-                // Servers can deliver unsolicited flag-only FETCH responses.
-                let Some(header) = r.header() else { continue };
-                let uid = r.uid.filter(|u| *u > 0).ok_or("mail_protocol")?;
-                if !(start..=end).contains(&r.message) || cursor.as_ref().is_some_and(|c| uid >= c.before) {
-                    return Err("mail_inbox_changed");
-                }
-                messages.push(summary(header, uid, r.size.ok_or("mail_protocol")?)?);
-            }
-            messages.sort_unstable_by_key(|m| std::cmp::Reverse(m.uid));
-            if messages.len() != (end - start + 1) as usize
-                || messages.windows(2).any(|pair| pair[0].uid == pair[1].uid)
-            {
-                return Err("mail_inbox_changed");
-            }
-        }
+            page_summaries(&response, start, end, cursor.as_ref().map(|c| c.before))?
+        } else {
+            Vec::new()
+        };
         let next = if start > 1 {
             messages.last().map(|m| Cursor {
                 folder: (folder != "INBOX").then(|| folder.to_owned()),
@@ -363,6 +351,75 @@ impl Alibaba {
         }, removed))
     }
 }
+// The imap crate flattens omitted FLAGS and FLAGS () to the same empty slice.
+fn page_summaries(
+    response: &[u8],
+    start: u32,
+    end: u32,
+    before: Option<u32>,
+) -> Result<Vec<Summary>> {
+    use imap_proto::types::{AttributeValue, MessageSection, Response, SectionPath};
+
+    let mut rows = Vec::new();
+    let mut sequences = std::collections::HashSet::new();
+    let mut remaining = response;
+    while !remaining.is_empty() {
+        let (rest, item) = imap_proto::parse_response(remaining).map_err(|_| "mail_protocol")?;
+        remaining = rest;
+        let Response::Fetch(sequence, attrs) = item else {
+            continue;
+        };
+        let header = attrs.iter().find_map(|value| match value {
+            AttributeValue::BodySection {
+                section: Some(SectionPath::Full(MessageSection::Header)),
+                data: Some(header),
+                ..
+            }
+            | AttributeValue::Rfc822Header(Some(header)) => Some(*header),
+            _ => None,
+        });
+        // Do not match unsolicited flag-only responses to different FETCH rows or UIDs.
+        let Some(header) = header else { continue };
+        let uid = attrs
+            .iter()
+            .find_map(|value| match value {
+                AttributeValue::Uid(uid) if *uid > 0 => Some(*uid),
+                _ => None,
+            })
+            .ok_or("mail_protocol")?;
+        let size = attrs
+            .iter()
+            .find_map(|value| match value {
+                AttributeValue::Rfc822Size(size) => Some(*size),
+                _ => None,
+            })
+            .ok_or("mail_protocol")?;
+        if !(start..=end).contains(&sequence)
+            || before.is_some_and(|before| uid >= before)
+            || !sequences.insert(sequence)
+        {
+            return Err("mail_inbox_changed");
+        }
+        let mut flags = attrs.iter().filter_map(|value| match value {
+            AttributeValue::Flags(flags) => Some(flags),
+            _ => None,
+        });
+        let mut row = summary(header, uid, size)?;
+        row.unread = flags
+            .next()
+            .filter(|_| flags.next().is_none())
+            .map(|flags| !flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Seen")));
+        rows.push(row);
+    }
+    rows.sort_unstable_by_key(|row| std::cmp::Reverse(row.uid));
+    if rows.len() != (end - start + 1) as usize
+        || rows.windows(2).any(|pair| pair[0].uid == pair[1].uid)
+    {
+        return Err("mail_inbox_changed");
+    }
+    Ok(rows)
+}
+
 #[path = "inbox_parts.rs"]
 mod parts;
 fn older_end(session: &mut imap::Session<Bounded>, exists: u32, before: u32) -> Result<u32> {
@@ -426,6 +483,7 @@ fn summary(bytes: &[u8], uid: u32, size: u32) -> Result<Summary> {
             sent_at_ms: None,
             to: None,
             cc: None,
+            unread: None,
             reply_to: String::new(),
             message_id: None,
             header_limited: clipped,
@@ -476,6 +534,7 @@ fn metadata(m: &mail_parser::Message<'_>, uid: u32, size: u32, header_limited: b
             .map(|date| date.to_timestamp() * 1000),
         to: display_recipients(m.to()),
         cc: display_recipients(m.cc()),
+        unread: None,
         reply_to: reply.into(),
         subject: m.subject().unwrap_or_default().into(),
         message_id: m.message_id().filter(|id| valid_id(id)).map(str::to_owned),
@@ -546,6 +605,34 @@ mod display_header_tests {
     }
 
     #[test]
+    fn list_read_state_is_bound_to_the_same_bounded_fetch_row() {
+        let header = "Subject: Test\r\n\r\n";
+        let mut raw = "* 3 FETCH (UID 32 FLAGS (\\Seen))\r\n".to_owned();
+        let make = |seq, uid, flags| format!(
+            "* {seq} FETCH (UID {uid} RFC822.SIZE 24{flags} BODY[HEADER]<0> {{{}}}\r\n{header})\r\n",
+            header.len(),
+        );
+        raw.push_str(&make(1, 30, " FLAGS (\\sEeN)"));
+        raw.push_str(&make(2, 31, " FLAGS ()"));
+        raw.push_str(&make(3, 32, ""));
+        raw.push_str("A1 OK FETCH completed\r\n");
+        let rows = page_summaries(raw.as_bytes(), 1, 3, Some(33)).unwrap();
+        assert_eq!(
+            rows.iter().map(|row| (row.uid, row.unread)).collect::<Vec<_>>(),
+            [(32, None), (31, Some(true)), (30, Some(false))],
+        );
+        assert!(matches!(
+            page_summaries(raw.as_bytes(), 1, 3, Some(32)),
+            Err("mail_inbox_changed")
+        ));
+        let duplicate = make(1, 30, " FLAGS ()") + &make(1, 31, " FLAGS (\\Seen)");
+        assert!(matches!(
+            page_summaries(duplicate.as_bytes(), 1, 2, None),
+            Err("mail_inbox_changed")
+        ));
+    }
+
+    #[test]
     fn older_saved_summaries_have_no_new_fields_until_provider_supplies_them() {
         let previous = serde_json::json!({
             "uid": 30, "subject": "Old message", "sender": "ops@example.test",
@@ -553,6 +640,7 @@ mod display_header_tests {
         });
         let saved: Summary = serde_json::from_value(previous).unwrap();
         assert_eq!(saved.uid, 30);
+        assert!(saved.unread.is_none());
         assert!(saved.sent_at_ms.is_none() && saved.to.is_none() && saved.cc.is_none());
     }
 }

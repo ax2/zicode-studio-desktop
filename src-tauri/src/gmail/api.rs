@@ -105,6 +105,11 @@ fn summary(m: &Value) -> Result<Value> {
             summary[key] = json!(value);
         }
     }
+    if let Some(labels) = m["labelIds"].as_array().filter(|labels| labels.iter().all(|id| {
+        id.as_str().is_some_and(valid_id)
+    })) {
+        summary["unread"] = json!(labels.iter().any(|label| label == "UNREAD"));
+    }
     summary["reply"] = json!(super::reply::metadata(m, header));
     Ok(summary)
 }
@@ -318,6 +323,7 @@ pub async fn changes(
     token: &str,
     start: &str,
     label: &str,
+    cached: &std::collections::BTreeSet<String>,
 ) -> Result<(String, std::collections::BTreeSet<String>)> {
     let mut ids = std::collections::BTreeSet::new();
     let mut seen = std::collections::HashSet::new();
@@ -345,19 +351,19 @@ pub async fn changes(
                 ] {
                     if let Some(values) = event.get(kind) {
                         for v in values.as_array().ok_or("gmail_invalid_response")? {
-                            if kind.starts_with("labels")
-                                && !v["labelIds"]
-                                    .as_array()
-                                    .ok_or("gmail_invalid_response")?
-                                    .iter()
-                                    .any(|l| l == label)
-                            {
-                                continue;
+                            let id = v["message"]["id"].as_str();
+                            if kind.starts_with("labels") {
+                                let labels =
+                                    v["labelIds"].as_array().ok_or("gmail_invalid_response")?;
+                                let changes_membership = labels.iter().any(|value| value == label);
+                                let changes_known_unread = id.is_some_and(|id| cached.contains(id))
+                                    && labels.iter().any(|value| value == "UNREAD");
+                                if !changes_membership && !changes_known_unread {
+                                    continue;
+                                }
                             }
                             ids.insert(
-                                v["message"]["id"]
-                                    .as_str()
-                                    .filter(|id| valid_id(id))
+                                id.filter(|id| valid_id(id))
                                     .ok_or("gmail_invalid_response")?
                                     .to_owned(),
                             );
@@ -664,6 +670,22 @@ pub async fn send(
 #[cfg(test)]
 mod display_header_tests {
     use super::*;
+
+    #[test]
+    fn unread_requires_a_complete_message_label_snapshot() {
+        for (labels, expected) in [
+            (json!(["INBOX", "UNREAD"]), Some(true)),
+            (json!(["INBOX"]), Some(false)),
+            (json!([]), Some(false)),
+            (json!(["UNREAD", null]), None),
+            (json!("UNREAD"), None),
+            (Value::Null, None),
+        ] {
+            let message = summary(&json!({ "id": "saved-id", "labelIds": labels })).unwrap();
+            assert_eq!(message.get("unread").and_then(Value::as_bool), expected);
+        }
+        assert!(summary(&json!({ "id": "legacy" })).unwrap().get("unread").is_none());
+    }
 
     #[test]
     fn bounds_optional_display_headers_and_preserves_stable_id_and_internal_date() {

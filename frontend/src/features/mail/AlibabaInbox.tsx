@@ -1,6 +1,6 @@
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
-import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading } from "./MailMessageHeader";
+import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
 import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -9,7 +9,7 @@ import type {Draft,Invoke} from "./index";
 
 export type MessageRef={folder?:string;uidValidity:number,uid:number};
 type Cursor={folder?:string;uidValidity:number,before:number};
-type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean};
+type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean,unread?:boolean};
 type Page={pending?:boolean;uidValidity:number,messages:Summary[],next:Cursor|null};
 type Body={summary:Summary,text:string,html?:string|null;bodyLimited?:boolean;attachments?:Attachment[]};
 type Folder = { id: string; name: string; delimiter?: string | null };
@@ -82,6 +82,9 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const [credentialError, setCredentialError] = useState("");
   const [page,setPage]=useState<Page|null>(null),[body,setBody]=useState<Body|null>(null),[selected,setSelected]=useState<MessageRef|null>(null);
   const [attachmentRefresh, setAttachmentRefresh] = useState<MessageRef | null>(null);
+  const [unreadFolder, setUnreadFolder] = useState<string | null>(null);
+  const unreadOnly = unreadFolder === folder;
+  const visibleMessages = unreadOnly ? page?.messages.filter(message => message.unread === true) : page?.messages;
   const [localBodyFailed, setLocalBodyFailed] = useState(false);
   const [online,setOnline]=useState(false),[error,setError]=useState("");
   const [useCachedInbox, setUseCachedInbox] = useState(false);
@@ -339,7 +342,10 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           <button className="ui-button" type="button" disabled={!configured} onClick={()=>load(true)}>{t("Refresh from server")}</button>
           {catchUpInterrupted && <p role="alert">{t("Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.")}</p>}
           {page?<><p>{online?t("Showing messages retrieved from the server."):t("Showing messages saved on this device.")}</p>
-            {page.messages.length===0?<p>{t("No messages on this page.")}</p>:<ul className="mail-inbox-list">{page.messages.map(m=><li key={JSON.stringify([folder,page.uidValidity,m.uid])}><button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={event => { openReader(event.currentTarget); pick(m); }}><MailMessageListHeading details={alibabaHeader(m)} /></button></li>)}</ul>}
+            {(unreadOnly || page.messages.some(item => typeof item.unread === "boolean")) &&
+              <MailUnreadFilter checked={unreadOnly} onChange={value => setUnreadFolder(value ? folder : null)} />}
+            {visibleMessages?.length ? <ul className="mail-inbox-list">{visibleMessages.map(m=><li key={JSON.stringify([folder,page.uidValidity,m.uid])}><button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={event => { openReader(event.currentTarget); pick(m); }}><MailMessageListHeading details={alibabaHeader(m)} unread={m.unread} /></button></li>)}</ul>
+              : <p role={unreadOnly ? "status" : undefined}>{t(unreadOnly ? "No known unread messages loaded." : "No messages on this page.")}</p>}
             {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
               {t(olderPageFallback ? "Load older saved messages" : "Load older messages")}
             </button>}
