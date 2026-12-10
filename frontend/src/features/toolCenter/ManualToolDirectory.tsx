@@ -134,6 +134,13 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   const directory = useRef<HTMLDivElement>(null);
   const switcher = useRef<HTMLFieldSetElement>(null);
   const selectedButton = useRef<HTMLButtonElement>(null);
+  const focusFromDirectory = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (activeTool && focusFromDirectory.current === activeTool) {
+      selectedButton.current?.focus({ preventScroll: true });
+    }
+    focusFromDirectory.current = null;
+  }, [activeTool]);
   const consumedRequest = useRef<ToolOpenRequest | undefined>(undefined);
   useEffect(() => {
     const refresh = () => setEntryRevision(value => value + 1);
@@ -442,6 +449,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
                 const restored = reopen({ tool, revision: page.revision });
                 setOpened(previous => [...previous, restored]);
               }
+              focusFromDirectory.current = tool.toolId;
               setActiveTool(tool.toolId);
             }}>{t(tool.kind === "view-operation" ? "Open in application" : "Open tool")}</button>
             {accessStore && <button type="button" className="ui-button ui-button--ghost"
