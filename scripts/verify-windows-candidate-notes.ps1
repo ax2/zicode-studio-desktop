@@ -1,14 +1,20 @@
 #Requires -Version 7.4
-# The extracted payloads verify data compatibility. The Release workflow verifies installed upgrades.
+# Probe extracted payloads on a private desktop. Only the hosted replay downloads a historical package.
 [CmdletBinding(DefaultParameterSetName='NotesReplay')]
 param(
   [Parameter(Mandatory)][string]$InstallerReceipt,
   [Parameter(Mandatory)][string]$SourceCommit,
-  [Parameter(Mandatory, ParameterSetName='NotesReplay')][string]$Receipt,
+  [Parameter(Mandatory, ParameterSetName='NotesReplay')]
+  [Parameter(Mandatory, ParameterSetName='CurrentOnly')][string]$Receipt,
   [Parameter(ParameterSetName='NotesReplay')][ValidateSet('0.8.0','0.7.10')][string]$BaselineVersion = '0.8.0',
   [Parameter(Mandatory, ParameterSetName='InstallerOnly')][switch]$VerifyInstaller,
-  [Parameter(Mandatory, ParameterSetName='InstallerOnly')][string]$Installer,
-  [Parameter(Mandatory, ParameterSetName='InstallerOnly')][string]$Version
+  [Parameter(Mandatory, ParameterSetName='CurrentOnly')][switch]$CurrentOnly,
+  [Parameter(Mandatory, ParameterSetName='InstallerOnly')]
+  [Parameter(Mandatory, ParameterSetName='CurrentOnly')][string]$Installer,
+  [Parameter(Mandatory, ParameterSetName='InstallerOnly')]
+  [Parameter(Mandatory, ParameterSetName='CurrentOnly')][string]$Version,
+  [Parameter(ParameterSetName='CurrentOnly')][string]$ArchiveTool = '7z.exe',
+  [Parameter(ParameterSetName='CurrentOnly')][string]$BunExecutable = 'bun'
 )
 
 Set-StrictMode -Version Latest
@@ -90,7 +96,12 @@ function Get-NotesBaseline([string]$Version) {
   }
 }
 
-if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
+$current = $PSCmdlet.ParameterSetName -ceq 'CurrentOnly'
+if ($current) {
+  if (!$CurrentOnly -or !$IsWindows -or $env:GH_TOKEN -or $env:GITHUB_TOKEN) {
+    throw 'Current candidate verification requires Windows without repository tokens'
+  }
+} elseif (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
     $env:STUDIO_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GH_TOKEN -or $env:GITHUB_TOKEN) {
   throw 'Notes candidate replay requires a disposable GitHub-hosted Windows runner without repository tokens'
 }
@@ -100,38 +111,46 @@ $runDirectory = $null
 $runnerTemp = $null
 $summary = [IO.File]::Open([IO.Path]::GetFullPath($Receipt), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
 try {
-  $candidate = Read-NotesCandidateInstaller $InstallerReceipt $SourceCommit
+  $candidate = Read-NotesCandidateInstaller $InstallerReceipt $SourceCommit $Installer $Version
+  if ($current) { $report.verificationMode = 'current-package' }
   $report.candidate = [ordered]@{ version=$candidate.version; installer=$candidate.installer.Name; bytes=$candidate.installer.Length; installerSha256=$candidate.installerSha256;
     installerReceiptSha256=$candidate.receiptSha256 }
-  $report.stage = 'public-baseline'
-  $baselineSpec = Get-NotesBaseline $BaselineVersion
-  $report.baseline = [ordered]@{ version=$baselineSpec.version; installerSha256=$baselineSpec.sha256 }
+  $tempDirectory = if ($current) { [IO.Path]::GetTempPath() } else { $env:RUNNER_TEMP }
+  $tempRoot = Get-Item -LiteralPath $tempDirectory
+  if ($current -and ($tempRoot.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Use an ordinary Windows temporary directory for the extracted candidate'
+  }
+  $runnerTemp = [IO.Path]::TrimEndingDirectorySeparator($tempRoot.FullName)
+  $ownedPath = Join-Path $runnerTemp ('n21-' + [guid]::NewGuid().ToString('N').Substring(0,12))
+  if (Test-Path -LiteralPath $ownedPath) { throw 'A Windows Notes replay directory already exists' }
+  $runDirectory = (New-Item -ItemType Directory -Path $ownedPath).FullName
+  $archive = (Get-Command $ArchiveTool -CommandType Application).Source
+  if (!$current) {
+    $report.stage = 'public-baseline'
+    $baselineSpec = Get-NotesBaseline $BaselineVersion
+    $report.baseline = [ordered]@{ version=$baselineSpec.version; installerSha256=$baselineSpec.sha256 }
 
-  $runnerTemp = (Get-Item -LiteralPath $env:RUNNER_TEMP).FullName
-  $runDirectory = Join-Path $runnerTemp ('n21-' + [guid]::NewGuid().ToString('N').Substring(0,12))
-  if (Test-Path -LiteralPath $runDirectory) { throw 'A Windows Notes replay directory already exists' }
-  $null = New-Item -ItemType Directory -Path $runDirectory
-  $baseline = Join-Path $runDirectory 'baseline.exe'
-  curl.exe --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 2 --max-time 300 --output $baseline $baselineSpec.url
-  if ($LASTEXITCODE -ne 0) { throw "Could not download the pinned public v$BaselineVersion Windows x64 installer" }
-  $baselineFile = Get-OrdinaryNotesPackageFile $baseline
-  if ($baselineFile.Length -ne $baselineSpec.bytes -or (Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -cne $baselineSpec.sha256) {
-    throw "The downloaded v$BaselineVersion Windows x64 installer did not match the pinned SHA-256"
+    $baseline = Join-Path $runDirectory 'baseline.exe'
+    curl.exe --fail --location --proto '=https' --proto-redir '=https' --silent --show-error --retry 2 --max-time 300 --output $baseline $baselineSpec.url
+    if ($LASTEXITCODE -ne 0) { throw "Could not download the pinned public v$BaselineVersion Windows x64 installer" }
+    $baselineFile = Get-OrdinaryNotesPackageFile $baseline
+    if ($baselineFile.Length -ne $baselineSpec.bytes -or (Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -cne $baselineSpec.sha256) {
+      throw "The downloaded v$BaselineVersion Windows x64 installer did not match the pinned SHA-256"
+    }
+    $report.baseline.bytes = $baselineFile.Length
+    $old = Expand-NotesCandidate $archive $baseline (Join-Path $runDirectory 'old')
+    # The verified installer digest binds every extracted resource. Historical
+    # baselines can additionally pin a previously measured Notes asset digest.
+    if ($old.executableSha256 -cne $baselineSpec.executableSha256 -or
+        ($baselineSpec.notesSha256 -and $old.notesSha256 -cne $baselineSpec.notesSha256)) {
+      throw "The extracted v$BaselineVersion executable or Notes asset did not match its verified original bytes"
+    }
+    $report.baseline.executableSha256 = $old.executableSha256
+    $report.baseline.notesAssetSha256 = $old.notesSha256
   }
-  $report.baseline.bytes = $baselineFile.Length
-  $archiveTool = (Get-Command 7z.exe -CommandType Application).Source
-  $old = Expand-NotesCandidate $archiveTool $baseline (Join-Path $runDirectory 'old')
-  # The verified installer digest binds every extracted resource. Historical
-  # baselines can additionally pin a previously measured Notes asset digest.
-  if ($old.executableSha256 -cne $baselineSpec.executableSha256 -or
-      ($baselineSpec.notesSha256 -and $old.notesSha256 -cne $baselineSpec.notesSha256)) {
-    throw "The extracted v$BaselineVersion executable or Notes asset did not match its verified original bytes"
-  }
-  $report.baseline.executableSha256 = $old.executableSha256
-  $report.baseline.notesAssetSha256 = $old.notesSha256
   $report.stage = 'candidate-payload'
-  $new = Expand-NotesCandidate $archiveTool $candidate.installer.FullName (Join-Path $runDirectory 'new')
-  $boundCandidate = Read-NotesCandidateInstaller $InstallerReceipt $SourceCommit
+  $new = Expand-NotesCandidate $archive $candidate.installer.FullName (Join-Path $runDirectory 'new')
+  $boundCandidate = Read-NotesCandidateInstaller $InstallerReceipt $SourceCommit $Installer $Version
   if ($boundCandidate.installerSha256 -cne $candidate.installerSha256 -or $boundCandidate.receiptSha256 -cne $candidate.receiptSha256) {
     throw 'The candidate installer or its receipt changed during extraction'
   }
@@ -141,16 +160,27 @@ try {
   $report.stage = 'isolated-replay'
   $replayPath = Join-Path $runDirectory 'replay.json'
   try {
-    & "$PSScriptRoot/verify-windows-notes-restart.ps1" `
-      -OldExecutable $old.executable -OldExecutableSha256 $old.executableSha256 -OldNotesSha256 $old.notesSha256 `
-      -NewExecutable $new.executable -NewExecutableSha256 $new.executableSha256 -NewNotesSha256 $new.notesSha256 `
-      -Receipt $replayPath | Out-Null
+    $replayArguments = @{
+      NewExecutable=$new.executable; NewExecutableSha256=$new.executableSha256; NewNotesSha256=$new.notesSha256
+      Receipt=$replayPath; BunExecutable=$BunExecutable
+    }
+    if ($current) {
+      $replayArguments.CurrentOnly = $true
+    } else {
+      $replayArguments.OldExecutable = $old.executable
+      $replayArguments.OldExecutableSha256 = $old.executableSha256
+      $replayArguments.OldNotesSha256 = $old.notesSha256
+    }
+    & "$PSScriptRoot/verify-windows-notes-restart.ps1" @replayArguments | Out-Null
   } finally {
     if (Test-Path -LiteralPath $replayPath -PathType Leaf) {
       $report.replay = Get-Content -LiteralPath $replayPath -Raw | ConvertFrom-Json -AsHashtable
     }
   }
   if (!$report.Contains('replay') -or $report.replay.status -cne 'passed') { throw 'The three-phase replay did not produce a passing receipt' }
+  if ($current -and $report.replay['verificationMode'] -cne 'current-package') {
+    throw 'The replay receipt must use only the current package'
+  }
   $report.status = 'passed'
 } catch {
   $report.error = $_.Exception.Message
@@ -174,4 +204,4 @@ try {
     $summary.Write($bytes, 0, $bytes.Length)
   } finally { $summary.Dispose() }
 }
-if ($report.status -cne 'passed') { throw 'Hosted Notes verification or payload cleanup failed; see the replay receipt' }
+if ($report.status -cne 'passed') { throw 'Notes verification or payload cleanup failed; see the replay receipt' }

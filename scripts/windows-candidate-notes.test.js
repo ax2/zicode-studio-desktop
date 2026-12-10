@@ -394,3 +394,38 @@ it.skipIf(process.platform !== "win32")("checks a separately downloaded candidat
     await rm(directory, { recursive: true, force: true });
   }
 }, 30_000);
+
+it.skipIf(process.platform !== "win32")("checks and cleans a current-only candidate without enabling hosted baseline replay", async () => {
+  const root = await mkdtemp(join(tmpdir(), "windows-notes-current-"));
+  const verifier = fileURLToPath(new URL("./verify-windows-candidate-notes.ps1", import.meta.url));
+  const source = "a".repeat(40);
+  const file = "ZiCode.Studio.Desktop_0.8.10_x64-setup.exe";
+  const installer = join(root, file);
+  const receipt = join(root, "receipt.json");
+  const bytes = "synthetic package";
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const env = { ...process.env, TEMP: root, TMP: root, GH_TOKEN: "", GITHUB_TOKEN: "",
+    GITHUB_ACTIONS: "false", RUNNER_OS: "", STUDIO_RUNNER_ENVIRONMENT: "" };
+  const run = (report, ...args) => launch("pwsh", ["-NoProfile", "-File", verifier,
+    "-InstallerReceipt", receipt, "-SourceCommit", source, "-Receipt", report, ...args], {
+    cwd: root, windowsHide: true, timeout: 12_000, env,
+  });
+  const current = ["-CurrentOnly", "-Installer", installer, "-Version", "0.8.10",
+    "-ArchiveTool", join(root, "fixture-archiver-does-not-exist.exe")];
+  const input = { file, version: "0.8.10", sourceCommit: source, platform: "windows-x64", bytes: bytes.length };
+  try {
+    await writeFile(installer, bytes);
+    await writeFile(receipt, JSON.stringify({ ...input, sha256 }));
+    await expect(run(join(root, "hosted.json"))).rejects.toThrow(/disposable GitHub-hosted/);
+    const checked = join(root, "current.json");
+    await expect(run(checked, ...current)).rejects.toThrow(/fixture-archiver-does-not-exist/);
+    expect(JSON.parse(await readFile(checked, "utf8"))).toMatchObject({
+      sourceCommit: source, verificationMode: "current-package", status: "failed", payloadsRemoved: true,
+      candidate: { version: "0.8.10", installer: file, installerSha256: sha256 },
+    });
+    await writeFile(receipt, JSON.stringify({ ...input, sha256: "0".repeat(64) }));
+    await expect(run(join(root, "bad-digest.json"), ...current)).rejects.toThrow(/NSIS bytes differ/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
