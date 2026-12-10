@@ -15,8 +15,12 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "profile_sync_identity.rs"]
+mod identity;
 #[path = "profile_sync_storage.rs"]
 mod storage;
+
+use identity::{Identity, RecoveryReview};
 
 const STALE: &str = "Browser sync changed; review the operation again";
 const APPROVAL: &str = "Confirm the reviewed browser sync operation and device fingerprint";
@@ -84,6 +88,14 @@ pub(crate) enum Request {
     },
     PreviewRevoke {
         profile_id: Uuid,
+    },
+    PreviewRecovery {
+        profile_id: Uuid,
+    },
+    ApproveRecovery {
+        profile_id: Uuid,
+        review_id: Uuid,
+        confirmed: bool,
     },
     Approve {
         profile_id: Uuid,
@@ -183,9 +195,17 @@ struct Review {
 }
 
 #[derive(Default)]
-pub(crate) struct Reviews(HashMap<String, Review>);
+pub(crate) struct Reviews {
+    operations: HashMap<String, Review>,
+    recovery: HashMap<String, RecoveryReview>,
+}
 
 impl Reviews {
+    fn clear_owner(&mut self, owner: &str) {
+        self.operations.remove(owner);
+        self.recovery.remove(owner);
+    }
+
     fn add(&mut self, owner: &str, local: Endpoint, operation: Operation, preview: Value) -> Value {
         let id = Uuid::new_v4();
         let response = json!({
@@ -195,7 +215,8 @@ impl Reviews {
             "peerProfileId": operation.peer().profile,
             "preview": preview,
         });
-        self.0.insert(
+        self.clear_owner(owner);
+        self.operations.insert(
             owner.into(),
             Review {
                 id,
@@ -216,14 +237,14 @@ impl Reviews {
         confirmed: bool,
     ) -> Result<Operation, String> {
         let review = self
-            .0
+            .operations
             .get(owner)
             .filter(|review| review.id == id && &review.local == local)
             .ok_or(STALE)?;
         if !confirmed || fingerprint != review.operation.peer().fingerprint() {
             return Err(APPROVAL.into());
         }
-        Ok(self.0.remove(owner).ok_or(STALE)?.operation)
+        Ok(self.operations.remove(owner).ok_or(STALE)?.operation)
     }
 }
 
@@ -235,17 +256,24 @@ impl Store {
         reviews: &mut Reviews,
     ) -> Result<Value, String> {
         reviews
-            .0
+            .operations
+            .retain(|_, review| review.created.elapsed() < REVIEW_LIFETIME);
+        reviews
+            .recovery
             .retain(|_, review| review.created.elapsed() < REVIEW_LIFETIME);
         let profile = match &request {
             Request::Profiles => return self.portable_profile_list(owner),
             Request::Cancel { review_id } => {
                 if reviews
-                    .0
+                    .operations
                     .get(owner)
                     .is_some_and(|review| &review.id == review_id)
+                    || reviews
+                        .recovery
+                        .get(owner)
+                        .is_some_and(|review| &review.id == review_id)
                 {
-                    reviews.0.remove(owner);
+                    reviews.clear_owner(owner);
                 }
                 return Ok(Value::Null);
             }
@@ -256,16 +284,37 @@ impl Store {
             | Request::PreviewBookmarkSend { profile_id, .. }
             | Request::PreviewReceive { profile_id, .. }
             | Request::PreviewRevoke { profile_id }
+            | Request::PreviewRecovery { profile_id }
+            | Request::ApproveRecovery { profile_id, .. }
             | Request::Approve { profile_id, .. } => *profile_id,
         };
         let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)
             .map_err(database_error)?;
         // Only these normal-window commands create device metadata. A profile must still exist.
         let values = self.sync_portable_values(&profile.to_string())?;
-        let Binding { keys, local, pair } = self.sync_binding(profile)?;
+        self.prepare_sync_storage()?;
+        let recovery_request = matches!(
+            request,
+            Request::PreviewRecovery { .. } | Request::ApproveRecovery { .. }
+        );
+        let keys = match self.sync_identity()? {
+            Identity::RequiresRecovery(cause, protected) => {
+                let (response, recovered) =
+                    self.handle_identity_recovery(owner, request, reviews, cause, protected)?;
+                if recovered {
+                    tx.commit().map_err(database_error)?;
+                    *reviews = Reviews::default();
+                }
+                return Ok(response);
+            }
+            _ if recovery_request => return Err(STALE.into()),
+            Identity::Ready(keys) => keys,
+            Identity::FirstRun => self.create_sync_identity()?,
+        };
+        let Binding { keys, local, pair } = self.sync_binding(profile, keys)?;
         let response = match request {
             Request::State { .. } => {
-                reviews.0.remove(owner);
+                reviews.clear_owner(owner);
                 let bookmark_scope = self.is_current_sync_profile(owner, profile)?;
                 let bookmark_ready = self.bookmark_scope_matches(owner, profile, pair.as_ref())?;
                 json!({
@@ -421,8 +470,11 @@ impl Store {
                     .apply_bookmark_selection(bookmark_ids)?;
                 self.approve_sync(owner, &keys, local, pair, operation, &values)?
             }
-            Request::Profiles | Request::Cancel { .. } => {
-                unreachable!("handled before opening device state")
+            Request::Profiles
+            | Request::Cancel { .. }
+            | Request::PreviewRecovery { .. }
+            | Request::ApproveRecovery { .. } => {
+                unreachable!("handled before opening the normal sync binding")
             }
         };
         tx.commit().map_err(database_error)?;

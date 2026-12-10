@@ -77,13 +77,18 @@ pub(super) struct Keys {
 }
 
 impl Keys {
-    pub(super) fn generate() -> Self {
-        let mut seed = Zeroizing::new([0; 32]);
-        OsRng.fill_bytes(seed.as_mut());
-        Self {
-            signing: SigningKey::from_bytes(&seed),
-            exchange: StaticSecret::random_from_rng(OsRng),
+    pub(super) fn generate() -> Result<Self, String> {
+        let mut signing = Zeroizing::new([0; 32]);
+        let mut exchange = Zeroizing::new([0; 32]);
+        for seed in [&mut signing, &mut exchange] {
+            OsRng
+                .try_fill_bytes(seed.as_mut())
+                .map_err(|_| "Could not create a browser sync identity")?;
         }
+        Ok(Self {
+            signing: SigningKey::from_bytes(&signing),
+            exchange: StaticSecret::from(*exchange),
+        })
     }
 
     pub(super) fn protect(&self) -> Result<(Vec<u8>, Vec<u8>), String> {

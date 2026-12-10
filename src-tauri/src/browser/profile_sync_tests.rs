@@ -466,3 +466,6 @@ mod parent_reuse;
 
 #[path = "profile_sync_receive_selection_tests.rs"]
 mod receive_selection;
+
+#[path = "profile_sync_identity_tests.rs"]
+mod identity_recovery;

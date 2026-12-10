@@ -215,12 +215,55 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
       button("Cancel", () => void run(discard)), reviewBookmarks);
   }
 
+  async function reviewRecovery() {
+    await discard();
+    const at = revision;
+    const result = await call("previewRecovery");
+    if (!dialog.open || at !== revision || result.profileId !== target.value) {
+      await request({ kind: "cancel", reviewId: result.reviewId });
+      return;
+    }
+    review = result;
+    const consent = node("label", "I understand that all browser sync pairings on this device must be set up again.");
+    const confirm = document.createElement("input");
+    confirm.type = "checkbox";
+    consent.prepend(confirm);
+    const approve = button("Rebuild sync identity", () => void run(async () => {
+      await call("approveRecovery", { reviewId: result.reviewId, confirmed: confirm.checked });
+      await refresh();
+      status.textContent = t("Browser sync identity rebuilt. Pair your devices again.");
+    }), true);
+    approve.disabled = true;
+    confirm.onchange = () => { approve.disabled = !confirm.checked; };
+    const actions = node("div");
+    actions.className = "ui-toolbar";
+    actions.append(button("Cancel", () => void run(discard)), approve);
+    const affected = node("p", "Browser profiles with saved sync information");
+    affected.append(document.createTextNode(` · ${result.affectedProfileCount}`));
+    preview.append(node("h3", "Review browser sync recovery"),
+      node("p", "This affects all browser profiles on this device. Older transfer codes cannot be recovered."),
+      affected, node("p", "Your bookmarks, settings, tabs and website data are kept."), consent, actions);
+    nextFocus = confirm;
+  }
+
   async function refresh() {
     await discard();
     content.replaceChildren();
     const at = revision;
     const state = await call("state");
     if (!dialog.open || at !== revision) return;
+    if (state.identityRecovery) {
+      const reason = state.identityRecovery === "keyUnreadable"
+        ? "Windows could not read this browser sync identity."
+        : "Saved browser sync information has no local identity.";
+      content.append(node("p", reason));
+      if (state.canReviewRecovery) {
+        content.append(button("Review sync recovery", () => void run(reviewRecovery)));
+      } else {
+        content.append(node("p", "Select this window's active browser profile to review recovery."));
+      }
+      return;
+    }
     const own = node("p", "This device's fingerprint");
     const fingerprint = node("code");
     fingerprint.textContent = state.deviceFingerprint;

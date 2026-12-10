@@ -3,13 +3,13 @@ use super::{
     bookmarks, crypto, database_error, Binding, Content, Endpoint, Keys, Operation, Pair, Store,
     STALE, WRONG_LIBRARY,
 };
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use serde::Serialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 impl Store {
-    pub(super) fn sync_binding(&self, profile: Uuid) -> Result<Binding, String> {
+    pub(super) fn prepare_sync_storage(&self) -> Result<(), String> {
         self.0
             .execute_batch(
                 "CREATE TABLE IF NOT EXISTS browser_sync_device (
@@ -23,30 +23,10 @@ impl Store {
                 profile TEXT PRIMARY KEY, owner TEXT NOT NULL
              );",
             )
-            .map_err(database_error)?;
-        let keys = match self
-            .0
-            .query_row(
-                "SELECT signing, exchange FROM browser_sync_device WHERE id = 1",
-                [],
-                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
-            )
-            .optional()
-            .map_err(database_error)?
-        {
-            Some((signing, exchange)) => Keys::unprotect(&signing, &exchange)?,
-            None => {
-                let keys = Keys::generate();
-                let (signing, exchange) = keys.protect()?;
-                self.0
-                    .execute(
-                        "INSERT INTO browser_sync_device VALUES(1, ?1, ?2)",
-                        params![signing, exchange],
-                    )
-                    .map_err(database_error)?;
-                keys
-            }
-        };
+            .map_err(database_error)
+    }
+
+    pub(super) fn sync_binding(&self, profile: Uuid, keys: Keys) -> Result<Binding, String> {
         let profile_id = profile.to_string();
         self.0
             .execute(
