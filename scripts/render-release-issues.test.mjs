@@ -1,11 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { render } from "./render-release-issues.mjs";
+import { assertPublicationMilestone, render } from "./render-release-issues.mjs";
 
 const plan = { milestones: ["v1.1.0"], extraCompleted: [6], known: [8], exclude: { 2: "Provider-only fix" } };
 const issue = (number, overrides = {}) => ({
   number, title: "Item " + number, milestone: { title: "v1.1.0" },
   state: "closed", state_reason: "completed", ...overrides,
+});
+
+test("publication allows only the release tracker to stay open in the exact version", () => {
+  const release = issue(1, { state: "open", labels: [{ name: "type:release" }] });
+  const unrelated = [
+    issue(2),
+    issue(3, { state: "open", pull_request: {} }),
+    issue(4, { state: "open", milestone: { title: "v1.1.1" } }),
+    issue(5, { state: "open", milestone: { title: "v0.0.0" } }),
+    issue(6, { state: "open", milestone: null }),
+  ];
+  assert.doesNotThrow(() => assertPublicationMilestone("v1.1.0", unrelated));
+  assert.doesNotThrow(() => assertPublicationMilestone("v1.1.0", [release, ...unrelated]));
+});
+
+test("publication reports pending issues and rejects duplicate open trackers", () => {
+  const release = number => issue(number, { state: "open", labels: [{ name: "type:release" }] });
+  const pending = [issue(9, { state: "open" }), release(1), issue(8, { state: "open" })];
+  assert.throws(() => assertPublicationMilestone("v1.1.0", pending), /v1\.1\.0: open milestone issues #8, #9\./);
+  assert.throws(() => assertPublicationMilestone("v1.1.0", [release(1), release(2)]), /open milestone issues #1, #2\./);
 });
 
 test("release notes preserve original text and separate actual delivery from limitations", () => {

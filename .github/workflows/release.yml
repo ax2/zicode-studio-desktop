@@ -859,5 +859,5 @@ jobs:
           git cat-file -e "$RELEASE_SHA:$snapshot" || { echo "::error::Frozen release issue snapshot is missing: $snapshot"; exit 1; }
           mkdir -p docs/releases
           git show "$RELEASE_SHA:$snapshot" > "$snapshot"
-          node scripts/render-release-issues.mjs "$RELEASE_TAG" "$RUNNER_TEMP/base-notes.md" "$RUNNER_TEMP/release-notes.md"
+          node scripts/render-release-issues.mjs "$RELEASE_TAG" "$RUNNER_TEMP/base-notes.md" "$RUNNER_TEMP/release-notes.md" --publish
           node scripts/publish-verified-release.mjs "$RUNNER_TEMP/publish" "$RUNNER_TEMP/verified-inventory.json" "$RUNNER_TEMP/release-notes.md" "$RUNNER_TEMP/verified-candidate/verified-candidate-reuse.json"
