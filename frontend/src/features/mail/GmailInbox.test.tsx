@@ -1078,7 +1078,13 @@ it.each([false, true])("refreshes Gmail directories with the current label prese
   }
 });
 
-it.each(["cancel", "denied", "moved"] as const)("keeps the Gmail authorization keyboard flow when %s", async outcome => {
+it.each([
+  ["cancel", null, "Sign-in canceled."],
+  ["denied", "gmail_authorization_denied", "Google authorization was declined. Your drafts are unchanged."],
+  ["moved", "gmail_authorization_denied", "Google authorization was declined. Your drafts are unchanged."],
+  ["browser unavailable", "gmail_browser_unavailable", "Could not open your default browser for Google sign-in."],
+  ["timed out", "gmail_authorization_timeout", "Google sign-in timed out. Try signing in again."],
+] as const)("keeps the Gmail authorization keyboard flow when %s", async (outcome, error, message) => {
   let deny!: (reason: Error) => void;
   const v = fixture(async request => {
     switch (request.kind) {
@@ -1096,22 +1102,63 @@ it.each(["cancel", "denied", "moved"] as const)("keeps the Gmail authorization k
   expect(document.activeElement).toBe(stop);
 
   const subject = screen.getByRole("textbox", { name: "Mail subject" });
-  if (outcome === "cancel") {
-    fireEvent.click(stop);
-    await screen.findByText("Sign-in canceled.");
-  } else {
+  if (error) {
     if (outcome === "moved") subject.focus();
-    await act(async () => deny(Error("gmail_authorization_denied")));
-    await screen.findByText("Google authorization was declined. Your drafts are unchanged.");
+    await act(async () => deny(Error(error)));
+  } else {
+    fireEvent.click(stop);
   }
+  const connection = within(screen.getByRole("group", { name: "Mail connection" }));
+  if (error) expect(await connection.findByRole("status")).toHaveProperty("textContent", message);
+  else await screen.findByText(message);
+  const retry = connection.getByRole("button", { name: error ? "Retry Gmail sign-in" : "Sign in to read Gmail" });
+  expect(retry).toBe(signIn);
   expect(signIn.matches(":disabled")).toBe(false);
   expect(document.activeElement).toBe(outcome === "moved" ? subject : signIn);
   expect(v.calls.mock.calls.some(([request]) => request.kind === "send")).toBe(false);
   if (outcome !== "moved") {
-    fireEvent.click(signIn);
+    fireEvent.click(retry);
+    fireEvent.click(retry);
     await screen.findByRole("button", { name: "Cancel sign-in" });
+    expect(v.calls.mock.calls.filter(([request]) => request.kind === "prepareConnect")).toHaveLength(2);
     expect(v.calls.mock.calls.filter(([request]) => request.kind === "connect")).toHaveLength(2);
   }
+});
+
+it("opens and focuses OAuth settings when Gmail has no client, then allows explicit sign-in", async () => {
+  let configured = false;
+  const v = fixture(async request => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "cachedPage" || request.kind === "cachedLabels") return null;
+    if (request.kind === "configureClient") {
+      configured = true;
+      return { connected: false };
+    }
+    if (request.kind === "connect") {
+      if (!configured) throw Error("gmail_client_not_configured");
+      return { connected: true, read: true };
+    }
+    throw Error("Unexpected Gmail request");
+  });
+  const signIn = await screen.findByRole("button", { name: "Sign in to read Gmail" });
+  await waitFor(() => expect(signIn.matches(":disabled")).toBe(false));
+  const details = screen.getByText("Gmail OAuth client settings").closest("details");
+  expect(details?.open).toBe(false);
+  fireEvent.click(signIn);
+
+  const connection = within(screen.getByRole("group", { name: "Mail connection" }));
+  expect(await connection.findByRole("status")).toHaveProperty("textContent", "Configure a Google OAuth client in Gmail OAuth client settings.");
+  const clientId = connection.getByLabelText("Google OAuth client ID");
+  expect(details?.open).toBe(true);
+  expect(document.activeElement).toBe(clientId);
+  fireEvent.change(clientId, { target: { value: "fixture.apps.googleusercontent.com" } });
+  fireEvent.change(connection.getByLabelText("Google OAuth client secret"), { target: { value: "fixture-secret" } });
+  fireEvent.click(connection.getByRole("button", { name: "Save Gmail client settings" }));
+  await screen.findByText("Gmail client settings saved. Sign in to authorize this account.");
+  expect(v.calls.mock.calls.filter(([request]) => request.kind === "connect")).toHaveLength(1);
+  fireEvent.click(signIn);
+  await connection.findByText("Gmail is connected for reading.");
+  expect(v.calls.mock.calls.filter(([request]) => request.kind === "connect")).toHaveLength(2);
 });
 
 it("moves focus to Reconnect when the first Gmail authorization succeeds", async () => {
