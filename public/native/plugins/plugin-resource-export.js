@@ -11,8 +11,11 @@ function matches(value, grant, source, resource) {
     value.source?.schemaVersion === source.schemaVersion && value.source.resourceId === source.resourceId && value.source.contentVersion === source.contentVersion &&
     ["runtimeId", "sessionId", "pluginId", "capabilityId"].every(key => value.source.owner?.[key] === source.owner[key]);
 }
+function isConflict(error) {
+  return (typeof error === "string" ? error : error?.message) === "resource_export_conflict";
+}
 function failure(error) {
-  if (String(error).includes("resource_export_conflict")) return t("The destination already exists. Nothing was overwritten. Choose a new file name.");
+  if (isConflict(error)) return t("The destination already exists. Nothing was overwritten. Choose a new file name.");
   return t("Export could not be confirmed. Check the chosen destination before trying again; no write was retried.");
 }
 export function createResourceExport({ api, getTarget, isCurrent, notify = () => {}, profile = PROFILE, makeSource = resourceAccess, validate = matches }) {
@@ -23,6 +26,9 @@ export function createResourceExport({ api, getTarget, isCurrent, notify = () =>
     const token = revision, target = JSON.stringify(getTarget()), workspaceId = getTarget()?.workspaceId;
     const valid = () => active && token === revision && isCurrent() && target === JSON.stringify(getTarget());
     const source = makeSource(owner, resource); let grant;
+    const chooseAgain = () => {
+      if (valid()) void open(resource, owner, container, onSaved, { onPickerCancelled });
+    };
     try {
       grant = await api.choose(workspaceId, source);
       if (!valid()) {
@@ -41,7 +47,10 @@ export function createResourceExport({ api, getTarget, isCurrent, notify = () =>
         const panel = node("dialog"); panel.className = "plugin-resource-save";
         panel.setAttribute("aria-label", t("Save output as"));
         const status = node("p", failure(error)); status.setAttribute("role", "status");
-        panel.append(status, button("Close", clear)); panel.addEventListener("cancel", event => { event.preventDefault(); clear(); });
+        panel.append(status);
+        if (isConflict(error)) panel.append(button("Choose another location…", chooseAgain));
+        panel.append(button("Close", clear));
+        panel.addEventListener("cancel", event => { event.preventDefault(); clear(); });
         current = { dispose() { if (typeof panel.close === "function") panel.close(); panel.remove(); } };
         container.append(panel); if (typeof panel.showModal === "function") panel.showModal(); else panel.setAttribute("open", "");
       }
@@ -74,8 +83,10 @@ export function createResourceExport({ api, getTarget, isCurrent, notify = () =>
         if (valid() && !disposed) showSaved(result.receipt);
         else notify(t("A confirmed export finished after switching views. The saved file remains at the chosen destination."));
       } catch (error) {
-        if (valid() && !disposed) { status.textContent = failure(error); controls.append(check); }
-        else notify(t("Export could not be confirmed. Check the chosen destination before trying again; no write was retried."));
+        if (valid() && !disposed) {
+          status.textContent = failure(error);
+          controls.append(isConflict(error) ? button("Choose another location…", chooseAgain) : check);
+        } else notify(t("Export could not be confirmed. Check the chosen destination before trying again; no write was retried."));
       } finally { committing = false; if (valid() && !disposed) { close.disabled = false; close.textContent = t("Close"); } }
     }
     async function verify() {
