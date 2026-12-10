@@ -53,6 +53,7 @@ mod model_gateway_http;
 mod model_tools_http;
 mod notebook_routes;
 mod notes_backup_routes;
+mod notes_query_routes;
 mod notes_trash_routes;
 mod notes_create;
 mod notes_sync_task;
@@ -953,9 +954,7 @@ impl HostServer {
                 "/v2/plugin-tools/catalog/load",
                 post(plugin_tool_catalog::load),
             )
-            .route("/v2/notes", get(list_notes))
-            .route("/v2/notes/knowledge", get(list_note_knowledge))
-            .route("/v2/notes/changes", get(list_note_changes))
+            .merge(notes_query_routes::routes())
             .merge(notebook_routes::routes())
             .route("/v2/notes/move", post(move_note))
             .route("/v2/notes/note", get(get_note))
@@ -979,7 +978,6 @@ impl HostServer {
             .route("/v2/notes/import-external", post(import_external_notes).layer(DefaultBodyLimit::max(MAX_BACKUP_HTTP_BODY_BYTES)))
             .route("/v2/notes/import-markdown", post(import_markdown_note))
             .merge(notes_backup_routes::routes())
-            .route("/v2/notes/rebuild", post(rebuild_notes_index))
             .route(
                 "/v2/idphoto/layout",
                 post(layout_idphoto_http).layer(DefaultBodyLimit::max(MAX_IDPHOTO_HTTP_BODY_BYTES)),
@@ -1891,41 +1889,11 @@ struct PluginToolInvokeRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct NotesQuery {
-    workspace_id: String,
-    scene_id: String,
-    #[serde(default)]
-    notebook_id: Option<String>,
-    #[serde(default)]
-    query: Option<String>,
-    #[serde(default)]
-    tag: Option<String>,
-    #[serde(default)]
-    source_only: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct NoteQuery {
     workspace_id: String,
     scene_id: String,
     notebook_id: String,
     note_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NotesChangesQuery {
-    workspace_id: String,
-    scene_id: String,
-    #[serde(default)]
-    cursor: Option<String>,
-    #[serde(default = "default_note_changes_limit")]
-    limit: usize,
-}
-
-fn default_note_changes_limit() -> usize {
-    100
 }
 
 #[derive(Deserialize)]
@@ -2026,14 +1994,6 @@ struct ExportAllNotesQuery {
     scene_id: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RebuildNotesRequest {
-    workspace_id: String,
-    scene_id: String,
-    notebook_id: String,
-}
-
 async fn read_plugin_view_source(
     State(state): State<Arc<HostState>>,
     Query(query): Query<PluginViewQuery>,
@@ -2081,58 +2041,6 @@ async fn read_plugin_view_source(
         "sceneId": query.scene_id,
         "catalogRevision": revision,
         "view": document,
-    })))
-}
-
-async fn list_notes(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<NotesQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &query.scene_id, false)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes.scoped(&query.workspace_id).map_err(notes_api_error)?;
-    let snapshot = scoped
-        .list(
-            query.notebook_id.as_deref(),
-            query.query.as_deref(),
-            query.tag.as_deref(),
-            query.source_only,
-        )
-        .map_err(notes_api_error)?;
-    Ok(Json(
-        json!({ "schemaVersion": 1, "sceneId": query.scene_id, "snapshot": snapshot }),
-    ))
-}
-
-async fn list_note_knowledge(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<NotesQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &query.scene_id, false)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes.scoped(&query.workspace_id).map_err(notes_api_error)?;
-    let snapshot = scoped.knowledge().map_err(notes_api_error)?;
-    Ok(Json(json!({
-        "schemaVersion": 1,
-        "sceneId": query.scene_id,
-        "snapshot": snapshot,
-    })))
-}
-
-async fn list_note_changes(
-    State(state): State<Arc<HostState>>,
-    Query(query): Query<NotesChangesQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &query.scene_id, false)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes.scoped(&query.workspace_id).map_err(notes_api_error)?;
-    let snapshot = scoped
-        .changes(query.cursor.as_deref(), query.limit)
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({
-        "schemaVersion": 1,
-        "sceneId": query.scene_id,
-        "snapshot": snapshot,
     })))
 }
 
@@ -3389,21 +3297,6 @@ async fn import_markdown_note(
         .import_markdown(&request.notebook_id, &request.file_name, &request.markdown)
         .map_err(notes_api_error)?;
     Ok(Json(json!({ "note": note })))
-}
-
-async fn rebuild_notes_index(
-    State(state): State<Arc<HostState>>,
-    Json(request): Json<RebuildNotesRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    ensure_notes_authorized(&state, &request.scene_id, true)?;
-    let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
-    let scoped = notes
-        .scoped(&request.workspace_id)
-        .map_err(notes_api_error)?;
-    let report = scoped
-        .rebuild_index(&request.notebook_id)
-        .map_err(notes_api_error)?;
-    Ok(Json(json!({ "report": report })))
 }
 
 async fn list_plugin_capabilities(
@@ -6267,6 +6160,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(private_capture.status(), reqwest::StatusCode::FORBIDDEN);
+
+        let related = {
+            let vault = host.notes_vault().unwrap().scoped(workspace_id).unwrap();
+            let target = vault
+                .create_note(notebook_id, "Reference target", "Synthetic target", vec![], None, None)
+                .unwrap();
+            let source = vault
+                .create_note(notebook_id, "Reference source", "[[Reference target]]", vec![], None, None)
+                .unwrap();
+            (source.summary.id, target.summary.id)
+        };
+        let knowledge_request = |workspace| {
+            client
+                .get(format!("{}/v2/notes/knowledge", host.origin()))
+                .header("x-zicode-desktop-token", host.desktop_token())
+                .query(&[("workspaceId", workspace), ("sceneId", "programming")])
+        };
+        let knowledge: Value = knowledge_request(workspace_id)
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(knowledge["schemaVersion"], 1);
+        assert_eq!(knowledge["snapshot"]["links"][0]["fromNoteId"], related.0);
+        assert_eq!(knowledge["snapshot"]["links"][0]["toNoteId"], related.1);
+        let peer_knowledge: Value = knowledge_request(other_workspace)
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(peer_knowledge["snapshot"]["links"], json!([]));
+        {
+            let mut plugins = host.state.plugins.lock().unwrap();
+            plugins
+                .set_permission("programming", "com.zicode.notes", "storage.plugin", false)
+                .unwrap();
+        }
+        let denied_knowledge = knowledge_request(workspace_id).send().await.unwrap();
+        assert_eq!(denied_knowledge.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(
+            denied_knowledge.json::<Value>().await.unwrap()["error"]["code"],
+            "plugin_not_enabled"
+        );
 
         host.stop_and_wait().await.unwrap();
         remove_temp_dir_when_released(&temp).await;
