@@ -543,7 +543,7 @@ function ModelChannelPresets({ store }: { store: ConfigStore }) {
   const saving = store((state) => state.channelSaving);
   const open = store((state) => state.openChannelPreset);
   return (
-    <div className="settings-config-actions" role="group" aria-label={t("Model channel presets")}>
+    <fieldset className="settings-config-actions provider-channel-presets" aria-label={t("Model channel presets")}>
       {(Object.keys(modelChannelPresets) as ModelChannelPresetId[]).map((id) => (
         <button
           key={id}
@@ -555,7 +555,7 @@ function ModelChannelPresets({ store }: { store: ConfigStore }) {
           {t("Set up {provider}").replace("{provider}", modelChannelPresets[id].displayName)}
         </button>
       ))}
-    </div>
+    </fieldset>
   );
 }
 

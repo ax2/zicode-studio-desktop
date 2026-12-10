@@ -8,7 +8,7 @@ export async function fetchOpenAIModelIds(
   baseUrl: string,
   apiKey?: string,
   fetchImpl: typeof fetch = globalThis.fetch,
-  options: { maxModels?: number; redirect?: RequestRedirect } = {},
+  options: { path?: "models/user"; maxModels?: number; redirect?: RequestRedirect } = {},
 ): Promise<string[]> {
   let url: URL;
   try {
@@ -27,7 +27,7 @@ export async function fetchOpenAIModelIds(
   ) {
     throw new Error("Model channel URL must be HTTP(S) without credentials, query, or fragment.");
   }
-  const endpoint = `${url.href.replace(/\/+$/, "")}/models`;
+  const endpoint = `${url.href.replace(/\/+$/, "")}/${options.path ?? "models"}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20_000);
   try {

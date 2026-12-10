@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
 import { ConfigTab } from "./ConfigTab";
@@ -365,6 +365,8 @@ describe("settings config React tab", () => {
     render(<ConfigTab store={store} widgets={createSettingsWidgetsStore()} />);
     expect(screen.getByText("OpenAI")).toBeTruthy();
     expect(screen.getByText("team-proxy")).toBeTruthy();
+    const presets = screen.getByRole("group", { name: t("Model channel presets") });
+    expect(within(presets).getAllByRole("button")).toHaveLength(3);
     expect(document.getElementById("inline-config-textarea")).toBeTruthy();
     expect(document.getElementById("inline-models-textarea")).toBeTruthy();
     expect(document.querySelector(".api-model-row")?.getAttribute("data-model-id")).toBe("gpt-5.2");

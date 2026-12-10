@@ -793,6 +793,9 @@ function validateProviderId(value: unknown): string {
   return provider;
 }
 
+// The public OpenRouter catalog can return models even for an invalid key.
+const OPENROUTER_PRESET_CATALOG = { path: "models/user", maxModels: 1200, redirect: "error" } as const;
+
 function normalizeChannelModels(value: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(value) || value.length === 0) {
     throw new Error("at least one model is required");
@@ -1211,10 +1214,8 @@ export async function handlePicotConfig(
         if ((current ? channelRevision(current) : "") !== expectedRevision) {
           throw new Error("Model channel changed while syncing. Refresh and try again.");
         }
-        const found = await fetchOpenAIModelIds(preset.baseUrl, apiKey, globalThis.fetch, {
-          redirect: "error",
-          ...(provider === "openrouter-studio" ? { maxModels: 1200 } : {}),
-        });
+        const found = await fetchOpenAIModelIds(preset.baseUrl, apiKey, globalThis.fetch,
+          provider === "openrouter-studio" ? OPENROUTER_PRESET_CATALOG : { redirect: "error" });
         // OpenAI's general models endpoint also lists non-conversational products.
         const modelIds = provider === "openai-studio" ? found.filter((id) =>
           /^(?:gpt-(?:[0-9]|oss)|chatgpt-|o[1-9])/i.test(id)
@@ -1269,7 +1270,9 @@ export async function handlePicotConfig(
           throw new Error("Configure this channel's API key before discovering models.");
         }
         requireEnabledModelChannel(provider);
-        const models = await fetchOpenAIModelIds(baseUrl, apiKey);
+        const openRouterPreset = provider === "openrouter-studio" && matchesModelChannelPreset(provider, config);
+        const models = await fetchOpenAIModelIds(baseUrl, apiKey, globalThis.fetch,
+          openRouterPreset ? OPENROUTER_PRESET_CATALOG : undefined);
         const latest = readModelsDocument().providers[provider];
         if (!latest || channelRevision(latest) !== revision) {
           throw new Error("Model channel changed while syncing. Refresh and try again.");

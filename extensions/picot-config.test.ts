@@ -76,6 +76,14 @@ afterEach(() => {
 });
 
 describe("standard model channel presets", () => {
+  const catalogRegistry = () => ({
+    getApiKeyForProvider: vi.fn(async () => "fixture-access"),
+    getAll: () => [],
+    getAvailable: () => [],
+    getProviderAuthStatus: () => ({ configured: true }),
+    getProviderDisplayName: (provider: string) => provider,
+    refresh: () => undefined,
+  });
   it("uses the official GET, appends only chat IDs, and preserves the existing model and other channels", async () => {
     const { root, handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
     await handle("save_provider_channel", {
@@ -92,8 +100,9 @@ describe("standard model channel presets", () => {
       models: [{ id: "other" }],
     }, {});
     const listed = await handle("list_provider_channels", {}, {});
-    const { revision } = (listed.data as { channels: Array<{ provider: string; revision: string }> })
-      .channels.find(({ provider }) => provider === "openai-studio")!;
+    const revision = (listed.data as { channels: Array<{ provider: string; revision: string }> })
+      .channels.find(({ provider }) => provider === "openai-studio")?.revision;
+    expect(revision).toBeTruthy();
     const catalog = vi.fn(async () => Response.json({
       data: [ "gpt-5.2", "gpt-5.3", "text-embedding-3-small", "gpt-image-1", "gpt-4o-transcribe" ].map((id) => ({ id })),
     }));
@@ -115,6 +124,67 @@ describe("standard model channel presets", () => {
     });
     expect(config.providers.separate.models).toEqual([{ id: "other" }]);
     expect(readFileSync(settings, "utf8")).toBe(serialized);
+  });
+
+  it("validates and refreshes OpenRouter through its authenticated user catalog", async () => {
+    const { root, handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
+    const provider = "openrouter-studio";
+    await handle("save_provider_channel", {
+      provider, baseUrl: "https://openrouter.ai/api/v1", api: "openai-completions",
+      displayName: "Personalized label", models: [{ id: "example/existing-chat", contextWindow: 32000, maxTokens: 1024 }],
+    }, {});
+    const listed = await handle("list_provider_channels", {}, {});
+    const revision = (listed.data as { channels: Array<{ provider: string; revision: string }> })
+      .channels.find((entry) => entry.provider === provider)?.revision;
+    expect(revision).toBeTruthy();
+    const modelFile = join(root, "scene-agent", "models.json");
+    const original = readFileSync(modelFile, "utf8");
+    const fetchUser = vi.fn(async (_url: string, request: RequestInit) => {
+      const accepted = new Headers(request.headers).get("Authorization") === "Bearer fixture-access";
+      return accepted ? Response.json({ data: [{ id: "example/new-chat" }, { id: "example/existing-chat" }] })
+        : new Response(null, { status: 401 });
+    });
+    vi.stubGlobal("fetch", fetchUser);
+    expect(await handle("configure_provider_preset", {
+      provider, expectedRevision: revision, apiKey: "fixture-rejected",
+    }, {})).toMatchObject({ ok: false, error: expect.stringContaining("401") });
+    expect(readFileSync(modelFile, "utf8")).toBe(original);
+
+    expect(await handle("configure_provider_preset", {
+      provider, expectedRevision: revision, apiKey: "fixture-access",
+    }, {})).toMatchObject({ ok: true });
+    const configured = readFileSync(modelFile, "utf8");
+    expect(JSON.parse(configured).providers[provider]).toMatchObject({
+      displayName: "Personalized label", baseUrl: "https://openrouter.ai/api/v1", api: "openai-completions",
+      models: [{ id: "example/existing-chat", contextWindow: 32000, maxTokens: 1024 }, { id: "example/new-chat" }],
+    });
+
+    expect(await handle("discover_provider_models", { provider }, { modelRegistry: catalogRegistry() }))
+      .toMatchObject({ ok: true, data: { models: ["example/existing-chat", "example/new-chat"] } });
+    expect(readFileSync(modelFile, "utf8")).toBe(configured);
+    expect(fetchUser).toHaveBeenCalledTimes(3);
+    for (const [url, options] of fetchUser.mock.calls) {
+      expect(url).toBe("https://openrouter.ai/api/v1/models/user");
+      expect(options).toMatchObject({ method: "GET", redirect: "error" });
+    }
+  });
+
+  it("keeps manual discovery on the configured custom origin and refuses it as a preset", async () => {
+    const { handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
+    const provider = "openrouter-studio";
+    await handle("save_provider_channel", {
+      provider, baseUrl: "https://example.invalid/v1", api: "openai-completions",
+      models: [{ id: "custom-chat" }],
+    }, {});
+    const fixture = vi.fn(async () => Response.json({ data: [{ id: "custom-chat" }] }));
+    vi.stubGlobal("fetch", fixture);
+    expect(await handle("configure_provider_preset", {
+      provider, apiKey: "fixture-access",
+    }, {})).toMatchObject({ ok: false, error: expect.stringContaining("custom endpoint") });
+    expect(fixture).not.toHaveBeenCalled();
+    expect(await handle("discover_provider_models", { provider }, { modelRegistry: catalogRegistry() }))
+      .toMatchObject({ ok: true, data: { models: ["custom-chat"] } });
+    expect(fixture).toHaveBeenCalledExactlyOnceWith("https://example.invalid/v1/models", expect.objectContaining({ method: "GET" }));
   });
 
   it("reports a proxy failure without exposing upstream messages or saving the key", async () => {

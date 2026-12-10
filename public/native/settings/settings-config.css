@@ -52,6 +52,14 @@
   gap: var(--space-3);
 }
 
+.provider-channel-presets {
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  flex-wrap: wrap;
+}
+
 .provider-channel-list {
   display: flex;
   flex-direction: column;
