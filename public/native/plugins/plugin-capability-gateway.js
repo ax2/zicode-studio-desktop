@@ -74,6 +74,11 @@ export class PluginCapabilityGateway {
       commit: (workspaceId, owner, grantId) => nativeInvoke("commit_digest_file", { workspaceId, owner, grantId, confirmed: true }),
       cancel: (workspaceId, owner, grantId) => nativeInvoke("cancel_digest_file", { workspaceId, owner, grantId }),
     } : null;
+    this.jsonOriginal = typeof nativeInvoke === "function" ? {
+      choose: (workspaceId, owner) => nativeInvoke("select_json_original", { workspaceId, owner }),
+      commit: (workspaceId, owner, grantId) => nativeInvoke("commit_json_original", { workspaceId, owner, grantId, confirmed: true }),
+      cancel: (workspaceId, owner, grantId) => nativeInvoke("cancel_json_original", { workspaceId, owner, grantId }),
+    } : null;
     this.savedOutputs = createSavedOutputGateway({ fetchImpl, location, timeoutMs });
     this.resourceCalls = createResourceCallJournal();
     this.projectFiles = typeof pickProjectFile === "function" ? {

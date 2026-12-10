@@ -3,13 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "../../i18n.js";
 import { createPluginResourceSelection } from "./plugin-resource-selection.js";
 
-function setup(projectFiles) {
+function setup(projectFiles, jsonOriginal) {
   setLocale("en");
   vi.stubGlobal("crypto", webcrypto);
   document.body.innerHTML = '<main id="parent"></main>';
   const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const gateway = {
     ...(projectFiles ? { projectFiles } : {}),
+    ...(jsonOriginal ? { jsonOriginal } : {}),
     prepareResource: vi.fn(async () => ({ resourceId: id })),
     appendResource: vi.fn(async () => ({ uploadedBytes: 3 })),
     commitResource: vi.fn(async (access) => ({ ...access, confirmed: true, byteLength: 3 })),
@@ -21,6 +22,7 @@ function setup(projectFiles) {
     plugin: { id: "p", name: "Receiver", version: "1", capabilities: [{ id: "c", title: "Echo" }] },
     target: { instanceId: "r", sessionId: "s", workspaceId: "ws" },
     gateway,
+    chooseJsonOriginal: Boolean(jsonOriginal),
     isCurrent: () => true,
     onResource,
   });
@@ -49,6 +51,32 @@ afterEach(() => {
   setLocale("zh-CN");
 });
 describe("trusted file confirmation controls", () => {
+  it("confirms the selected native original once without giving it to the browser upload", async () => {
+    const owner = { runtimeId: "r", sessionId: "s", pluginId: "p", capabilityId: "c" };
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const access = { schemaVersion: 1, owner, resourceId: id, contentVersion: "a".repeat(64) };
+    const jsonOriginal = { choose: vi.fn(async () => ({
+      schemaVersion: 1, profile: "resource.local-file.native-selection.draft1", owner, expiresInSeconds: 120,
+      contentRead: false, confirmed: false, files: [{ name: "source $& {name}.json", byteLength: 3, grantId: id }],
+    })), commit: vi.fn(async () => ({ ...access, access, confirmed: true, profile: "resource.local-file.draft1", byteLength: 3 })),
+    cancel: vi.fn(async () => ({})) };
+    const options = setup(undefined, jsonOriginal);
+    const choose = [...document.querySelectorAll("button")].find(button => button.textContent === "Choose original JSON file…");
+    choose.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("source $& {name}.json"));
+    expect(jsonOriginal.commit).not.toHaveBeenCalled();
+    options.cancel.click();
+    expect(jsonOriginal.cancel).toHaveBeenCalledWith("ws", owner, id);
+    expect(options.confirm.disabled).toBe(true);
+    choose.click();
+    await vi.waitFor(() => expect(options.confirm.disabled).toBe(false));
+    options.confirm.click();
+    await vi.waitFor(() => expect(options.onResource).toHaveBeenCalledWith({ capabilityId: "c", resourceId: id, contentVersion: access.contentVersion }));
+    expect(jsonOriginal.commit).toHaveBeenCalledExactlyOnceWith("ws", owner, id);
+    expect(options.file.arrayBuffer).not.toHaveBeenCalled();
+    expect(options.gateway.prepareResource).not.toHaveBeenCalled();
+    options.controller.destroy();
+  });
   it("ignores a Studio file choice returned after sharing was canceled", async () => {
     let finishChoice;
     const projectFiles = {

@@ -113,6 +113,8 @@ mod host_router;
 mod host_server;
 mod idphoto;
 mod idphoto_picker;
+mod json_original_picker;
+use json_original_picker::{cancel_json_original, commit_json_original, select_json_original};
 use idphoto_picker::generate_idphoto_from_original;
 mod image_tools;
 mod metadata_store;
@@ -945,6 +947,9 @@ fn main() {
             select_checksum_files,
             select_digest_files,
             generate_idphoto_from_original,
+            select_json_original,
+            commit_json_original,
+            cancel_json_original,
             commit_digest_file,
             cancel_digest_file,
             select_digest_stream_files,

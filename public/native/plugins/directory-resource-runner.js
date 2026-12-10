@@ -233,6 +233,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
   crop?.setDisabled(true);
   const selectionOptions = { container: selectionContainer, plugin, target, gateway, catalogRevision: detail.revision, maxResources,
     markdownDraftMode, allowOriginalFile: fileDigest, nativeStream, includePreviewSource: Boolean(crop), showConfirmedSource: Boolean(jsonWorkflow),
+    chooseJsonOriginal: Boolean(jsonWorkflow) && tool.capabilityId === "devtools.json-file.format",
     ...(fullFileEncoding ? { maxBytes: 8 * 1024 * 1024 } : {}),
     ...(jsonFile ? { maxBytes: 1024 * 1024 } : {}),
     ...(detail.capability.executionProfile === "resource.wasi.image.ascii.v1" ? { maxBytes: 10 * 1024 * 1024 } : {}),

@@ -1,6 +1,6 @@
 import { t } from "../../i18n.js";
 import { uploadConfirmedResource } from "./plugin-resource-upload.js";
-import { confirmProjectResource, prepareProjectResource } from "./project-file-resource.js";
+import { confirmProjectResource, prepareNativeDigestSelection as prepareNativeFileSelection, prepareProjectResource } from "./project-file-resource.js";
 import { createProjectFileStatus } from "./project-file-status.js";
 import { createSavedOutputPicker } from "./saved-output-picker.js";
 
@@ -14,6 +14,7 @@ export function createPluginResourceSelection({
   catalogRevision,
   includePreviewSource,
   showConfirmedSource = false,
+  chooseJsonOriginal = false,
   maxBytes = 32 * 1024 * 1024,
 }) {
   const panel = document.createElement("section");
@@ -31,7 +32,7 @@ export function createPluginResourceSelection({
   const allowedSize = file => Number.isSafeInteger(file?.size) && file.size >= 0 && file.size <= maxBytes;
   const limitText = () => t("Choose a file up to {limit} MiB and a receiving tool.").replace("{limit}", String(maxBytes / (1024 * 1024)));
   let granted = null;
-  let projectGrant = null;
+  let pendingGrant = null;
   let entryPath = null;
   let entryRequest = 0;
   const label = document.createElement("strong");
@@ -65,6 +66,14 @@ export function createPluginResourceSelection({
   cancel.type = "button";
   cancel.className = "ui-button ui-button--secondary";
   const projectChoice = gateway.projectFiles ? document.createElement("button") : null;
+  const native = chooseJsonOriginal ? gateway.jsonOriginal : null;
+  const nativeChoice = native ? document.createElement("button") : null;
+  const nativeApi = native ? {
+    choose: owner => native.choose(target.workspaceId, owner),
+    commit: (owner, id) => native.commit(target.workspaceId, owner, id),
+    cancel: (owner, id) => native.cancel(target.workspaceId, owner, id),
+  } : null;
+  const apiFor = preview => preview.native ? nativeApi : gateway.projectFiles;
   function refreshOpenedFile() {
     if (!projectChoice || typeof gateway.projectFiles?.entry !== "function") return;
     const request = ++entryRequest;
@@ -83,48 +92,64 @@ export function createPluginResourceSelection({
     projectChoice.textContent = t("Choose from Studio files");
     refreshOpenedFile();
     window.addEventListener("zicode:entry-changed", refreshOpenedFile);
-    projectChoice.addEventListener("click", async () => {
-      if (uploading || !active || !isCurrent()) return;
-      clear();
-      uploading = true;
-      const token = ++revision;
-      const valid = () => active && token === revision && isCurrent();
-      const owner = { runtimeId: target.instanceId, sessionId: target.sessionId, pluginId: plugin.id, capabilityId: capability.value };
-      input.disabled = capability.disabled = projectChoice.disabled = true;
-      saved?.setDisabled(true);
-      panel.setAttribute("aria-busy", "true");
-      status.textContent = t("Choose a Studio file. It will only be shared after confirmation.");
-      try {
-        const preview = await prepareProjectResource({ api: gateway.projectFiles, workspaceId: target.workspaceId, owner, isCurrent: valid, relativePath: entryPath });
-        if (!preview) return;
-        if (!valid()) { void gateway.projectFiles.cancel(preview.owner, preview.grantId).catch(() => {}); return; }
-        projectGrant = preview;
-        selected = { name: preview.relativePath, size: preview.byteLength, projectPreview: preview };
-        status.textContent = !allowedSize(selected) ? limitText() : selectedFileStatus(selected);
-      } catch {
-        if (valid()) status.textContent = t("Could not select this file. Choose a Studio file again.");
-      } finally {
-        uploading = false;
-        if (active && isCurrent()) {
-          panel.removeAttribute("aria-busy");
-          input.disabled = capability.disabled = projectChoice.disabled = false;
-          saved?.setDisabled(false);
-          confirm.disabled = !allowedSize(selected) || !capability.value;
-        }
-      }
-    });
+    projectChoice.addEventListener("click", () => void chooseFile(false));
   }
-  function cancelProjectGrant() {
-    const preview = projectGrant;
-    projectGrant = null;
-    return preview ? gateway.projectFiles.cancel(preview.owner, preview.grantId).catch(() => {}) : Promise.resolve();
+  if (nativeChoice) {
+    nativeChoice.type = "button";
+    nativeChoice.className = "ui-button ui-button--secondary";
+    nativeChoice.textContent = t("Choose original JSON file…");
+    nativeChoice.addEventListener("click", () => void chooseFile(true));
+  }
+  function setInputBusy(value) {
+    input.disabled = capability.disabled = value;
+    if (projectChoice) projectChoice.disabled = value;
+    if (nativeChoice) nativeChoice.disabled = value;
+    saved?.setDisabled(value);
+  }
+  async function chooseFile(useNative) {
+    if (uploading || !active || !isCurrent()) return;
+    clear();
+    uploading = true;
+    const token = ++revision;
+    const valid = () => active && token === revision && isCurrent();
+    const owner = { runtimeId: target.instanceId, sessionId: target.sessionId, pluginId: plugin.id, capabilityId: capability.value };
+    setInputBusy(true);
+    panel.setAttribute("aria-busy", "true");
+    status.textContent = t(useNative ? "Choose an original JSON file. It will only be shared after confirmation." : "Choose a Studio file. It will only be shared after confirmation.");
+    try {
+      const preview = useNative
+        ? (await prepareNativeFileSelection({ api: nativeApi, owner, isCurrent: valid, minResources: 1, maxResources: 1 }))?.[0]
+        : await prepareProjectResource({ api: gateway.projectFiles, workspaceId: target.workspaceId, owner, isCurrent: valid, relativePath: entryPath });
+      if (!preview) {
+        if (useNative && valid()) status.textContent = "";
+        return;
+      }
+      if (!valid()) { void apiFor(preview).cancel(preview.owner, preview.grantId).catch(() => {}); return; }
+      pendingGrant = preview;
+      selected = { name: preview.name ?? preview.relativePath, size: preview.byteLength, filePreview: preview };
+      status.textContent = !allowedSize(selected) ? limitText() : selectedFileStatus(selected);
+    } catch {
+      if (valid()) status.textContent = t(useNative ? "Could not select the original JSON file. Choose the file again." : "Could not select this file. Choose a Studio file again.");
+    } finally {
+      uploading = false;
+      if (active && isCurrent()) {
+        panel.removeAttribute("aria-busy");
+        setInputBusy(false);
+        confirm.disabled = !allowedSize(selected) || !capability.value;
+      }
+    }
+  }
+  function cancelPendingGrant() {
+    const preview = pendingGrant;
+    pendingGrant = null;
+    return preview ? apiFor(preview).cancel(preview.owner, preview.grantId).catch(() => {}) : Promise.resolve();
   }
   cancel.textContent = t("Cancel file sharing");
   const saved = createSavedOutputPicker({ container: panel, gateway: gateway.savedOutputs, target, isCurrent,
     onSelect: file => {
       if (uploading || !active || !isCurrent()) return;
       fileStatus.clear();
-      cancelProjectGrant();
+      cancelPendingGrant();
       revision++; release(); selected = file; input.value = "";
       confirm.disabled = !allowedSize(file) || !capability.value;
       status.textContent = file && !allowedSize(file) ? limitText() : file ? selectedFileStatus(file) : "";
@@ -143,7 +168,7 @@ export function createPluginResourceSelection({
     });
   }
   function clear() {
-    const cancellation = cancelProjectGrant();
+    const cancellation = cancelPendingGrant();
     fileStatus.clear();
     revision += 1;
     saved?.clear();
@@ -159,7 +184,7 @@ export function createPluginResourceSelection({
   function selectLocalFile(file) {
     if (uploading || !active || !isCurrent()) return;
     fileStatus.clear();
-    cancelProjectGrant();
+    cancelPendingGrant();
     revision += 1;
     saved?.clear();
     release();
@@ -182,17 +207,17 @@ export function createPluginResourceSelection({
   input.addEventListener("change", () => selectLocalFile(input.files?.[0] ?? null));
   capability.addEventListener("change", () => {
     fileStatus.clear();
-    if (selected?.projectPreview) selected = null;
-    cancelProjectGrant();
+    if (selected?.filePreview) selected = null;
+    cancelPendingGrant();
     revision += 1;
     release();
     confirm.disabled =
       uploading || !allowedSize(selected) || !capability.value;
   });
   cancel.addEventListener("click", () => {
-    const preview = projectGrant;
+    const preview = pendingGrant;
     const cancellation = clear(), token = revision;
-    if (preview) void cancellation.then(() => {
+    if (preview && !preview.native) void cancellation.then(() => {
       if (active && token === revision && isCurrent()) void fileStatus.check(preview);
     });
     status.textContent = uploading ? t("File sharing canceled. Waiting for preparation to finish.") : t("File sharing canceled.");
@@ -210,19 +235,16 @@ export function createPluginResourceSelection({
       capabilityId: capability.value,
     };
     confirm.disabled = true;
-    input.disabled = true;
-    capability.disabled = true;
-    if (projectChoice) projectChoice.disabled = true;
-    saved?.setDisabled(true);
+    setInputBusy(true);
     panel.setAttribute("aria-busy", "true");
     status.textContent = t("Preparing the confirmed file…");
-    const preview = selected.projectPreview;
+    const preview = selected.filePreview;
     const sourceName = selected.name;
     let checkAfterFailure = false;
     try {
       // Retain the grant while commit is in flight so Cancel/destroy can request
       // cooperative Host read cancellation. Late successful resources are revoked.
-      const result = preview ? await confirmProjectResource({ api: gateway.projectFiles, preview, gateway, isCurrent: valid }) : await uploadConfirmedResource({
+      const result = preview ? await confirmProjectResource({ api: apiFor(preview), preview, gateway, isCurrent: valid }) : await uploadConfirmedResource({
         file: selected,
         owner,
         gateway,
@@ -235,7 +257,7 @@ export function createPluginResourceSelection({
               .replace("{total}", total);
         },
       });
-      if (projectGrant === preview) projectGrant = null;
+      if (pendingGrant === preview) pendingGrant = null;
       if (!valid()) {
         void gateway.revokeResource(result.access).catch(() => {});
         return;
@@ -248,32 +270,31 @@ export function createPluginResourceSelection({
         : t("Confirmed file shared. You can revoke it with Cancel.");
     } catch {
       if (valid()) {
-        checkAfterFailure = Boolean(preview);
+        checkAfterFailure = Boolean(preview && !preview.native);
+        if (preview?.native) selected = null;
         if (!preview && input.value) {
           // Reselecting the same file only fires change after the failed pick is cleared.
           input.value = "";
           selected = null;
         }
-        status.textContent = t(preview ? "File sharing response was not confirmed. Check preparation status before selecting again." : "File sharing failed. Select the file again to retry.");
+        status.textContent = t(checkAfterFailure ? "File sharing response was not confirmed. Check preparation status before selecting again." : "File sharing failed. Select the file again to retry.");
       }
     } finally {
-      const cancellation = cancelProjectGrant();
+      const cancellation = cancelPendingGrant();
       if (checkAfterFailure) void cancellation.then(() => { if (valid()) void fileStatus.check(preview); });
-      if (!valid()) fileStatus.refresh(preview);
+      if (!valid() && !preview?.native) fileStatus.refresh(preview);
       uploading = false;
       if (active && isCurrent()) {
         if (!valid()) status.textContent = t("File sharing canceled.");
         panel.removeAttribute("aria-busy");
-        input.disabled = false;
-        capability.disabled = false;
-        if (projectChoice) projectChoice.disabled = false;
-        saved?.setDisabled(false);
+        setInputBusy(false);
       }
     }
   });
   panel.prepend(label, description, input, capability);
   if (showConfirmedSource && capability.options.length === 1) capability.hidden = true;
   if (projectChoice) capability.after(projectChoice);
+  if (nativeChoice) capability.after(nativeChoice);
   panel.append(confirm, cancel, status);
   panel.append(fileStatus.element);
   container.prepend(panel);

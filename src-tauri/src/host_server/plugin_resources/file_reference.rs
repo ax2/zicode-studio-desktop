@@ -139,6 +139,9 @@ impl OriginalFile {
         let file = self.open()?;
         let identity = local_file::files::object_id(&file);
         let bytes = local_file::files::snapshot_opened(file, &self.stamp, control)?;
+        if self.picked_directory.is_some() {
+            self.verify_file()?;
+        }
         Ok((bytes, identity))
     }
 
