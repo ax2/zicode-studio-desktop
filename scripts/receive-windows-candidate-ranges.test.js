@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 
 const windows = process.platform === "win32" ? it : it.skip;
 
-windows("resumes each stored candidate range and changes the archive only after its digest matches", () => {
+windows("reports each concurrent candidate range and preserves resume and digest checks", async () => {
   const script = `
 $ErrorActionPreference = 'Stop'
 $parseErrors = $null
@@ -11,7 +11,8 @@ $ast = [Management.Automation.Language.Parser]::ParseFile(
   (Join-Path $PWD 'scripts/receive-windows-candidate.ps1'), [ref]$null, [ref]$parseErrors
 )
 if ($parseErrors) { throw 'Production receiver did not parse.' }
-$names = @('Copy-ParallelCandidateRanges', 'Get-CandidateRangeStage', 'Clear-CandidateRangeStage', 'Add-CandidateRangeDigest')
+$names = @('Copy-ParallelCandidateRanges', 'Get-CandidateRangeStage', 'Clear-CandidateRangeStage',
+  'Add-CandidateRangeDigest', 'Write-CandidateRangeProgress')
 $functions = $ast.EndBlock.Statements | Where-Object {
   $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in $names
 }
@@ -19,10 +20,15 @@ $functions = $ast.EndBlock.Statements | Where-Object {
 function Read-DownloadBytes {}
 function Copy-ArchiveRange(
     $OutputStream, [long]$ExpectedSize, [long]$ArtifactId,
-    [long]$RangeStart = 0, [long]$RangeEnd = -1, [switch]$Quiet
+    [long]$RangeStart = 0, [long]$RangeEnd = -1, [switch]$Quiet, [int]$ProgressPart
 ) {
   $content = [Text.Encoding]::ASCII.GetBytes('abcdefghijklmnop')
-  if ($ExpectedSize -ne $content.Length -or !$Quiet) { throw 'Unexpected test range.' }
+  $expectedPart = if ($ArtifactId -eq 5) { 0 } elseif ($RangeStart -eq 5) { 1 } else { 2 }
+  if ($ExpectedSize -ne $content.Length -or !$Quiet -or $ProgressPart -ne $expectedPart) { throw 'Unexpected test range.' }
+  # The parent releases this reader only after observing the other real worker's bytes.
+  if ($ArtifactId -eq 1 -and $RangeStart -eq 5 -and [Console]::ReadLine() -cne 'continue') {
+    throw 'The live progress observation was not acknowledged.'
+  }
   $received = $OutputStream.Length
   $trace = Join-Path $env:ZICODE_TEST_CANDIDATE_TRACE "$ArtifactId-$RangeStart.log"
   [IO.File]::AppendAllText($trace, "$received,")
@@ -46,20 +52,20 @@ $encoding = [Text.Encoding]::ASCII
 $expected = $encoding.GetBytes('abcdefghijklmnop')
 $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($expected))
 try {
-  $results = foreach ($artifact in 1,2,3,4) {
+  $results = foreach ($artifact in 1,2,3,4,5) {
     $archive = [IO.MemoryStream]::new()
     $stage = Join-Path $root.FullName "$artifact.ranges"
     try {
       $archive.Write($encoding.GetBytes('abcde'))
       $firstError = $null
-      try { Copy-ParallelCandidateRanges $archive 16 $artifact $stage $digest }
+      try { Copy-ParallelCandidateRanges $archive 16 $artifact $stage $digest -ShowProgress:($artifact -ne 5) }
       catch { $firstError = $_.Exception.Message }
       $initial = $encoding.GetString($archive.ToArray())
       if ($artifact -in @(2,3)) {
         # An interrupted copy may have expanded the archive past its stored prefix.
         $archive.Position = $archive.Length
         $archive.Write($encoding.GetBytes('zz'))
-        Copy-ParallelCandidateRanges $archive 16 $artifact $stage $digest
+        Copy-ParallelCandidateRanges $archive 16 $artifact $stage $digest -ShowProgress
       }
       $first = [IO.File]::ReadAllText((Join-Path $root.FullName "$artifact-5.log"))
       $second = [IO.File]::ReadAllText((Join-Path $root.FullName "$artifact-10.log"))
@@ -87,20 +93,42 @@ try {
   [IO.Directory]::Delete($root.FullName, $true)
 }
 `;
-  const report = execFileSync(
-    "pwsh.exe",
-    ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
-    { encoding: "utf8", timeout: 20_000, windowsHide: true },
-  );
-  const { cases, linked } = JSON.parse(report);
+  const { stdout, stderr } = await new Promise((resolve, reject) => {
+    const child = execFile(
+      "pwsh.exe",
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+      { encoding: "utf8", timeout: 10_000, windowsHide: true },
+      (error, stdout, stderr) => {
+        if (error) reject(error);
+        else resolve({ stdout, stderr });
+      },
+    );
+    let diagnostics = "";
+    child.stderr.on("data", (chunk) => {
+      diagnostics += chunk;
+      if (
+        diagnostics.includes("artifact 1 range 1/2: 0 / 5 bytes written") &&
+        diagnostics.includes("artifact 1 range 2/2: 6 / 6 bytes written") &&
+        !child.stdin.writableEnded
+      ) {
+        child.stdin.end("continue\n");
+      }
+    });
+  });
+  const { cases, linked } = JSON.parse(stdout);
+  expect(stderr).toContain("artifact 2 range 2/2: 2 / 6 bytes written");
+  expect(stderr).toContain("artifact 3 range 1/2: 1 / 5 bytes written");
+  expect(stderr).toContain("artifact 4 range 1/2: 5 / 5 bytes written");
+  expect(stderr).not.toContain("artifact 5");
   expect(cases).toEqual([
     { initial: "abcdefghijklmnop", final: "abcdefghijklmnop", error: null, first: "0,", second: "0,", storedBeforeCleanup: true, cleaned: true },
     { initial: "abcde", final: "abcdefghijklmnop", error: expect.stringContaining("resume both stored ranges"), first: "0,", second: "0,2,", storedBeforeCleanup: true, cleaned: true },
     { initial: "abcde", final: "abcdefghijklmnop", error: expect.stringContaining("resume both stored ranges"), first: "0,1,", second: "0,", storedBeforeCleanup: true, cleaned: true },
     { initial: "abcde", final: "abcde", error: expect.stringContaining("did not match the approved SHA-256"), first: "0,", second: "0,", storedBeforeCleanup: false, cleaned: true },
+    { initial: "abcdefghijklmnop", final: "abcdefghijklmnop", error: null, first: "0,", second: "0,", storedBeforeCleanup: true, cleaned: true },
   ]);
   expect(linked).toEqual({ error: expect.stringContaining("Unexpected entry"), unrelated: "unrelated bytes" });
-});
+}, 15_000);
 
 windows("selects a prepared Windows installer only when both receipts exist and the installer is unique", () => {
   const script = `
