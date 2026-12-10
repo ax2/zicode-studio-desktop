@@ -438,6 +438,7 @@ export function setupFinanceWorkbench({
     if (nextScope !== currentScope) {
       currentScope = nextScope;
       scopeEpoch += 1;
+      sessionEntry.getState().reset();
       paperRequest += 1;
       commit({
         sceneId,
