@@ -135,7 +135,8 @@ pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
             entry.record.name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
             entry.record.partial_path = Some(staging.to_string_lossy().into_owned());
             entry.staging = Some(staging.clone());
-            entry.last_progress = (entry.record.received > 0).then(Instant::now);
+            // An approved operation can stall before its first body byte.
+            entry.last_progress = Some(Instant::now());
             (args, deferral, entry.record.clone())
         };
         self.emit(record);
