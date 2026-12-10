@@ -1,0 +1,56 @@
+import { t } from "../../i18n.js";
+import { orderBookmarkRows } from "./browser-bookmarks-data.js";
+
+function element(tag, label) {
+  const node = document.createElement(tag);
+  if (label) node.textContent = t(label);
+  return node;
+}
+
+// The Host validates parent relationships. Render static text and checkbox controls only.
+export function createBookmarkSyncTree({ folders, bookmarks }, { selectable = false, onSelection = () => {} } = {}) {
+  const group = element("fieldset");
+  group.className = "browser-bookmark-sync-tree";
+  group.append(element("legend", selectable ? "Select bookmarks and folders" : "Bookmarks in this transfer"));
+  const entries = new Map(), inputs = new Map();
+  function add(entry, parent) {
+    if (!entries.has(parent)) entries.set(parent, []);
+    entries.get(parent).push(entry);
+  }
+  folders.forEach(folder => add(folder, folder.parentId));
+  bookmarks.forEach(bookmark => add(bookmark, bookmark.folderId));
+  const selection = () => [...inputs].filter(([, input]) => input.checked).map(([id]) => id);
+  function children(parent) {
+    const list = element("ul");
+    for (const entry of (entries.get(parent) ?? []).sort(orderBookmarkRows)) {
+      const row = element("li");
+      const label = element(selectable ? "label" : "div");
+      if (selectable) {
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.onchange = () => onSelection(selection());
+        inputs.set(entry.id, check);
+        label.append(check);
+      }
+      const title = element("span");
+      title.textContent = entry.title;
+      label.append(title);
+      if (entry.url) {
+        const url = element("code");
+        url.textContent = entry.url;
+        label.append(url);
+      }
+      row.append(label);
+      if (entries.has(entry.id)) row.append(children(entry.id));
+      list.append(row);
+    }
+    return list;
+  }
+  if (folders.length || bookmarks.length) {
+    if (selectable) group.append(element("p", "Parent folders are included with selected entries."));
+    group.append(children(null));
+  } else {
+    group.append(element("p", "This browser window has no bookmarks."));
+  }
+  return { element: group, selection };
+}
