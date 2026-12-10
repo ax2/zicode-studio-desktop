@@ -19,23 +19,6 @@ export function disconnectAccount(invoke: Invoke, account: MailAccount, clearCac
   });
 }
 
-async function forgetAccountCredentials(invoke: Invoke, account: MailAccount, isCurrent: () => boolean) {
-  let failed = false;
-  try {
-    await disconnectAccount(invoke, account, false);
-  } catch {
-    failed = true;
-  }
-  if (account.provider === "gmail" && isCurrent()) {
-    try {
-      await invoke({ kind: "clearClient", accountId: account.id });
-    } catch (error) {
-      if (!String(error).includes("gmail_credentials_disabled")) failed = true;
-    }
-  }
-  return failed;
-}
-
 export async function removeManagedAccount({
   invoke, provider, target, confirmDrafts, isCurrent, onDraftCount, onDisconnect,
 }: {
@@ -59,9 +42,24 @@ export async function removeManagedAccount({
   // checks again in case another window saves a draft in the meantime.
   if (!confirmDrafts && await refreshDraftCount()) throw Error("mail_account_has_drafts");
   if (!isCurrent()) return false;
-  const credentialsFailed = provider ? await forgetAccountCredentials(provider, target, isCurrent) : false;
-  if (!isCurrent()) return false;
+  let revocationUnconfirmed = false;
   try {
+    if (provider) {
+      try {
+        const receipt = await disconnectAccount(provider, target, false);
+        if (!isCurrent()) return false;
+        if (target.provider === "gmail") {
+          revocationUnconfirmed = receipt.revoked === false;
+          await provider({ kind: "clearClient", accountId: target.id }).catch(error => {
+            if (String(error).replace(/^Error:\s*/, "") !== "gmail_credentials_disabled") throw error;
+          });
+        }
+      } catch {
+        // Keep the account ID available to retry cleanup of its saved credentials.
+        throw Error("mail_account_credentials_not_cleared");
+      }
+    }
+    if (!isCurrent()) return false;
     await invoke({ kind: "removeAccount", account: target.id, confirmDrafts });
   } catch (reason) {
     if (isCurrent() && String(reason).includes("mail_account_has_drafts")) {
@@ -71,5 +69,5 @@ export async function removeManagedAccount({
   } finally {
     if (provider && isCurrent()) onDisconnect();
   }
-  return credentialsFailed;
+  return revocationUnconfirmed;
 }

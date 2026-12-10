@@ -213,7 +213,7 @@ export default {
   "Remove {account} from Mail? Its local settings, cached mail and draft copies will be deleted. Other accounts and server mail are unaffected.": "从邮箱中移除 {account}？此账号的本地设置、缓存邮件和草稿副本将被删除。其他账号和服务器上的邮件不受影响。",
   "This also permanently deletes {count} unsent local draft(s) and their attachments.": "同时将永久删除 {count} 封未发的本地草稿及其附件。",
   "This account has unsent drafts. Review them before removing the account.": "此账号还有未发草稿，请确认草稿后再移除账号。",
-  "Account removed, but its saved credentials could not be fully cleared.": "该账号已移除，但无法清除全部已保存的凭据。",
+  "Could not clear saved credentials. The account was kept so you can retry.": "无法清除已保存的凭据，已保留账号以便重试。",
   "Open mailbox {address} ({provider})": "打开邮箱 {address}（{provider}）",
   "Select a mailbox": "选择邮箱",
   "The account was added. Reopen Mail to refresh the local account list.": "账号已添加。重新打开邮箱可刷新本地账号列表。",
