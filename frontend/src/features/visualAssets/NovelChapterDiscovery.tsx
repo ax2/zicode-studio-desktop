@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { t } from "../../shared/i18n";
 import { type CharacterFacet, characterFacets } from "./characterFacets";
 import { type Chapter, NovelChapterPicker } from "./NovelChapterPicker";
 import { NovelChapterWatch } from "./NovelChapterWatch";
 import type { CharacterRequest } from "./useCharacterRecords";
+
+import { useScopedConfirmation } from "./use-scoped-confirmation";
 
 const statuses = {
   new: "No draft for this chapter and facet",
@@ -38,6 +40,9 @@ export function NovelChapterDiscovery({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const blocked = disabled || busy || !!chapter;
+  const closeScope = useMemo(() => ({ request, characterId, chapter, disabled, editorBusy }),
+    [request, characterId, chapter, disabled, editorBusy]);
+  const closing = useScopedConfirmation(closeScope);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -208,10 +213,9 @@ export function NovelChapterDiscovery({
           <button
             type="button"
             className="ui-button"
-            disabled={disabled || editorBusy}
+            disabled={disabled || editorBusy || closing.pending}
             onClick={() => {
-              if (window.confirm(t("Close this chapter editor and discard any unsaved draft?")))
-                setChapter(undefined);
+              void closing.confirm(t("Close this chapter editor and discard any unsaved draft?"), () => setChapter(undefined));
             }}
           >
             {t("Close current chapter editor")}
@@ -222,7 +226,7 @@ export function NovelChapterDiscovery({
             characterName={characterName}
             request={request}
             onBusyChange={setEditorBusy}
-            disabled={disabled}
+            disabled={disabled || closing.pending}
             onSaved={() => {
               setChapter(undefined);
               setPage(undefined);

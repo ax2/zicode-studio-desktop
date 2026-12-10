@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { setLocale } from "../../shared/i18n";
 import { ImageModelSettings } from "./ImageModelSettings";
 import { SavedImageModels } from "./SavedImageModels";
@@ -8,7 +8,7 @@ import type { ImageSettings } from "./outfit-types";
 
 const original: ImageSettings = { baseUrl: "https://images.example.org/v1", model: "image-existing", requiresKey: true, size: "auto", quality: "auto" };
 const second: ImageSettings = { ...original, baseUrl: "http://127.0.0.1:8188/v1", model: "local-manual", requiresKey: false };
-afterEach(() => { cleanup(); setLocale("zh-CN"); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); setLocale("zh-CN"); vi.restoreAllMocks(); });
 
 it("distinguishes a missing current credential from changing the endpoint", () => {
   setLocale("en");
@@ -204,4 +204,42 @@ it("clears a pending key when the endpoint stops requiring one", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save image model settings" }));
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
   expect(request).toHaveBeenCalledWith({ kind: "saveSettings", settings: noKey, apiKey: null });
+});
+
+it("only removes the selected profile after a current confirmation", async () => {
+  setLocale("en");
+  const settings = { profiles: [{ id: "selected", name: "Local", settings: original }], selectedProfileId: "selected" };
+  const request = vi.fn(async (action: Record<string, unknown>) =>
+    action.kind === "modelProfiles" ? settings : { settings: original, selectedProfileId: null });
+  const next = vi.fn(request.getMockImplementation()!);
+  const props = { settings: original, apiKey: "", disabled: false, onSaved: vi.fn(), onEdit: vi.fn(), onBusyChange: vi.fn() };
+  const view = render(<SavedImageModels {...props} request={request} />);
+  fireEvent.click(screen.getByRole("button", { name: "Load saved models" }));
+  await screen.findByRole("option", { name: /Local/ });
+  let answer!: (allowed: boolean) => void;
+  const confirm = vi.fn(() => new Promise<boolean>(resolve => { answer = resolve; }));
+  vi.stubGlobal("confirm", confirm);
+  const remove = screen.getByRole("button", { name: "Remove saved model" });
+  fireEvent.click(remove);
+  fireEvent.click(remove);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(1);
+  await act(async () => answer(false));
+  expect(props.onEdit).not.toHaveBeenCalled();
+  fireEvent.click(remove);
+  view.rerender(<SavedImageModels {...props} request={next} />);
+  await act(async () => answer(true));
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(next).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Load saved models" }));
+  await waitFor(() => expect(remove.closest("fieldset")?.disabled).toBe(false));
+  fireEvent.click(remove);
+  await act(async () => answer(true));
+  expect(next.mock.calls.filter(([action]) => action.kind === "removeModelProfile")).toEqual([
+    [{ kind: "removeModelProfile", id: "selected", confirmed: true }],
+  ]);
+  fireEvent.click(remove);
+  view.unmount();
+  await act(async () => answer(true));
+  expect(next.mock.calls.filter(([action]) => action.kind === "removeModelProfile")).toHaveLength(1);
 });
