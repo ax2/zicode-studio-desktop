@@ -75,14 +75,14 @@ function afterPaint() {
   });
 }
 
-const moreAppsSelector = "[data-mobile-activity-menu]:not([hidden])";
+const launcherOverlaySelector = "[data-mobile-activity-menu]:not([hidden]), #command-palette:not(.hidden)";
 const isVisible = element => Boolean(element?.getClientRects().length) && getComputedStyle(element).visibility !== "hidden";
 
-export function browserMoreAppsOpen() {
-  return isVisible(document.querySelector(moreAppsSelector));
+export function browserLauncherOverlayOpen() {
+  return Array.from(document.querySelectorAll(launcherOverlaySelector)).some(isVisible);
 }
 
 export function browserOverlayOpen() {
-  return [...document.querySelectorAll("dialog[open], .quick-tools-menu[open], .browser-options[open], .browser-tab-menu:not([hidden]), [aria-modal='true'], #command-palette:not(.hidden), #command-palette-overlay:not(.hidden), #sidebar-overlay.visible, " + moreAppsSelector)]
+  return [...document.querySelectorAll("dialog[open], .quick-tools-menu[open], .browser-options[open], .browser-tab-menu:not([hidden]), [aria-modal='true'], #command-palette-overlay:not(.hidden), #sidebar-overlay.visible, " + launcherOverlaySelector)]
     .some(isVisible);
 }

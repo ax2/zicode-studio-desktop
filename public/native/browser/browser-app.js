@@ -11,7 +11,7 @@ import { createBrowserTabIcon } from "./browser-tab-icon.js";
 import { createBrowserFullscreen } from "./browser-fullscreen.js";
 import { showBrowserTabSearch } from "./browser-tab-search.js";
 import { createBrowserTabStrip } from "./browser-tab-strip.js";
-import { createBrowserOverlayPreview, browserMoreAppsOpen, browserOverlayOpen } from "./browser-overlay-preview.js";
+import { createBrowserOverlayPreview, browserLauncherOverlayOpen, browserOverlayOpen } from "./browser-overlay-preview.js";
 import { createBrowserPopups, insertBrowserLinkedTab } from "./browser-popups.js";
 import { observeBrowserWindow } from "./browser-window-state.js";
 import { createHiddenBrowserView, isBrowserViewportMismatch, withBrowserViewportRetry } from "./browser-viewport-retry.js";
@@ -40,7 +40,7 @@ import { NotesGateway } from "../plugins/notes-gateway.js";
 import { createBrowserNoteWriter } from "./browser-note-snapshot.js";
 import { t } from "../../i18n.js";
 
-const MORE_APPS_PREVIEW_WAIT_MS = 96;
+const LAUNCHER_PREVIEW_WAIT_MS = 96;
 
 export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   listen = globalThis.__TAURI__?.event?.listen, nativeWindow = globalThis.__TAURI__?.window?.getCurrentWindow?.(), notify = () => {}, getTarget = () => null, onPrepareDraft, canOpenDraftConversation, openDraftConversation, onTranslateSelection, modelGateway } = {}) {
@@ -165,7 +165,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     cancel: request => control({ kind: "cancelPopup", request }).catch(() => {}),
     blocked: () => report(t("Popup blocked")),
   });
-  async function hide(preserve = false, stillNeeded = () => true, prioritizeMoreApps = false) {
+  async function hide(preserve = false, stillNeeded = () => true, boundedPreview = false) {
     if (preserve && selected() && pageAvailable(active) && lastSurface) {
       const tab = active;
       try {
@@ -173,15 +173,14 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
         await surface.settled();
         if (!lastSurface || active !== tab || !stillNeeded()) return;
         const pageVersion = pageVersions.get(tab);
-        // The applications menu occupies space above the native browser.
-        // Give a fast preview time to paint without letting CapturePreview
-        // delay interaction when the renderer is slow.
-        const shown = await preview.show(tab, prioritizeMoreApps ? {
-          maxWaitMs: MORE_APPS_PREVIEW_WAIT_MS,
-          stillNeeded: () => stillNeeded() && !surfaceUnavailable() && browserMoreAppsOpen() &&
+        // Let a fast preview paint behind a launcher without blocking
+        // keyboard or pointer interaction on a slow native capture.
+        const shown = await preview.show(tab, boundedPreview ? {
+          maxWaitMs: LAUNCHER_PREVIEW_WAIT_MS,
+          stillNeeded: () => stillNeeded() && !surfaceUnavailable() && browserLauncherOverlayOpen() &&
             pageVersions.get(tab) === pageVersion,
         } : undefined);
-        if (!shown && !prioritizeMoreApps) return;
+        if (!shown && !boundedPreview) return;
       } catch (error) { if (active === tab && stillNeeded()) report(error); }
       if (active !== tab || !stillNeeded()) {
         void preview.releaseWhenPresented(() => !blocked() && Boolean(lastSurface));
@@ -206,7 +205,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     const r = bounds();
     if (!selected()) finishStartup();
     if (blocked() || r.width < 1 || r.height < 1 || !selected()) {
-      if (lastSurface) await hide(!browserWindow.minimized && overlayOpen(), blocked, browserMoreAppsOpen());
+      if (lastSurface) await hide(!browserWindow.minimized && overlayOpen(), blocked, browserLauncherOverlayOpen());
       return;
     }
     if (crashedTabs.has(active)) {

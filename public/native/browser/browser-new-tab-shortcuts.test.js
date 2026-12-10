@@ -342,13 +342,28 @@ function showMoreApps() {
   return menu;
 }
 
-it("hides the native browser for More Apps before a stalled preview returns", async () => {
+const launcherOverlays = [
+  { name: "More Apps", open: showMoreApps, close: menu => { menu.hidden = true; } },
+  {
+    name: "Command Palette",
+    open: () => {
+      const palette = document.createElement("section");
+      palette.id = "command-palette";
+      palette.getClientRects = () => [{ width: 550, height: 340 }];
+      document.body.append(palette);
+      return palette;
+    },
+    close: palette => palette.classList.add("hidden"),
+  },
+];
+
+it.each(launcherOverlays)("hides the native browser for $name before a stalled preview returns", async ({ open, close }) => {
   let finishCapture;
   const snapshot = vi.fn(() => new Promise(resolve => { finishCapture = resolve; }));
   const { host, calls } = setup({ snapshot });
   await waitFor(() => expect(calls("present").at(-1)?.tab).toBe(page.id));
 
-  const menu = showMoreApps();
+  const menu = open();
   try {
     await waitFor(() => expect(calls("snapshot")).toHaveLength(1));
     await waitFor(() => expect(calls("hide")).toHaveLength(1), { timeout: 300 });
@@ -356,7 +371,7 @@ it("hides the native browser for More Apps before a stalled preview returns", as
     await new Promise(resolve => setTimeout(resolve, 40));
     expect(host.querySelector(".browser-overlay-preview")).toBeNull();
 
-    menu.hidden = true;
+    close(menu);
     await waitFor(() => expect(calls("present").map(entry => entry.tab)).toEqual([page.id, page.id]));
     expect(calls("hide")).toHaveLength(1);
   } finally {
@@ -395,13 +410,13 @@ it("keeps browser menu previews available after the More Apps preview timed out"
   }
 });
 
-it("avoids a delayed hide when More Apps is dismissed during capture", async () => {
+it.each(launcherOverlays)("avoids a delayed hide when $name is dismissed during capture", async ({ open, close }) => {
   let finishCapture;
   const { host, calls } = setup({ snapshot: () => new Promise(resolve => { finishCapture = resolve; }) });
   await waitFor(() => expect(calls("present").at(-1)?.tab).toBe(page.id));
-  const menu = showMoreApps();
+  const menu = open();
   await waitFor(() => expect(finishCapture).toBeTypeOf("function"));
-  menu.hidden = true;
+  close(menu);
   finishCapture("data:image/jpeg;base64,AA==");
   await new Promise(resolve => setTimeout(resolve, 48));
   expect(calls("hide")).toHaveLength(0);
