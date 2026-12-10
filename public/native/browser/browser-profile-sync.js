@@ -21,7 +21,7 @@ function node(tag, text) {
 function button(label, action, primary = false) {
   const control = node("button", label);
   control.type = "button";
-  control.className = "ui-button ui-button--" + (primary ? "primary" : "secondary");
+  control.className = `ui-button ui-button--${primary ? "primary" : "secondary"}`;
   control.onclick = action;
   return control;
 }
@@ -53,7 +53,7 @@ function renderChanges(changes) {
     const description = node("dd");
     description.textContent = current === undefined
       ? settingValue(field, value)
-      : settingValue(field, current) + " → " + settingValue(field, value);
+      : `${settingValue(field, current)} → ${settingValue(field, value)}`;
     list.append(description);
   }
   return list;
@@ -138,7 +138,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     profile.textContent = peerProfileId;
     information.append(document.createTextNode(" "), profile);
     const selected = node("p", "Selected profile");
-    selected.append(document.createTextNode(" · " + target.selectedOptions[0].textContent));
+    selected.append(document.createTextNode(` · ${target.selectedOptions[0].textContent}`));
     const approve = button(approvals[details.kind], () => void run(async () => {
       const approved = await call("approve", {
         reviewId, fingerprint: peerFingerprint, confirmed: peer.input.checked,

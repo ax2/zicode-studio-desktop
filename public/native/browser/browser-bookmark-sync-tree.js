@@ -17,8 +17,8 @@ export function createBookmarkSyncTree({ folders, bookmarks }, { selectable = fa
     if (!entries.has(parent)) entries.set(parent, []);
     entries.get(parent).push(entry);
   }
-  folders.forEach(folder => add(folder, folder.parentId));
-  bookmarks.forEach(bookmark => add(bookmark, bookmark.folderId));
+  for (const folder of folders) add(folder, folder.parentId);
+  for (const bookmark of bookmarks) add(bookmark, bookmark.folderId);
   const selection = () => [...inputs].filter(([, input]) => input.checked).map(([id]) => id);
   function children(parent) {
     const list = element("ul");
