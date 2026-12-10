@@ -74,9 +74,8 @@
     overflow: visible;
     border-top: 1px solid var(--border);
     border-right: 0;
-    background: color-mix(in srgb, var(--bg-solid) 94%, transparent);
-    backdrop-filter: blur(var(--blur-heavy));
-    -webkit-backdrop-filter: blur(var(--blur-heavy));
+    /* Avoid containing the viewport-fixed More panel and backdrop in this bar. */
+    background: var(--bg-solid);
     z-index: 140;
   }
 
@@ -157,9 +156,7 @@
     inset: 0 0 var(--mobile-nav-height);
     display: block;
     border: 0;
-    background: color-mix(in srgb, var(--bg-solid) 32%, transparent);
-    backdrop-filter: blur(var(--blur-heavy));
-    -webkit-backdrop-filter: blur(var(--blur-heavy));
+    background: rgba(0, 0, 0, 0.25);
     cursor: default;
     z-index: 0;
   }
