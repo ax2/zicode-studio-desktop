@@ -98,6 +98,23 @@ async function click(container: HTMLElement, label: string) {
   expect(button).toBeTruthy(); await act(async () => button?.click());
 }
 
+it("moves focus from the directory action to the opened tool for keyboard navigation", async () => {
+  const gateway = api();
+  const container = await mount(gateway);
+  const open = container.querySelector<HTMLButtonElement>("article button");
+  if (!open) throw Error("Missing directory action");
+  for (let visit = 0; visit < 2; visit++) {
+    open.focus();
+    await act(async () => open.click());
+    const selected = container.querySelector<HTMLButtonElement>("[data-open-tool-id][aria-pressed=true]");
+    expect(selected?.dataset.openToolId).toBe(tool(0).toolId);
+    expect(document.activeElement).toBe(selected);
+    await act(async () => selected?.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })));
+    expect(document.activeElement?.getAttribute("data-open-tool-id")).toBe("");
+  }
+  expect(gateway.invoke).not.toHaveBeenCalled();
+});
+
 it("aborts an obsolete tool directory request when the search changes", async () => {
   const gateway = api();
   const container = await mount(gateway);
