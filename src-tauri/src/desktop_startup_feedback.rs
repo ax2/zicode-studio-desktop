@@ -17,9 +17,6 @@ struct Pending {
 
 #[cfg(windows)]
 pub(crate) fn begin(app: &AppHandle) {
-    if crate::desktop_profile::is_isolated() {
-        return;
-    }
     match win32::Hint::start() {
         Ok(hint) => {
             app.manage(Feedback(Mutex::new(Some(Pending {
