@@ -80,7 +80,7 @@ export function createResourcePreview({ container, read, isCurrent, plugin, exec
           onSave(resource, owner, transferSlot, (receipt) => {
             if (!active || token !== revision || !isCurrent()) return;
             saved.add(resource.resourceId);
-            savedStatus.textContent = t("Saved copy: {path}").replace("{path}", receipt.destination ?? receipt.relativePath);
+            savedStatus.textContent = t("Saved copy: {path}").replace("{path}", () => receipt.destination ?? receipt.relativePath);
             summary.textContent = saved.size === resources.length
               ? t("All output files have confirmed saved copies.")
               : t("Saved {saved} of {total} output files. Other results remain temporary.")
