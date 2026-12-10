@@ -169,7 +169,9 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     if (details.changes) preview.append(renderChanges(details.changes));
     if (details.kind === "sendBookmarks") preview.append(createBookmarkSyncTree(details.tree).element);
     if (details.kind === "receiveBookmarks") {
-      bookmarkSelection = createBookmarkSyncTree(details.tree, { selectable: true, onSelection: updateApproval });
+      bookmarkSelection = createBookmarkSyncTree(details.tree, {
+        selectable: true, selectionExclusions: details.selectionExclusions, onSelection: updateApproval,
+      });
       preview.append(node("p", "Selected entries will be added to this window's bookmarks."), bookmarkSelection.element);
     }
     if (details.kind === "pair" && details.bookmarkScope) {

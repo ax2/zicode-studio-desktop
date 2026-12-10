@@ -463,3 +463,6 @@ fn profile_sync_bookmarks_rejects_stale_and_existing_ids_and_keeps_the_transfer_
 
 #[path = "profile_sync_parent_reuse_tests.rs"]
 mod parent_reuse;
+
+#[path = "profile_sync_receive_selection_tests.rs"]
+mod receive_selection;

@@ -99,6 +99,60 @@ it("binds the normal settings entry to B, previews only selected values, and req
   });
 });
 
+it("explains unavailable bookmarks and approves only selectable entries in the normal receive review", async () => {
+  const { screen, requests } = await openSync(({ kind, profileId }) => {
+    if (kind === "state") return { deviceFingerprint: "b".repeat(64), card: "public-code", peerFingerprint: fingerprint };
+    if (kind === "previewReceive") return {
+      reviewId: "pending-bookmarks", profileId, peerFingerprint: fingerprint, peerProfileId: peer,
+      preview: {
+        kind: "receiveBookmarks",
+        tree: {
+          folders: [
+            { id: "shared", title: "Shared folder", parentId: null, position: 0 },
+            { id: "renamed", title: "Renamed folder", parentId: null, position: 1 },
+          ],
+          bookmarks: [
+            { id: "new", title: "New child", url: "https://example.test/new", folderId: "shared", position: 0 },
+            { id: "existing", title: "Existing child", url: "https://example.test/existing", folderId: "shared", position: 1 },
+            { id: "blocked", title: "Blocked child", url: "https://example.test/blocked", folderId: "renamed", position: 0 },
+          ],
+        },
+        selectionExclusions: [
+          { id: "shared", reason: "existingParent" },
+          { id: "renamed", reason: "incompatibleFolder" },
+          { id: "existing", reason: "existingBookmark" },
+          { id: "blocked", reason: "incompatibleFolder" },
+        ],
+      },
+    };
+    if (kind === "approve") return { kind: "receiveBookmarks" };
+    return null;
+  });
+  const transfer = await screen.findByRole("textbox", { name: "Received encrypted transfer code" });
+  fireEvent.input(transfer, { target: { value: "encrypted-bookmarks" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review received settings" }));
+  const tree = within(await screen.findByRole("group", { name: "Select bookmarks and folders" }));
+  expect(tree.getByRole("checkbox", { name: /Shared folder/ }).disabled).toBe(true);
+  expect(tree.getByRole("checkbox", { name: /Renamed folder/ }).disabled).toBe(true);
+  expect(tree.getByRole("checkbox", { name: /Existing child/ }).disabled).toBe(true);
+  expect(tree.getByRole("checkbox", { name: /Blocked child/ }).disabled).toBe(true);
+  expect(tree.getAllByText("A folder conflict with an existing entry prevents adding this item.")).toHaveLength(2);
+  const fresh = tree.getByRole("checkbox", { name: /New child/ });
+  expect(fresh.disabled).toBe(false);
+  const verified = screen.getByRole("checkbox", { name: "I verified this complete fingerprint with the other device." });
+  const approve = screen.getByRole("button", { name: "Approve and add bookmarks" });
+  expect(approve.disabled).toBe(true);
+  verified.click();
+  expect(approve.disabled).toBe(true);
+  fresh.click();
+  expect(approve.disabled).toBe(false);
+  fireEvent.click(approve);
+  expect(await screen.findByText("Browser bookmarks added")).toBeTruthy();
+  expect(requests).toContainEqual({
+    kind: "approve", profileId: source, reviewId: "pending-bookmarks", fingerprint, confirmed: true, bookmarkIds: ["new"],
+  });
+});
+
 it("blocks the normal sync route in private browser windows", async () => {
   const { requests } = await openSync(() => null, true);
   expect(requests).toEqual([]);
