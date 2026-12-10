@@ -134,6 +134,20 @@ async fn idphoto_history_package_renders_legacy_files_and_falls_back_without_wri
     let builtin_history = |workspace| {
         get("/v2/idphoto/history").query(&[("sceneId", SCENE), ("workspaceId", workspace)])
     };
+    let layout_input = json!({
+        "sceneId": SCENE,
+        "workspaceId": FIRST,
+        "image": format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&expected_bytes[0])
+        ),
+        "template": "one_inch",
+        "sheet": "5inch",
+        "cols": 1,
+        "rows": 1,
+    });
+    let layout = || post("/v2/idphoto/layout", layout_input.clone());
+    let output_directory = first_file.parent().unwrap();
     let permission = |id, granted| {
         post(
             "/v2/plugins/permission",
@@ -324,6 +338,9 @@ async fn idphoto_history_package_renders_legacy_files_and_falls_back_without_wri
     response_json(permission(PACKAGE_ID, true), StatusCode::OK).await;
     response_json(enable(PACKAGE_ID, true), StatusCode::OK).await;
     response_json(permission(LEGACY_ID, false), StatusCode::OK).await;
+    let denied_layout = response_json(layout(), StatusCode::FORBIDDEN).await;
+    assert_eq!(denied_layout["error"]["code"], "plugin_not_enabled");
+    assert_eq!(fs::read_dir(output_directory).unwrap().count(), 2);
     response_json(source(), StatusCode::FORBIDDEN).await;
     response_json(package_preview(FIRST), StatusCode::FORBIDDEN).await;
     response_json(builtin_history(FIRST), StatusCode::FORBIDDEN).await;
@@ -347,10 +364,35 @@ async fn idphoto_history_package_renders_legacy_files_and_falls_back_without_wri
         .await
         .unwrap();
     assert_eq!(original.status(), StatusCode::OK);
+    assert_eq!(original.headers()["content-type"], "image/png");
+    assert_eq!(original.headers()["cache-control"], "private, max-age=300");
+    assert_eq!(original.headers()["x-content-type-options"], "nosniff");
     assert_eq!(
         original.bytes().await.unwrap().as_ref(),
         expected_bytes[0].as_slice()
     );
+    let generated = response_json(layout(), StatusCode::OK).await;
+    assert_eq!(generated["ok"], true);
+    assert_eq!(generated["count"], 1);
+    let new_file = generated["fileName"].as_str().unwrap();
+    assert_ne!(new_file, SHARED);
+    assert_ne!(new_file, NEWER);
+    let new_image = get(generated["url"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(new_image.status(), StatusCode::OK);
+    let new_bytes = new_image.bytes().await.unwrap();
+    assert_eq!(
+        new_bytes.as_ref(),
+        fs::read(output_directory.join(new_file))
+            .unwrap()
+            .as_slice()
+    );
+    let new_image = image::load_from_memory(&new_bytes).unwrap();
+    assert_eq!(generated["widthPx"], new_image.width());
+    assert_eq!(generated["heightPx"], new_image.height());
+    assert_eq!(fs::read_dir(output_directory).unwrap().count(), 3);
     for (path, expected) in [first_file, first_newer, second_file]
         .into_iter()
         .zip(expected_bytes)
