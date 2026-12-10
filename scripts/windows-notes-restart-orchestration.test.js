@@ -179,11 +179,19 @@ $errors = foreach ($expected in '${"0".repeat(64)}','${sha}') {
       `-OldExecutableSha256 $expected -OldNotesSha256 '${sha}' -NewExecutable ${literal(exe)} ` +
       `-NewExecutableSha256 '${sha}' -NewNotesSha256 '${sha}' -Receipt ${literal(receipt)}
   } catch { $_.Exception.Message }
+  try {
+    & ${literal(scriptPath("./verify-windows-notes-restart.ps1"))} -CurrentOnly -NewExecutable ${literal(exe)} ` +
+      `-NewExecutableSha256 $expected -NewNotesSha256 '${sha}' -Receipt ${literal(receipt)}
+  } catch { $_.Exception.Message }
 }
 @{errors=@($errors);receiptExists=(Test-Path -LiteralPath ${literal(receipt)})} | ConvertTo-Json -Compress
 `);
-    expect(checked.errors[0]).toMatch(/executable SHA-256 mismatch/);
-    expect(checked.errors[1]).toMatch(/packaged Windows GUI candidate/);
+    expect(checked.errors).toEqual([
+      expect.stringMatching(/executable SHA-256 mismatch/),
+      expect.stringMatching(/executable SHA-256 mismatch/),
+      expect.stringMatching(/packaged Windows GUI candidate/),
+      expect.stringMatching(/packaged Windows GUI candidate/),
+    ]);
     expect(checked.receiptExists).toBe(false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

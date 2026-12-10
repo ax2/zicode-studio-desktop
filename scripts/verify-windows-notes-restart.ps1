@@ -1,9 +1,10 @@
 #Requires -Version 7.4
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Migration')]
 param(
-  [Parameter(Mandatory)][string]$OldExecutable,
-  [Parameter(Mandatory)][string]$OldExecutableSha256,
-  [Parameter(Mandatory)][string]$OldNotesSha256,
+  [Parameter(Mandatory, ParameterSetName='Migration')][string]$OldExecutable,
+  [Parameter(Mandatory, ParameterSetName='Migration')][string]$OldExecutableSha256,
+  [Parameter(Mandatory, ParameterSetName='Migration')][string]$OldNotesSha256,
+  [Parameter(Mandatory, ParameterSetName='CurrentOnly')][switch]$CurrentOnly,
   [Parameter(Mandatory)][string]$NewExecutable,
   [Parameter(Mandatory)][string]$NewExecutableSha256,
   [Parameter(Mandatory)][string]$NewNotesSha256,
@@ -53,9 +54,19 @@ function Wait-QuietProfile([string]$Profile) {
   $handle.Dispose()
 }
 
-$old = Read-Candidate $OldExecutable $OldExecutableSha256 $OldNotesSha256
+$old = $null
+if ($PSCmdlet.ParameterSetName -ceq 'Migration') {
+  $old = Read-Candidate $OldExecutable $OldExecutableSha256 $OldNotesSha256
+} elseif (!$CurrentOnly) {
+  throw 'Current-only verification requires -CurrentOnly'
+}
 $new = Read-Candidate $NewExecutable $NewExecutableSha256 $NewNotesSha256
-if ($old.ExecutableSha256 -ceq $new.ExecutableSha256) { throw 'The baseline and migration candidate executables must be distinct' }
+if (!$old) {
+  # The seed probe creates the synthetic draft fixture. Reuse the same verified package for every launch.
+  $old = $new
+} elseif ($old.ExecutableSha256 -ceq $new.ExecutableSha256) {
+  throw 'The baseline and migration candidate executables must be distinct'
+}
 $bun = (Get-Command $BunExecutable -CommandType Application -ErrorAction Stop).Source
 $receiptPath = [IO.Path]::GetFullPath($Receipt)
 # Reserve the receipt without overriding an existing file before any process starts.
@@ -67,6 +78,7 @@ $desktop = [IntPtr]::Zero
 $leftover = $false
 $phases = [Collections.Generic.List[object]]::new()
 $report = [ordered]@{ schemaVersion=1; phases=$phases; profileRemoved=$false; privateDesktopClosed=$false; status='failed' }
+if ($CurrentOnly) { $report.verificationMode = 'current-package' }
 try {
   . "$PSScriptRoot/windows-notes-restart-platform.ps1"
   $root = [IO.Directory]::CreateTempSubdirectory('studio-notes-restart-').FullName
