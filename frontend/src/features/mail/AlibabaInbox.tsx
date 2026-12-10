@@ -45,10 +45,10 @@ export function mailError(error:unknown) {
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
 }
-export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection}:{
+export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true}:{
   id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
   onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean)=>void;onBusy:(activity:AlibabaActivity)=>void;
-  readRejected?:boolean;onReadRejection?:(rejected:boolean)=>void;
+  readRejected?:boolean;onReadRejection?:(rejected:boolean)=>void;autoDownloadMessageBody?:boolean;
 }) {
   const [folders,setFolders]=useState<Folder[]>([]);
   const [savedFoldersState, setSavedFoldersState] = useState<"failed" | "empty" | null>(null);
@@ -241,7 +241,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     // Opening the same cached body would bring back the rejected attachment metadata.
     if (!page || (attachmentRefresh === selected && selected?.uid === m.uid && selected.uidValidity === page.uidValidity)) return;
     readCached({ ...(folder === "INBOX" ? {} : { folder }), uidValidity: page.uidValidity, uid: m.uid },
-      online && canReadFromServer && !useCachedInbox);
+      autoDownloadMessageBody && online && canReadFromServer && !useCachedInbox);
   }
   function readCached(ref: MessageRef, allowServer: boolean) {
     if (lock.current || ref.uidValidity !== page?.uidValidity || (ref.folder ?? "INBOX") !== folder ||

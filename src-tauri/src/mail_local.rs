@@ -1,4 +1,4 @@
-use rusqlite::{functions::FunctionFlags, params, Connection};
+use rusqlite::{functions::FunctionFlags, params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -9,6 +9,11 @@ use uuid::Uuid;
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
     Accounts,
+    ReadPreferences,
+    WritePreferences {
+        #[serde(rename = "autoDownloadMessageBody")]
+        auto_download_message_body: bool,
+    },
     PickAttachment { account: String, id: String, revision: i64 },
     RemoveAttachment { account: String, id: String, revision: i64, attachment: String },
     Search { account: Option<String>, label: Option<String>, query: String, offset: u32 },
@@ -100,6 +105,10 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
     db.busy_timeout(std::time::Duration::from_secs(3))
         .map_err(|_| "mail_storage")?;
     db.execute_batch("PRAGMA foreign_keys=ON;
+      CREATE TABLE IF NOT EXISTS mail_preferences (
+        singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+        auto_download_message_body INTEGER NOT NULL CHECK(auto_download_message_body IN (0, 1))
+      );
       CREATE TABLE IF NOT EXISTS accounts(scope TEXT NOT NULL,id TEXT NOT NULL,provider TEXT NOT NULL,address TEXT NOT NULL,PRIMARY KEY(scope,id),UNIQUE(scope,provider,address));
       CREATE TABLE IF NOT EXISTS drafts(scope TEXT NOT NULL,account TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,recipient TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(scope,account,id),FOREIGN KEY(scope,account) REFERENCES accounts(scope,id));").map_err(|_|"mail_storage")?;
     db.execute_batch(studio_alibaba_mail::DRAFT_ATTACHMENT_SCHEMA)
@@ -112,6 +121,22 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
     let mut db = open_mail(file)?;
     match req {
         Request::PickAttachment { .. } => Err("mail_invalid".into()),
+        Request::ReadPreferences => {
+            let enabled = db.query_row(
+                "SELECT auto_download_message_body FROM mail_preferences WHERE singleton = 1",
+                [],
+                |row| row.get::<_, bool>(0),
+            ).optional().map_err(|_| "mail_storage")?;
+            Ok(json!({ "autoDownloadMessageBody": enabled.unwrap_or(true) }))
+        }
+        Request::WritePreferences { auto_download_message_body } => {
+            db.execute(
+                "INSERT INTO mail_preferences(singleton, auto_download_message_body) VALUES(1, ?1)
+                 ON CONFLICT(singleton) DO UPDATE SET auto_download_message_body = excluded.auto_download_message_body",
+                [auto_download_message_body],
+            ).map_err(|_| "mail_storage")?;
+            Ok(json!({ "autoDownloadMessageBody": auto_download_message_body }))
+        }
         Request::RemoveAttachment { account,id,revision,attachment } => {
             let tx = db.transaction().map_err(|_| "mail_storage")?;
             advance_revision(&tx, scope, &account, &id, revision)?;
@@ -261,6 +286,27 @@ fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mail_preferences_reopen_in_same_profile_and_default_on_for_other_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("mail.sqlite3");
+        let other_profile = directory.path().join("other-mail.sqlite3");
+        let defaults = json!({ "autoDownloadMessageBody": true });
+        let manual = json!({ "autoDownloadMessageBody": false });
+        assert_eq!(operate(&profile, "first", Request::ReadPreferences).unwrap(), defaults);
+        let save = serde_json::from_value(json!({
+            "kind": "writePreferences", "autoDownloadMessageBody": false
+        })).unwrap();
+        assert_eq!(operate(&profile, "first", save).unwrap(), manual);
+        assert_eq!(operate(&profile, "second", Request::ReadPreferences).unwrap(), manual);
+        assert_eq!(operate(&other_profile, "first", Request::ReadPreferences).unwrap(), defaults);
+        assert_eq!(operate(&profile, "first", Request::WritePreferences {
+            auto_download_message_body: true,
+        }).unwrap(), defaults);
+        assert_eq!(operate(&profile, "first", Request::ReadPreferences).unwrap(), defaults);
+    }
+
     #[test]
     fn unicode_search_reopens_provider_caches_and_keeps_literal_filters_and_pages() {
         let temporary = tempfile::tempdir().unwrap();
