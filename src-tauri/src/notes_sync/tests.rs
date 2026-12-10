@@ -9,7 +9,10 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-use tokio::{sync::Notify, task::JoinHandle};
+use tokio::{
+    sync::{Notify, Semaphore},
+    task::JoinHandle,
+};
 
 pub(crate) const VAULT: &str = "6901fd89-5c4c-48ca-a215-d8482ced95e1";
 
@@ -27,6 +30,8 @@ struct ServerState {
     redirect: Option<String>,
     read_gate: Option<Arc<tokio::sync::Barrier>>,
     held_read: Option<(Arc<Notify>, Arc<Notify>)>,
+    object_read_gate: Option<(Arc<Semaphore>, Arc<Semaphore>)>,
+    serial_object_reads: Option<Arc<Semaphore>>,
 }
 
 pub(crate) struct Server {
@@ -90,6 +95,19 @@ impl Server {
     pub(crate) fn set_status(&self, status: Option<u16>) {
         self.state.lock().unwrap().status = status;
     }
+    pub(crate) fn throttle_concurrent_object_reads(&self) {
+        self.state.lock().unwrap().serial_object_reads = Some(Arc::new(Semaphore::new(1)));
+    }
+    pub(crate) async fn wait_for_throttled_object_reads(&self) {
+        let reads = self
+            .state
+            .lock()
+            .unwrap()
+            .serial_object_reads
+            .clone()
+            .unwrap();
+        drop(reads.acquire().await.unwrap());
+    }
     pub(crate) fn hold_index_read(&self, observed: Arc<Notify>) {
         self.state.lock().unwrap().held_read = Some((observed, Arc::new(Notify::new())));
     }
@@ -148,6 +166,34 @@ async fn handle(
         observed.notify_one();
         release.notified().await;
     }
+    let (object_gate, serial_object_reads) = {
+        let state = state.lock().unwrap();
+        if parts.method == "GET" && parts.uri.path().contains("/objects/") {
+            (
+                state.object_read_gate.clone(),
+                state.serial_object_reads.clone(),
+            )
+        } else {
+            (None, None)
+        }
+    };
+    if let Some((observed, release)) = object_gate {
+        observed.add_permits(1);
+        release.acquire().await.unwrap().forget();
+    }
+    let _read_permit = if let Some(serial_object_reads) = serial_object_reads {
+        let Ok(permit) = serial_object_reads.try_acquire_owned() else {
+            return Response::builder()
+                .status(StatusCode::TOO_MANY_REQUESTS)
+                .header(header::RETRY_AFTER, "123")
+                .body(Body::empty())
+                .unwrap();
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        Some(permit)
+    } else {
+        None
+    };
     let gated = {
         let mut state = state.lock().unwrap();
         if parts.method == "GET" && parts.uri.path().ends_with("index.zns") {

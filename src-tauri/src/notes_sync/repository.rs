@@ -9,11 +9,14 @@ use super::{
     MAX_SNAPSHOT_BYTES,
 };
 use crate::notes_vault::{BaselineUpdate, NotesVault, Transfer};
+use futures_util::{stream::FuturesUnordered, StreamExt};
 use std::collections::BTreeMap;
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 type CurrentGuard = Box<dyn Fn() -> Result<Box<dyn Send>, SyncError> + Send + Sync>;
+type ObjectRecords<'a> = Vec<(&'a String, &'a str)>;
+const MAX_CONCURRENT_OBJECT_DOWNLOADS: usize = 4;
 
 pub struct SyncRepository {
     dav: WebDav,
@@ -220,40 +223,7 @@ impl SyncRepository {
                 index
             }
         };
-        let mut downloaded = Snapshot::new();
-        let mut total = 0usize;
-        let mut cache: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        for (id, reference) in &remote.entries {
-            let Some(reference) = reference else {
-                continue;
-            };
-            let bytes = if let Some(bytes) = cache.get(&reference.object_hash) {
-                bytes.clone()
-            } else {
-                let object = self
-                    .dav
-                    .get(
-                        &format!("objects/{}", reference.object_hash),
-                        MAX_OBJECT_BYTES + 44,
-                    )
-                    .await?
-                    .ok_or(SyncError::InvalidData)?;
-                if digest(&object.bytes) != reference.object_hash {
-                    return Err(SyncError::InvalidData);
-                }
-                let bytes = self.key.open(&self.vault_id, "object", &object.bytes)?;
-                cache.insert(reference.object_hash.clone(), bytes.clone());
-                bytes
-            };
-            if digest(&bytes) != reference.content_hash {
-                return Err(SyncError::InvalidData);
-            }
-            total = total.checked_add(bytes.len()).ok_or(SyncError::TooLarge)?;
-            if total > MAX_SNAPSHOT_BYTES {
-                return Err(SyncError::TooLarge);
-            }
-            downloaded.insert(id.clone(), bytes);
-        }
+        let downloaded = self.download_snapshot(&remote, transfer).await?;
         let merged = merge(base, local, &downloaded, &remote)?;
         if !merged.conflicts.is_empty() {
             return Ok(SyncOutcome::Conflicts(Box::new(super::PendingMerge {
@@ -310,6 +280,91 @@ impl SyncRepository {
             manifest: next,
             snapshot: merged.snapshot,
         })
+    }
+
+    async fn download_snapshot(
+        &self,
+        manifest: &Manifest,
+        transfer: Option<&Transfer>,
+    ) -> Result<Snapshot, SyncError> {
+        // One request per encrypted object, even when several records reference it.
+        let mut objects: BTreeMap<&str, ObjectRecords<'_>> = BTreeMap::new();
+        for (id, reference) in &manifest.entries {
+            if let Some(reference) = reference {
+                objects
+                    .entry(&reference.object_hash)
+                    .or_default()
+                    .push((id, &reference.content_hash));
+            }
+        }
+        let serial = match transfer {
+            Some(transfer) => transfer.requires_serial_downloads()?,
+            None => false,
+        };
+        let parallel = !serial && objects.len() > 1;
+        let limit = if parallel {
+            MAX_CONCURRENT_OBJECT_DOWNLOADS
+        } else {
+            1
+        };
+        let mut objects = objects.into_iter();
+        let mut requests = FuturesUnordered::new();
+        for (object_hash, records) in objects.by_ref().take(limit) {
+            requests.push(self.download_object(object_hash, records));
+        }
+        let mut downloaded = Snapshot::new();
+        let mut total = 0usize;
+        while let Some(result) = requests.next().await {
+            if parallel && matches!(result, Err(SyncError::RateLimited { .. })) {
+                if let Some(transfer) = transfer {
+                    // Honor the existing retry deadline and use serial reads for this destination.
+                    transfer.record_parallel_download_throttle()?;
+                }
+            }
+            let (mut records, bytes) = result?;
+            let size = bytes
+                .len()
+                .checked_mul(records.len())
+                .ok_or(SyncError::TooLarge)?;
+            total = total.checked_add(size).ok_or(SyncError::TooLarge)?;
+            if total > MAX_SNAPSHOT_BYTES {
+                return Err(SyncError::TooLarge);
+            }
+            if let Some((last, _)) = records.pop() {
+                for (id, _) in records {
+                    downloaded.insert(id.clone(), bytes.clone());
+                }
+                downloaded.insert(last.clone(), bytes);
+            }
+            if let Some((object_hash, records)) = objects.next() {
+                requests.push(self.download_object(object_hash, records));
+            }
+        }
+        Ok(downloaded)
+    }
+
+    async fn download_object<'a>(
+        &self,
+        object_hash: &str,
+        records: ObjectRecords<'a>,
+    ) -> Result<(ObjectRecords<'a>, Vec<u8>), SyncError> {
+        let object = self
+            .dav
+            .get(&format!("objects/{object_hash}"), MAX_OBJECT_BYTES + 44)
+            .await?
+            .ok_or(SyncError::InvalidData)?;
+        if digest(&object.bytes) != object_hash {
+            return Err(SyncError::InvalidData);
+        }
+        let bytes = self.key.open(&self.vault_id, "object", &object.bytes)?;
+        let content_hash = digest(&bytes);
+        if records
+            .iter()
+            .any(|(_, expected)| *expected != content_hash)
+        {
+            return Err(SyncError::InvalidData);
+        }
+        Ok((records, bytes))
     }
 
     async fn upload_object(

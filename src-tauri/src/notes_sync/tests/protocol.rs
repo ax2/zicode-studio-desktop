@@ -40,6 +40,84 @@ async fn two_clients_sync_notebook_note_and_binary_attachment_without_plaintext_
 }
 
 #[tokio::test]
+async fn object_reads_overlap_within_the_limit_and_share_encrypted_references() {
+    use std::time::Duration;
+
+    let server = Server::start().await;
+    let (key, recovery) = SyncKey::generate();
+    let writer = server.connect(key).await.unwrap();
+    let mut original = snapshot(&[
+        ("note/a", b"one"),
+        ("note/b", b"two"),
+        ("note/c", b"three"),
+        ("attachment/a", b"four"),
+        ("attachment/b", b"five"),
+        ("attachment/c", b"six"),
+    ]);
+    let (mut manifest, _) = synced(
+        writer
+            .synchronize(&Manifest::empty(VAULT).unwrap(), &original)
+            .await,
+    );
+    manifest
+        .entries
+        .insert("note/shared".into(), manifest.entries["note/a"].clone());
+    original.insert("note/shared".into(), original["note/a"].clone());
+    let reader_key = SyncKey::from_recovery(&recovery).unwrap();
+    let sealed = reader_key
+        .seal(VAULT, "index", &serde_json::to_vec(&manifest).unwrap())
+        .unwrap();
+    let reader = server.connect(reader_key).await.unwrap();
+    let arrivals = Arc::new(Semaphore::new(0));
+    let releases = Arc::new(Semaphore::new(0));
+    {
+        let mut state = server.state.lock().unwrap();
+        state.files.insert(index_path(), sealed);
+        state.object_read_gate = Some((arrivals.clone(), releases.clone()));
+    }
+
+    let writes = server.writes();
+    let run = tokio::spawn(async move {
+        reader
+            .synchronize(&Manifest::empty(VAULT).unwrap(), &Snapshot::new())
+            .await
+    });
+    let reached_limit =
+        match tokio::time::timeout(Duration::from_secs(5), arrivals.acquire_many(4)).await {
+            Ok(Ok(permits)) => {
+                permits.forget();
+                true
+            }
+            _ => false,
+        };
+    let exceeded_limit = if reached_limit {
+        match tokio::time::timeout(Duration::from_millis(100), arrivals.acquire()).await {
+            Ok(Ok(permit)) => {
+                permit.forget();
+                true
+            }
+            _ => false,
+        }
+    } else {
+        false
+    };
+    releases.add_permits(10);
+    let (_, downloaded) = synced(run.await.unwrap());
+    assert!(reached_limit, "independent object requests stayed serial");
+    assert!(
+        !exceeded_limit,
+        "more than four object requests were in flight"
+    );
+    assert_eq!(
+        arrivals.available_permits(),
+        2,
+        "a shared object must only be fetched once"
+    );
+    assert_eq!(downloaded, original);
+    assert_eq!(server.writes(), writes);
+}
+
+#[tokio::test]
 async fn concurrent_independent_edits_merge_and_noop_does_not_reupload() {
     let server = Server::start().await;
     let (key, recovery) = SyncKey::generate();
