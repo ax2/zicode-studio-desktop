@@ -114,6 +114,52 @@ it("keeps unrecognized banner schemas and malformed replies in the ordinary resu
   }
 });
 
+const symbolLookupTool = { ...tool, pluginId: "com.zicode.devtools.compute", capabilityId: "devtools.compute.symbols.search" };
+const symbolLookupSchema = { ...boundedTextSchema, properties: {
+  ...boundedTextSchema.properties, options: { type: "string", maxLength: 16384 },
+} };
+
+it.each(["0.1.0", "0.2.0"])("copies an exact multi-character symbol from Compute %s", async version => {
+  const clipboard = navigator.clipboard;
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    const { container, api, submit } = await mount({ ...symbolLookupTool, version }, undefined, symbolLookupSchema);
+    const value = "(ง •̀_•́)ง";
+    const response = envelope(JSON.stringify([
+      { category: "标点与排版", name: "引号", value: "“”" },
+      { category: "颜文字", name: "加油", value },
+    ]));
+    vi.mocked(api.invoke).mockResolvedValue({ result: response });
+    await submit();
+
+    const view = within(container);
+    expect(view.getByText(value)).toBeTruthy();
+    expect(view.getByText("颜文字")).toBeTruthy();
+    expect(writeText).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "复制符号：加油" })));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(value);
+    expect(view.getByText("已复制当前文本。")).toBeTruthy();
+    expect((view.getByLabelText("原始响应") as HTMLTextAreaElement).value).toBe(JSON.stringify(response, null, 2));
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+  }
+});
+
+it("distinguishes empty symbol search results from an invalid result", async () => {
+  const { container, api, submit } = await mount(symbolLookupTool, undefined, symbolLookupSchema);
+  vi.mocked(api.invoke).mockResolvedValue({ result: envelope("[]") });
+  await submit();
+  expect(within(container).getByText("未找到匹配的符号。")).toBeTruthy();
+
+  const malformed = JSON.stringify([{ category: "颜文字", name: "加油", value: 1 }]);
+  vi.mocked(api.invoke).mockResolvedValue({ result: envelope(malformed) });
+  await submit();
+  expect(container.querySelector<HTMLTextAreaElement>("[data-tool-result]")?.value).toBe(malformed);
+  expect(within(container).queryByText("未找到匹配的符号。")).toBeNull();
+});
+
+
 it("downloads an empty successful URL decode only after the imported text is run", async () => {
   const download = vi.spyOn(downloads, "downloadFile").mockImplementation(() => {});
   try {

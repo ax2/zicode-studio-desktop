@@ -1,8 +1,15 @@
+export interface ToolSymbol {
+  category: string;
+  name: string;
+  value: string;
+}
+
 export interface ManualToolResult {
   successful: boolean;
   text: string;
   raw: string;
   asciiBanner?: { unsupported: number };
+  symbols?: ToolSymbol[];
   errorCode?: string;
   errorMessage?: string;
 }
@@ -50,6 +57,20 @@ export function asciiBannerResult(value: unknown): ManualToolResult {
         parsed.art.split("\n").length !== 8 || typeof parsed.unsupported !== "number" ||
         !Number.isSafeInteger(parsed.unsupported) || parsed.unsupported < 0 || parsed.unsupported > 40) return result;
     return { ...result, text: parsed.art, asciiBanner: { unsupported: parsed.unsupported } };
+  } catch {
+    return result;
+  }
+}
+
+export function symbolSearchResult(value: unknown): ManualToolResult {
+  const result = manualToolResult(value);
+  if (!result.successful || !record(value) || value.contractVersion !== "1.0.0-rc.1") return result;
+  try {
+    const parsed: unknown = JSON.parse(result.text);
+    if (!Array.isArray(parsed) || !parsed.every((item: unknown): item is ToolSymbol =>
+      record(item) && typeof item.category === "string" && typeof item.name === "string" &&
+      typeof item.value === "string" && item.value.length > 0)) return result;
+    return { ...result, symbols: parsed };
   } catch {
     return result;
   }
