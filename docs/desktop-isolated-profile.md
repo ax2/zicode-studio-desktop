@@ -56,6 +56,20 @@
 
 四项边界测试已验证解析、目录所有权/锁、旧资料保留及独立进程中的路径/凭据/Pi发现策略；Rust 静态检查与严格 Clippy 通过。Windows 实际原生启动正在验收，其他系统未做实际启动验证。不能把这些门槛作为全部153个DevTools工具的接入验收。
 
+## Windows 启动耗时观测
+
+只给测试进程设置 `ZICODE_STUDIO_STARTUP_TIMING=1`，再用 `--isolated-profile` 启动。现有日志的 `studio_startup` 条目从资料初始化前的计时点记录单调时间，覆盖首次实例初始化、资料维护、Host 启动及窗口创建。`workspace_windows_created` 表示初始窗口创建流程返回，`event_loop_ready` 表示 Tauri 的就绪事件。发生运行时初始化故障时有 `startup_failed`，原有错误处理继续执行。
+
+若测试原本就启用了该隔离资料的回环 WebView 调试器，可在 Studio 主页面读取以下 Performance 条目，再单独记录 FCP 和实际交互结果。启动观测本身不启用调试接口。
+
+```js
+performance.getEntriesByType("mark")
+  .filter(({ name }) => name.startsWith("zicode-startup:"))
+  .map(({ name, startTime }) => ({ name, startTime }));
+```
+
+`snapshot-rendered` 表示初始或首份会话快照已渲染到 DOM，`follow-up-tasks-settled` 表示后续启动请求都已结束。网页记录以该次导航为起点，与原生日志时钟分开。对比前后版本时沿用相同的启动模式、资料和外部探针，并单列探针耗时。
+
 2026-10-08 Windows 原生开发程序文本插件流程已验证：实际安装/启用、View/WASI 执行、搜索接收工具、JSON→Base64编码→解码、预览取消不写入和确认后单次保存；报告 passed=true / errors=[]，已读实际保存预览截图。原生文件选择器、未保存弹窗、其他系统及153全工具未验收。完整前端1540项通过，本阶段完整Rust与新冻结EXE仍待完成。详情见技术博客对应阶段日志；既有旧EXE不包含本轮隔离参数和修复。
 
 2026-10-09补充：独立Windows Tauri源码开发实例已完成资源输入专项（实际管理授权、确认前零上传、隔离View精确读取28字节、撤销拒绝），并正常退出。使用自动化设置WebView文件控件，OS对话框/实际DevTools资源包/WASI图片/新冻结交付仍待完成。完整Rust401通过/14ignored、前端1585通过，证据见技术博客iterations/native-resource-input-2026-10-09；154工具完整验收仍0。

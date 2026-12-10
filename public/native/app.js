@@ -152,6 +152,13 @@ import {
   spawnSessionViaHost,
 } from "./workspace/workspace-actions.js";
 
+function markStartupPhase(phase) {
+  if (window.__zicodeStartupTiming !== true) return;
+  const name = `zicode-startup:${phase}`;
+  if (!performance.getEntriesByName(name, "mark").length) performance.mark(name);
+}
+
+markStartupPhase("module-started");
 const route = parseAppRoute(window.location.pathname);
 if (route.name !== "session")
   throw new Error("Native ZiCode Studio Desktop requires a session route");
@@ -551,6 +558,7 @@ const hydrateFromSnapshot = async (snapshot) => {
   // Flush queued extension prompts after rendering is settled so inline cards
   // are not immediately destroyed by a subsequent renderHistory() clear.
   await extensionUi.flushForegroundQueue();
+  markStartupPhase("snapshot-rendered");
 };
 
 runtime.subscribe((frame) => {
@@ -1627,7 +1635,9 @@ try {
       console.warn("[Native] Failed to load available models:", error);
     }),
   ]);
+  markStartupPhase("follow-up-tasks-settled");
 } catch (error) {
+  markStartupPhase("bootstrap-failed");
   showError(error);
 }
 
