@@ -125,9 +125,32 @@ pub fn name(&self, id: &str) -> Result<String, String> {
         Ok(entry.record.name.clone())
     }
     #[allow(dead_code)] // The standalone engine probe has no trusted save/list chrome.
-pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
+    pub fn save(&self, id: &str, target: &Path) -> Result<(), String> {
+        self.save_with_reservation(id, target, files::prepare)
+    }
+
+    #[allow(dead_code)] // Standalone engine probes do not resolve the system Downloads folder.
+    pub fn save_in_default_folder(
+        &self,
+        id: &str,
+        directory: &Path,
+    ) -> Result<(), String> {
+        let target = files::default_target(directory, &self.name(id)?)
+            .map_err(|error| files::default_folder_error(directory, error))?;
+        self.save_with_reservation(id, &target, |target, id| {
+            files::prepare_existing_parent(target, id)
+                .map_err(|error| files::default_folder_error(directory, error))
+        })
+    }
+
+    fn save_with_reservation(
+        &self,
+        id: &str,
+        target: &Path,
+        prepare: impl FnOnce(&Path, &str) -> Result<PathBuf, String>,
+    ) -> Result<(), String> {
         self.name(id)?;
-        let staging = files::prepare(target, id)?;
+        let staging = prepare(target, id)?;
         let (args, deferral, record) = {
             let mut entries = self.entries.borrow_mut(); let entry = entries.get_mut(id).ok_or("Download is no longer available")?;
             let (args, deferral) = entry.pending.take().ok_or("Download is no longer waiting for approval")?;
