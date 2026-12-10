@@ -1,8 +1,8 @@
-#![cfg_attr(not(test), allow(dead_code))]
-
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use uuid::Uuid;
 pub mod tool_access;
 
@@ -19,7 +19,7 @@ pub struct PairedDeviceRecord {
 
 pub struct MetadataStore {
     connection: Connection,
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg(unix)]
     path: PathBuf,
 }
 
@@ -36,6 +36,7 @@ impl MetadataStore {
             })?;
         Ok(Self {
             connection,
+            #[cfg(unix)]
             path: path.to_path_buf(),
         })
     }
@@ -57,6 +58,7 @@ impl MetadataStore {
         })?;
         let mut store = Self {
             connection,
+            #[cfg(unix)]
             path: path.to_path_buf(),
         };
         store.migrate()?;
@@ -162,14 +164,6 @@ impl MetadataStore {
     #[cfg(not(unix))]
     fn restrict_permissions(&self) -> Result<(), String> {
         Ok(())
-    }
-
-    pub fn schema_version(&self) -> Result<i64, String> {
-        self.connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|error| {
-                format!("Cannot read ZiCode Studio Desktop metadata schema version: {error}")
-            })
     }
 
     pub fn workspace_id_for_path(&mut self, workspace: &Path) -> Result<String, String> {
@@ -312,21 +306,6 @@ impl MetadataStore {
             .map_err(|error| format!("Cannot revoke paired device: {error}"))?;
         Ok(())
     }
-
-    pub fn reset(&mut self) -> Result<(), String> {
-        let transaction = self
-            .connection
-            .transaction()
-            .map_err(|error| format!("Cannot start metadata reset: {error}"))?;
-        transaction
-            .execute_batch(
-                "DELETE FROM workspaces; DELETE FROM paired_devices; DELETE FROM preferences;",
-            )
-            .map_err(|error| format!("Cannot reset ZiCode Studio Desktop metadata: {error}"))?;
-        transaction
-            .commit()
-            .map_err(|error| format!("Cannot commit ZiCode Studio Desktop metadata reset: {error}"))
-    }
 }
 
 fn token_hash(token: &str) -> Vec<u8> {
@@ -339,6 +318,53 @@ mod tests {
     use rusqlite::Connection;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    impl MetadataStore {
+        fn schema_version(&self) -> Result<i64, String> {
+            self.connection
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .map_err(|error| {
+                    format!("Cannot read ZiCode Studio Desktop metadata schema version: {error}")
+                })
+        }
+
+        fn reset(&mut self) -> Result<(), String> {
+            let transaction = self
+                .connection
+                .transaction()
+                .map_err(|error| format!("Cannot start metadata reset: {error}"))?;
+            transaction
+                .execute_batch(
+                    "DELETE FROM workspaces; DELETE FROM paired_devices; DELETE FROM preferences;",
+                )
+                .map_err(|error| format!("Cannot reset ZiCode Studio Desktop metadata: {error}"))?;
+            transaction.commit().map_err(|error| {
+                format!("Cannot commit ZiCode Studio Desktop metadata reset: {error}")
+            })
+        }
+    }
+
+    #[test]
+    fn read_only_registry_keeps_existing_workspaces_without_creating_or_inserting() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = temp.path().join("metadata.sqlite3");
+        assert!(MetadataStore::open_read_only(&database).is_err());
+        assert!(!database.exists());
+
+        let root = temp.path().join("registered");
+        let other = temp.path().join("another");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&other).unwrap();
+        let mut writer = MetadataStore::open(&database).unwrap();
+        let id = writer.workspace_id_for_path(&root).unwrap();
+        let before = writer.list_workspaces().unwrap();
+        assert_eq!(before[0].0, id);
+
+        let mut reader = MetadataStore::open_read_only(&database).unwrap();
+        assert_eq!(reader.list_workspaces().unwrap(), before);
+        assert!(reader.workspace_id_for_path(&other).is_err());
+        assert_eq!(writer.list_workspaces().unwrap(), before);
+    }
 
     fn temp_dir() -> std::path::PathBuf {
         let nonce = SystemTime::now()
