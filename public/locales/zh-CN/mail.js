@@ -22,7 +22,7 @@ export default {
   "No saved folders for this mailbox.": "此邮箱尚无已保存的文件夹。",
   "Select a folder": "选择文件夹",
   "Open shortcut to {folder}": "通过快捷入口打开 {folder}",
-  "{count} unread in loaded messages": "已加载的邮件中有 {count} 封未读",
+  "{count} confirmed unread in loaded messages": "已加载的邮件中已确认 {count} 封未读",
   "Collapse {folder}": "折叠 {folder}",
   "Expand {folder}": "展开 {folder}",
   "{name} ({id})": "{name}（{id}）",
