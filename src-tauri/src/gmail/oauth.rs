@@ -154,6 +154,24 @@ impl Login {
         ]);
         Ok(url)
     }
+    pub(super) async fn open_and_wait(
+        &self,
+        url: Url,
+        stop: &CancellationToken,
+        open: impl FnOnce(&str) -> std::result::Result<(), String> + Send + 'static,
+    ) -> Result<Zeroizing<String>> {
+        let launch_stop = stop.clone();
+        tokio::task::spawn_blocking(move || {
+            if launch_stop.is_cancelled() {
+                return Err("gmail_cancelled");
+            }
+            open(url.as_str()).map_err(|_| "gmail_browser_unavailable")
+        })
+        .await
+        .map_err(|_| "gmail_browser_unavailable")??;
+        self.wait(stop).await
+    }
+
     pub async fn wait(&self, stop: &CancellationToken) -> Result<Zeroizing<String>> {
         tokio::select! { _=stop.cancelled()=>Err("gmail_cancelled"), result=timeout(Duration::from_secs(180),async {
             loop{let (mut stream,_) =self.listener.accept().await.map_err(|_|"gmail_loopback_unavailable")?;
