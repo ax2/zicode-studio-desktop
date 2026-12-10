@@ -101,3 +101,64 @@ try {
   ]);
   expect(linked).toEqual({ error: expect.stringContaining("Unexpected entry"), unrelated: "unrelated bytes" });
 });
+
+windows("selects a prepared Windows installer only when both receipts exist and the installer is unique", () => {
+  const script = `
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$parseErrors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile(
+  (Join-Path $PWD 'scripts/receive-windows-candidate.ps1'), [ref]$null, [ref]$parseErrors
+)
+if ($parseErrors) { throw 'Production receiver did not parse.' }
+$assignments = @($ast.EndBlock.Statements | Where-Object {
+  $_ -is [Management.Automation.Language.AssignmentStatementAst] -and
+  $_.Left.VariablePath.UserPath -in @('packageDir', 'preparedInstallers')
+})
+if ($assignments.Count -ne 2) { throw 'Cannot locate the receiver cache selection.' }
+$selectPrepared = [scriptblock]::Create(($assignments.Extent.Text -join [Environment]::NewLine))
+$destination = [IO.Directory]::CreateTempSubdirectory('studio-receiver-test-')
+try {
+  $Version = '9.7.3'
+  $result = [ordered]@{}
+  . $selectPrepared
+  $result.empty = $preparedInstallers.Count
+
+  $package = $destination.CreateSubdirectory('package')
+  $receipt = $destination.CreateSubdirectory('receipt')
+  [IO.File]::WriteAllText((Join-Path $package.FullName 'receipt.json'), '{}')
+  [IO.File]::WriteAllText((Join-Path $package.FullName 'Studio_9.7.3_x64-setup.exe'), 'installer')
+  . $selectPrepared
+  $result.missingReceipt = $preparedInstallers.Count
+
+  [IO.File]::WriteAllText((Join-Path $receipt.FullName 'receipt.json'), '{}')
+  [IO.File]::WriteAllText((Join-Path $package.FullName 'Studio_9.7.2_x64-setup.exe'), 'other')
+  . $selectPrepared
+  $result.unique = $preparedInstallers.Count
+  $result.selectedName = $preparedInstallers[0].Name
+
+  [IO.File]::WriteAllText((Join-Path $package.FullName 'Other_9.7.3_x64-setup.exe'), 'duplicate')
+  . $selectPrepared
+  $result.ambiguous = $preparedInstallers.Count
+  $result | ConvertTo-Json -Compress
+} finally {
+  $temp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())
+  if ($destination.Parent.FullName -ine $temp -or !$destination.Name.StartsWith('studio-receiver-test-')) {
+    throw 'Unexpected temporary receiver test directory.'
+  }
+  [IO.Directory]::Delete($destination.FullName, $true)
+}
+`;
+  const report = execFileSync(
+    "pwsh.exe",
+    ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+    { encoding: "utf8", timeout: 20_000, windowsHide: true },
+  );
+  expect(JSON.parse(report)).toEqual({
+    empty: 0,
+    missingReceipt: 0,
+    unique: 1,
+    selectedName: "Studio_9.7.3_x64-setup.exe",
+    ambiguous: 2,
+  });
+});
