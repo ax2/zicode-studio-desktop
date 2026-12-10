@@ -14,7 +14,7 @@ import { ManualToolResultActions } from "./ManualToolResultActions";
 import { ManualToolResultView } from "./ManualToolResultView";
 import { isInspectConversionPolicy, isTextWorkerOutputLimit } from "./worker-error-protocol";
 import { downloadFile } from "../../shared/download-file";
-import { type ManualToolResult, manualToolResult } from "./manual-tool-result";
+import { type ManualToolResult, manualToolResult, asciiBannerResult } from "./manual-tool-result";
 import { useManualToolCall } from "./use-manual-tool-call";
 import { ResourceToolRunner, type ResourceTargetProvider, type ReceiveNoteDraft } from "./ResourceToolRunner";
 import type { ResourceSessionOwner } from "./resource-session-owner";
@@ -283,6 +283,12 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
   const traceReport = javaTrace || pythonTrace;
   const textProfile = textFileProfiles.get(tool.version);
   const textSchema = detail?.capability.inputSchema as { additionalProperties?: unknown; minProperties?: unknown; maxProperties?: unknown } | undefined;
+  const asciiBanner = boundedTextTool && computePlugin && (tool.version === "0.1.0" || tool.version === "0.2.0") &&
+    tool.capabilityId === "devtools.compute.art.banner" && detail?.pluginId === tool.pluginId &&
+    detail.capability.id === tool.capabilityId && fields?.length === 2 && textField.required &&
+    !textField.choices && textSchema?.additionalProperties === false &&
+    fields.some(field => field.key === "options" && field.kind === "string" &&
+      !field.required && !field.choices && field.maxLength === 16384);
   const textPlugin = boundedTextTool && tool.enabled && tool.pluginId === "com.zicode.devtools.text" &&
     detail?.pluginId === tool.pluginId && detail.capability.id === tool.capabilityId && Boolean(textProfile) &&
     textField.required && textField.minLength === 0 && !textField.choices && textSchema?.additionalProperties === false &&
@@ -347,6 +353,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
     : base64Encode ? { label: "Download Base64 file", stem: "encoded", extension: "base64", mime: "text/plain" }
     : base64Decode ? { label: "Download decoded text", stem: "decoded", extension: "txt", mime: "text/plain;charset=utf-8" }
     : textSha256 ? { label: "Download SHA-256 digest", stem: "sha256", extension: "txt", mime: "text/plain" }
+    : asciiBanner ? { label: "Download ASCII art text", stem: "ascii-art", extension: "txt", mime: "text/plain;charset=utf-8" }
     : (textLines || caseText) ? { label: "Download processed text", stem: caseText ? "case" : "processed", extension: "txt", mime: "text/plain;charset=utf-8" }
     : textStatistics ? { label: "Download text statistics", stem: "text-statistics", extension: "txt", mime: "text/plain;charset=utf-8" }
     : stringEscape ? { label: "Download JSON", stem: "escaped-string", extension: "json", mime: "application/json" }
@@ -478,11 +485,13 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
       const response = await call.run({ ...scope, pluginId: tool.pluginId, capabilityId: tool.capabilityId,
         input: prepared.input, catalogRevision: detail.revision, ...(supportsResultActions(api) ? { captureResult: true } : {}) });
       if (!isLatest() || ((independentMerge || workbenchApply) && !ownsExecution())) return;
-      const outcome = manualToolResult(response.result, jsonObject ? { reference: response.resultRef } : undefined);
+      const outcome = asciiBanner ? asciiBannerResult(response.result) :
+        manualToolResult(response.result, jsonObject ? { reference: response.resultRef } : undefined);
       const wire = response.result;
       const declared = wire !== null && typeof wire === "object" && "contractVersion" in wire &&
         wire.contractVersion === "1.0.0-rc.1";
-      const validTextOutput = textSha256 ? /^[0-9a-f]{64}$/.test(outcome.text) :
+      const validTextOutput = asciiBanner ? outcome.asciiBanner !== undefined :
+        textSha256 ? /^[0-9a-f]{64}$/.test(outcome.text) :
         (base64Tool || textLines || caseText || stringUnescape || hexEncode || hexDecode || htmlText || unicodeNormalize || urlEncode || urlDecode || outcome.text.trim().length > 0);
       if (textDownload && ownsExecution() && outcome.successful && declared && validTextOutput) {
         setDownloadExecution({ identity: transformIdentity, sequence, api, source: values, text: outcome.text });

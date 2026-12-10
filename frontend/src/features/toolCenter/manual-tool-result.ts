@@ -2,6 +2,7 @@ export interface ManualToolResult {
   successful: boolean;
   text: string;
   raw: string;
+  asciiBanner?: { unsupported: number };
   errorCode?: string;
   errorMessage?: string;
 }
@@ -38,4 +39,18 @@ export function manualToolResult(value: unknown, structured?: { reference: unkno
     return { successful: false, text: "", raw, errorCode: "INVALID_RESULT" };
   }
   return { successful: true, text: raw, raw };
+}
+
+export function asciiBannerResult(value: unknown): ManualToolResult {
+  const result = manualToolResult(value);
+  if (!result.successful || !record(value) || value.contractVersion !== "1.0.0-rc.1") return result;
+  try {
+    const parsed: unknown = JSON.parse(result.text);
+    if (!record(parsed) || typeof parsed.art !== "string" || !parsed.art.endsWith("\n") ||
+        parsed.art.split("\n").length !== 8 || typeof parsed.unsupported !== "number" ||
+        !Number.isSafeInteger(parsed.unsupported) || parsed.unsupported < 0 || parsed.unsupported > 40) return result;
+    return { ...result, text: parsed.art, asciiBanner: { unsupported: parsed.unsupported } };
+  } catch {
+    return result;
+  }
 }

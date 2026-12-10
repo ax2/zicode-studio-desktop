@@ -28,10 +28,13 @@ export function ManualToolResultView({ result, dataTransform = false, dataMerge 
     {onBackToInputs && <button type="button" className="ui-button ui-button--secondary" onClick={onBackToInputs}>{t("Back to inputs")}</button>}
     {result.successful ? <>
       <p role="status">{t("Tool completed")}</p>
+      {result.asciiBanner && result.asciiBanner.unsupported > 0 && <p>
+        {t("Unsupported characters: {count}").replace("{count}", String(result.asciiBanner.unsupported))}
+      </p>}
       {actions}
       {preview ? <DataTransformResult key={result.text} result={preview} text={result.text} />
         : image ? <ToolResultImage key={result.text} image={image} text={result.text} />
-        : <ToolResultText key={result.text} text={result.text} />}
+        : <ToolResultText key={result.text} text={result.text} fixedColumns={Boolean(result.asciiBanner)} />}
     </> : <div role="alert">
       <p>{failureNotice ?? t("Tool could not complete. Check its inputs and try again.")}</p>
       {result.errorCode && <p>{t("Error code")}: {result.errorCode}</p>}
