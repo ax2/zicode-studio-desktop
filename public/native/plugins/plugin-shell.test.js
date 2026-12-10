@@ -609,6 +609,7 @@ describe("Web Watch history entry", () => {
       expect(capabilityGateway.invoke).not.toHaveBeenCalled();
 
       const first = await openHistory();
+      expect(viewSource).toHaveBeenLastCalledWith("programming", packageId, viewId);
       expect(first.srcdoc).toContain("Loading saved checks");
       expect(first.getAttribute("sandbox")).toBe("allow-scripts");
       readHistory(first);

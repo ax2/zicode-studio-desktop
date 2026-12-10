@@ -130,7 +130,7 @@ it("checks selected stored subscriptions one at a time and stops the batch after
     return { id: input.id };
   });
   const gateway = createWatchPluginGateway({ capabilities: { invoke } });
-  const results = await gateway.checkMany!(scope, ["first", "revoked", "not-called"]);
+  const results = await gateway.checkMany?.(scope, ["first", "revoked", "not-called"]);
   expect(results).toEqual([
     { status: "fulfilled", value: { id: "first" } },
     { status: "rejected", reason: expect.any(Error) },

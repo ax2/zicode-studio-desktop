@@ -132,7 +132,7 @@ export interface WatchOptions {
 }
 
 export function createWatchStore(options: WatchOptions) {
-  const { gateway = new WatchHttpGateway(), getTarget, notify } = options;
+  const { gateway = new WatchHttpGateway() as WatchGateway, getTarget, notify } = options;
   let loadSeq = 0;
   function request() {
     const scope = { ...getTarget() };
