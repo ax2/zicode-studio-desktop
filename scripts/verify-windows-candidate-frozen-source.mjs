@@ -12,7 +12,8 @@ const digest = (input) => createHash('sha256').update(input).digest('hex');
 // The caller must supply an independently approved release commit SHA. This
 // establishes source input identity only, not the executing workflow identity.
 export function verifyFrozenCandidateInputs(sourceCommit, receipt, checkout = root) {
-  const git = (args) => execFileSync('git', ['-C', checkout, ...args], { maxBuffer: 20 * 1024 * 1024 });
+  const git = (args) => execFileSync('git', ['--no-replace-objects', '--no-lazy-fetch', '-C', checkout, ...args],
+    { maxBuffer: 20 * 1024 * 1024 });
   if (!sha.test(sourceCommit ?? '') || git(['cat-file', '-t', sourceCommit]).toString('utf8').trim() !== 'commit') {
     throw new Error('Expected an approved full source commit SHA');
   }

@@ -134,16 +134,10 @@ function verifySignedHandoff(metadata, expected, receiptPath, installer, embedde
   if (proofs.installerSha256 !== checked.sha256 || proofs.receiptSha256 !== createHash('sha256').update(independent).digest('hex')) {
     throw new Error('Candidate attestations do not match the verified installation inputs');
   }
-  let frontendChecksVerified = false;
-  const trustedWorkflowBlob = approved.frontendGateWorkflowBlob;
-  if (sha.test(trustedWorkflowBlob ?? '')) {
-    const workflow = spawnSync('git', ['--no-replace-objects', '--no-lazy-fetch', 'rev-parse', '--verify',
-      `${approved.sourceCommit}:${workflowPath}`], { encoding: 'utf8', timeout: 10000, windowsHide: true });
-    const build = metadata.jobs.find((job) => job.name === 'Package Windows x64 candidate');
-    if (workflow.status === 0) {
-      frontendChecksVerified = canReuseCandidateFrontendChecks(build.steps, trustedWorkflowBlob, workflow.stdout.trim());
-    }
-  }
+  const build = metadata.jobs.find((job) => job.name === 'Package Windows x64 candidate');
+  const frontendChecksVerified = canReuseCandidateFrontendChecks(
+    build.steps, approved.frontendGateWorkflowBlob, frozen.sourceWorkflowBlob,
+  );
   return { ...checked, shellSha256: receipt.shellSha256, receiptSha256: proofs.receiptSha256,
     runId: approved.runId, runAttempt: approved.runAttempt, frontendChecksVerified };
 }
