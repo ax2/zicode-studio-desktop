@@ -1,0 +1,225 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { setLocale } from "i18n";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { type Draft, type Invoke, Mail } from "./index";
+import type { MailAccount } from "./MailAccountManagement";
+
+const first = "shared@example.test (Gmail)";
+const second = "peer@example.test (Gmail)";
+const alibaba = "shared@example.test (Alibaba Mail)";
+
+function fixture() {
+  let accounts: MailAccount[] = [
+    { id: "gmail-a", address: "shared@example.test", provider: "gmail" },
+    { id: "gmail-b", address: "peer@example.test", provider: "gmail", isDefault: true },
+    { id: "ali-a", address: "shared@example.test", provider: "alibaba" },
+  ];
+  const drafts = new Map(accounts.map(({ id }) => [id, [{
+    id: "same-draft", revision: 1, recipient: "", subject: `${id} draft`, body: "",
+  }] as Draft[]]));
+  const cache = new Map(accounts.map(({ id }) => [id, `${id} message`]));
+  const connected = new Set(accounts.map(({ id }) => id));
+  const invoke = vi.fn(async (request: Record<string, unknown>) => {
+    const id = String(request.account);
+    switch (request.kind) {
+      case "accounts": return accounts.map(row => ({ ...row, draftCount: drafts.get(row.id)?.length ?? 0 }));
+      case "drafts": return drafts.get(id) ?? [];
+      case "updateAccount": {
+        const displayName = String(request.displayName).trim();
+        accounts = accounts.map(row => row.id === id ? { ...row, displayName } : row);
+        return { displayName };
+      }
+      case "setDefaultAccount":
+        accounts = accounts.map(row => ({ ...row, isDefault: row.id === id }));
+        return null;
+      case "removeAccount":
+        if (drafts.get(id)?.length && !request.confirmDrafts) throw Error("mail_account_has_drafts");
+        accounts = accounts.filter(row => row.id !== id);
+        drafts.delete(id);
+        cache.delete(id);
+        return null;
+      default: throw Error(`Unexpected local request ${request.kind}`);
+    }
+  });
+  const provider = vi.fn(async (request: Record<string, unknown>): Promise<unknown> => {
+    const id = String(request.accountId);
+    switch (request.kind) {
+      case "status": return { connected: connected.has(id), read: true, send: true };
+      case "credentialStatus": return { enabled: true, configured: connected.has(id) };
+      case "cachedLabels":
+      case "cachedFolders": return [];
+      case "cachedPage": {
+        const subject = cache.get(id);
+        return id === "ali-a"
+          ? { uidValidity: 7, messages: subject ? [{ uid: 42, subject }] : [], next: null }
+          : { items: subject ? [{ id: "42", subject }] : [], nextCursor: null };
+      }
+      case "disconnect":
+      case "forgetPassword":
+        connected.delete(id);
+        if (request.clearCache) cache.delete(id);
+        return { revoked: true, directoryGeneration: request.clearCache ? 1 : null };
+      case "clearClient": return null;
+      case "setPassword":
+        connected.add(id);
+        return { configured: true };
+      default: throw Error(`Unexpected provider request ${request.kind}`);
+    }
+  });
+  const props = { invoke: invoke as Invoke, gmailTransport: provider as Invoke, transport: provider as Invoke };
+  return { props, invoke, provider, drafts, cache, connected };
+}
+
+function accountRow(name: string) {
+  const row = screen.getByRole("button", { name: `Open mailbox ${name}` }).closest("li");
+  if (!row) throw Error(`Missing account row ${name}`);
+  return within(row);
+}
+
+async function manage() {
+  await screen.findByRole("combobox", { name: "Mail account" });
+  fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
+}
+
+beforeEach(() => setLocale("en"));
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+it("edits the correct row, persists a different default and opens it on restart", async () => {
+  const mail = fixture();
+  const view = render(<Mail {...mail.props} />);
+  expect((await screen.findByRole<HTMLSelectElement>("combobox", { name: "Mail account" })).value).toBe("gmail-b");
+  expect(await screen.findByRole("button", { name: /gmail-b message/ })).toBeTruthy();
+  await manage();
+  const peer = accountRow(second);
+  expect(peer.getByText("Default sender")).toBeTruthy();
+  expect(peer.getByRole<HTMLButtonElement>("button", { name: "Set as default" }).disabled).toBe(true);
+  const shared = accountRow(first);
+  expect(shared.getByText("shared@example.test").getAttribute("translate")).toBe("no");
+  expect(await accountRow(alibaba).findByText("Client password saved")).toBeTruthy();
+  expect(shared.getByText("1 unsent draft(s)")).toBeTruthy();
+
+  fireEvent.click(shared.getByRole("button", { name: "Edit display name" }));
+  fireEvent.change(shared.getByLabelText("Account display name"), { target: { value: "  Work mail  " } });
+  fireEvent.click(shared.getByRole("button", { name: "Save display name" }));
+  await shared.findByText("Work mail");
+  expect(accountRow(alibaba).queryByText("Work mail")).toBeNull();
+  expect(mail.invoke).toHaveBeenCalledWith({ kind: "updateAccount", account: "gmail-a", displayName: "  Work mail  " });
+
+  fireEvent.click(shared.getByRole("button", { name: "Set as default" }));
+  await shared.findByText("Default sender");
+  expect(peer.queryByText("Default sender")).toBeNull();
+  expect(peer.getByRole("button", { name: `Open mailbox ${second}` }).getAttribute("aria-current")).toBe("true");
+  view.unmount();
+  render(<Mail {...mail.props} />);
+  expect((await screen.findByRole<HTMLSelectElement>("combobox", { name: "Mail account" })).value).toBe("gmail-a");
+  expect(screen.getByRole("button", { name: "gmail-a draft" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /gmail-a message/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /gmail-b message/ })).toBeNull();
+});
+
+it("disconnects either provider with the chosen cache policy and keeps drafts and peer authorization", async () => {
+  const mail = fixture();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  render(<Mail {...mail.props} />);
+  await manage();
+  const gmail = accountRow(first);
+  fireEvent.click(gmail.getByRole("button", { name: "Disconnect account" }));
+  fireEvent.click(gmail.getByRole("button", { name: "Disconnect and clear cache" }));
+  expect(mail.provider.mock.calls.some(([request]) => request.kind === "disconnect")).toBe(false);
+  fireEvent.click(gmail.getByRole("button", { name: "Disconnect and keep cache" }));
+  await gmail.findByText("Mail authorization required");
+  expect(mail.provider).toHaveBeenCalledWith({ kind: "disconnect", accountId: "gmail-a", clearCache: false });
+  expect(mail.cache.has("gmail-a")).toBe(true);
+  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining(first));
+
+  const ali = accountRow(alibaba);
+  fireEvent.click(ali.getByRole("button", { name: "Disconnect account" }));
+  fireEvent.click(ali.getByRole("button", { name: "Disconnect and clear cache" }));
+  await ali.findByText("Mail authorization required");
+  expect(mail.provider).toHaveBeenCalledWith({ kind: "forgetPassword", accountId: "ali-a", clearCache: true });
+  expect([...mail.cache.keys()]).toEqual(["gmail-a", "gmail-b"]);
+  expect([...mail.drafts.keys()]).toEqual(["gmail-a", "gmail-b", "ali-a"]);
+  expect(await accountRow(second).findByText("Reading and sending authorized")).toBeTruthy();
+  fireEvent.click(ali.getByRole("button", { name: "Manage authorization" }));
+  const password = await screen.findByLabelText("Client password");
+  await waitFor(() => expect(document.activeElement?.hasAttribute("data-mail-authorization")).toBe(true));
+  await waitFor(() => expect((password as HTMLInputElement).disabled).toBe(false));
+  fireEvent.change(password, { target: { value: "replacement-fixture-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save client password" }));
+  await screen.findByText("Client password saved on this device.");
+  await manage();
+  expect(await accountRow(alibaba).findByText("Client password saved")).toBeTruthy();
+  expect(accountRow(first).getByText("Mail authorization required")).toBeTruthy();
+});
+
+it("blocks removal for newly arrived drafts, then confirms scoped removal even when credential cleanup fails", async () => {
+  const mail = fixture();
+  mail.drafts.set("gmail-b", []);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValue(true);
+  render(<Mail {...mail.props} />);
+  await manage();
+  const peer = accountRow(second);
+  mail.drafts.set("gmail-b", [{ id: "same-draft", revision: 1, body: "", recipient: "", subject: "Other window" }]);
+  fireEvent.click(peer.getByRole("button", { name: "Remove account" }));
+  await peer.findByText("This account has unsent drafts. Review them before removing the account.");
+  expect(mail.provider.mock.calls.some(([request]) => request.kind === "disconnect")).toBe(false);
+  expect(peer.getByText("1 unsent draft(s)")).toBeTruthy();
+  fireEvent.click(peer.getByRole("button", { name: "Remove account" }));
+  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("permanently deletes 1 unsent local draft(s)"));
+  expect(mail.cache.size).toBe(3);
+
+  const original = mail.provider.getMockImplementation();
+  mail.provider.mockImplementation(request => request.kind === "disconnect" && request.accountId === "gmail-b"
+    ? Promise.reject(Error("gmail_credentials_unavailable")) : original?.(request) ?? Promise.resolve(null));
+  fireEvent.click(peer.getByRole("button", { name: "Remove account" }));
+  await screen.findByText("Account removed, but its saved credentials could not be fully cleared.");
+  expect(mail.provider).toHaveBeenCalledWith({ kind: "disconnect", accountId: "gmail-b", clearCache: false });
+  expect(mail.provider).toHaveBeenCalledWith({ kind: "clearClient", accountId: "gmail-b" });
+  expect(mail.invoke).toHaveBeenCalledWith({ kind: "removeAccount", account: "gmail-b", confirmDrafts: true });
+  expect(screen.queryByRole("button", { name: `Open mailbox ${second}` })).toBeNull();
+  expect([...mail.drafts.keys()]).toEqual(["gmail-a", "ali-a"]);
+  expect([...mail.cache.keys()]).toEqual(["gmail-a", "ali-a"]);
+  fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Mail account" }).value).toBe("gmail-a");
+});
+
+it("ignores an old status read after disconnect and a late mutation after the workspace changes", async () => {
+  const mail = fixture();
+  const next = fixture();
+  const original = mail.provider.getMockImplementation();
+  let finishStatus: (value: unknown) => void = () => {};
+  let finishDisconnect: (value: unknown) => void = () => {};
+  let delayedRead = false;
+  mail.provider.mockImplementation(request => {
+    if (request.kind === "status" && request.accountId === "gmail-a" && !delayedRead) {
+      delayedRead = true;
+      return new Promise(resolve => { finishStatus = resolve; });
+    }
+    if (request.kind === "forgetPassword") return new Promise(resolve => { finishDisconnect = resolve; });
+    return original?.(request) ?? Promise.resolve(null);
+  });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const view = render(<Mail {...mail.props} />);
+  await manage();
+  const gmail = accountRow(first);
+  expect(gmail.getByText("Checking saved mail authorization…")).toBeTruthy();
+  fireEvent.click(gmail.getByRole("button", { name: "Disconnect account" }));
+  fireEvent.click(gmail.getByRole("button", { name: "Disconnect and keep cache" }));
+  await gmail.findByText("Mail authorization required");
+  await act(async () => finishStatus({ connected: true, read: true, send: true }));
+  expect(gmail.queryByText("Reading and sending authorized")).toBeNull();
+  expect(await accountRow(second).findByText("Reading and sending authorized")).toBeTruthy();
+
+  const ali = accountRow(alibaba);
+  fireEvent.click(ali.getByRole("button", { name: "Disconnect account" }));
+  fireEvent.click(ali.getByRole("button", { name: "Disconnect and clear cache" }));
+  expect(mail.provider).toHaveBeenCalledWith({ kind: "forgetPassword", accountId: "ali-a", clearCache: true });
+  view.rerender(<Mail {...next.props} />);
+  await manage();
+  await act(async () => finishDisconnect({ directoryGeneration: 10 }));
+  expect(await accountRow(alibaba).findByText("Client password saved")).toBeTruthy();
+  expect(screen.queryByText("Account disconnected on this device.")).toBeNull();
+});

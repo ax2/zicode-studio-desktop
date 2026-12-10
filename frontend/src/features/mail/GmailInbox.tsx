@@ -394,7 +394,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const attachmentsNeedRefresh = message !== null && staleAttachments.has(message.id);
   const recoverPage = readFromServer && pageRecovery?.cursor === page?.nextCursor ? pageRecovery?.next : undefined;
   return <section aria-label={t("Gmail inbox")}>
-    <fieldset disabled={Boolean(busy)}><legend>{t("Mail connection")}</legend>
+    <fieldset disabled={Boolean(busy)} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
       <p translate="no">{address}</p>
       <p>{t(connectionStatus)}</p>
       {savedGrantUnavailable

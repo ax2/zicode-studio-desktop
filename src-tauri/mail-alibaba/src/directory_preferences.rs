@@ -9,20 +9,69 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS mail_directory_preferences 
     generation INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(scope,account),
     FOREIGN KEY(scope,account) REFERENCES accounts(scope,id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS mail_account_profiles (
+    scope TEXT NOT NULL,
+    account TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT '',
+    is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)),
+    PRIMARY KEY(scope,account),
+    FOREIGN KEY(scope,account) REFERENCES accounts(scope,id) ON DELETE CASCADE
 );";
 
+fn unsent_draft_count_sql(db: &Connection) -> Result<String> {
+    let mut sql =
+        String::from("SELECT COUNT(*) FROM drafts d WHERE d.scope=a.scope AND d.account=a.id");
+    for (provider, table, workspace) in [
+        ("gmail", "gmail_delivery", "workspace"),
+        ("alibaba", "alibaba_send", "scope"),
+    ] {
+        let exists: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+            [table],
+            |row| row.get(0),
+        )?;
+        if exists {
+            sql.push_str(&format!(
+                " AND (a.provider<>'{provider}' OR NOT EXISTS(
+                     SELECT 1 FROM {table} r WHERE r.{workspace}=d.scope AND r.account=d.account
+                       AND r.draft=d.id AND r.revision=d.revision AND r.status='accepted'))"
+            ));
+        }
+    }
+    Ok(sql)
+}
+
+pub fn unsent_draft_count(db: &Connection, scope: &str, account: &str) -> Result<Option<i64>> {
+    let count = unsent_draft_count_sql(db)?;
+    db.query_row(
+        &format!("SELECT ({count}) FROM accounts a WHERE a.scope=? AND a.id=?"),
+        params![scope, account],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
 pub fn accounts(db: &Connection, scope: &str) -> Result<Vec<Value>> {
-    let mut statement = db.prepare(
-        "SELECT a.id,a.provider,a.address,p.current,p.collapsed,p.generation
+    let count = unsent_draft_count_sql(db)?;
+    let mut statement = db.prepare(&format!(
+        "SELECT a.id,a.provider,a.address,p.current,p.collapsed,p.generation,
+                COALESCE(profile.display_name,''),COALESCE(profile.is_default,0),
+                ({count})
          FROM accounts a LEFT JOIN mail_directory_preferences p
            ON a.scope=p.scope AND a.id=p.account
+         LEFT JOIN mail_account_profiles profile
+           ON a.scope=profile.scope AND a.id=profile.account
          WHERE a.scope=? ORDER BY a.address,a.provider",
-    )?;
+    ))?;
     let rows = statement.query_map([scope], |row| {
         let mut account = json!({
             "id": row.get::<_, String>(0)?,
             "provider": row.get::<_, String>(1)?,
             "address": row.get::<_, String>(2)?,
+            "displayName": row.get::<_, String>(6)?,
+            "isDefault": row.get::<_, bool>(7)?,
+            "draftCount": row.get::<_, i64>(8)?,
         });
         if let Some(current) = row.get::<_, Option<String>>(3)? {
             let collapsed: Vec<String> =
@@ -86,7 +135,8 @@ mod tests {
         let db = Connection::open(path).unwrap();
         db.execute_batch(
             "PRAGMA foreign_keys=ON;
-             CREATE TABLE IF NOT EXISTS accounts(scope TEXT,id TEXT,provider TEXT,address TEXT,PRIMARY KEY(scope,id));",
+             CREATE TABLE IF NOT EXISTS accounts(scope TEXT,id TEXT,provider TEXT,address TEXT,PRIMARY KEY(scope,id));
+             CREATE TABLE IF NOT EXISTS drafts(scope TEXT,account TEXT,id TEXT,PRIMARY KEY(scope,account,id));",
         )
         .unwrap();
         db.execute_batch(SCHEMA).unwrap();

@@ -99,6 +99,9 @@ impl<'a> Mailbox<'a> {
           CREATE TRIGGER IF NOT EXISTS alibaba_delete_reply AFTER DELETE ON drafts BEGIN DELETE FROM alibaba_reply WHERE scope=OLD.scope AND account=OLD.account AND draft=OLD.id; END;
           CREATE TABLE IF NOT EXISTS alibaba_send(scope TEXT,account TEXT,draft TEXT,revision INTEGER,status TEXT NOT NULL,PRIMARY KEY(scope,account,draft,revision));").map_err(db_err)?;
         let generation=db.query_row("SELECT COALESCE((SELECT generation FROM alibaba_cache_generation WHERE scope=? AND account=?),0)",params![scope,id],|r| r.get(0)).map_err(db_err)?;
+        if generation < 0 {
+            return Err("mail_account_not_found");
+        }
         Ok(Self {
             folder: "INBOX".into(),
             generation,
