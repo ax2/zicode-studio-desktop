@@ -9,6 +9,7 @@ import {
   FinanceNavApp,
   type FinanceWorkbenchController,
 } from "./FinanceWorkbenchApp";
+import type { LedgerOwnershipRequest } from "./FinanceLedgerOwnership";
 import { createFinanceSessionEntry } from "./finance-session-entry";
 import { type FinanceResponse, shortTimestamp } from "./financeWorkbenchLogic";
 import {
@@ -24,6 +25,7 @@ export interface FinanceWorkbenchOptions {
       options?: { timeoutMs?: number; allowBackground?: boolean },
     ): Promise<FinanceResponse>;
   };
+  ledgerFetch?(path: string, options: RequestInit): Promise<Response>;
   getTarget?(): {
     sceneId?: string;
     workspaceId?: string;
@@ -57,6 +59,7 @@ export interface FinanceWorkbenchHandle {
 
 export function setupFinanceWorkbench({
   configGateway,
+  ledgerFetch,
   getTarget = () => null,
   openConfiguration = () => {},
   openSceneSettings = () => {},
@@ -81,6 +84,22 @@ export function setupFinanceWorkbench({
   let scopeEpoch = 0;
   let paperRequest = 0;
   const sessionEntry = createFinanceSessionEntry(createFinanceSession);
+  const ledgerScope = () => JSON.stringify([scopeEpoch, scopeKey()]);
+  const ledgerOwnership: LedgerOwnershipRequest | undefined = ledgerFetch && (async (scope, command) => {
+    const { sceneId, workspaceId, sessionId, instanceId } = getTarget() ?? {};
+    if (scope !== ledgerScope() || sceneId !== "finance" || !workspaceId || !sessionId || !instanceId) {
+      throw new Error("finance_owner_changed");
+    }
+    const response = await ledgerFetch("/v2/finance/legacy-ledger-ownership", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ target: { sceneId, workspaceId, sessionId, instanceId }, command }),
+    });
+    const result = await response.json();
+    if (scope !== ledgerScope()) throw new Error("finance_owner_changed");
+    if (!response.ok) throw new Error(result.error?.code ?? "finance_owner_unavailable");
+    return result;
+  });
   let navigationContainer: HTMLElement | null = null;
   let contentContainer: HTMLElement | null = null;
   let navRoot: Root | null = null;
@@ -427,7 +446,7 @@ export function setupFinanceWorkbench({
     container.classList.add("finance-plugin-main");
     contentRoot = mountPluginSurface(
       container,
-      createElement(FinanceContentApp, { store, controller }),
+      createElement(FinanceContentApp, { store, controller, ledgerOwnership, ledgerScope: ledgerScope() }),
       contentRoot,
     );
   }

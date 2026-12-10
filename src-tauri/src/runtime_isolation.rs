@@ -32,13 +32,10 @@ fn prepare_runtime_isolation_at(
     target: &RuntimeTarget,
     portable_git_root: Option<&Path>,
 ) -> Result<RuntimeIsolation, String> {
-    let scene_root = system_root
-        .join("scenes")
-        .join(opaque_key(&target.scene_id));
     let instance_root = data_root
         .join("instances")
         .join(opaque_key(&target.instance_id));
-    let agent_dir = scene_root.join("agent");
+    let agent_dir = scene_agent_dir(system_root, &target.scene_id);
     // Chat sessions live in the workspace's own `.zicode/sessions` directory
     // (the global workspace uses `~/.zicode/sessions` directly) so every
     // project carries its own conversation history.
@@ -139,6 +136,13 @@ fn provider_env_name(provider: &str) -> String {
             }
         })
         .collect()
+}
+
+pub(crate) fn scene_agent_dir(system_root: &Path, scene_id: &str) -> PathBuf {
+    system_root
+        .join("scenes")
+        .join(opaque_key(scene_id))
+        .join("agent")
 }
 
 fn opaque_key(value: &str) -> String {

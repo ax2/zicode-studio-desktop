@@ -865,6 +865,7 @@ const artifactGateway = new ArtifactGateway({
 });
 const financeWorkbench = setupFinanceWorkbench({
   configGateway: config,
+  ledgerFetch: remoteAuth.clientType === "desktop" ? hostFetch : undefined,
   getTarget: () => target,
   openConfiguration: () => settingsPanel?.openSettings("configuration"),
   openSceneSettings: () => {

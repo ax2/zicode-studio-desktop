@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { Select } from "../../shared/Select";
+import { FinanceLedgerOwnership, type LedgerOwnershipRequest } from "./FinanceLedgerOwnership";
 import { FinanceSessionEntry } from "./FinanceSessionEntry";
 import type { FinanceSessionEntryStore } from "./finance-session-entry";
 import {
@@ -858,9 +859,13 @@ export function FinanceNavApp({
 export function FinanceContentApp({
   store,
   controller,
+  ledgerOwnership,
+  ledgerScope,
 }: {
   store: FinanceWorkbenchStoreHook;
   controller: FinanceWorkbenchController;
+  ledgerOwnership?: LedgerOwnershipRequest;
+  ledgerScope?: string;
 }) {
   const activeViewId = store((state) => state.activeViewId);
   const sceneId = store((state) => state.sceneId);
@@ -1281,6 +1286,9 @@ export function FinanceContentApp({
               </button>
             </div>
           </form>
+          {ledgerOwnership && ledgerScope && sceneId === "finance" ? (
+            <FinanceLedgerOwnership key={ledgerScope} request={ledgerOwnership} scope={ledgerScope} />
+          ) : null}
           {paperAccounts ? (
             <PaperAccountsResults
               response={paperAccounts}
