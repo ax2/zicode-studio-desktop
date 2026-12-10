@@ -50,7 +50,7 @@ async fn compare(root: &Path, oid: &str) -> Result<CommitDiff, String> {
         "--src-prefix=a/",
         "--dst-prefix=b/",
         "--submodule=short",
-        "--no-stat",
+        "--patch",
         "--no-exit-code",
     ]);
     if let Some(parent) = parents.first() {
