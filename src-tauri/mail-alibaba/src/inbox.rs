@@ -31,6 +31,8 @@ pub struct Summary {
     pub cc: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
     pub reply_to: String,
     pub message_id: Option<String>,
     pub size: u32,
@@ -484,6 +486,7 @@ fn summary(bytes: &[u8], uid: u32, size: u32) -> Result<Summary> {
             to: None,
             cc: None,
             unread: None,
+            snippet: None,
             reply_to: String::new(),
             message_id: None,
             header_limited: clipped,
@@ -535,6 +538,7 @@ fn metadata(m: &mail_parser::Message<'_>, uid: u32, size: u32, header_limited: b
         to: display_recipients(m.to()),
         cc: display_recipients(m.cc()),
         unread: None,
+        snippet: None,
         reply_to: reply.into(),
         subject: m.subject().unwrap_or_default().into(),
         message_id: m.message_id().filter(|id| valid_id(id)).map(str::to_owned),

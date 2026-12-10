@@ -9,7 +9,7 @@ import type {Draft,Invoke} from "./index";
 
 export type MessageRef={folder?:string;uidValidity:number,uid:number};
 type Cursor={folder?:string;uidValidity:number,before:number};
-type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean,unread?:boolean};
+type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean,unread?:boolean,snippet?:string};
 type Page={pending?:boolean;uidValidity:number,messages:Summary[],next:Cursor|null};
 type Body={summary:Summary,text:string,html?:string|null;bodyLimited?:boolean;attachments?:Attachment[]};
 type Folder = { id: string; name: string; delimiter?: string | null };
@@ -59,10 +59,11 @@ export function mailError(error:unknown) {
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
 }
-export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,collapsedBranches,onCollapsedChange,onDirectoryCleared}:{
+export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared}:{
   id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
   onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean)=>void;onBusy:(activity:AlibabaActivity)=>void;
   readRejected?:boolean;onReadRejection?:(rejected:boolean)=>void;autoDownloadMessageBody?:boolean;
+  pageSize?: number; showMessageSnippet?: boolean;
   collapsedBranches?: readonly string[]; onCollapsedChange?: (collapsed: readonly string[]) => void;
   onDirectoryCleared?: (generation?: number | null) => void;
 }) {
@@ -93,6 +94,8 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const busy = activity !== null;
   const live=useRef(false),lock=useRef(false),generation=useRef(0),onConfig=useRef(onConfigured);
   const activeFolder = useRef(folder);
+  const activePageSize = useRef(pageSize);
+  activePageSize.current = pageSize;
   const activeMessage = useRef(selected);
   activeFolder.current = folder;
   activeMessage.current = selected;
@@ -126,8 +129,9 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     applyCredentialStatus(null);
     void checkCredentialStatus(epoch);
     const savedFolder = activeFolder.current;
+    const limit = activePageSize.current;
     const readCachedPage = (directory: string) => invoke<Page>({
-      kind: "cachedPage", accountId: id, limit: 20,
+      kind: "cachedPage", accountId: id, limit,
       ...(directory === "INBOX" ? {} : { folder: directory }),
     });
     const isCurrent = () => live.current && generation.current === epoch;
@@ -187,7 +191,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     finally{if(live.current&&epoch===generation.current){lock.current=false;setActivity(null)}}
   }
   function load(network:boolean,cursor:Cursor|null=null,target=folder){
-    const args={limit:20,...(target==="INBOX"?{}:{folder:target})};
+    const args={limit:pageSize,...(target==="INBOX"?{}:{folder:target})};
     async function cachedFirstPage() {
       try {
         return await req<Page>("cachedPage", {cursor:null,...args});
@@ -266,7 +270,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       setCatchUpInterrupted(false);
       setOnline(false);
       try {
-        const inbox = await req<Page>("cachedPage", { cursor: null, limit: 20 });
+        const inbox = await req<Page>("cachedPage", { cursor: null, limit: pageSize });
         if (isCurrent()) setPage(inbox);
       } catch (error) {
         if (String(error).replace(/^Error:\s*/, "") !== "mail_cache_empty") throw error;
@@ -344,7 +348,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           {page?<><p>{online?t("Showing messages retrieved from the server."):t("Showing messages saved on this device.")}</p>
             {(unreadOnly || page.messages.some(item => typeof item.unread === "boolean")) &&
               <MailUnreadFilter checked={unreadOnly} onChange={value => setUnreadFolder(value ? folder : null)} />}
-            {visibleMessages?.length ? <ul className="mail-inbox-list">{visibleMessages.map(m=><li key={JSON.stringify([folder,page.uidValidity,m.uid])}><button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={event => { openReader(event.currentTarget); pick(m); }}><MailMessageListHeading details={alibabaHeader(m)} unread={m.unread} /></button></li>)}</ul>
+            {visibleMessages?.length ? <ul className="mail-inbox-list">{visibleMessages.map(m=><li key={JSON.stringify([folder,page.uidValidity,m.uid])}><button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={event => { openReader(event.currentTarget); pick(m); }}><MailMessageListHeading details={alibabaHeader(m)} unread={m.unread} snippet={showMessageSnippet ? m.snippet : undefined} /></button></li>)}</ul>
               : <p role={unreadOnly ? "status" : undefined}>{t(unreadOnly ? "No known unread messages loaded." : "No messages on this page.")}</p>}
             {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
               {t(olderPageFallback ? "Load older saved messages" : "Load older messages")}

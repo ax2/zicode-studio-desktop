@@ -17,6 +17,12 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-header-actions, .mail-settings-form .ui-toolbar { flex-wrap: wrap; }
 .mail-local .mail-settings-form { display: block; }
 .mail-settings-form fieldset > p { color: var(--text-secondary); }
+.mail-settings-form input[type="checkbox"]:focus-visible {
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: var(--space-0-5);
+}
+.mail-settings-form .ui-select { inline-size: fit-content; max-inline-size: 100%; }
+.mail-settings > [role="status"]:empty { margin: 0; }
 .mail-local > div > p { color: var(--text-secondary); }
 .mail-account-management, .mail-settings { margin-block-start: var(--space-4); }
 .mail-account-management > h3, .mail-settings > h3 { margin: 0; font-size: var(--font-size-lg); }
@@ -26,7 +32,11 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-account-identity { display: grid; gap: var(--space-1); min-inline-size: 0; }
 .mail-account-identity > span { color: var(--text-secondary); }
 .mail-local legend { padding-inline: var(--space-2); font-size: var(--font-size-lg); font-weight: 600; }
-.mail-local .mail-inbox-list button { align-items: start; justify-items: start; }
+.mail-local .mail-inbox-list button {
+  align-items: start;
+  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
 
 .mail-local { container: mail-workspace / inline-size; }
 .mail-inbox-layout {
@@ -77,6 +87,14 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 }
 .mail-message-list-meta bdi { overflow-wrap: anywhere; }
 .mail-message-list-meta time { white-space: nowrap; }
+.mail-message-list-snippet {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
 .mail-message-unread { color: var(--text-primary); font-weight: 600; }
 .mail-unread-filter { inline-size: fit-content; }
 .mail-message-header dl {

@@ -2,16 +2,33 @@ import { useEffect, useId, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 
+const pageSizes = [10, 20, 30] as const;
+type Preferences = {
+  autoDownloadMessageBody: boolean;
+  pageSize: (typeof pageSizes)[number];
+  showMessageSnippet: boolean;
+};
+const defaults: Preferences = { autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
+
 type Snapshot = {
   transport: Invoke;
   loadAttempt: number;
-  value: boolean | null;
+  value: Preferences | null;
   phase: "ready" | "load-error" | "saving" | "saved" | "save-error";
 };
 
-function preferenceValue(response: { autoDownloadMessageBody?: unknown }): boolean {
-  if (typeof response?.autoDownloadMessageBody !== "boolean") throw Error("mail_invalid");
-  return response.autoDownloadMessageBody;
+function preferenceValue(response: Partial<Preferences>, legacyRead = false): Preferences {
+  const autoDownloadMessageBody = response?.autoDownloadMessageBody;
+  const pageSize = response?.pageSize ?? (legacyRead ? defaults.pageSize : undefined);
+  const showMessageSnippet = response?.showMessageSnippet ?? (legacyRead ? defaults.showMessageSnippet : undefined);
+  if (typeof autoDownloadMessageBody !== "boolean" || typeof showMessageSnippet !== "boolean" ||
+      pageSize === undefined || !pageSizes.includes(pageSize)) throw Error("mail_invalid");
+  return { autoDownloadMessageBody, pageSize, showMessageSnippet };
+}
+
+function samePreferences(a: Preferences, b: Preferences | null) {
+  return a.autoDownloadMessageBody === b?.autoDownloadMessageBody &&
+    a.pageSize === b.pageSize && a.showMessageSnippet === b.showMessageSnippet;
 }
 
 export function useMailPreferences(transport?: Invoke) {
@@ -23,7 +40,7 @@ export function useMailPreferences(transport?: Invoke) {
     let current = true;
     const read = async () => {
       try {
-        const value = preferenceValue(await transport({ kind: "readPreferences" }));
+        const value = preferenceValue(await transport({ kind: "readPreferences" }), true);
         if (current) setSnapshot({ transport, loadAttempt, value, phase: "ready" });
       } catch {
         if (current) setSnapshot({ transport, loadAttempt, value: null, phase: "load-error" });
@@ -34,13 +51,13 @@ export function useMailPreferences(transport?: Invoke) {
   }, [transport, loadAttempt]);
 
   const state = snapshot?.transport === transport && snapshot?.loadAttempt === loadAttempt ? snapshot : null;
-  async function save(value: boolean): Promise<boolean> {
+  async function save(value: Preferences): Promise<boolean> {
     if (!transport || !state || state.value === null || state.phase === "saving") return false;
     const pending: Snapshot = { ...state, phase: "saving" };
     setSnapshot(pending);
     try {
-      const stored = preferenceValue(await transport({ kind: "writePreferences", autoDownloadMessageBody: value }));
-      if (stored !== value) throw Error("mail_invalid");
+      const stored = preferenceValue(await transport({ kind: "writePreferences", ...value }));
+      if (!samePreferences(stored, value)) throw Error("mail_invalid");
       setSnapshot(previous => previous === pending ? { ...pending, value: stored, phase: "saved" } : previous);
       return true;
     } catch {
@@ -52,7 +69,12 @@ export function useMailPreferences(transport?: Invoke) {
   return {
     value: state?.value ?? null,
     phase: state?.phase ?? "loading",
-    autoDownloadMessageBody: !transport || state?.value === true,
+    initializing: Boolean(transport && snapshot?.transport !== transport),
+    inbox: {
+      autoDownloadMessageBody: !transport || state?.value?.autoDownloadMessageBody === true,
+      pageSize: state?.value?.pageSize ?? defaults.pageSize,
+      showMessageSnippet: state?.value?.showMessageSnippet ?? defaults.showMessageSnippet,
+    },
     retry: () => {
       if (!transport || state?.phase !== "load-error") return;
       setLoadAttempt(attempt => attempt + 1);
@@ -63,15 +85,25 @@ export function useMailPreferences(transport?: Invoke) {
 
 export function MailSettings({ preferences }: { preferences: ReturnType<typeof useMailPreferences> }) {
   const title = useId();
-  const detail = useId();
-  const [draft, setDraft] = useState<boolean | null>(null);
-  const value = draft ?? preferences.value;
+  const [draft, setDraft] = useState<Preferences | null>(null);
+  const [feedback, setFeedback] = useState("");
+  const value = preferences.value && (draft ?? preferences.value);
+  const dirty = value !== null && !samePreferences(value, preferences.value);
   const saving = preferences.phase === "saving";
+  const canSave = dirty && !saving;
+  const canRestore = value !== null && !samePreferences(defaults, value) && !saving;
+  const status = preferences.phase === "loading" ? "Loading mail settings…" :
+    saving ? "Saving mail settings…" : feedback ||
+      (dirty ? "Unsaved mail settings." : preferences.phase === "saved" ? "Mail settings saved." : "");
+
+  function edit(next: Preferences | null, message = "") {
+    setDraft(next);
+    setFeedback(message);
+  }
 
   return (
     <section className="mail-settings" aria-labelledby={title}>
       <h3 id={title}>{t("Mail settings")}</h3>
-      {preferences.phase === "loading" && <p role="status">{t("Loading mail settings…")}</p>}
       {preferences.phase === "load-error" && <>
         <p role="alert">{t("Could not load mail settings. You can still download individual messages.")}</p>
         <button className="ui-button ui-button--secondary" type="button" onClick={preferences.retry}>{t("Retry")}</button>
@@ -79,27 +111,54 @@ export function MailSettings({ preferences }: { preferences: ReturnType<typeof u
       {value !== null && (
         <form className="mail-settings-form" onSubmit={event => {
           event.preventDefault();
-          void preferences.save(value).then(saved => { if (saved) setDraft(null); });
+          if (canSave) {
+            setFeedback("");
+            void preferences.save(value).then(saved => { if (saved) setDraft(null); });
+          }
         }}>
           <fieldset disabled={saving}>
             <legend>{t("Reading and privacy")}</legend>
             <label>
-              <input type="checkbox" checked={value} onChange={event => setDraft(event.target.checked)} aria-describedby={detail} />
+              <input type="checkbox" checked={value.autoDownloadMessageBody}
+                onChange={event => edit({ ...value, autoDownloadMessageBody: event.target.checked })} />
               {t("Automatically download the message body")}
             </label>
-            <p id={detail}>{t("On by default for all accounts in this profile. Downloaded message bodies remain available offline.")}</p>
-            <div className="ui-toolbar">
-              <button className="ui-button ui-button--primary" type="submit" disabled={value === preferences.value}>{t("Save mail settings")}</button>
-              <button className="ui-button ui-button--secondary" type="button" disabled={value} onClick={() => setDraft(true)}>
-                {t("Restore the default")}
-              </button>
-            </div>
+            <label>
+              <input type="checkbox" checked={value.showMessageSnippet}
+                onChange={event => edit({ ...value, showMessageSnippet: event.target.checked })} />
+              {t("Show message snippets in the list")}
+            </label>
+            <p>{t("Both options are on by default for all accounts in this profile.")}</p>
+            <p>{t("Remote images are blocked by default. HTML messages are displayed in a safe reader.")}</p>
           </fieldset>
+          <fieldset disabled={saving}>
+            <legend>{t("Sync and offline")}</legend>
+            <label>
+              {t("Messages to load per page")}
+              <select className="ui-select" value={value.pageSize} onChange={event => {
+                const pageSize = pageSizes.find(size => String(size) === event.target.value);
+                if (pageSize !== undefined) edit({ ...value, pageSize });
+              }}>
+                {pageSizes.map(size => <option key={size} value={size}>{size}</option>)}
+              </select>
+            </label>
+            <p>{t("Default: 20 messages per page. Changes apply the next time you load messages.")}</p>
+            <p>{t("Downloaded messages are saved offline separately for each account. Confirm cache clearing in that account’s connection settings or in account management.")}</p>
+          </fieldset>
+          <div className="ui-toolbar">
+            <button className="ui-button ui-button--primary" type="submit" aria-disabled={!canSave}>{t("Save mail settings")}</button>
+            <button className="ui-button ui-button--secondary" type="button" aria-disabled={!canSave}
+              onClick={() => { if (canSave) edit(null, "Unsaved changes discarded."); }}>{t("Cancel changes")}</button>
+            <button className="ui-button ui-button--ghost" type="button" aria-disabled={!canRestore}
+              onClick={() => {
+                if (canRestore) edit(defaults, samePreferences(defaults, preferences.value)
+                  ? "Defaults restored." : "Defaults restored. Save to apply them.");
+              }}>{t("Restore defaults")}</button>
+          </div>
         </form>
       )}
-      {saving && <p role="status">{t("Saving mail settings…")}</p>}
-      {preferences.phase === "saved" && draft === null && <p role="status">{t("Mail settings saved.")}</p>}
-      {preferences.phase === "save-error" && <p role="alert">{t("Could not confirm the saved setting. Retry or reopen Mail to check.")}</p>}
+      <p role="status">{status && t(status)}</p>
+      {preferences.phase === "save-error" && dirty && <p role="alert">{t("Could not confirm the saved setting. Retry or reopen Mail to check.")}</p>}
     </section>
   );
 }

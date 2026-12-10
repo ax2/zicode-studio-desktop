@@ -263,10 +263,19 @@ impl<'a> Mailbox<'a> {
                 }
             }
         }
-        for item in &page.messages {
-            if gap_floor.is_some_and(|floor|item.uid<=floor) { continue; }
-            tx.execute("INSERT INTO alibaba_inbox(scope,account,folder,epoch,uid,meta) VALUES(?,?,?,?,?,?) ON CONFLICT(scope,account,folder,epoch,uid) DO UPDATE SET meta=excluded.meta",
-            params![self.scope,self.account.id,self.folder,page.uid_validity,item.uid,serde_json::to_string(item).map_err(|_|"mail_storage")?]).map_err(db_err)?;
+        {
+            // IMAP list fetches headers only. Preview locally downloaded text without fetching bodies.
+            let mut save = tx.prepare("INSERT INTO alibaba_inbox(scope,account,folder,epoch,uid,meta)
+                VALUES(?,?,?,?,?,?) ON CONFLICT(scope,account,folder,epoch,uid) DO UPDATE SET meta=excluded.meta
+                RETURNING NULLIF(substr(body,1,200),'')").map_err(db_err)?;
+            for item in &mut page.messages {
+                if gap_floor.is_some_and(|floor| item.uid <= floor) { continue; }
+                let meta = serde_json::to_string(item).map_err(|_| "mail_storage")?;
+                item.snippet = save.query_row(
+                    params![self.scope,self.account.id,self.folder,page.uid_validity,item.uid,meta],
+                    |row| row.get(0),
+                ).map_err(db_err)?;
+            }
         }
         page.pending = tx.query_row("SELECT EXISTS(SELECT 1 FROM alibaba_sync_gap WHERE scope=? AND account=? AND folder=?)",
             params![self.scope,self.account.id,self.folder],|r|r.get(0)).map_err(db_err)?;
@@ -291,7 +300,7 @@ impl<'a> Mailbox<'a> {
             return Err("mail_inbox_changed");
         }
         let before = cursor.map_or(i64::from(u32::MAX) + 1, |c| c.before.into());
-        let mut q=self.db.prepare("SELECT meta FROM alibaba_inbox WHERE scope=? AND account=? AND folder=? AND epoch=? AND uid<? ORDER BY uid DESC LIMIT ?").map_err(db_err)?;
+        let mut q=self.db.prepare("SELECT meta, NULLIF(substr(body,1,200),'') FROM alibaba_inbox WHERE scope=? AND account=? AND folder=? AND epoch=? AND uid<? ORDER BY uid DESC LIMIT ?").map_err(db_err)?;
         let encoded = q
             .query_map(
                 params![
@@ -302,12 +311,15 @@ impl<'a> Mailbox<'a> {
                     before,
                     i64::from(limit) + 1
                 ],
-                |r| r.get::<_, String>(0),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
             )
             .map_err(db_err)?;
         let mut messages = Vec::<Summary>::new();
         for row in encoded {
-            messages.push(serde_json::from_str(&row.map_err(db_err)?).map_err(|_| "mail_storage")?);
+            let (meta, snippet) = row.map_err(db_err)?;
+            let mut message: Summary = serde_json::from_str(&meta).map_err(|_| "mail_storage")?;
+            message.snippet = snippet;
+            messages.push(message);
         }
         let more = messages.len() > usize::from(limit);
         messages.truncate(usize::from(limit));
