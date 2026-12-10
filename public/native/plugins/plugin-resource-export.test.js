@@ -10,7 +10,7 @@ const receipt = { schemaVersion: 1, profile, grantId: id, destination: "D:\\用�
 const preview = () => ({ schemaVersion: 1, profile, grantId: id, expiresInSeconds: 60, requiresConfirmation: true, saved: false, operation: "create_new_file", preview: structuredClone(receipt) });
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 beforeEach(() => { setLocale("en"); document.body.replaceChildren(); });
-function fixture() {
+function fixture(output = resource) {
   const container = document.createElement("main"); document.body.append(container); let target = { workspaceId: "w" };
   const api = { choose: vi.fn(async () => preview()), cancel: vi.fn(async () => {}),
     commit: vi.fn(async () => ({ schemaVersion: 1, profile, status: "saved", saved: true, receipt: structuredClone(receipt) })),
@@ -18,7 +18,7 @@ function fixture() {
   const onSaved = vi.fn(), notify = vi.fn();
   const c = createResourceExport({ api, getTarget: () => target, isCurrent: () => true, notify });
   const click = async text => { const b = [...container.querySelectorAll("button")].find(e => e.textContent === text); expect(b).toBeTruthy(); b.click(); await flush(); };
-  return { api, c, container, onSaved, notify, click, open: () => c.open(resource, owner, container, onSaved), change: () => { target = { workspaceId: "other" }; } };
+  return { api, c, container, onSaved, notify, click, open: () => c.open(output, owner, container, onSaved), change: () => { target = { workspaceId: "other" }; } };
 }
 it("native choice only prepares; shows exact path and complete length, then saves once on separate confirmation", async () => {
   const f = fixture(); await f.open(); expect(f.api.commit).not.toHaveBeenCalled(); expect(f.container.textContent).toContain(receipt.destination);
@@ -30,6 +30,24 @@ it("native choice only prepares; shows exact path and complete length, then save
 it("cancelled native dialog leaves no consent or write, cancelled parent consent revokes only its grant", async () => {
   const f = fixture(); f.api.choose.mockResolvedValueOnce(null); await f.open(); expect(f.container.children).toHaveLength(0); expect(f.api.commit).not.toHaveBeenCalled();
   await f.open(); await f.click("Cancel save"); expect(f.api.cancel).toHaveBeenCalledExactlyOnceWith("w", source, id); expect(f.api.commit).not.toHaveBeenCalled();
+});
+it("requires dedicated confirmation to replace the exact authorized JSON target", async () => {
+  const output = { ...resource, mimeType: "application/json" };
+  const target = { ...receipt, ...output, operation: "replace_existing_file", destination: "D:\\用户文档\\目标.json" };
+  const f = fixture(output);
+  f.api.choose.mockResolvedValue({ ...preview(), operation: target.operation, preview: target });
+  f.api.commit.mockResolvedValue({ schemaVersion: 1, profile, status: "saved", saved: true, receipt: target });
+  await f.open();
+  expect(f.container.textContent).toContain(target.destination);
+  expect(f.api.commit).not.toHaveBeenCalled();
+  await f.click("Cancel save");
+  expect(f.api.cancel).toHaveBeenCalledExactlyOnceWith("w", source, id);
+  expect(f.api.commit).not.toHaveBeenCalled();
+  await f.open();
+  await f.click("Confirm replace file");
+  expect(f.api.commit).toHaveBeenCalledExactlyOnceWith("w", source, id);
+  expect(f.onSaved).toHaveBeenCalledExactlyOnceWith(target);
+  expect(f.container.textContent).toContain("Replaced file:");
 });
 it("late native picker results after target change or disposal are cancelled without writing", async () => {
   for (const action of [f => f.change(), f => f.c.destroy()]) {

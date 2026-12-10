@@ -182,8 +182,18 @@ async fn json_file_transform_frozen_host_http_and_explicit_export() {
                 assert_eq!(host.prepare_resource_export(context.clone(), derived.clone(), destination.clone()).unwrap_err(), "resource_export_source_conflict");
                 assert_eq!(std::fs::read(destination).unwrap(), input);
             }
-            assert_eq!(host.prepare_resource_export(context.clone(), derived.clone(), unrelated.clone()).unwrap_err(), "resource_export_conflict");
+            let replace = host.prepare_resource_export(context.clone(), derived.clone(), unrelated.clone()).unwrap();
+            assert_eq!(replace["operation"], "replace_existing_file");
+            assert_eq!(replace["preview"]["operation"], "replace_existing_file");
+            let replace_id = replace["grantId"].as_str().unwrap().to_owned();
+            assert_eq!(
+                host.commit_resource_export(context.clone(), derived.clone(), replace_id.clone(), false).unwrap_err(),
+                "resource_confirmation_required"
+            );
             assert_eq!(std::fs::read(&unrelated).unwrap(), input);
+            let replaced = host.commit_resource_export(context.clone(), derived.clone(), replace_id, true).unwrap();
+            assert_eq!(replaced["receipt"]["operation"], "replace_existing_file");
+            assert_eq!(std::fs::read(&unrelated).unwrap(), expected);
             let fresh = workspace.join("native-copy.json");
             let grant = host.prepare_resource_export(context.clone(), derived.clone(), fresh.clone()).unwrap();
             assert_eq!(grant["operation"], "create_new_file");
