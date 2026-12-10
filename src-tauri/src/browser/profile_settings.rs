@@ -209,6 +209,18 @@ impl Store {
         if !confirmed {
             return Err("Confirm the browser profile settings preview before restoring".into());
         }
+        let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)
+            .map_err(|error| error.to_string())?;
+        let changed = self.apply_portable_settings_in_transaction(profile_id, preview)?;
+        tx.commit().map_err(|error| error.to_string())?;
+        Ok(changed)
+    }
+
+    pub(super) fn apply_portable_settings_in_transaction(
+        &self,
+        profile_id: &str,
+        preview: Preview,
+    ) -> Result<bool, String> {
         if profile_id != preview.profile_id {
             return Err("Browser profile changed; review the backup again".into());
         }
@@ -219,8 +231,6 @@ impl Store {
             );
         }
         validate_user_agent(preview.replacement.user_agent())?;
-        let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)
-            .map_err(|error| error.to_string())?;
         if version == BACKUP_VERSION
             && preview.inherited.as_ref() != Some(&self.inherited_portable_settings()?)
         {
@@ -228,7 +238,6 @@ impl Store {
         }
         let current = self.read_portable_settings(profile_id, version)?;
         if current == preview.replacement {
-            tx.commit().map_err(|error| error.to_string())?;
             return Ok(false);
         }
         if current != preview.current {
@@ -251,8 +260,35 @@ impl Store {
                 },
             )?;
         }
-        tx.commit().map_err(|error| error.to_string())?;
         Ok(true)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn sync_portable_values(&self, profile_id: &str) -> Result<Value, String> {
+        serde_json::to_value(self.read_portable_settings(profile_id, BACKUP_VERSION)?)
+            .map_err(|error| error.to_string())
+    }
+
+    #[cfg(windows)]
+    pub(super) fn preview_sync_patch(
+        &self,
+        profile_id: &str,
+        changes: impl IntoIterator<Item = (&'static str, Value)>,
+    ) -> Result<Preview, String> {
+        let current = self.read_portable_settings(profile_id, BACKUP_VERSION)?;
+        let mut replacement = serde_json::to_value(&current).map_err(|error| error.to_string())?;
+        for (field, value) in changes {
+            *replacement.get_mut(field).ok_or("Invalid browser sync field")? = value;
+        }
+        let replacement: ProfileSettings = serde_json::from_value(replacement)
+            .map_err(|_| "Invalid browser sync field value")?;
+        validate_user_agent(replacement.user_agent.as_deref())?;
+        Ok(Preview {
+            profile_id: profile_id.into(),
+            current,
+            replacement: Settings::Profile(replacement),
+            inherited: Some(self.inherited_portable_settings()?),
+        })
     }
 
     pub(crate) fn export_portable_settings(&self, profile_id: &str) -> Result<Value, String> {
