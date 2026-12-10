@@ -33,7 +33,7 @@ it("cancelled native dialog leaves no consent or write, cancelled parent consent
 });
 it("requires dedicated confirmation to replace the exact authorized JSON target", async () => {
   const output = { ...resource, mimeType: "application/json" };
-  const target = { ...receipt, ...output, operation: "replace_existing_file", destination: "D:\\用户文档\\目标.json" };
+  const target = { ...receipt, ...output, operation: "replace_existing_file", destination: "D:\\用户文档\\目标 $& $$.json" };
   const f = fixture(output);
   f.api.choose.mockResolvedValue({ ...preview(), operation: target.operation, preview: target });
   f.api.commit.mockResolvedValue({ schemaVersion: 1, profile, status: "saved", saved: true, receipt: target });
@@ -47,7 +47,7 @@ it("requires dedicated confirmation to replace the exact authorized JSON target"
   await f.click("Confirm replace file");
   expect(f.api.commit).toHaveBeenCalledExactlyOnceWith("w", source, id);
   expect(f.onSaved).toHaveBeenCalledExactlyOnceWith(target);
-  expect(f.container.textContent).toContain("Replaced file:");
+  expect(f.container.querySelector('[role="status"]').textContent).toBe("Replaced file: " + target.destination);
 });
 it("late native picker results after target change or disposal are cancelled without writing", async () => {
   for (const action of [f => f.change(), f => f.c.destroy()]) {

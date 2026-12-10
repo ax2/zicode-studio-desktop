@@ -85,7 +85,7 @@ export function createResourceExport({ api, getTarget, isCurrent, notify = () =>
       if (typeof panel.close === "function") panel.close(); panel.remove();
     } };
     container.append(panel); if (typeof panel.showModal === "function") panel.showModal(); else panel.setAttribute("open", "");
-    const showSaved = receipt => { saved = true; status.textContent = t(replace ? "Replaced file: {path}" : "Saved copy: {path}").replace("{path}", receipt.destination); onSaved(structuredClone(receipt)); notify(status.textContent); };
+    const showSaved = receipt => { saved = true; status.textContent = t(replace ? "Replaced file: {path}" : "Saved copy: {path}").replace("{path}", () => receipt.destination); onSaved(structuredClone(receipt)); notify(status.textContent); };
     const check = button("Check saved file", () => void verify());
     async function commit() {
       if (!valid() || disposed || committing || saved) return;
