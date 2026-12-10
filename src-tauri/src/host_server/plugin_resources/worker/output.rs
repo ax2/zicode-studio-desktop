@@ -99,6 +99,12 @@ pub(super) fn register(
         }
         shortcut_profile::validate_output(&bundle, profiles.source_bytes, &request.input).map_err(rejected)?;
     }
+    if profiles.output == crate::plugin_worker::resource_output::Profile::TableMerge1 {
+        if !table_merge::matches_capability(&request.access.owner.plugin_id, Some(&request.access.owner.capability_id)) {
+            return Err(rejected("invalid_output"));
+        }
+        table_merge::validate_output(&bundle, profiles.source_bytes).map_err(rejected)?;
+    }
     if profiles.output == crate::plugin_worker::resource_output::Profile::JsonCompare1 {
         let validate = if crate::plugin_resource_execution::json_transform::selected(capability.execution_profile.as_deref()) {
             crate::plugin_resource_execution::json_transform::validate_output

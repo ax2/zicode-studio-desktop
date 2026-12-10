@@ -335,12 +335,24 @@ impl Store {
         access: &Access,
         proof: &str,
     ) -> Result<crate::plugin_worker::resource_input::Resource, ApiError> {
+        self.snapshot_bounded(access, proof, usize::MAX)
+    }
+
+    pub(super) fn snapshot_bounded(
+        &mut self,
+        access: &Access,
+        proof: &str,
+        max_bytes: usize,
+    ) -> Result<crate::plugin_worker::resource_input::Resource, ApiError> {
         let r = self.record(access, proof)?;
         if !r.confirmed {
             return Err(rejected("resource_confirmation_required"));
         }
         if r.is_file_reference() {
             return Err(rejected("resource_file_reference_requires_run"));
+        }
+        if r.expected > max_bytes {
+            return Err(rejected("resource_input_too_large"));
         }
         let mut bytes = Vec::with_capacity(r.expected);
         for chunk in &r.chunks {

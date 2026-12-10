@@ -213,6 +213,13 @@ fn validate_header(header: &Header) -> Result<usize, String> {
     }) {
         return Err(invalid());
     }
+    use crate::plugin_resource_execution::table_merge;
+    let table_merge_input = header.module.is_some()
+        && header.request["resourceOutputProfile"] == super::resource_output::PROFILE
+        && table_merge::selected(header.request["executionProfile"].as_str())
+        && header.request["pluginId"].as_str().is_some_and(|plugin| {
+            table_merge::matches_capability(plugin, header.request["capabilityId"].as_str())
+        });
     // Validate every descriptor before allocating any resource payload.
     let mut total = 0usize;
     let mut ids = std::collections::HashSet::new();
@@ -220,6 +227,8 @@ fn validate_header(header: &Header) -> Result<usize, String> {
         total = total
             .checked_add(descriptor.byte_length)
             .ok_or_else(invalid)?;
+        let accepted_mime = crate::plugin_output_types::extension(&descriptor.mime_type).is_some()
+            || table_merge_input && descriptor.mime_type == table_merge::TSV;
         if total > MAX_BYTES
             || uuid::Uuid::parse_str(&descriptor.resource_id).is_err()
             || !ids.insert(&descriptor.resource_id)
@@ -228,7 +237,7 @@ fn validate_header(header: &Header) -> Result<usize, String> {
                 .content_version
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || crate::plugin_output_types::extension(&descriptor.mime_type).is_none()
+            || !accepted_mime
         {
             return Err(invalid());
         }
@@ -270,6 +279,46 @@ mod tests {
             .resources
             .is_empty());
         assert!(read(vec![b' '; MAX_JSON + 1].as_slice()).is_err());
+    }
+
+    #[test]
+    fn tsv_input_is_limited_to_a_negotiated_table_merge_snapshot() {
+        use crate::plugin_resource_execution::table_merge;
+        let resource = |id: &str, mime_type: &str, content: &[u8]| Resource {
+            descriptor: Descriptor {
+                resource_id: id.into(),
+                content_version: format!("{:x}", Sha256::digest(content)),
+                mime_type: mime_type.into(),
+                byte_length: content.len(),
+            },
+            bytes: content.to_vec(),
+        };
+        let inputs = [
+            resource("a34cce57-e87d-45b3-b2d1-8f456a9e1aa8", "text/csv", b"id,word\n1,one\n"),
+            resource("a34cce57-e87d-45b3-b2d1-8f456a9e1aa9", table_merge::TSV, b"id\tword\n2\ttwo\n"),
+        ];
+        let expected = json!({
+            "workerKind":"wasi", "executionProfile":table_merge::PROFILE,
+            "resourceOutputProfile": crate::plugin_worker::resource_output::PROFILE,
+            "pluginId": table_merge::PLUGIN, "capabilityId": "devtools.table-merge-file.append"
+        });
+        let module_fixture = b"bounded module snapshot placeholder";
+        let encoded = encode_module_snapshot(expected.clone(), &inputs, module_fixture).unwrap();
+        let decoded = read(encoded.as_slice()).unwrap();
+        assert_eq!(decoded.resources[1].descriptor.mime_type, table_merge::TSV);
+        assert_eq!(decoded.resources[1].bytes, inputs[1].bytes);
+        assert!(encode(expected.clone(), &inputs).is_err());
+        for (field, substitute) in [
+            ("executionProfile", json!("resource.wasi.shortcuts.profile.v1")),
+            ("pluginId", json!("com.example.other")),
+            ("capabilityId", json!("devtools.table-merge-file.unknown")),
+            ("resourceOutputProfile", Value::Null),
+        ] {
+            let mut wrong = expected.clone();
+            wrong[field] = substitute;
+            assert!(encode_module_snapshot(wrong, &inputs, module_fixture).is_err(), "{field}");
+        }
+        assert!(crate::plugin_output_types::extension(table_merge::TSV).is_none());
     }
 
     #[test]

@@ -420,6 +420,12 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
         const publicCode = /^\[(resource_[a-z_]+|worker_[a-z_]+|invalid_parameters|permission_denied|runtime_stopped|result_too_large|invalid_output)\]$/.exec(failure?.message ?? "")?.[1];
         const typeMismatch = publicCode === "resource_input_type_unsupported";
         const invalidInput = publicCode === "resource_input_invalid";
+        const tableMergeFile = tool.pluginId === "com.zicode.devtools.table-merge-file" &&
+          detail.capability.executionProfile === "resource.wasi.table-merge.v1";
+        const tableLimit = tableMergeFile && publicCode === "worker_fuel_exhausted"
+          ? "This merge exceeded its computation limit. Reduce the number of rows or duplicate keys and try again."
+          : tableMergeFile && publicCode === "resource_input_too_large"
+          ? "Each table file must be 64 KiB or smaller." : null;
         status.textContent = t(uncertain
         ? "Execution outcome is unknown. Recovery seals an unstarted call or requests cancellation before checking completion."
         : failure?.message === "[resource_journal_pending]" ? "A previous call for this tool still needs recovery. Review tool call records before running again."
@@ -429,6 +435,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
         : failure?.message === "[worker_cancelled]" ? "Tool execution was cancelled. Inputs are kept." : "Tool did not finish successfully. Inputs are kept; review access or cancellation before running again.") +
           (typeMismatch ? ` ${t("This tool does not accept the shared file type. Resolve this call before choosing a compatible file.")}` : "") +
           (invalidInput ? ` ${t("This resource is invalid or exceeds the receiver's format or size limits.")}` : "") +
+          (tableLimit ? ` ${t(tableLimit)}` : "") +
           (uncertain && publicCode ? ` (${publicCode})` : "");
       }
     } finally {

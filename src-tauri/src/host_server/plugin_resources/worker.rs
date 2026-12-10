@@ -1,6 +1,7 @@
 //! Trusted-parent resource computation candidate. No client paths or write authority.
 use super::*;
 use crate::plugin_capabilities::{validate_value, worker_process};
+use crate::plugin_resource_execution::table_merge;
 use std::collections::VecDeque;
 use std::process::Stdio;
 use std::sync::atomic::Ordering;
@@ -425,9 +426,10 @@ fn execute(
         let digest_profile = crate::plugin_resource_execution::file_digest::selected(capability.execution_profile.as_deref());
         let encoding_profile = crate::plugin_resource_execution::encoding::operation(capability.execution_profile.as_deref());
         use crate::plugin_resource_execution::shortcut_profile;
+        let table_merge_profile = table_merge::selected(capability.execution_profile.as_deref());
         let shortcut_profile_selected = shortcut_profile::selected(capability.execution_profile.as_deref());
         let json_compare_profile = crate::plugin_resource_execution::json_file_selected(capability.execution_profile.as_deref());
-        if capability.execution_profile.is_some() && !image_processing_profile && !regex_replace_profile && !metadata_profile && !markdown_profile && !digest_profile && !json_compare_profile && !shortcut_profile_selected && encoding_profile.is_none()
+        if capability.execution_profile.is_some() && !image_processing_profile && !regex_replace_profile && !metadata_profile && !markdown_profile && !digest_profile && !json_compare_profile && !shortcut_profile_selected && !table_merge_profile && encoding_profile.is_none()
         {
             return Err(rejected("resource_execution_profile_unsupported"));
         }
@@ -443,8 +445,14 @@ fn execute(
             }
             shortcut_profile::validate_parameters(&request.input).map_err(rejected)?;
         }
+        if table_merge_profile {
+            if !table_merge::matches_capability(&owner.plugin_id, Some(&owner.capability_id)) || request.accesses().count() != 2 {
+                return Err(rejected("resource_profile_unsupported"));
+            }
+            table_merge::validate_parameters(&request.input).map_err(rejected)?;
+        }
         // Negotiated heavy profiles share the same global memory reservation pool.
-        let profile_lease = if image_processing_profile || regex_replace_profile || metadata_profile || markdown_profile || digest_profile || json_compare_profile || encoding_profile.is_some() {
+        let profile_lease = if image_processing_profile || regex_replace_profile || metadata_profile || markdown_profile || digest_profile || json_compare_profile || table_merge_profile || encoding_profile.is_some() {
             let call_lease = state
                 .plugin_resource_workers
                 .image_profile_slots
@@ -496,8 +504,10 @@ fn execute(
     for access in request.accesses() {
         authority::check_ancestors(state, access, &proof)?;
     }
+    let table_merge_profile = table_merge::selected(output_contract.execution_profile.as_deref());
+    let max_bytes = table_merge_profile.then_some(table_merge::MAX_FILE);
     let resources = request.accesses()
-        .map(|access| file_reference::snapshot_for_worker(state, access, &proof, cancelled))
+        .map(|access| file_reference::snapshot_for_worker(state, access, &proof, cancelled, max_bytes))
         .collect::<Result<Vec<_>, _>>()?;
     if output_contract
         .resource_input_mime_types
@@ -525,6 +535,10 @@ fn execute(
     use crate::plugin_resource_execution::shortcut_profile;
     if shortcut_profile::selected(output_contract.execution_profile.as_deref()) {
         shortcut_profile::validate_inputs(&owner.plugin_id, Some(&owner.capability_id),
+            resources.iter().map(|resource| (resource.descriptor.mime_type.as_str(), resource.bytes.len()))).map_err(rejected)?;
+    }
+    if table_merge_profile {
+        table_merge::validate_inputs(&owner.plugin_id, Some(&owner.capability_id),
             resources.iter().map(|resource| (resource.descriptor.mime_type.as_str(), resource.bytes.len()))).map_err(rejected)?;
     }
     if let Some(encoding) = encoding_profile {

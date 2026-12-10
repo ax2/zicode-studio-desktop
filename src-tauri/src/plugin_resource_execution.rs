@@ -11,6 +11,8 @@ pub(crate) mod json_compare;
 pub(crate) mod json_transform;
 #[path = "plugin_resource_shortcut_profile.rs"]
 pub(crate) mod shortcut_profile;
+#[path = "plugin_resource_table_merge.rs"]
+pub(crate) mod table_merge;
 #[path = "plugin_resource_markdown.rs"]
 pub(crate) mod markdown;
 #[path = "plugin_resource_image_metadata.rs"]

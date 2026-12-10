@@ -17,6 +17,7 @@ mod output_admission_http;
 mod output_http;
 mod preview_browser;
 mod provider_text_http;
+mod table_merge_http;
 mod typed_output_http;
 
 #[test]

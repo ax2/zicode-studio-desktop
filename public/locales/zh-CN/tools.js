@@ -169,6 +169,9 @@ export default {
   "Import left table…": "导入左表…",
   "Import right table…": "导入右表…",
   "Left table file": "左表文件",
+  "This merge exceeded its computation limit. Reduce the number of rows or duplicate keys and try again.":
+    "本次合并超出了计算上限。请减少行数或重复键后重试。",
+  "Each table file must be 64 KiB or smaller.": "每个表格文件不得超过 64 KiB。",
   "Left table": "左表",
   "Right table": "右表",
   "Left table format": "左表格式",

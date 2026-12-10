@@ -191,20 +191,25 @@ pub(super) fn snapshot_for_worker(
     access: &Access,
     proof: &str,
     cancelled: &AtomicBool,
+    max_bytes: Option<usize>,
 ) -> Result<Resource, ApiError> {
+    let max_bytes = max_bytes.unwrap_or(usize::MAX);
     let (file, descriptor) = {
         let mut store = state
             .plugin_resources
             .lock()
             .map_err(|_| rejected("resource_store_unavailable"))?;
         if !is_target(&access.owner) {
-            return store.snapshot(access, proof);
+            return store.snapshot_bounded(access, proof, max_bytes);
         }
         let Some(reference) = store.file_reference_to_read(access, proof)? else {
-            return store.snapshot(access, proof);
+            return store.snapshot_bounded(access, proof, max_bytes);
         };
         reference
     };
+    if descriptor.byte_length > max_bytes {
+        return Err(rejected("resource_input_too_large"));
+    }
     if descriptor.byte_length > MAX_BYTES {
         return Err(rejected("resource_transfer_scope_invalid"));
     }
