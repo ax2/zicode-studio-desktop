@@ -214,6 +214,10 @@ Desktop plugin package commands live in `src-tauri/src/desktop_plugin_packages.r
 Built-in manifests and default flags live in `plugin_registry/builtin_catalog.rs`.
 `plugin_registry/manifest.rs` reads `plugin.json` and validates declarations and package paths. The registry uses that admission contract for installation, registration, and rollback.
 
+### `src-tauri/src/backup_store.rs`
+
+`backup_store/snapshot_tree.rs` owns the directory copy and content fingerprint used by workspace backup and restore. Snapshot metadata, retention, atomic staging, and restore orchestration live in the backup store and its restore modules.
+
 ### `src-tauri/src/native_pi_manager.rs` and `src-tauri/src/pi_launch.rs`
 
 - Split process spawning, environment construction, RPC IO loop, and shutdown policy into separate helpers only when changing that area.
