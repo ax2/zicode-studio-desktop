@@ -1,6 +1,6 @@
 //! Native View/tool calls share the detached Worker lifecycle used by Pi.
 use super::*;
-use crate::plugin_capabilities::{detached_worker::Dispatch, validate_value};
+use crate::plugin_capabilities::{detached_worker::Dispatch, validate_value, watch_history_host};
 use std::sync::atomic::AtomicBool;
 
 type ApiError = (StatusCode, Json<Value>);
@@ -40,7 +40,7 @@ pub(super) async fn invoke(
                 input: request.input.clone(),
             };
             let (dispatch, result_proof) = {
-                let watch_gate = authorize_watch_check(&state, &request, &invocation, desktop)?
+                let watch_gate = authorize_watch_workspace(&state, &request, &invocation, desktop)?
                     .then(|| watch_routes::watch_workspace_gate(&state, &request.workspace_id))
                     .transpose()?;
                 let watch_workspace = watch_gate
@@ -129,18 +129,25 @@ fn broker_unavailable() -> ApiError {
 #[path = "plugin_desktop_execution_tests.rs"]
 mod tests;
 
-fn authorize_watch_check(
+fn authorize_watch_workspace(
     state: &HostState,
     request: &CapabilityInvokeRequest,
     invocation: &CapabilityInvocation,
     desktop: bool,
 ) -> Result<bool, ApiError> {
-    if request.plugin_id != watch_routes::WATCH_PLUGIN_ID || request.capability_id != "watch.check"
-    {
+    let builtin = request.plugin_id == watch_routes::WATCH_PLUGIN_ID
+        && request.capability_id == "watch.check";
+    let package =
+        watch_history_host::handles_host_operation(&request.plugin_id, &request.capability_id)
+            || watch_history_host::is_detached_package_operation(
+                &request.plugin_id,
+                &request.capability_id,
+            );
+    if !builtin && !package {
         return Ok(false);
     }
     let registry = state.plugins.lock().map_err(|_| registry_unavailable())?;
-    if registry.plugin_origin(&request.plugin_id) != Some(PluginOrigin::BuiltIn) {
+    if builtin && registry.plugin_origin(&request.plugin_id) != Some(PluginOrigin::BuiltIn) {
         return Ok(false);
     }
     validate_access(&registry, request, desktop)?;
@@ -148,6 +155,15 @@ fn authorize_watch_check(
         .map_err(capability_api_error)?;
     validate_value(&capability.input_schema, &invocation.input, "$")
         .map_err(capability_api_error)?;
+    if package {
+        let access = watch_history_host::authorize_package_operation(
+            &registry,
+            &request.scene_id,
+            &request.capability_id,
+        )
+        .map_err(watch_routes::watch_package_api_error)?;
+        return Ok(access.manages_watches);
+    }
     Ok(true)
 }
 

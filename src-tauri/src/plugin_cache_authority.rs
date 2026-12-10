@@ -49,18 +49,20 @@ impl Authority {
                 None
             },
         );
-        Ok(if detached_worker::is_watch_check(registry, request) {
-            let generation = watch_generation.ok_or_else(|| {
-                CapabilityError::new(
-                    "workspace_unavailable",
-                    "Web Watch requires an open workspace scope",
-                )
-            })?;
-            authority
-                .with_workspace_scope(broker.workspace_root(&request.workspace_id)?, generation)
-        } else {
-            authority
-        })
+        Ok(
+            if detached_worker::is_detached_watch_operation(registry, request) {
+                let generation = watch_generation.ok_or_else(|| {
+                    CapabilityError::new(
+                        "workspace_unavailable",
+                        "Web Watch requires an open workspace scope",
+                    )
+                })?;
+                authority
+                    .with_workspace_scope(broker.workspace_root(&request.workspace_id)?, generation)
+            } else {
+                authority
+            },
+        )
     }
 }
 

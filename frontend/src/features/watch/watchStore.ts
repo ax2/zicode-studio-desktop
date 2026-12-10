@@ -14,7 +14,7 @@ interface WatchList {
   networkAllowed?: boolean;
 }
 
-class WatchAccessDenied extends Error {}
+export class WatchAccessDenied extends Error {}
 
 export interface WatchGateway {
   list(scope: WatchScope): Promise<WatchList>;
@@ -24,6 +24,7 @@ export interface WatchGateway {
     item: { id: string; name: string; url: string },
   ): Promise<{ item: WatchItem }>;
   check(scope: WatchScope, id: string): Promise<WatchCheckResult>;
+  checkMany?(scope: WatchScope, ids: string[]): Promise<PromiseSettledResult<WatchCheckResult>[]>;
   remove(scope: WatchScope, id: string): Promise<{ removed: boolean }>;
 }
 
@@ -131,7 +132,7 @@ export interface WatchOptions {
 }
 
 export function createWatchStore(options: WatchOptions) {
-  const { gateway = new WatchHttpGateway(), getTarget, notify } = options;
+  const { gateway = new WatchHttpGateway() as WatchGateway, getTarget, notify } = options;
   let loadSeq = 0;
   function request() {
     const scope = { ...getTarget() };
@@ -302,9 +303,9 @@ export function createWatchStore(options: WatchOptions) {
         // Check watchers in parallel so a long list does not have to wait for
         // each URL sequentially. One unreachable watcher still must not discard
         // the other results, so each outcome is handled independently.
-        const settled = await Promise.allSettled(
-          items.map((item) => gateway.check(scope, item.id)),
-        );
+        const settled = gateway.checkMany
+          ? await gateway.checkMany(scope, items.map((item) => item.id))
+          : await Promise.allSettled(items.map((item) => gateway.check(scope, item.id)));
         if (!current()) return;
         if (
           settled.some(

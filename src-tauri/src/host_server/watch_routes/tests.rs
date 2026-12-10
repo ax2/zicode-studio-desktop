@@ -1,4 +1,5 @@
 mod check;
+mod managed_package;
 
 use super::*;
 use crate::metadata_store::MetadataStore;
