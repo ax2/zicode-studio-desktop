@@ -70,6 +70,88 @@ const versionReasons = Object.keys(versionFiles("0.8.8")).map(path => ({
   code: "release-version-metadata-only", path,
 }));
 
+const releaseNotes = {
+  "docs/releases/v0.8.8.md": "## 博客\n\n修复本地预览。\n",
+  "docs/releases/v0.8.8.issues.json": JSON.stringify({
+    milestones: ["v0.8.8"], extraCompleted: [], exclude: {}, known: [],
+  }),
+};
+
+test("valid notes for the frozen release preserve the three fixed Blog tests", t => {
+  const { write, commit, base, plan } = versionFixture(t);
+  write(`${frontend}/Article.tsx`);
+  for (const [path, content] of Object.entries(releaseNotes)) write(path, content);
+  const candidate = commit();
+  const result = plan(base, candidate);
+  assert.equal(result.mode, "targeted");
+  assert.deepEqual(result.tests, ["blog.frontend", "blog.rust", "blog.windows-astro-publication"]);
+  assert.deepEqual(result.reasons, [
+    { code: "mapped-module-only" }, ...versionReasons,
+    ...Object.keys(releaseNotes).sort().map(path => ({ code: "release-notes-input-only", path })),
+  ]);
+  assert.equal(plan(base, candidate, true).mode, "full");
+});
+
+for (const [label, alter] of [
+  ["missing one of the two inputs", files => delete files["docs/releases/v0.8.8.md"]],
+  ["using the previous version's notes", files => {
+    files["docs/releases/v0.8.7.md"] = files["docs/releases/v0.8.8.md"];
+    delete files["docs/releases/v0.8.8.md"];
+  }],
+  ["including an unrelated document", files => {
+    files["docs/other.md"] = "Shared guidance";
+  }],
+  ["containing a blank release note", files => { files["docs/releases/v0.8.8.md"] = " \n"; }],
+  ["containing a duplicate generated section", files => { files["docs/releases/v0.8.8.md"] = "## 已知问题\n"; }],
+  ["identifying the wrong release milestone", files => {
+    files["docs/releases/v0.8.8.issues.json"] = files["docs/releases/v0.8.8.issues.json"].replace("v0.8.8", "v0.8.7");
+  }],
+  ["containing duplicate snapshot keys", files => {
+    files["docs/releases/v0.8.8.issues.json"] = `{"milestones":["v0.8.7"],${files["docs/releases/v0.8.8.issues.json"].slice(1)}`;
+  }],
+  ["containing invalid issue fields", files => {
+    files["docs/releases/v0.8.8.issues.json"] = files["docs/releases/v0.8.8.issues.json"].replace('"known":[]', '"known":["1"]');
+  }],
+  ["changing a shared dependency", files => { files["bun.lock"] = "New dependency"; }],
+]) {
+  test(`a frozen release ${label} keeps the full test gate`, t => {
+    const { write, commit, base, plan } = versionFixture(t);
+    const files = { ...releaseNotes };
+    alter(files);
+    write(`${frontend}/Article.tsx`);
+    for (const [path, content] of Object.entries(files)) write(path, content);
+    assert.deepEqual(plan(base, commit()).tests, ["release.full"]);
+  });
+}
+
+test("renaming prior release notes cannot hide the old path", t => {
+  const oldPath = "docs/releases/v0.8.7.md";
+  const newPath = "docs/releases/v0.8.8.md";
+  const { git, write, commit, base, plan } = fixture(t, { ...versionFiles("0.8.7"), [oldPath]: releaseNotes[newPath] });
+  for (const [path, content] of Object.entries(versionFiles("0.8.8"))) write(path, content);
+  write(`${frontend}/Article.tsx`);
+  git("mv", oldPath, newPath);
+  write("docs/releases/v0.8.8.issues.json", releaseNotes["docs/releases/v0.8.8.issues.json"]);
+  const result = plan(base, commit());
+  assert.equal(result.mode, "full");
+  assert.ok(result.reasons.some(({ path, code }) => path === oldPath && code === "unmapped-change"));
+});
+
+test("a symlink in the release note slot requires a full plan", t => {
+  const { git, write, commit, base, plan } = versionFixture(t);
+  write(`${frontend}/Article.tsx`);
+  for (const [path, content] of Object.entries(releaseNotes)) write(path, content);
+  commit();
+  const path = "docs/releases/v0.8.8.md";
+  // Write the Git mode directly so the test does not need Windows symlink privilege.
+  const blob = git("rev-parse", `HEAD:${path}`);
+  git("update-index", "--cacheinfo", `120000,${blob},${path}`);
+  git("commit", "-qm", "Store a linked release note");
+  const result = plan(base, git("rev-parse", "HEAD"));
+  assert.equal(result.mode, "full");
+  assert.ok(result.reasons.some(reason => reason.path === path && reason.code === "file-type-or-mode-change"));
+});
+
 test("the synchronized version bump in exact Git trees preserves targeted Blog tests", t => {
   const { git, write, commit, base, plan } = versionFixture(t);
   const path = `${frontend}/Article.tsx`;

@@ -98,7 +98,7 @@ export function classify(paths) {
       vitest.add(`${stem}.test.js`);
       nodeTests.add(`${stem}.test.mjs`);
     }
-    if (/^scripts\/(?:windows-light-checks|windows-release-(?:test-plan|version-metadata)|strict-json-keys)\.mjs$/.test(file)) {
+    if (/^scripts\/(?:windows-light-checks|windows-release-(?:test-plan|version-metadata)|strict-json-keys|check-release-notes-inputs|render-release-issues)\.mjs$/.test(file)) {
       nodeTests.add(plannerTests);
       nodeTests.add("scripts/windows-release-test-plan.test.mjs");
     }
