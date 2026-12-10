@@ -223,7 +223,7 @@ impl SyncRepository {
                 index
             }
         };
-        let downloaded = self.download_snapshot(&remote).await?;
+        let downloaded = self.download_snapshot(&remote, transfer).await?;
         let merged = merge(base, local, &downloaded, &remote)?;
         if !merged.conflicts.is_empty() {
             return Ok(SyncOutcome::Conflicts(Box::new(super::PendingMerge {
@@ -282,7 +282,11 @@ impl SyncRepository {
         })
     }
 
-    async fn download_snapshot(&self, manifest: &Manifest) -> Result<Snapshot, SyncError> {
+    async fn download_snapshot(
+        &self,
+        manifest: &Manifest,
+        transfer: Option<&Transfer>,
+    ) -> Result<Snapshot, SyncError> {
         // One request per encrypted object, even when several records reference it.
         let mut objects: BTreeMap<&str, ObjectRecords<'_>> = BTreeMap::new();
         for (id, reference) in &manifest.entries {
@@ -293,14 +297,30 @@ impl SyncRepository {
                     .push((id, &reference.content_hash));
             }
         }
+        let serial = match transfer {
+            Some(transfer) => transfer.requires_serial_downloads()?,
+            None => false,
+        };
+        let parallel = !serial && objects.len() > 1;
+        let limit = if parallel {
+            MAX_CONCURRENT_OBJECT_DOWNLOADS
+        } else {
+            1
+        };
         let mut objects = objects.into_iter();
         let mut requests = FuturesUnordered::new();
-        for (object_hash, records) in objects.by_ref().take(MAX_CONCURRENT_OBJECT_DOWNLOADS) {
+        for (object_hash, records) in objects.by_ref().take(limit) {
             requests.push(self.download_object(object_hash, records));
         }
         let mut downloaded = Snapshot::new();
         let mut total = 0usize;
         while let Some(result) = requests.next().await {
+            if parallel && matches!(result, Err(SyncError::RateLimited { .. })) {
+                if let Some(transfer) = transfer {
+                    // Honor the existing retry deadline and use serial reads for this destination.
+                    transfer.record_parallel_download_throttle()?;
+                }
+            }
             let (mut records, bytes) = result?;
             let size = bytes
                 .len()
