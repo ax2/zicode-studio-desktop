@@ -85,6 +85,25 @@ export function verifyCandidateMetadata({ run, jobs, workflowSha }, expected, re
   return true;
 }
 
+export function canReuseCandidateFrontendChecks(steps, trustedWorkflowBlob, candidateWorkflowBlob) {
+  if (!sha.test(trustedWorkflowBlob ?? '') || /^0{40}$/.test(trustedWorkflowBlob) ||
+      trustedWorkflowBlob !== candidateWorkflowBlob || !Array.isArray(steps)) return false;
+  const names = [
+    'Prepare runtime and extension inputs for candidate frontend tests',
+    'Test frontend and packaging guards before candidate packaging',
+    'Build one Windows installer',
+  ];
+  let prior = 0;
+  return names.every((name) => {
+    const matching = steps.filter((step) => step?.name === name);
+    const step = matching[0];
+    if (matching.length !== 1 || step.status !== 'completed' || step.conclusion !== 'success' ||
+        !Number.isSafeInteger(step.number) || step.number <= prior) return false;
+    prior = step.number;
+    return true;
+  });
+}
+
 function verifyInstaller(expected, receiptPath, installer) {
   const verifier = fileURLToPath(new URL('./verify-windows-candidate-notes.ps1', import.meta.url));
   const result = spawnSync('pwsh', ['-NoProfile', '-File', verifier, '-InstallerReceipt', receiptPath,
@@ -115,8 +134,18 @@ function verifySignedHandoff(metadata, expected, receiptPath, installer, embedde
   if (proofs.installerSha256 !== checked.sha256 || proofs.receiptSha256 !== createHash('sha256').update(independent).digest('hex')) {
     throw new Error('Candidate attestations do not match the verified installation inputs');
   }
+  let frontendChecksVerified = false;
+  const trustedWorkflowBlob = approved.frontendGateWorkflowBlob;
+  if (sha.test(trustedWorkflowBlob ?? '')) {
+    const workflow = spawnSync('git', ['--no-replace-objects', '--no-lazy-fetch', 'rev-parse', '--verify',
+      `${approved.sourceCommit}:${workflowPath}`], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+    const build = metadata.jobs.find((job) => job.name === 'Package Windows x64 candidate');
+    if (workflow.status === 0) {
+      frontendChecksVerified = canReuseCandidateFrontendChecks(build.steps, trustedWorkflowBlob, workflow.stdout.trim());
+    }
+  }
   return { ...checked, shellSha256: receipt.shellSha256, receiptSha256: proofs.receiptSha256,
-    runId: approved.runId, runAttempt: approved.runAttempt };
+    runId: approved.runId, runAttempt: approved.runAttempt, frontendChecksVerified };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

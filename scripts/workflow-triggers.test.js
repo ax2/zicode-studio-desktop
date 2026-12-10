@@ -84,7 +84,7 @@ describe("GitHub build triggers", () => {
     expect(trial.run).toContain('"$env:RUNNER_TEMP/studio-release-verifier/run-windows-release-test-trial.mjs"');
     expect(trial["continue-on-error"]).toBeUndefined();
     expect(steps.find((step) => step.id === "release_frontend_tests").if).toBe(
-      "steps.windows_test_trial.outputs.mode != 'targeted'",
+      "steps.windows_test_trial.outputs.mode != 'targeted' && (steps.windows_test_trial.outputs.mode == 'full' || steps.signed_candidate.outputs.frontend_checks_verified != 'true')",
     );
     const guards = steps.find((step) => step.name === "Keep packaging and i18n guards in the Windows targeted test trial");
     const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -94,6 +94,31 @@ describe("GitHub build triggers", () => {
     const evidence = steps.find((step) => step.name === "Retain Windows targeted test trial evidence");
     expect(evidence.if).toContain("steps.windows_test_trial.outcome == 'failure'");
     expect(evidence.with.path).toContain("windows-release-full-fallback.json");
+  });
+
+  it("runs the existing frontend release gate before attested packaging and reuses only verified evidence", () => {
+    const workflow = name => parse(readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8"));
+    const candidate = workflow("windows-candidate").jobs.build;
+    const { steps } = workflow("release").jobs.build;
+    const prepare = candidate.steps.findIndex(step => step.name === "Prepare runtime and extension inputs for candidate frontend tests");
+    const testIndex = candidate.steps.findIndex(step => step.name === "Test frontend and packaging guards before candidate packaging");
+    const packageIndex = candidate.steps.findIndex(step => step.name === "Build one Windows installer");
+    expect(prepare).toBeGreaterThan(candidate.steps.findIndex(step => step.name === "Install locked dependencies"));
+    expect(testIndex).toBeGreaterThan(prepare);
+    expect(packageIndex).toBeGreaterThan(testIndex);
+    expect(candidate.steps[prepare].if).toBe("inputs.rust_profile == 'standard' && inputs.attest_candidate");
+    expect(candidate.steps[testIndex]).toMatchObject({ if: candidate.steps[prepare].if, run: "bun run test" });
+    expect(candidate.steps[testIndex]["continue-on-error"]).toBeUndefined();
+    for (const command of ["fetch:pi", "fetch:portable-git", "fetch:webview2", "fetch:bun-runtime", "build:extensions"]) {
+      expect(candidate.steps[prepare].run).toContain(`bun run ${command}`);
+    }
+    const pin = steps.findIndex(step => step.name === "Preserve pinned release verification tools");
+    expect(steps[pin].run).toContain("HEAD:.github/workflows/windows-candidate.yml");
+    expect(pin).toBeLessThan(steps.findIndex(step => step.name === "Checkout pinned release commit"));
+    const reuse = steps.find(step => step.id === "signed_candidate");
+    expect(reuse.run).toContain("verify-windows-candidate-provenance.mjs");
+    expect(reuse.run).toContain("frontendChecksVerified -eq $true");
+    expect(reuse.run).toContain("frontend_checks_verified=true");
   });
 
   it("loads the pinned Windows observer and trial without the candidate's scripts", () => {

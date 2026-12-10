@@ -213,6 +213,7 @@ jobs:
           cp scripts/read-windows-candidate-actions.mjs scripts/windows-candidate-provenance.mjs \
             scripts/verify-windows-candidate-provenance.mjs scripts/verify-windows-candidate-frozen-source.mjs \
             scripts/verify-windows-candidate-attestations.mjs "$RUNNER_TEMP/studio-release-verifier/"
+          git rev-parse --verify 'HEAD:.github/workflows/windows-candidate.yml' > "$RUNNER_TEMP/studio-release-verifier/candidate-workflow-blob.txt"
           echo "Verification workflow source: ${{ github.workflow_sha }}"
 
       - name: Preserve pinned Windows Rust trial script
@@ -251,6 +252,7 @@ jobs:
           $approved = $env:CANDIDATE_APPROVAL | ConvertFrom-Json -AsHashtable
           if ($approved.sourceCommit -cne $env:RELEASE_SHA) { throw 'Candidate approval differs from the pinned release source' }
           $approved.version = $env:APP_VERSION
+          $approved.frontendGateWorkflowBlob = (Get-Content -LiteralPath "$env:RUNNER_TEMP/studio-release-verifier/candidate-workflow-blob.txt" -Raw).Trim()
           $approved | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$env:RUNNER_TEMP/approved-candidate.json" -Encoding utf8NoBOM
           node "$env:RUNNER_TEMP/studio-release-verifier/read-windows-candidate-actions.mjs" $approved.runId $approved.runAttempt $approved.candidateId $approved.receiptId |
             Set-Content -LiteralPath "$env:RUNNER_TEMP/approved-candidate-actions.json" -Encoding utf8NoBOM
@@ -277,6 +279,7 @@ jobs:
           path: ${{ runner.temp }}/approved-candidate/receipt
 
       - name: Verify attested candidate bytes before reuse
+        id: signed_candidate
         if: needs.prepare-release.outputs.windows_candidate != ''
         shell: pwsh
         env:
@@ -296,6 +299,10 @@ jobs:
           $check = node @arguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $check | Set-Content -LiteralPath "$env:RUNNER_TEMP/verified-candidate-reuse.json" -Encoding utf8NoBOM
+          if (($check | ConvertFrom-Json).frontendChecksVerified -eq $true) {
+            Write-Host "Frontend and packaging checks verified in candidate run $($approved.runId)."
+            'frontend_checks_verified=true' >> $env:GITHUB_OUTPUT
+          }
 
       - name: Use crates.io on the Windows runner
         if: runner.os == 'Windows'
@@ -460,7 +467,7 @@ jobs:
 
       - name: Test frontend and packaging guards
         id: release_frontend_tests
-        if: steps.windows_test_trial.outputs.mode != 'targeted'
+        if: steps.windows_test_trial.outputs.mode != 'targeted' && (steps.windows_test_trial.outputs.mode == 'full' || steps.signed_candidate.outputs.frontend_checks_verified != 'true')
         run: bun run test
 
       - name: Keep packaging and i18n guards in the Windows targeted test trial
