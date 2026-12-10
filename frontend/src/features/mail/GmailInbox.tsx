@@ -1,5 +1,6 @@
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
+import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading } from "./MailMessageHeader";
 import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -17,7 +18,19 @@ export function gmailReplyNeedsRefresh(reason: unknown): boolean {
 }
 
 type Grant = { connected: boolean; read?: boolean; send?: boolean; needsReconnect?: boolean };
-type Message = { id: string; from: string; subject: string; date: string; snippet: string };
+type Message = MailHeaderFields & { id: string; from: string; subject: string; date: string; internalDate?: number; snippet: string };
+
+function gmailHeader(message: Message, body?: Message | null) {
+  const current = body?.id === message.id ? body : undefined;
+  return {
+    subject: message.subject || current?.subject,
+    sender: message.from || current?.from,
+    sentAtMs: message.sentAtMs ?? current?.sentAtMs ?? legacyMailSentAt(message.date || current?.date),
+    mailboxDateMs: message.internalDate || current?.internalDate,
+    to: message.to || current?.to,
+    cc: message.cc || current?.cc,
+  };
+}
 type Page = { items: Message[]; nextCursor: string | null };
 type Label = {id:string; name:string; type?:string};
 type Body = Message & { plainText: string | null; html?: string | null; attachments?: Attachment[] };
@@ -421,7 +434,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           <button className="ui-button" type="button" ref={refreshButton} disabled={!grant.read} onClick={event => load(true, null, label, false, event.currentTarget)}>{t("Refresh from server")}</button>
           {page?<><p>{t(readFromServer?"Showing messages retrieved from the server.":"Showing messages saved on this device.")}</p>
             {!page.items.length&&<p>{t("No messages on this page.")}</p>}
-            <ul className="mail-inbox-list">{page.items.map(m=><li key={m.id}><button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}><strong translate="no">{m.subject||t("No subject")}</strong><small translate="no">{m.from}</small></button></li>)}</ul>
+            <ul className="mail-inbox-list">{page.items.map(m=><li key={m.id}><button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}><MailMessageListHeading details={gmailHeader(m)} /></button></li>)}</ul>
             {page.nextCursor && <button className="ui-button" type="button" onClick={event => {
               if (recoverPage === "refresh") load(true, null, label, false, event.currentTarget);
               else load(readFromServer && recoverPage !== "cache", page.nextCursor, label, true, event.currentTarget);
@@ -429,7 +442,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
               recoverPage === "cache" ? "Load older saved messages" : "Load older messages")}</button>}
           </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
         </>}
-        reader={message && <article aria-label={t("Selected message")}><h3 translate="no">{message.subject||t("No subject")}</h3><p translate="no">{message.from}</p>
+        reader={message && <article aria-label={t("Selected message")}><MailMessageHeader details={gmailHeader(message, body)} />
             {body?<><MailBody text={body.plainText} html={body.html}/>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}}
                 canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}

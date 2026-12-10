@@ -67,6 +67,24 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   background: var(--accent-subtle);
 }
 .mail-inbox-reader article h3 { margin-block: var(--space-2); }
+.mail-message-list-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-0-5) var(--space-2);
+  inline-size: 100%;
+}
+.mail-message-list-meta bdi { overflow-wrap: anywhere; }
+.mail-message-list-meta time { white-space: nowrap; }
+.mail-message-header dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-2);
+  margin-block: var(--space-2) var(--space-3);
+}
+.mail-message-header dt { color: var(--text-secondary); }
+.mail-message-header dd { margin-inline-start: 0; overflow-wrap: anywhere; }
 .mail-inbox-reader article > p { overflow-wrap: anywhere; }
 
 @container mail-workspace (max-width: 45rem) {
