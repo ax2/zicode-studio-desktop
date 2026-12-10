@@ -311,7 +311,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const olderPageFallback = useCachedInbox || (online && !canReadFromServer);
   const loadOlderFromServer = online && !olderPageFallback;
   return <section aria-label={t("Alibaba Mail inbox")}>
-    <fieldset disabled={busy}><legend>{t("Mail connection")}</legend>
+    <fieldset disabled={busy} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
       {credentialPending ? <p role="status">{t("Checking saved mail connection…")}</p> : credentialError ? <>
         <p role="alert">{credentialError}</p>
         <button className="ui-button" type="button" onClick={() => void checkCredentialStatus(generation.current)}>{t("Retry")}</button>
