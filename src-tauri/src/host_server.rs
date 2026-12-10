@@ -72,6 +72,7 @@ mod plugin_services;
 mod plugin_task_center;
 mod plugin_tool_auth;
 mod plugin_view_routes;
+mod idphoto_history;
 mod plugin_tool_catalog;
 mod plugin_tool_execution;
 pub(crate) use plugin_resources::export::Context as ResourceExportContext;
@@ -725,6 +726,7 @@ impl HostServer {
             .route("/v2/plugins/reload", post(reload_plugins))
             .route("/v2/plugins/uninstall", post(uninstall_plugin))
             .merge(plugin_view_routes::routes())
+            .merge(idphoto_history::routes())
             .route(
                 "/v2/plugin-services/models",
                 post(plugin_services::models).layer(DefaultBodyLimit::max(4 * 1024)),

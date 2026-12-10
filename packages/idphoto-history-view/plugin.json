@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "com.zicode.idphoto.history",
+  "version": "0.1.0",
+  "name": "ID Photo History",
+  "displayName": "证件照排版历史",
+  "description": "Browse saved ID Photo layouts in the current workspace.",
+  "publisher": "zicode",
+  "engines": { "zicode": ">=0.8.10 <1.0.0", "pluginApi": "^1.0.0" },
+  "activationEvents": ["onView:idphoto.history"],
+  "contributes": {
+    "activities": [{ "id": "idphoto-history", "title": "ID Photo History" }],
+    "views": [{
+      "id": "idphoto.history",
+      "activity": "idphoto-history",
+      "location": "main",
+      "title": "ID Photo History",
+      "entry": "views/main.html"
+    }],
+    "capabilities": [{
+      "id": "idphoto.history.list",
+      "title": "List saved layouts",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "offset": { "type": "integer", "minimum": 0 } },
+        "additionalProperties": false
+      }
+    }, {
+      "id": "idphoto.history.preview",
+      "title": "Preview a saved layout",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "fileName": { "type": "string", "minLength": 44, "maxLength": 44 } },
+        "required": ["fileName"],
+        "additionalProperties": false
+      }
+    }]
+  },
+  "permissions": {
+    "required": [{ "name": "storage.plugin", "reason": "Read saved layouts from the current workspace." }],
+    "optional": []
+  }
+}

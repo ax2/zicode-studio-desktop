@@ -7,6 +7,7 @@ import browser from "./browser.js";
 import chat from "./chat.js";
 import documents from "./documents.js";
 import finance from "./finance.js";
+import idphoto from "./idphoto.js";
 import mail from "./mail.js";
 import notes from "./notes.js";
 import projects from "./projects.js";
@@ -25,6 +26,7 @@ export const domains = {
   chat,
   documents,
   finance,
+  idphoto,
   mail,
   notes,
   projects,
