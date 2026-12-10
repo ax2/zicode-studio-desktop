@@ -23,7 +23,7 @@ export function createDomTranslator(lookup) {
     }
     const trimmed = entry.source.trim();
     if (!trimmed) return;
-    const next = entry.source.replace(trimmed, lookup(trimmed));
+    const next = entry.source.replace(trimmed, () => lookup(trimmed));
     if (current !== next) node.nodeValue = next;
     entry.last = next;
   }

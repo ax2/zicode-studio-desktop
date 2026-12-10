@@ -58,3 +58,14 @@ it("does not rewrite unchanged DOM values on repeated layout or localization pas
   observer.observe(document.body, { subtree: true, characterData: true, attributes: true });
   c.sync(); c.sync(); await Promise.resolve(); observer.disconnect(); expect(records).toHaveLength(0);
 });
+
+it("renders literal dollar sequences in dynamic file labels across locale changes", () => {
+  const c = fixture("<p></p>"), label = document.querySelector("p");
+  const original = "  Confirmed source file: sample $& $$ {one}.json  ";
+  label.textContent = original;
+  c.sync();
+  expect(label.textContent).toBe(original);
+  c.locale("en");
+  c.sync();
+  expect(label.textContent).toBe(original);
+});
