@@ -6,6 +6,7 @@ use super::{
     engine::{native_profile_lifecycle, Bounds, NativeBrowserEngine},
     policy::BrowserPolicy,
     proxy_endpoint::HttpProxy,
+    snapshot_timing::SnapshotTiming,
     Request, Viewport,
 };
 use serde_json::{json, Value};
@@ -656,6 +657,7 @@ pub(super) fn page_output(
     tab: String,
     expected: Option<super::page_output::ExpectedDocument>,
     format: super::page_output::Format,
+    timing: Option<Arc<SnapshotTiming>>,
     sender: tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>,
 ) {
     let sender = Arc::new(std::sync::Mutex::new(Some(sender)));
@@ -670,7 +672,7 @@ pub(super) fn page_output(
                 ready_web_document(&browser.engine, &tab, &expected.url, &expected.revision)?;
             }
             let owner = window.clone();
-            super::page_output::capture(view, format, move |output| {
+            super::page_output::capture(view, format, timing, move |output| {
                 drop(work);
                 let queued = completion.clone();
                 let app = owner.app_handle().clone();

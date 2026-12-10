@@ -175,7 +175,7 @@ mod tests {
         for (format, extension) in [(Format::Pdf, "pdf"), (Format::Png, "png")] {
             let (view, work) = engine.begin_page_work(TAB).unwrap();
             let (send, receive) = mpsc::channel();
-            capture(view, format, move |result| {
+            capture(view, format, None, move |result| {
                 drop(work);
                 let _ = send.send(result);
             }).unwrap();

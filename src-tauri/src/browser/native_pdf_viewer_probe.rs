@@ -151,7 +151,7 @@ pub(super) fn wait<T>(label: &str, mut check: impl FnMut() -> Option<T>) -> T {
 
 fn picture(view: &wry::WebView) -> Vec<u8> {
     let (sent, received) = mpsc::channel();
-    capture(view, Format::Png, move |result| {
+    capture(view, Format::Png, None, move |result| {
         let _ = sent.send(result);
     })
     .unwrap();

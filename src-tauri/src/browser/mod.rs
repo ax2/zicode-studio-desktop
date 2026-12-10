@@ -52,6 +52,8 @@ mod site_settings;
 #[cfg(windows)]
 mod page_output;
 #[cfg(windows)]
+pub(crate) mod snapshot_timing;
+#[cfg(windows)]
 mod lifecycle;
 #[cfg(windows)]
 mod windows_policy;
