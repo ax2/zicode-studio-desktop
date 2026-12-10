@@ -9,6 +9,18 @@ function isLaterMilestone(milestone, tag) {
   return Boolean(next && current && next.localeCompare(current, "en", { numeric: true }) > 0);
 }
 
+export function assertPublicationMilestone(tag, issues) {
+  const open = issues.filter(issue =>
+    !issue.pull_request && issue.state === "open" && issue.milestone?.title === tag);
+  const unfinished = open.filter(issue => !issue.labels?.some(label => label.name === "type:release"));
+  const extraReleaseIssues = open.length - unfinished.length > 1;
+  const blockers = extraReleaseIssues ? open : unfinished;
+  if (blockers.length) {
+    const numbers = blockers.map(issue => issue.number).sort((a, b) => a - b).map(number => "#" + number);
+    throw Error(`Cannot publish ${tag}: open milestone issues ${numbers.join(", ")}. Only one release tracking issue may remain open.`);
+  }
+}
+
 export function assertBaseNotes(notes) {
   if (/^##[ \t]+(?:已完成 Issue|完成的 Issue|已知问题)(?:[ \t]+#+)?[ \t]*\r?$/m.test(notes)) {
     throw Error("Duplicate issue section. The release workflow generates the completed issues and known issues sections.");
@@ -48,10 +60,15 @@ export function render(notes, plan, issues, tag) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const [tag,source,output]=process.argv.slice(2);
-  if(!/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag)||!source||!output)throw Error("Expected tag, source and output");
+  const [tag, source, output, mode, ...extra] = process.argv.slice(2);
+  if (!/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag) || !source || !output ||
+      (mode !== undefined && mode !== "--publish") || extra.length) {
+    throw Error("Expected tag, source and output, with optional --publish");
+  }
   const plan=JSON.parse(readFileSync("docs/releases/"+tag+".issues.json","utf8"));
   if(!plan.milestones.includes(tag))throw Error("Release milestone missing");
   const pages=JSON.parse(execFileSync("gh",["api","--paginate","--slurp","repos/ax2/zicode-studio-desktop/issues?state=all&per_page=100"],{encoding:"utf8",maxBuffer:32*1024*1024}));
-  writeFileSync(output,render(readFileSync(source,"utf8"),plan,pages.flat(),tag));
+  const issues = pages.flat();
+  if (mode === "--publish") assertPublicationMilestone(tag, issues);
+  writeFileSync(output, render(readFileSync(source, "utf8"), plan, issues, tag));
 }
