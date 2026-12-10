@@ -1,5 +1,6 @@
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
+import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {t} from "../../shared/i18n";
@@ -292,44 +293,47 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       </form>
     </fieldset>
     <fieldset disabled={busy}><legend>{t("Inbox")}</legend>
-      <label>{t("IMAP folder")}<select className="ui-select" value={folder} onChange={e=>load(false,null,e.target.value)}><option value="INBOX">{t("Inbox")}</option>
-        {folder !== "INBOX" && !folders.some(item => item.id === folder) && <option value={folder} translate="no">{folder}</option>}
-        {folders.filter(f=>f.id!=="INBOX").map(f=><option key={f.id} value={f.id} translate="no">{f.name}</option>)}</select></label>
-      <button className="ui-button" type="button" disabled={!canReadFromServer} onClick={refreshFolders}>{t("Refresh folder list")}</button>
-      {savedFoldersState === "failed" && <>
-        <p role="status">{t("Could not read saved IMAP folders.")}</p>
-        <button className="ui-button" type="button" onClick={retrySavedFolders}>{t("Retry saved IMAP folders")}</button>
-      </>}
-      {savedFoldersState === "empty" && <p role="status">{t("No additional IMAP folders are saved on this device.")}</p>}
-      <button className="ui-button" type="button" onClick={()=>load(false)}>{t(folder==="INBOX"?"Show offline inbox":"Show saved messages")}</button>
-      <button className="ui-button" type="button" disabled={!configured} onClick={()=>load(true)}>{t("Refresh from server")}</button>
-      {catchUpInterrupted && <p role="alert">{t("Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.")}</p>}
-      {page?<><p>{online?t("Showing messages retrieved from the server."):t("Showing messages saved on this device.")}</p>
-        {page.messages.length===0?<p>{t("No messages on this page.")}</p>:<ul className="mail-inbox-list">{page.messages.map(m=><li key={m.uid}><button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={()=>pick(m)}><strong translate="no">{m.subject||t("No subject")}</strong><small translate="no">{m.sender}</small></button></li>)}</ul>}
-        {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
-          {t(olderPageFallback ? "Load older saved messages" : "Load older messages")}
-        </button>}
-      </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
-      {selected&&chosen&&<article aria-label={t("Selected message")}><h3 translate="no">{chosen.subject||t("No subject")}</h3><p translate="no">{chosen.sender}</p>
-        {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
-        {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}
-        {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody text={body.text} html={body.html}/>
-          <MailAttachments key={JSON.stringify(selected)} items={body.attachments} invoke={invoke} message={{accountId:id,...selected}}
-            canDownload={canReadFromServer} stale={attachmentRefresh === selected}
-            onReauthorize={onReadRejection && (() => { if (live.current) onReadRejection(true); })} onStale={() => {
-              if (live.current && activeMessage.current === selected) setAttachmentRefresh(selected);
-            }}/>
-          {attachmentRefresh === selected && <>
-            <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
-            <button className="ui-button" type="button" disabled={!canReadFromServer} onClick={() => refreshMessageAttachments(selected)}>{t("Refresh message for attachments")}</button>
+      <MailInboxLayout
+        directory={<MailboxDirectory label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => load(false, null, id)} keepCurrent>
+          <button className="ui-button" type="button" disabled={!canReadFromServer} onClick={refreshFolders}>{t("Refresh folder list")}</button>
+          {savedFoldersState === "failed" && <>
+            <p role="status">{t("Could not read saved IMAP folders.")}</p>
+            <button className="ui-button" type="button" onClick={retrySavedFolders}>{t("Retry saved IMAP folders")}</button>
           </>}
-        </>:localBodyFailed ? <>
-          <p role="alert">{t("Could not access local mail data.")}</p>
-          <button className="ui-button" type="button" onClick={()=>readCached(selected,false)}>{t("Try again")}</button>
-        </>:!busy&&<p role="status">{t("This message is not available offline. Download it explicitly to read it.")}</p>}
-        {!body&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!canReadFromServer} onClick={()=>void run(()=>req<Body>("read",selected),setBody,{readError:true})}>{t("Download message body")}</button>}
-        <button className="ui-button" type="button" disabled={headerLimited||!chosen.replyTo||draftBusy} onClick={()=>{void run(async()=>await discard()?await req<Draft>("replyDraft",selected):null,d=>{if(d)onReply(d)})}}>{t("Create reply draft")}</button>
-      </article>}
+          {savedFoldersState === "empty" && <p role="status">{t("No additional IMAP folders are saved on this device.")}</p>}
+        </MailboxDirectory>}
+        messages={openReader => <>
+          <button className="ui-button" type="button" onClick={()=>load(false)}>{t(folder==="INBOX"?"Show offline inbox":"Show saved messages")}</button>
+          <button className="ui-button" type="button" disabled={!configured} onClick={()=>load(true)}>{t("Refresh from server")}</button>
+          {catchUpInterrupted && <p role="alert">{t("Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.")}</p>}
+          {page?<><p>{online?t("Showing messages retrieved from the server."):t("Showing messages saved on this device.")}</p>
+            {page.messages.length===0?<p>{t("No messages on this page.")}</p>:<ul className="mail-inbox-list">{page.messages.map(m=><li key={m.uid}><button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={event => { openReader(event.currentTarget); pick(m); }}><strong translate="no">{m.subject||t("No subject")}</strong><small translate="no">{m.sender}</small></button></li>)}</ul>}
+            {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
+              {t(olderPageFallback ? "Load older saved messages" : "Load older messages")}
+            </button>}
+          </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
+        </>}
+        reader={selected && chosen && <article aria-label={t("Selected message")}><h3 translate="no">{chosen.subject||t("No subject")}</h3><p translate="no">{chosen.sender}</p>
+            {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
+            {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}
+            {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody text={body.text} html={body.html}/>
+              <MailAttachments key={JSON.stringify(selected)} items={body.attachments} invoke={invoke} message={{accountId:id,...selected}}
+                canDownload={canReadFromServer} stale={attachmentRefresh === selected}
+                onReauthorize={onReadRejection && (() => { if (live.current) onReadRejection(true); })} onStale={() => {
+                  if (live.current && activeMessage.current === selected) setAttachmentRefresh(selected);
+                }}/>
+              {attachmentRefresh === selected && <>
+                <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
+                <button className="ui-button" type="button" disabled={!canReadFromServer} onClick={() => refreshMessageAttachments(selected)}>{t("Refresh message for attachments")}</button>
+              </>}
+            </>:localBodyFailed ? <>
+              <p role="alert">{t("Could not access local mail data.")}</p>
+              <button className="ui-button" type="button" onClick={()=>readCached(selected,false)}>{t("Try again")}</button>
+            </>:!busy&&<p role="status">{t("This message is not available offline. Download it explicitly to read it.")}</p>}
+            {!body&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!canReadFromServer} onClick={()=>void run(()=>req<Body>("read",selected),setBody,{readError:true})}>{t("Download message body")}</button>}
+            <button className="ui-button" type="button" disabled={headerLimited||!chosen.replyTo||draftBusy} onClick={()=>{void run(async()=>await discard()?await req<Draft>("replyDraft",selected):null,d=>{if(d)onReply(d)})}}>{t("Create reply draft")}</button>
+        </article>}
+      />
     </fieldset>{error&&<p role="alert">{error}</p>}
   </section>;
 }
