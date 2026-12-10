@@ -31,6 +31,8 @@ pub struct Summary {
     pub cc: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_attachments: Option<bool>,
     pub reply_to: String,
     pub message_id: Option<String>,
     pub size: u32,
@@ -79,6 +81,10 @@ pub struct Folder {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delimiter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, rename = "moveSupported", skip_serializing_if = "Option::is_none")]
+    pub move_supported: Option<bool>,
 }
 
 fn unescape_mailbox_name(quoted: &str) -> Option<String> {
@@ -226,12 +232,20 @@ impl Alibaba {
     }
     pub(crate) fn folders(&self, address: &str, password: &str) -> Result<Vec<Folder>> {
         let mut session = self.login(address, password, 2 * 1024 * 1024)?;
-        let response = session
-            .run_command_and_read_response("LIST \"\" \"*\"")
-            .map_err(|_| "mail_protocol")?;
-        let folders = Self::parse_folder_list(&response)?;
+        let capabilities = session.capabilities().ok()
+            .map(|caps| (caps.has_str("MOVE"), caps.has_str("SPECIAL-USE")));
+        let mut folders = Self::list_folders(&mut session, capabilities.is_some_and(|(_, special)| special))?;
+        for folder in &mut folders {
+            folder.move_supported = capabilities.map(|(can_move, _)| can_move);
+        }
         let _ = session.logout();
         Ok(folders)
+    }
+
+    fn list_folders(session: &mut imap::Session<Bounded>, special_use: bool) -> Result<Vec<Folder>> {
+        let command = if special_use { "LIST \"\" \"*\" RETURN (SPECIAL-USE)" } else { "LIST \"\" \"*\"" };
+        let response = session.run_command_and_read_response(command).map_err(|_| "mail_protocol")?;
+        Self::parse_folder_list(&response)
     }
 
     fn parse_folder_list(response: &[u8]) -> Result<Vec<Folder>> {
@@ -275,6 +289,10 @@ impl Alibaba {
                 delimiter: delimiter.and_then(unescape_mailbox_name).filter(|value| {
                     value.chars().count() == 1 && !value.chars().any(char::is_control)
                 }),
+                role: [("\\Archive", "archive"), ("\\Trash", "trash")].into_iter()
+                    .find(|(attribute, _)| flags.iter().any(|flag| flag.eq_ignore_ascii_case(attribute)))
+                    .map(|(_, role)| role.to_owned()),
+                move_supported: None,
             });
         }
         Ok(folders.into_values().collect())
@@ -484,6 +502,7 @@ fn summary(bytes: &[u8], uid: u32, size: u32) -> Result<Summary> {
             to: None,
             cc: None,
             unread: None,
+            has_attachments: None,
             reply_to: String::new(),
             message_id: None,
             header_limited: clipped,
@@ -535,12 +554,16 @@ fn metadata(m: &mail_parser::Message<'_>, uid: u32, size: u32, header_limited: b
         to: display_recipients(m.to()),
         cc: display_recipients(m.cc()),
         unread: None,
+        has_attachments: None,
         reply_to: reply.into(),
         subject: m.subject().unwrap_or_default().into(),
         message_id: m.message_id().filter(|id| valid_id(id)).map(str::to_owned),
         header_limited,
     }
 }
+
+#[path = "inbox_management.rs"]
+pub(crate) mod management;
 
 fn display_recipients(addresses: Option<mail_parser::AddressList<'_>>) -> Option<String> {
     let mut field = String::new();

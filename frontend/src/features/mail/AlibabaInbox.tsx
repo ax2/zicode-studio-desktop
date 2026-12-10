@@ -3,16 +3,25 @@ import { MailBody } from "./MailBody";
 import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
 import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
+import { MailDraftActions, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {t} from "../../shared/i18n";
 import type {Draft,Invoke} from "./index";
 
 export type MessageRef={folder?:string;uidValidity:number,uid:number};
 type Cursor={folder?:string;uidValidity:number,before:number};
-type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean,unread?:boolean};
+type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean,unread?:boolean,hasAttachments?:boolean};
 type Page={pending?:boolean;uidValidity:number,messages:Summary[],next:Cursor|null};
 type Body={summary:Summary,text:string,html?:string|null;bodyLimited?:boolean;attachments?:Attachment[]};
-type Folder = { id: string; name: string; delimiter?: string | null };
+type Folder = { id: string; name: string; delimiter?: string | null; role?: string; moveSupported?: boolean };
+
+function specialFolder(folders: Folder[], role: "archive" | "trash") {
+  const matches = folders.filter(item => item.role === role);
+  if (matches.length === 1) return matches[0].id;
+  if (matches.length || role === "trash") return undefined;
+  const named = folders.filter(item => !item.role && ["archive", "归档"].includes(item.name.toLowerCase()));
+  return named.length === 1 ? named[0].id : undefined;
+}
 
 function alibabaHeader(summary: Summary, body?: Summary) {
   const current = body?.uid === summary.uid ? body : undefined;
@@ -54,6 +63,11 @@ export function mailError(error:unknown) {
     mail_invalid_draft:"Check the draft and save it before sending.",
     mail_account_not_found:"This mail account is no longer available.",
     mail_invalid_reply:"This message has no usable reply address.",
+    mail_invalid_folder:"The destination folder is unavailable. Refresh the folder list and choose a folder.",
+    mail_move_unsupported:"The IMAP server does not advertise message moves.",
+    mail_trash_unavailable:"The IMAP server has not declared an available Trash folder.",
+    mail_move_uncertain:"The move may be incomplete. Check both folders before trying again.",
+    mail_management_failed:"The mail action could not be confirmed. Check the refreshed list before retrying.",
     mail_connect:"Could not connect to the mail server. Your local data is unchanged.",
     mail_storage:"Could not access local mail data.",
   };
@@ -85,6 +99,19 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const [unreadFolder, setUnreadFolder] = useState<string | null>(null);
   const unreadOnly = unreadFolder === folder;
   const visibleMessages = unreadOnly ? page?.messages.filter(message => message.unread === true) : page?.messages;
+  const managementSelection = useMailMessageSelection(JSON.stringify([id, folder, page?.uidValidity, unreadOnly]), visibleMessages?.map(item => item.uid) ?? []);
+  const archive = specialFolder(folders, "archive");
+  const trash = specialFolder(folders, "trash");
+  const moveSupport = folders.find(item => typeof item.moveSupported === "boolean")?.moveSupported;
+  const manageOptions = {
+    disabled: !canReadFromServer,
+    archive: moveSupport === true && Boolean(archive && archive !== folder),
+    trash: moveSupport === true && Boolean(trash && trash !== folder),
+    targets: moveSupport === true
+      ? (folders.some(item => item.id === "INBOX") ? folders : [{ id: "INBOX", name: t("Inbox") }, ...folders])
+        .filter(item => item.id !== folder && item.role !== "trash")
+      : [],
+  };
   const [localBodyFailed, setLocalBodyFailed] = useState(false);
   const [online,setOnline]=useState(false),[error,setError]=useState("");
   const [useCachedInbox, setUseCachedInbox] = useState(false);
@@ -123,6 +150,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   useEffect(()=>{onBusy(activity);return()=>onBusy(null)},[activity,onBusy]);
   const req=<T,>(kind:string,args:Record<string,unknown>={})=>invoke<T>({kind,accountId:id,...args});
   useEffect(()=>{live.current=true;const epoch=++generation.current;lock.current=true;setActivity("blocking");setSavedFoldersState(null);
+    setPage(null);setBody(null);setSelected(null);setFolders([]);setOnline(false);setError("");
     applyCredentialStatus(null);
     void checkCredentialStatus(epoch);
     const savedFolder = activeFolder.current;
@@ -180,7 +208,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           if (code === "mail_client_password_or_admin_policy") onReadRejection?.(true);
           if (imapAvailabilityErrors.has(code)) setUseCachedInbox(true);
         }
-        (reportError ?? setError)(mailError(error));
+        (reportError ?? setError)(mailManagementError(error, mailError));
       }
       return false;
     }
@@ -305,6 +333,44 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       setAttachmentRefresh(null);
     }, { scopeCurrent: () => activeMessage.current === ref, readError: true });
   }
+  useEffect(() => {
+    if (!body?.attachments?.length || !selected || (selected.folder ?? "INBOX") !== folder) return;
+    setPage(current => current?.uidValidity === selected.uidValidity ? {
+      ...current,
+      messages: current.messages.map(item => item.uid === selected.uid ? { ...item, hasAttachments: true } : item),
+    } : current);
+  }, [body, folder, selected]);
+  function manage(action: MailManagementAction, uids: number[]) {
+    if (!page || !canReadFromServer || lock.current) return;
+    const target = { folder, uidValidity: page.uidValidity, uids };
+    const destination = action.kind === "move" ? action.target : archive;
+    if (action.kind !== "read" && (moveSupport !== true || (action.kind === "trash" ? !trash : !destination))) return;
+    const readArgs = { folder, limit: 40, cursor: null };
+    const scopeCurrent = () => activeFolder.current === folder;
+    void run(active => reconcileMailMutation(
+      () => action.kind === "read" ? req<MailManagementReceipt | null>("setRead", { ...target, read: action.read })
+        : action.kind === "trash" ? req<MailManagementReceipt | null>("trashMessages", target)
+        : req<MailManagementReceipt | null>("moveMessages", { ...target, targetFolder: destination }),
+      () => req<Page | null>("sync", readArgs),
+      () => req<Page | null>("cachedPage", readArgs).catch(reason => {
+        if (mailErrorCode(reason) === "mail_cache_empty") return null;
+        throw reason;
+      }),
+      active,
+      (next, server) => {
+        setPage(next);
+        setOnline(server);
+        managementSelection.clear();
+        if (!next || next.uidValidity !== selected?.uidValidity || !next.messages.some(item => item.uid === selected?.uid)) {
+          setSelected(null);
+          setBody(null);
+          setAttachmentRefresh(null);
+          setLocalBodyFailed(false);
+        }
+        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
+      },
+    ), () => {}, { scopeCurrent, readError: true });
+  }
   const chosen=selected && (selected.folder ?? "INBOX") === folder && selected.uidValidity === page?.uidValidity
     ? page.messages.find(m=>m.uid===selected.uid) : undefined;
   const headerLimited = chosen?.headerLimited || body?.summary?.headerLimited;
@@ -342,9 +408,21 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           <button className="ui-button" type="button" disabled={!configured} onClick={()=>load(true)}>{t("Refresh from server")}</button>
           {catchUpInterrupted && <p role="alert">{t("Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.")}</p>}
           {page?<><p>{online?t("Showing messages retrieved from the server."):t("Showing messages saved on this device.")}</p>
+            {canReadFromServer && moveSupport !== true && <p>{moveSupport === false
+              ? t("The IMAP server does not advertise message moves.")
+              : t("Refresh the folder list to check whether this server supports moving messages.")}</p>}
+            {canReadFromServer && moveSupport === true && !archive && <p>{t("No Archive folder was found. Choose an existing folder to move messages.")}</p>}
+            {canReadFromServer && moveSupport === true && !trash && <p>{t("The IMAP server has not declared an available Trash folder.")}</p>}
             {(unreadOnly || page.messages.some(item => typeof item.unread === "boolean")) &&
               <MailUnreadFilter checked={unreadOnly} onChange={value => setUnreadFolder(value ? folder : null)} />}
-            {visibleMessages?.length ? <ul className="mail-inbox-list">{visibleMessages.map(m=><li key={JSON.stringify([folder,page.uidValidity,m.uid])}><button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={event => { openReader(event.currentTarget); pick(m); }}><MailMessageListHeading details={alibabaHeader(m)} unread={m.unread} /></button></li>)}</ul>
+            <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} />
+            {visibleMessages?.length ? <ul className="mail-inbox-list">{visibleMessages.map(m=><li className="mail-message-row" key={JSON.stringify([folder,page.uidValidity,m.uid])}>
+              <MailMessageCheckbox subject={m.subject} {...managementSelection.checkbox(m.uid)} />
+              <button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={event => { openReader(event.currentTarget); pick(m); }}>
+                <MailMessageListHeading details={alibabaHeader(m)} unread={m.unread}
+                  hasAttachments={m.hasAttachments || Boolean(body?.summary?.uid === m.uid && body.attachments?.length)} />
+              </button>
+            </li>)}</ul>
               : <p role={unreadOnly ? "status" : undefined}>{t(unreadOnly ? "No known unread messages loaded." : "No messages on this page.")}</p>}
             {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
               {t(olderPageFallback ? "Load older saved messages" : "Load older messages")}
@@ -352,6 +430,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
         </>}
         reader={selected && chosen && <article aria-label={t("Selected message")}><MailMessageHeader details={alibabaHeader(chosen, body?.summary)} />
+             <MailMessageActions ids={[chosen.uid]} onAction={manage} {...manageOptions} />
             {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
             {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}
             {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody text={body.text} html={body.html}/>
@@ -369,7 +448,12 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
               <button className="ui-button" type="button" onClick={()=>readCached(selected,false)}>{t("Try again")}</button>
             </>:!busy&&<p role="status">{t("This message is not available offline. Download it explicitly to read it.")}</p>}
             {!body&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!canReadFromServer} onClick={()=>void run(()=>req<Body>("read",selected),setBody,{readError:true})}>{t("Download message body")}</button>}
-            <button className="ui-button" type="button" disabled={headerLimited||!chosen.replyTo||draftBusy} onClick={()=>{void run(async()=>await discard()?await req<Draft>("replyDraft",selected):null,d=>{if(d)onReply(d)})}}>{t("Create reply draft")}</button>
+             <MailDraftActions disabled={draftBusy} forward={() => {
+               void run(async active => await discard() && active() ? req<Draft>("forwardDraft", selected) : null,
+                 draft => { if (draft) onReply(draft); }, { scopeCurrent: () => activeFolder.current === folder });
+             }}>
+               <button className="ui-button" type="button" disabled={headerLimited||!chosen.replyTo||draftBusy} onClick={()=>{void run(async()=>await discard()?await req<Draft>("replyDraft",selected):null,d=>{if(d)onReply(d)})}}>{t("Create reply draft")}</button>
+             </MailDraftActions>
         </article>}
       />
     </fieldset>{error&&<p role="alert">{error}</p>}

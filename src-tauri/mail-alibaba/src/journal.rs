@@ -1,6 +1,9 @@
 use super::*;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
+
+#[path = "journal_management.rs"]
+mod management;
 #[derive(Serialize)]
 pub struct Account {
     pub id: String,
@@ -111,7 +114,7 @@ impl<'a> Mailbox<'a> {
         })
     }
     pub fn select_folder(&mut self, folder: &str) -> Result<()> {
-        if folder.is_empty() || folder.chars().any(char::is_control) { return Err("mail_invalid_folder"); }
+        if !inbox::management::valid_folder(folder) { return Err("mail_invalid_folder"); }
         self.folder = if folder.eq_ignore_ascii_case("INBOX") { "INBOX".into() } else { folder.into() };
         Ok(())
     }
@@ -266,7 +269,8 @@ impl<'a> Mailbox<'a> {
                 }
             }
         }
-        for item in &page.messages {
+        for item in &mut page.messages {
+            self_attachment_flag(&tx, (&self.scope, &self.account.id, &self.folder), page.uid_validity, item)?;
             if gap_floor.is_some_and(|floor|item.uid<=floor) { continue; }
             tx.execute("INSERT INTO alibaba_inbox(scope,account,folder,epoch,uid,meta) VALUES(?,?,?,?,?,?) ON CONFLICT(scope,account,folder,epoch,uid) DO UPDATE SET meta=excluded.meta",
             params![self.scope,self.account.id,self.folder,page.uid_validity,item.uid,serde_json::to_string(item).map_err(|_|"mail_storage")?]).map_err(db_err)?;
@@ -310,7 +314,9 @@ impl<'a> Mailbox<'a> {
             .map_err(db_err)?;
         let mut messages = Vec::<Summary>::new();
         for row in encoded {
-            messages.push(serde_json::from_str(&row.map_err(db_err)?).map_err(|_| "mail_storage")?);
+            let mut item = serde_json::from_str(&row.map_err(db_err)?).map_err(|_| "mail_storage")?;
+            self_attachment_flag(self.db, (&self.scope, &self.account.id, &self.folder), epoch, &mut item)?;
+            messages.push(item);
         }
         let more = messages.len() > usize::from(limit);
         messages.truncate(usize::from(limit));
@@ -475,4 +481,18 @@ impl<'a> Mailbox<'a> {
         self.db.execute("UPDATE alibaba_send SET status=? WHERE scope=? AND account=? AND draft=? AND revision=?",params![outcome,self.scope,self.account.id,draft,revision]).map_err(db_err)?;
         Ok(outcome.into())
     }
+}
+
+fn self_attachment_flag(
+    db: &Connection, (scope, account, folder): (&str, &str, &str), epoch: u32, item: &mut Summary,
+) -> Result<()> {
+    let count: Option<u32> = db.query_row(
+        "SELECT COALESCE(json_array_length(items,'$[1]'),0) FROM alibaba_attachments
+         WHERE scope=? AND account=? AND folder=? AND epoch=? AND uid=?",
+        params![scope, account, folder, epoch, item.uid], |r| r.get(0),
+    ).optional().map_err(db_err)?;
+    if let Some(count) = count {
+        item.has_attachments = Some(count > 0);
+    }
+    Ok(())
 }

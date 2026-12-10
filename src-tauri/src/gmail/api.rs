@@ -30,6 +30,10 @@ async fn get(
         .send()
         .await
         .map_err(|_| "gmail_network")?;
+    decode(res, limit).await
+}
+
+async fn decode(res: reqwest::Response, limit: usize) -> Result<Value> {
     if !res.status().is_success() {
         return Err(match res.status().as_u16() {
             400 => "gmail_bad_request",
@@ -41,6 +45,70 @@ async fn get(
         });
     }
     serde_json::from_slice(&oauth::bytes(res, limit).await?).map_err(|_| "gmail_invalid_response")
+}
+
+pub(super) fn validate_mutation(ids: &[String], add: &[String], remove: &[String]) -> Result<()> {
+    if ids.is_empty() || ids.len() > 50 || add.len() > 50 || remove.len() > 50
+        || !ids.iter().chain(add).chain(remove).all(|id| valid_id(id))
+        || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+        || add.iter().any(|id| remove.contains(id))
+    {
+        return Err("gmail_invalid");
+    }
+    Ok(())
+}
+
+fn message_labels(message: &Value, id: &str) -> Result<Vec<String>> {
+    if message["id"] != id {
+        return Err("gmail_invalid_response");
+    }
+    match message.get("labelIds") {
+        None => Ok(Vec::new()),
+        Some(labels) => labels.as_array().ok_or("gmail_invalid_response")?.iter()
+            .map(|label| label.as_str().filter(|s| valid_id(s)).map(str::to_owned)
+                .ok_or("gmail_invalid_response"))
+            .collect(),
+    }
+}
+
+async fn write_message(
+    client: &Client, base: &str, token: &str, id: &str, action: &str, body: Option<Value>,
+) -> Result<Vec<String>> {
+    if !valid_id(id) {
+        return Err("gmail_invalid");
+    }
+    let mut request = client.post(format!("{base}/messages/{id}/{action}"))
+        .bearer_auth(token)
+        .query(&[("fields", "id,labelIds")]);
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    let response = request.send().await.map_err(|_| "gmail_network")?;
+    message_labels(&decode(response, 131072).await?, id)
+}
+
+pub(super) async fn modify_message(
+    client: &Client, base: &str, token: &str, id: &str, add_labels: &[String], remove_labels: &[String],
+) -> Result<Vec<String>> {
+    validate_mutation(&[id.to_owned()], add_labels, remove_labels)?;
+    if add_labels.is_empty() && remove_labels.is_empty() {
+        return Err("gmail_invalid");
+    }
+    write_message(client, base, token, id, "modify",
+        Some(json!({"addLabelIds": add_labels, "removeLabelIds": remove_labels}))).await
+}
+
+pub(super) async fn trash_message(client: &Client, base: &str, token: &str, id: &str) -> Result<Vec<String>> {
+    write_message(client, base, token, id, "trash", None).await
+}
+
+pub(super) async fn current_labels(client: &Client, base: &str, token: &str, id: &str) -> Result<Vec<String>> {
+    if !valid_id(id) {
+        return Err("gmail_invalid");
+    }
+    let data = get(client, &format!("{base}/messages/{id}"), token,
+        &[("format", "minimal"), ("fields", "id,labelIds")], 131072).await?;
+    message_labels(&data, id)
 }
 async fn forbidden_error(response: reqwest::Response) -> &'static str {
     let details = oauth::bytes(response, 8 * 1024)

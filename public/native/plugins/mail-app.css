@@ -80,6 +80,17 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-message-list-meta time { white-space: nowrap; }
 .mail-message-unread { color: var(--text-primary); font-weight: 600; }
 .mail-unread-filter { inline-size: fit-content; }
+.mail-message-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+}
+.mail-local .mail-message-checkbox { inline-size: auto; margin: 0; }
+.mail-message-checkbox:focus-visible { outline: 2px solid var(--accent); }
+.mail-message-actions { flex-wrap: wrap; margin-block: var(--space-2); }
+.mail-local .mail-message-actions button { margin: 0; }
+.mail-local .mail-message-actions select { inline-size: auto; max-inline-size: 100%; }
 .mail-message-header dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

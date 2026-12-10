@@ -17,6 +17,84 @@ function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")],pr
   const view=render(<Mail invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
+it("asks for Gmail management permission without sending or crossing equal account message IDs", async () => {
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: true, read: true, send: request.accountId === "one" };
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedPage") return { items: [{ ...entry, hasAttachments: true }], nextCursor: null };
+    if (request.kind === "connect") return { connected: true, read: true, send: true, modify: true };
+    throw Error("unexpected request");
+  }, [account("one"), account("two")]);
+  await screen.findByText("Gmail requires permission to mark, move, or trash messages.");
+  await screen.findByText("Has attachments");
+  const checkbox = () => screen.getByRole("checkbox", { name: "Select message: Inbox fixture" });
+  fireEvent.click(checkbox());
+  expect(screen.getByRole("button", { name: "Mark as read" })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "Authorize mail management" }));
+  await waitFor(() => expect(calls).toHaveBeenCalledWith({ kind: "connect", send: true, modify: true, accountId: "one", attemptId: "attempt-1" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mark as read" })).toHaveProperty("disabled", false));
+  fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: "two" } });
+  await waitFor(() => expect(checkbox()).toHaveProperty("checked", false));
+  expect(screen.queryByRole("region", { name: /Selected messages/ })).toBeNull();
+  expect(calls.mock.calls.some(([request]) => request.kind === "send" || request.kind === "modifyMessages")).toBe(false);
+});
+
+it("scopes Gmail actions, reloads partial failures, and creates a forward without sending", async () => {
+  const second = { ...entry, id: "two", subject: "Second fixture", unread: true };
+  const first = { ...entry, unread: true };
+  let items = [first, second];
+  const forward = { ...draft, id: "forward", revision: 1, subject: "Fwd: Inbox fixture", recipient: "", body: "> fixture" };
+  const { calls } = fixture(async request => {
+    switch (request.kind) {
+      case "status": return { connected: true, read: true, modify: true };
+      case "cachedLabels": return [{ id: "Label_Move", name: "Project", type: "user" }];
+      case "cachedPage": case "list": return { items, nextCursor: null };
+      case "cachedBody": return { ...first, plainText: "Saved body" };
+      case "delivery": return { status: null };
+      case "forwardDraft": return forward;
+      case "modifyMessages": {
+        if ((request.removeLabels as string[]).includes("UNREAD")) {
+          items = [{ ...first, unread: false }, second];
+          return { completed: ["abc"], incomplete: [], unknown: ["two"], error: "gmail_network" };
+        }
+        if ((request.removeLabels as string[]).includes("INBOX")) items = items.filter(item => !(request.ids as string[]).includes(item.id));
+        else items = [{ ...first, unread: true }, second];
+        return { completed: request.ids, incomplete: [], unknown: [], error: null };
+      }
+      case "trashMessages":
+        items = [];
+        return { completed: request.ids, incomplete: [], unknown: [], error: null };
+      default: throw Error("unexpected request");
+    }
+  });
+  const row = await screen.findByRole("button", { name: /Inbox fixture/ });
+  fireEvent.click(row);
+  await screen.findByText("Saved body");
+  fireEvent.click(screen.getByRole("button", { name: "Create forward draft" }));
+  await waitFor(() => expect(screen.getByLabelText("Message body")).toHaveProperty("value", forward.body));
+  const select = (subject: string) => fireEvent.click(screen.getByRole("checkbox", { name: `Select message: ${subject}` }));
+  select("Inbox fixture"); select("Second fixture");
+  const batch = (count: number) => within(screen.getByRole("region", { name: `Selected messages: ${count}` }));
+  fireEvent.click(batch(2).getByRole("button", { name: "Mark as read" }));
+  await screen.findByText(/Completed: 1; not completed: 0; unknown: 1/);
+  expect(calls).toHaveBeenCalledWith({ kind: "modifyMessages", accountId: "one", ids: ["abc", "two"], addLabels: [], removeLabels: ["UNREAD"] });
+  expect(calls).toHaveBeenCalledWith({ kind: "list", accountId: "one", label: "INBOX", cursor: null, limit: 20 });
+  expect(within(row).getByText("Read")).toBeTruthy();
+  const reader = within(screen.getByRole("region", { name: "Manage this message" }));
+  fireEvent.click(reader.getByRole("button", { name: "Mark as unread" }));
+  await waitFor(() => expect(within(row).getByText("Unread")).toBeTruthy());
+  fireEvent.change(reader.getByRole("combobox", { name: "Move to folder" }), { target: { value: "Label_Move" } });
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  expect(calls).toHaveBeenCalledWith({ kind: "modifyMessages", accountId: "one", ids: ["abc"], addLabels: ["Label_Move"], removeLabels: ["INBOX"] });
+  select("Second fixture");
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(batch(1).getByRole("button", { name: "Move to Trash" }));
+  await screen.findByText("No messages on this page.");
+  expect(confirm).toHaveBeenCalledWith("Move 1 message(s) to Trash?");
+  expect(calls).toHaveBeenCalledWith({ kind: "trashMessages", accountId: "one", ids: ["two"] });
+  expect(calls).toHaveBeenCalledWith({ kind: "forwardDraft", accountId: "one", id: "abc" });
+  expect(calls.mock.calls.some(([request]) => request.kind === "send")).toBe(false);
+});
 it("shows cached Gmail senders and dates with recipients from the same saved message", async () => {
   const actual = { ...entry, sentAtMs: Date.parse("2026-12-10T05:00:00Z"), internalDate: 1, to: "Inbox Team <team@example.test>" };
   const legacy = { ...entry, id: "legacy", subject: "Legacy message", date: "Thu, 10 Dec 2026 13:00:00 +0800" };

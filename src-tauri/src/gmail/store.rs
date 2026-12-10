@@ -119,6 +119,103 @@ pub fn reply_draft(path: &Path, scope: &str, account: &str, message: &str) -> Re
     Ok(serde_json::json!({"id":id,"revision":1,"recipient":reply.recipient,"subject":reply.subject,"body":"","gmailReply":true}))
 }
 
+pub(super) fn forward_draft(path: &Path, scope: &str, account: &str, message: &str) -> Result<Value> {
+    if !api::valid_id(message) {
+        return Err("gmail_invalid");
+    }
+    let mut db = db(path)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_| "gmail_storage")?;
+    let source: String = tx.query_row(
+        "SELECT value FROM gmail_cache
+         WHERE workspace=?1 AND account=?2 AND kind='body' AND cache_key=?3 AND json_extract(value,'$.id')=?3
+         UNION ALL
+         SELECT item.value FROM gmail_cache JOIN json_each(gmail_cache.value,'$.items') item
+         WHERE workspace=?1 AND account=?2 AND kind='page' AND json_extract(item.value,'$.id')=?3 LIMIT 1",
+        params![scope, account, message], |row| row.get(0),
+    ).optional().map_err(|_| "gmail_storage")?.ok_or("mail_cache_empty")?;
+    let source: Value = serde_json::from_str(&source).map_err(|_| "gmail_storage")?;
+    let field = |key: &str| source[key].as_str().unwrap_or_default();
+    let text = source["plainText"].as_str().filter(|text| !text.is_empty()).unwrap_or_else(|| field("snippet"));
+    let date = source["date"].as_str().filter(|date| !date.is_empty()).map(str::to_owned)
+        .or_else(|| source["sentAtMs"].as_i64().and_then(chrono::DateTime::from_timestamp_millis).map(|date| date.to_rfc3339()))
+        .unwrap_or_default();
+    let draft = studio_alibaba_mail::save_forward_draft(
+        &tx, (scope, account), &uuid::Uuid::new_v4().to_string(), (field("from"), &date, field("subject"), text),
+    )?;
+    tx.commit().map_err(|_| "gmail_storage")?;
+    Ok(draft)
+}
+
+pub(super) fn apply_membership(
+    path: &Path, scope: &str, account: &str, epoch: i64, id: &str, labels: Option<&[String]>,
+) -> Result<()> {
+    let mut db = db(path)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_| "gmail_storage")?;
+    let current: i64 = tx.query_row(
+        "SELECT COALESCE((SELECT generation FROM gmail_cache_generation WHERE workspace=? AND account=?),0)",
+        params![scope, account], |r| r.get(0),
+    ).map_err(|_| "gmail_storage")?;
+    if epoch != current {
+        return Err("gmail_cancelled");
+    }
+    let has = |label: &str| labels.is_some_and(|labels| labels.iter().any(|l| l == label));
+    let unread = Value::Bool(has("UNREAD"));
+    let pages = {
+        let mut statement = tx.prepare("SELECT cache_key,value FROM gmail_cache
+            WHERE workspace=?1 AND account=?2 AND kind='page' AND EXISTS
+            (SELECT 1 FROM json_each(gmail_cache.value,'$.items') m WHERE json_extract(m.value,'$.id')=?3)")
+            .map_err(|_| "gmail_storage")?;
+        let rows = statement.query_map(params![scope, account, id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|_| "gmail_storage")?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|_| "gmail_storage")?
+    };
+    for (key, page) in pages {
+        let label = key.strip_prefix("label:").and_then(|k| k.split_once(':'))
+            .map_or("INBOX", |(label, _)| label);
+        let keep = has(label) && (!has("TRASH") && !has("SPAM") || matches!(label, "TRASH" | "SPAM"));
+        let mut page: Value = serde_json::from_str(&page).map_err(|_| "gmail_storage")?;
+        let items = page["items"].as_array_mut().ok_or("gmail_storage")?;
+        items.retain_mut(|item| {
+            if item["id"] != id { return true; }
+            item["unread"] = unread.clone();
+            keep
+        });
+        if items.is_empty() && (key.starts_with("member:") || key.contains(":member:")) {
+            tx.execute("DELETE FROM gmail_cache WHERE workspace=? AND account=? AND kind='page' AND cache_key=?",
+                params![scope, account, key]).map_err(|_| "gmail_storage")?;
+        } else {
+            tx.execute("UPDATE gmail_cache SET value=? WHERE workspace=? AND account=? AND kind='page' AND cache_key=?",
+                params![page.to_string(), scope, account, key]).map_err(|_| "gmail_storage")?;
+        }
+    }
+    if labels.is_some() {
+        tx.execute("UPDATE gmail_cache SET value=json_set(value,'$.unread',json(?1))
+            WHERE workspace=?2 AND account=?3 AND kind='body' AND cache_key=?4",
+            params![unread.to_string(), scope, account, id]).map_err(|_| "gmail_storage")?;
+    } else {
+        tx.execute("DELETE FROM gmail_cache WHERE workspace=? AND account=? AND kind='body' AND cache_key=?",
+            params![scope, account, id]).map_err(|_| "gmail_storage")?;
+    }
+    tx.commit().map_err(|_| "gmail_storage")
+}
+
+pub(super) fn show_cached_attachments(
+    path: &Path, scope: &str, account: &str, page: &mut Value,
+) -> Result<()> {
+    let Some(items) = page.get_mut("items").and_then(Value::as_array_mut) else { return Ok(()); };
+    let db = db(path)?;
+    let mut lookup = db.prepare("SELECT COALESCE(json_array_length(value,'$.attachments'),0) FROM gmail_cache
+        WHERE workspace=? AND account=? AND kind='body' AND cache_key=?").map_err(|_| "gmail_storage")?;
+    for item in items {
+        let count: Option<u32> = lookup.query_row(params![scope, account, item["id"].as_str()], |r| r.get(0))
+            .optional().map_err(|_| "gmail_storage")?;
+        if count.is_some_and(|count| count > 0) {
+            item["hasAttachments"] = Value::Bool(true);
+        }
+    }
+    Ok(())
+}
+
 pub struct Outgoing {
     pub raw: String,
     pub thread: Option<String>,

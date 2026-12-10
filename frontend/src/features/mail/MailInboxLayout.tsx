@@ -148,6 +148,11 @@ export function MailInboxLayout({ directory, messages, reader }: {
   const hasReader = Boolean(reader);
 
   useLayoutEffect(() => {
+    if (reading && !hasReader) {
+      focusTarget.current = "messages";
+      setReading(false);
+      return;
+    }
     if (focusTarget.current === "reader" && reading && hasReader) {
       focusTarget.current = null;
       // The back button has a layout box only in the compact reader.
