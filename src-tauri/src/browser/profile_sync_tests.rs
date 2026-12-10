@@ -460,3 +460,6 @@ fn profile_sync_bookmarks_rejects_stale_and_existing_ids_and_keeps_the_transfer_
     approve_bookmarks(&mut b, &pending, &[id], true).unwrap();
     assert_eq!(library(&mut b).bookmarks[0].title, "新版本");
 }
+
+#[path = "profile_sync_parent_reuse_tests.rs"]
+mod parent_reuse;
