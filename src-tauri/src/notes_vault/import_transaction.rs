@@ -1,3 +1,6 @@
+mod recovery;
+pub(super) use recovery::recover;
+use recovery::recover_stage;
 use super::*;
 use fs2::FileExt;
 use std::fs::File;
@@ -134,112 +137,6 @@ fn remove_stage(stage: &Path, imports: &Path) -> Result<(), NotesError> {
     }
     fs::remove_dir_all(canonical).map_err(|_| recovery_error())?;
     sync_directory(imports)
-}
-
-fn read_manifest(stage: &Path) -> Result<Option<Manifest>, NotesError> {
-    let path = stage.join("manifest.json");
-    let metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(recovery_error()),
-    };
-    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 65536 {
-        return Err(recovery_error());
-    }
-    let manifest: Manifest = serde_json::from_slice(&fs::read(path).map_err(|_| recovery_error())?)
-        .map_err(|_| recovery_error())?;
-    let mut ids = BTreeSet::new();
-    if manifest.version != 1
-        || manifest.notebook_ids.len() > MAX_NOTEBOOKS
-        || manifest
-            .notebook_ids
-            .iter()
-            .any(|id| Uuid::parse_str(id).is_err() || !ids.insert(id))
-    {
-        return Err(recovery_error());
-    }
-    Ok(Some(manifest))
-}
-
-fn recover_stage(root: &Path, stage: &Path) -> Result<(), NotesError> {
-    regular_directory(stage)?;
-    let transaction = stage
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(recovery_error)?;
-    let manifest = read_manifest(stage)?;
-    let committed = stage.join("committed");
-    match fs::symlink_metadata(&committed) {
-        Ok(metadata) => {
-            if !metadata.is_file()
-                || metadata.file_type().is_symlink()
-                || metadata.len() != 10
-                || fs::read(&committed).map_err(|_| recovery_error())? != b"committed\n"
-            {
-                return Err(recovery_error());
-            }
-            if manifest.is_none() {
-                return Err(recovery_error());
-            }
-            return remove_stage(stage, &root.join(IMPORTS));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(recovery_error()),
-    }
-    if let Some(manifest) = manifest {
-        regular_directory(&stage.join("data"))?;
-        for id in manifest.notebook_ids {
-            let published = root.join(&id);
-            match fs::symlink_metadata(&published) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(_) => return Err(recovery_error()),
-                Ok(_) => regular_directory(&published)?,
-            }
-            // Recovery can only reclaim directories with this transaction's ownership marker.
-            let owner = published.join(OWNER);
-            let metadata = fs::symlink_metadata(&owner).map_err(|_| recovery_error())?;
-            if !metadata.is_file()
-                || metadata.file_type().is_symlink()
-                || metadata.len() != transaction.len() as u64
-                || fs::read_to_string(&owner).map_err(|_| recovery_error())? != transaction
-            {
-                return Err(recovery_error());
-            }
-            let destination = stage.join("data").join(id);
-            if destination.try_exists().map_err(|_| recovery_error())? {
-                return Err(recovery_error());
-            }
-            fs::rename(published, destination).map_err(|_| recovery_error())?;
-        }
-        sync_directory(root)?;
-        sync_directory(&stage.join("data"))?;
-    }
-    remove_stage(stage, &root.join(IMPORTS))
-}
-
-pub(super) fn recover(root: &Path) -> Result<(), NotesError> {
-    let imports = root.join(IMPORTS);
-    match fs::symlink_metadata(&imports) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err(recovery_error()),
-        Ok(_) => regular_directory(&imports)?,
-    }
-    for (index, entry) in fs::read_dir(&imports)
-        .map_err(|_| recovery_error())?
-        .enumerate()
-    {
-        let entry = entry.map_err(|_| recovery_error())?;
-        if index >= MAX_NOTEBOOKS
-            || entry
-                .file_name()
-                .to_str()
-                .is_none_or(|name| Uuid::parse_str(name).is_err())
-        {
-            return Err(recovery_error());
-        }
-        recover_stage(root, &entry.path())?;
-    }
-    Ok(())
 }
 
 impl NotesVault {
