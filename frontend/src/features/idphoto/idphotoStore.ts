@@ -37,13 +37,25 @@ export interface IdPhotoLayoutInput {
   slots?: Array<{ template: string; count: number }>;
 }
 
+type OriginalLayoutOptions = Omit<IdPhotoLayoutInput, "image" | "crop" | "sceneId" | "workspaceId">;
+
 export interface IdPhotoGateway {
   layout(input: IdPhotoLayoutInput): Promise<IdPhotoLayoutResult>;
+  layoutOriginal?(workspaceId: string, options: OriginalLayoutOptions): Promise<IdPhotoLayoutResult | null>;
 }
+
+type NativeApi = {
+  __TAURI__?: {
+    core?: {
+      invoke(command: string, args: Record<string, unknown>): Promise<IdPhotoLayoutResult | null>;
+    };
+  };
+};
 
 export class IdPhotoHttpGateway implements IdPhotoGateway {
   #fetch: typeof globalThis.fetch;
   #location: Location;
+  layoutOriginal?: IdPhotoGateway["layoutOriginal"];
 
   constructor({
     fetchImpl = globalThis.fetch?.bind(globalThis),
@@ -55,6 +67,10 @@ export class IdPhotoHttpGateway implements IdPhotoGateway {
     if (typeof fetchImpl !== "function") throw new Error("IdPhoto gateway requires fetch");
     this.#fetch = fetchImpl;
     this.#location = location;
+    const core = (globalThis as NativeApi).__TAURI__?.core;
+    if (typeof core?.invoke === "function") {
+      this.layoutOriginal = (workspaceId, options) => core.invoke("generate_idphoto_from_original", { workspaceId, options });
+    }
   }
 
   async layout(input: IdPhotoLayoutInput): Promise<IdPhotoLayoutResult> {
@@ -95,6 +111,7 @@ export interface IdPhotoState {
   readingPhoto: boolean;
   busy: boolean;
   error: string;
+  canLayoutOriginal: boolean;
   result: IdPhotoLayoutResult | null;
   readPhoto(file: File): Promise<void>;
   setPhoto(photo: string, name: string): void;
@@ -109,7 +126,7 @@ export interface IdPhotoState {
   addSlot(): void;
   removeSlot(index: number): void;
   updateSlot(index: number, template: string, count: number): void;
-  layout(): Promise<void>;
+  layout(fromOriginal?: boolean): Promise<void>;
   setTarget(): void;
   reset(): void;
   resetAll(): void;
@@ -117,12 +134,12 @@ export interface IdPhotoState {
 
 export interface IdPhotoOptions {
   gateway?: IdPhotoGateway;
-  getTarget(): { sceneId: string; workspaceId: string };
+  getTarget(): { sceneId: string; workspaceId: string; sessionId?: string };
   notify(message: string): void;
 }
 
 function sameTarget(left: ReturnType<IdPhotoOptions["getTarget"]>, right: ReturnType<IdPhotoOptions["getTarget"]>) {
-  return left.sceneId === right.sceneId && left.workspaceId === right.workspaceId;
+  return left.sceneId === right.sceneId && left.workspaceId === right.workspaceId && left.sessionId === right.sessionId;
 }
 
 export function createIdPhotoStore(options: IdPhotoOptions) {
@@ -153,6 +170,7 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
     crop: null,
     busy: false,
     error: "",
+    canLayoutOriginal: Boolean(gateway.layoutOriginal),
     result: null,
 
     async readPhoto(file) {
@@ -213,19 +231,17 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
       set({ slots, ...clearLayout() });
     },
 
-    async layout() {
+    async layout(fromOriginal = false) {
       get().setTarget();
       const state = get();
-      if (!state.photo || state.readingPhoto || state.busy) return;
+      const nativeLayout = gateway.layoutOriginal;
+      if (state.readingPhoto || state.busy || (fromOriginal ? !nativeLayout : !state.photo)) return;
       const target = getTarget();
       const revision = ++layoutRevision;
       const isCurrent = () => revision === layoutRevision && sameTarget(target, getTarget());
       set({ busy: true, error: "" });
       try {
-        const result = await gateway.layout({
-          sceneId: target.sceneId,
-          workspaceId: target.workspaceId,
-          image: state.photo,
+        const options: OriginalLayoutOptions = {
           template: state.templateId,
           sheet: state.sheetId,
           background: state.background,
@@ -234,11 +250,23 @@ export function createIdPhotoStore(options: IdPhotoOptions) {
           ...(state.mixed
             ? { slots: state.slots }
             : {
-                crop: state.crop ?? undefined,
                 ...(state.autoGrid ? {} : { cols: state.cols || undefined, rows: state.rows || undefined }),
               }),
-        });
+        };
+        const result = fromOriginal && nativeLayout
+          ? await nativeLayout.call(gateway, target.workspaceId, options)
+          : await gateway.layout({
+              ...options,
+              sceneId: target.sceneId,
+              workspaceId: target.workspaceId,
+              image: state.photo,
+              ...(state.mixed ? {} : { crop: state.crop ?? undefined }),
+            });
         if (!isCurrent()) return;
+        if (!result) {
+          set({ busy: false });
+          return;
+        }
         set({ result, busy: false });
         notify(t("ID photo layout generated"));
       } catch (error) {

@@ -112,6 +112,8 @@ mod host_data;
 mod host_router;
 mod host_server;
 mod idphoto;
+mod idphoto_picker;
+use idphoto_picker::generate_idphoto_from_original;
 mod image_tools;
 mod metadata_store;
 mod model_proxy;
@@ -942,6 +944,7 @@ fn main() {
             prepare_explorer_directory_usage,
             select_checksum_files,
             select_digest_files,
+            generate_idphoto_from_original,
             commit_digest_file,
             cancel_digest_file,
             select_digest_stream_files,

@@ -71,6 +71,7 @@ mod plugin_tool_auth;
 mod plugin_tool_catalog;
 mod plugin_tool_execution;
 pub(crate) use plugin_resources::export::Context as ResourceExportContext;
+pub(crate) use plugin_resources::{SelectedOriginal as IdPhotoOriginal, IDPHOTO_SCOPE_CHANGED};
 #[cfg(test)]
 mod trace_pi_tests;
 #[cfg(test)]
@@ -4859,6 +4860,13 @@ fn ensure_idphoto_authorized(
     state: &HostState,
     scene_id: &str,
 ) -> Result<(), (StatusCode, Json<Value>)> {
+    idphoto_permission_revision(state, scene_id).map(|_| ())
+}
+
+fn idphoto_permission_revision(
+    state: &HostState,
+    scene_id: &str,
+) -> Result<(uuid::Uuid, uuid::Uuid), (StatusCode, Json<Value>)> {
     let registry = state.plugins.lock().map_err(|_| {
         plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
     })?;
@@ -4884,7 +4892,7 @@ fn ensure_idphoto_authorized(
             "ID Photo storage permission is not granted",
         ));
     }
-    Ok(())
+    Ok(registry.execution_revision(scene_id, "com.zicode.idphoto"))
 }
 
 fn ensure_imagetools_authorized(

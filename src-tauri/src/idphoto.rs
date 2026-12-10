@@ -180,7 +180,16 @@ fn decode_image(input: &str, workspace_root: &Path) -> Result<DynamicImage, Stri
             .map_err(|_| "Choose a regular photo up to 64 MiB inside this workspace, or add it in ID Photo Layout.")?;
         (bytes, None)
     };
-    let format = image::guess_format(&bytes).map_err(|_| "Cannot identify the selected photo")?;
+    photo_decoder(&bytes, declared)?
+        .decode()
+        .map_err(|_| "Cannot decode the selected photo".into())
+}
+
+fn photo_decoder(
+    bytes: &[u8],
+    declared: Option<image::ImageFormat>,
+) -> Result<image::ImageReader<std::io::Cursor<&[u8]>>, String> {
+    let format = image::guess_format(bytes).map_err(|_| "Cannot identify the selected photo")?;
     if declared.is_some_and(|mime| mime != format) {
         return Err("Photo format does not match its declared type".into());
     }
@@ -190,8 +199,10 @@ fn decode_image(input: &str, workspace_root: &Path) -> Result<DynamicImage, Stri
     ) {
         return Err("Choose a PNG, JPEG or WebP photo".into());
     }
-    image::load_from_memory_with_format(&bytes, format)
-        .map_err(|_| "Cannot decode the selected photo".into())
+    Ok(image::ImageReader::with_format(
+        std::io::Cursor::new(bytes),
+        format,
+    ))
 }
 
 /// 边缘洪水填充替换底色：把与边框主色相近的连通背景区域替换为目标色。
@@ -437,10 +448,44 @@ pub fn layout(
     workspace_root: &Path,
     workspace_id: &str,
 ) -> Result<IdPhotoResult, String> {
+    let source = decode_image(&request.image, workspace_root)?;
+    layout_photo(request, source, workspace_root, workspace_id, || Ok(()))
+}
+
+pub(crate) fn layout_original(
+    request: &IdPhotoRequest,
+    original: &[u8],
+    workspace_root: &Path,
+    workspace_id: &str,
+    authorize_export: impl FnOnce() -> Result<(), String>,
+) -> Result<IdPhotoResult, String> {
+    let mut decoder = photo_decoder(original, None)?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(20_000);
+    limits.max_image_height = Some(20_000);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    decoder.limits(limits);
+    let source = decoder
+        .decode()
+        .map_err(|_| "Cannot decode the selected photo")?;
+    layout_photo(
+        request,
+        source,
+        workspace_root,
+        workspace_id,
+        authorize_export,
+    )
+}
+
+fn layout_photo(
+    request: &IdPhotoRequest,
+    source: DynamicImage,
+    workspace_root: &Path,
+    workspace_id: &str,
+    authorize_export: impl FnOnce() -> Result<(), String>,
+) -> Result<IdPhotoResult, String> {
     let (sheet_id, sheet_name, sheet_w_mm, sheet_h_mm) =
         sheet(&request.sheet).ok_or_else(|| format!("Unknown sheet: {}", request.sheet))?;
-
-    let source = decode_image(&request.image, workspace_root)?;
     let (sheet_w_px, sheet_h_px) = sheet_pixel_size((sheet_w_mm, sheet_h_mm));
     let margin_px = mm_to_px(SHEET_MARGIN_MM);
     let gap_px = mm_to_px(GAP_MM);
@@ -536,6 +581,7 @@ pub fn layout(
             )
         };
 
+    authorize_export()?;
     let file_name = output::save(workspace_root, &sheet)?;
     let url = format!("/v2/idphoto/file?workspaceId={workspace_id}&file={file_name}");
 

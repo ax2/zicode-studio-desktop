@@ -325,6 +325,11 @@ description = "Prepare the local folder selected in Explorer for explicit direct
 commands.allow = ["prepare_explorer_directory_usage"]
 
 [[permission]]
+identifier = "allow-generate-idphoto-from-original"
+description = "Confirm one native image before generating an ID Photo sheet in the current workspace."
+commands.allow = ["generate_idphoto_from_original"]
+
+[[permission]]
 identifier = "allow-select-digest-files"
 description = "Select one to four files for a digest through the native dialog"
 commands.allow = ["select_digest_files"]
@@ -429,6 +434,7 @@ permissions = [
   "allow-prepare-explorer-directory-usage",
   "allow-select-checksum-files",
   "allow-select-digest-files",
+  "allow-generate-idphoto-from-original",
   "allow-commit-digest-file",
   "allow-cancel-digest-file",
   "allow-select-digest-stream-files",
