@@ -678,15 +678,17 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
     let default_cwd = app_paths::global_workspace_root()?;
     fs::create_dir_all(&default_cwd)
         .map_err(|error| format!("Cannot create {}: {error}", default_cwd.display()))?;
-    let legacy_metadata_path = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| {
-            format!("Cannot resolve ZiCode Studio Desktop app data directory: {error}")
-        })?
-        .join("picot.sqlite3");
     let metadata_path = app_paths::metadata_path()?;
-    app_paths::migrate_legacy_metadata(&legacy_metadata_path, &metadata_path)?;
+    if !desktop_profile::is_isolated() {
+        let legacy_metadata_path = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| {
+                format!("Cannot resolve ZiCode Studio Desktop app data directory: {error}")
+            })?
+            .join("picot.sqlite3");
+        app_paths::migrate_legacy_metadata(&legacy_metadata_path, &metadata_path)?;
+    }
     let metadata = Arc::new(Mutex::new(MetadataStore::open(&metadata_path)?));
     {
         let mut metadata = metadata
