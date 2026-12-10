@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CachedMailSearch } from "./CachedMailSearch";
 import { setLocale } from "../../shared/i18n";
@@ -60,6 +60,38 @@ it("shows which IMAP folder each match belongs to and searches only the chosen f
   await screen.findByRole("button", { name: /Invoice.*Archive/ });
   expect(local).toHaveBeenLastCalledWith({ kind: "search", account: "a", label: "Archive", query: "invoice", offset: 0 });
   expect(screen.queryByRole("button", { name: /Invoice.*Inbox/ })).toBeNull();
+});
+
+it("shows only confirmed attachment metadata on its own cached search result", async () => {
+  setLocale("en");
+  const gmailAccount = { id: "a", address: "confirmed@example.test", provider: "gmail" };
+  const alibabaAccount = { id: "b", address: "offline@example.test", provider: "alibaba" };
+  const sameMessage = { id: "42", subject: "Invoice", sender: "Fixture" };
+  const hit = (account: typeof gmailAccount, folder: string | null, epoch: number | null) => ({
+    ...sameMessage, folder, epoch, account: account.id, address: account.address, provider: account.provider,
+  });
+  const invoke = vi.fn(async () => ({ items: [
+    { ...hit(gmailAccount, null, null), hasAttachment: true },
+    { ...hit(alibabaAccount, "Archive", 9), hasAttachment: true },
+    hit(alibabaAccount, "INBOX", 9),
+  ], more: true }));
+  const gmail = vi.fn(async (_request: Record<string, unknown>) => []);
+  const alibaba = vi.fn(async (_request: Record<string, unknown>) => []);
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={[gmailAccount, alibabaAccount]}
+    current="a" invoke={invoke as Invoke} gmail={gmail as Invoke} alibaba={alibaba as Invoke} />);
+  fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "invoice" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  const matches = await screen.findAllByRole("button", { name: /Invoice/ });
+  expect(matches).toHaveLength(3);
+  expect(within(matches[0]).getByText(/Attachments/)).toBeTruthy();
+  expect(within(matches[1]).getByText(/Archive/)).toBeTruthy();
+  expect(within(matches[1]).getByText(/Attachments/)).toBeTruthy();
+  expect(within(matches[2]).queryByText(/Attachments/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Next" })).toBeTruthy();
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ kind: "search", account: null, query: "invoice", offset: 0 });
+  expect([...gmail.mock.calls, ...alibaba.mock.calls]
+    .every(([request]) => ["cachedLabels", "cachedFolders"].includes(String(request.kind)))).toBe(true);
 });
 
 it("discards stale label lists and resets a removed folder without replaying a wider search", async () => {

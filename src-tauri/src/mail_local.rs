@@ -279,14 +279,31 @@ fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: 
         return Err("mail_invalid".into());
     }
     let mut sources = Vec::new();
-    for (table, sql) in [
-        ("gmail_cache", include_str!("mail_search_gmail.sql")),
-        ("alibaba_inbox", include_str!("mail_search_alibaba.sql")),
+    for (table, results, attachment_metadata) in [
+        ("gmail_cache", include_str!("mail_search_gmail.sql"),
+            "WHEN 'gmail' THEN (
+                SELECT CASE WHEN json_valid(body.value) THEN
+                    CASE WHEN json_extract(body.value,'$.id')=hits.id
+                        AND json_type(body.value,'$.attachments')='array'
+                        THEN json_extract(body.value,'$.attachments') END
+                    END
+                FROM gmail_cache body
+                WHERE body.workspace=?1 AND body.account=hits.account AND body.kind='body' AND body.cache_key=hits.id
+            )"),
+        ("alibaba_inbox", include_str!("mail_search_alibaba.sql"),
+            "WHEN 'alibaba' THEN (
+                SELECT CASE WHEN json_valid(saved.items) THEN
+                    CASE WHEN json_type(saved.items,'$[1]')='array' THEN json_extract(saved.items,'$[1]') END
+                    END
+                FROM alibaba_attachments saved
+                WHERE saved.scope=?1 AND saved.account=hits.account AND saved.folder=hits.folder
+                    AND saved.epoch=hits.epoch AND saved.uid=CAST(hits.id AS INTEGER)
+            )"),
     ] {
         let present: bool = db.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)", [table], |row| row.get(0)).map_err(|_| "mail_storage")?;
         if present {
             if table == "alibaba_inbox" { studio_alibaba_mail::initialize_cache(db)?; }
-            sources.push(sql);
+            sources.push((results, attachment_metadata));
         }
     }
     if sources.is_empty() {
@@ -302,18 +319,50 @@ fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: 
     )
     .map_err(|_| "mail_storage")?;
     let query = fold_case(query);
-    let sql = format!("SELECT account, address, provider, id, epoch, subject, sender, folder FROM ({}) ORDER BY address, account, folder, id, epoch LIMIT 41 OFFSET ?4", sources.join(" UNION ALL "));
+    // Resolve attachment metadata only for the returned page, against the same
+    // database snapshot as the matching mail rows and current IMAP epochs.
+    let result_queries = sources.iter().map(|(sql, _)| *sql).collect::<Vec<_>>();
+    let attachment_lookups = sources.iter().map(|(_, sql)| *sql).collect::<Vec<_>>();
+    let sql = format!(
+        "WITH hits AS MATERIALIZED (
+            SELECT account, address, provider, id, epoch, subject, sender, folder
+            FROM ({}) ORDER BY address, account, folder, id, epoch LIMIT 41 OFFSET ?4
+        ) SELECT hits.*, CASE hits.provider {} END
+          FROM hits ORDER BY address, account, folder, id, epoch",
+        result_queries.join(" UNION ALL "),
+        attachment_lookups.join(" "),
+    );
     let mut statement = db.prepare(&sql).map_err(|_| "mail_storage")?;
-    let mut items = statement.query_map(params![scope, account, query, offset, label], |r| Ok(json!({
-        "account": r.get::<_, String>(0)?, "address": r.get::<_, String>(1)?,
-        "provider": r.get::<_, String>(2)?, "id": r.get::<_, String>(3)?,
-        "epoch": r.get::<_, Option<u32>>(4)?, "subject": r.get::<_, String>(5)?,
-        "sender": r.get::<_, String>(6)?, "folder": r.get::<_, Option<String>>(7)?,
-    }))).map_err(|_| "mail_storage")?.collect::<Result<Vec<_>,_>>().map_err(|_| "mail_storage")?;
+    let mut items = statement.query_map(params![scope, account, query, offset, label], |r| {
+        let mut item = json!({
+            "account": r.get::<_, String>(0)?, "address": r.get::<_, String>(1)?,
+            "provider": r.get::<_, String>(2)?, "id": r.get::<_, String>(3)?,
+            "epoch": r.get::<_, Option<u32>>(4)?, "subject": r.get::<_, String>(5)?,
+            "sender": r.get::<_, String>(6)?, "folder": r.get::<_, Option<String>>(7)?,
+        });
+        let metadata = r.get::<_, Option<String>>(8)?;
+        if metadata.as_deref().is_some_and(has_attachment_metadata) {
+            item["hasAttachment"] = json!(true);
+        }
+        Ok(item)
+    }).map_err(|_| "mail_storage")?.collect::<Result<Vec<_>,_>>().map_err(|_| "mail_storage")?;
     let more = items.len() > 40;
     items.truncate(40);
     Ok(json!({"items":items, "more":more}))
 }
+
+fn has_attachment_metadata(metadata: &str) -> bool {
+    serde_json::from_str::<Vec<Value>>(metadata).is_ok_and(|attachments| {
+        attachments.iter().any(|item| {
+            item["id"].as_u64().is_some()
+                && item["name"].as_str().is_some_and(|name| !name.trim().is_empty())
+                && item["size"].as_u64().is_some()
+        })
+    })
+}
+
+#[cfg(test)]
+mod attachment_hint_tests;
 
 #[cfg(test)]
 mod tests {
