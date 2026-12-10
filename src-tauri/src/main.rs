@@ -73,6 +73,8 @@ use desktop_window_state::{
 use desktop_window_controls::desktop_window_control;
 mod desktop_profile;
 mod desktop_single_instance;
+mod desktop_startup_feedback;
+use desktop_startup_feedback::desktop_startup_presented;
 mod desktop_startup_gate;
 mod desktop_startup_timing;
 mod startup_sessions;
@@ -537,17 +539,8 @@ fn open_native_workspace_window(
     host: &HostServer,
     target: &RuntimeTarget,
 ) -> Result<(), String> {
-    open_native_workspace_window_with_app(app, host, target, None)
-}
-
-fn open_native_workspace_window_with_app(
-    app: &AppHandle,
-    host: &HostServer,
-    target: &RuntimeTarget,
-    app_param: Option<&str>,
-) -> Result<(), String> {
     let label = desktop_tools::project_window_label(app, &target.workspace_id);
-    open_native_workspace_window_named(app, host, target, app_param, &label)
+    open_native_workspace_window_named(app, host, target, None, &label)
 }
 
 fn open_native_workspace_window_named(
@@ -565,8 +558,13 @@ fn open_native_workspace_window_named(
     } else {
         ""
     };
+    let startup_feedback = if desktop_startup_feedback::is_initial_window(app, label) {
+        " Object.defineProperty(window, '__zicodeHasStartupFeedback', { value: true });"
+    } else {
+        ""
+    };
     let desktop_init = format!(
-        "if (window.top === window && window.location.origin === {}) {{ Object.defineProperty(window, '__zicodeDesktopToken', {{ value: {}, configurable: false, writable: false }});{startup_timing} }}",
+        "if (window.top === window && window.location.origin === {}) {{ Object.defineProperty(window, '__zicodeDesktopToken', {{ value: {}, configurable: false, writable: false }});{startup_timing}{startup_feedback} }}",
         serde_json::to_string(host.origin()).map_err(|error| error.to_string())?,
         serde_json::to_string(host.desktop_token()).map_err(|error| error.to_string())?,
     );
@@ -813,11 +811,15 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
         }
         Ok::<HostServer, String>(host)
     })?;
-    if let Err(error) = open_native_workspace_window_with_app(
+    let initial_window = desktop_tools::project_window_label(app.handle(), &target.workspace_id);
+    #[cfg(windows)]
+    desktop_startup_feedback::bind_initial(app.handle(), &initial_window, &target.workspace_id);
+    if let Err(error) = open_native_workspace_window_named(
         app.handle(),
         &host,
         &target,
         initial_app,
+        &initial_window,
     ) {
         runtimes.stop_all();
         return Err(error);
@@ -954,6 +956,7 @@ fn main() {
             get_project_resource_entries,
             get_project_directory_entry,
             desktop_entry_mode,
+            desktop_startup_presented,
             take_notes_widget_action,
             open_folder_as_workspace,
             select_developer_plugin_package,
@@ -1060,6 +1063,8 @@ fn main() {
                 .into());
             }
             desktop_startup_timing::mark("primary_setup_entered");
+            #[cfg(windows)]
+            desktop_startup_feedback::begin(app.handle());
             app.manage(desktop_tools::ToolCenter::default());
             app.manage(BackgroundWorkerUpdateLease::default());
             if let Err(error) = desktop_tray::install(app) {
@@ -1080,6 +1085,8 @@ fn main() {
             let static_dir = find_static_dir(app);
             let worker_public_dir = static_dir.clone();
             if let Err(error) = setup_native_runtime(app, static_dir) {
+                #[cfg(windows)]
+                desktop_startup_feedback::finish(app.handle());
                 desktop_startup_timing::mark("startup_failed");
                 log::error!("[picot-native] startup failed: {error}");
                 if let Err(window_error) = open_bootstrap_window(&app.handle().clone(), &error) {
@@ -1127,6 +1134,10 @@ fn main() {
                 tauri::WindowEvent::CloseRequested { api, .. }
                     if label.starts_with("native-workspace-") =>
                 {
+                    #[cfg(windows)]
+                    if desktop_startup_feedback::is_initial_window(window.app_handle(), label) {
+                        desktop_startup_feedback::finish(window.app_handle());
+                    }
                     // Fullscreen dimensions must not replace the saved normal restore size.
                     if let Some(size) = window.inner_size().ok().filter(|_| matches!(window.is_fullscreen(), Ok(false))) {
                         let state = WindowState {
@@ -1164,6 +1175,10 @@ fn main() {
                     }
                 }
                 tauri::WindowEvent::Destroyed if label.starts_with("native-workspace-") => {
+                    #[cfg(windows)]
+                    if desktop_startup_feedback::is_initial_window(window.app_handle(), label) {
+                        desktop_startup_feedback::finish(window.app_handle());
+                    }
                     #[cfg(windows)]
                     blog_workspace::detach(label);
                     #[cfg(all(windows, target_arch = "x86_64"))]
@@ -1250,6 +1265,8 @@ fn main() {
                 }
             }
             tauri::RunEvent::Exit => {
+                #[cfg(windows)]
+                desktop_startup_feedback::finish(app_handle);
                 #[cfg(windows)]
                 blog_workspace::shutdown();
                 #[cfg(windows)]
