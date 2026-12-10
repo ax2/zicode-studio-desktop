@@ -111,6 +111,7 @@ mod terminal;
 mod tool_access;
 mod watch_routes;
 mod websocket_session;
+mod workspace_git_queries;
 use http_access::desktop_http_token_authorized;
 use model_tools_http::{model_tool_catalog, summarize_note, translate_http};
 use watch_routes::{
@@ -3567,95 +3568,16 @@ async fn dispatch(
                 project_environment::inspect(state, &request_id, &frame).await
             }
             Some("workspace_git_diff") => {
-                let workspace_id = frame
-                    .get("workspaceId")
-                    .and_then(Value::as_str)
-                    .ok_or(("invalid_workspace", "workspaceId is required".into()))?;
-                let mode = frame
-                    .get("mode")
-                    .and_then(Value::as_str)
-                    .ok_or(("git_invalid_diff_mode", "Git diff mode is required".into()))?;
-                let root = state
-                    .data
-                    .workspace_root_path(workspace_id)
-                    .map_err(host_data_error)?;
-                let diff = crate::host_data::git_diff::inspect(&root, mode)
-                    .await
-                    .map_err(|message| ("git_diff_failed", message))?;
-                Ok(json!({
-                    "type": "data_response", "requestId": request_id,
-                    "operation": "workspace_git_diff", "diff": diff,
-                }))
+                workspace_git_queries::diff(state, &request_id, &frame).await
             }
             Some("workspace_git_history") => {
-                let workspace_id = frame
-                    .get("workspaceId")
-                    .and_then(Value::as_str)
-                    .ok_or(("invalid_workspace", "workspaceId is required".into()))?;
-                let root = state
-                    .data
-                    .workspace_root_path(workspace_id)
-                    .map_err(host_data_error)?;
-                let cursor = frame
-                    .get("cursor")
-                    .filter(|value| !value.is_null())
-                    .map(|value| {
-                        serde_json::from_value::<crate::host_data::git_history::HistoryCursor>(
-                            value.clone(),
-                        )
-                    })
-                    .transpose()
-                    .map_err(|_| {
-                        (
-                            "git_history_invalid_cursor",
-                            "Invalid history cursor".into(),
-                        )
-                    })?;
-                let history = crate::host_data::git_history::inspect(&root, cursor)
-                    .await
-                    .map_err(|message| ("git_history_failed", message))?;
-                Ok(json!({
-                    "type": "data_response", "requestId": request_id,
-                    "operation": "workspace_git_history", "history": history,
-                }))
+                workspace_git_queries::history(state, &request_id, &frame).await
             }
             Some("workspace_commit_diff") => {
-                let workspace_id = frame
-                    .get("workspaceId")
-                    .and_then(Value::as_str)
-                    .ok_or(("invalid_workspace", "workspaceId is required".into()))?;
-                let oid = frame
-                    .get("oid")
-                    .and_then(Value::as_str)
-                    .ok_or(("git_invalid_commit", "Commit ID is required".into()))?;
-                let root = state
-                    .data
-                    .workspace_root_path(workspace_id)
-                    .map_err(host_data_error)?;
-                let diff = crate::host_data::commit_diff::inspect(&root, oid)
-                    .await
-                    .map_err(|message| ("git_commit_diff_failed", message))?;
-                Ok(json!({
-                    "type": "data_response", "requestId": request_id,
-                    "operation": "workspace_commit_diff", "diff": diff,
-                }))
+                workspace_git_queries::commit_diff(state, &request_id, &frame).await
             }
             Some("workspace_git_status") => {
-                let workspace_id = frame
-                    .get("workspaceId")
-                    .and_then(Value::as_str)
-                    .ok_or(("invalid_workspace", "workspaceId is required".into()))?;
-                let root = state
-                    .data
-                    .workspace_root_path(workspace_id)
-                    .map_err(host_data_error)?;
-                let status = crate::host_data::git_status::inspect(&root)
-                    .await
-                    .map_err(|message| ("git_status_failed", message))?;
-                Ok(json!({
-                    "type": "data_response", "requestId": request_id,
-                    "operation": "workspace_git_status", "status": status,
-                }))
+                workspace_git_queries::status(state, &request_id, &frame).await
             }
             Some("workspace_info") => {
                 let workspace_id = frame
