@@ -105,6 +105,7 @@ impl HostServer {
 #[cfg(test)]
 mod plugin_broker_tests;
 mod project_environment;
+mod project_task_operations;
 mod session_routes;
 #[cfg(test)]
 mod shutdown_tests;
@@ -3572,7 +3573,7 @@ async fn dispatch(
                 | "project_task_runs"
                 | "project_task_directories"
                 | "project_task_validate_directory"),
-            ) => dispatch_project_task_operation(state, &request_id, operation, &frame),
+            ) => project_task_operations::dispatch(state, &request_id, operation, &frame),
             Some("workspace_environment") => {
                 project_environment::inspect(state, &request_id, &frame).await
             }
@@ -3696,40 +3697,6 @@ async fn dispatch(
     }
 }
 
-fn dispatch_project_task_operation(
-    state: &HostState,
-    request_id: &str,
-    operation: &str,
-    frame: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let workspace = frame
-        .get("workspaceId")
-        .and_then(Value::as_str)
-        .ok_or(("invalid_workspace", "workspaceId is required".into()))?;
-    let root = state
-        .data
-        .workspace_root_path(workspace)
-        .map_err(host_data_error)?;
-    let environment = if matches!(operation, "project_task_catalog" | "start_project_task") {
-        state
-            .project_environment
-            .resolve(&root, workspace)
-            .map_err(|message| ("project_environment_failed", message))?
-    } else {
-        Default::default()
-    };
-    crate::project_tasks::protocol::dispatch_environment(
-        &state.project_tasks,
-        &root,
-        workspace,
-        request_id,
-        operation,
-        frame,
-        &environment,
-    )
-    .map_err(|message| ("project_task_failed", message))
-}
-
 async fn dispatch_host_operation(
     state: &HostState,
     request_id: &str,
@@ -3757,7 +3724,7 @@ async fn dispatch_host_operation(
         | "terminal_resize"
         | "terminal_close" => terminal::dispatch(state, request_id, operation, frame).await,
         "start_project_task" | "stop_project_task" | "clear_project_task_history" => {
-            dispatch_project_task_operation(state, request_id, operation, frame)
+            project_task_operations::dispatch(state, request_id, operation, frame)
         }
         "list_pi_packages" => {
             let resolver = state.pi_launch.clone();
@@ -4730,6 +4697,9 @@ fn now_seconds() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+
+#[cfg(test)]
+pub(crate) use tests::enter_isolated_host_test;
 
 #[cfg(test)]
 mod tests {
@@ -6999,7 +6969,7 @@ mod tests {
 
     // Studio's profile is process-wide. Run only this test in the child before
     // starting the Host, so other tests keep their own profiles and credentials.
-    fn enter_isolated_host_test() -> bool {
+    pub(crate) fn enter_isolated_host_test() -> bool {
         const CHILD: &str = "ZICODE_TEST_HOST_CHILD";
         let thread = std::thread::current();
         let name = thread.name().expect("named Rust test thread");

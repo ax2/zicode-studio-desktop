@@ -1,6 +1,8 @@
 use super::tests::{assert_child_exited, child_pid, Fixture};
 use crate::{
-    host_server::HostServer, metadata_store::MetadataStore, native_pi_manager::NativePiManager,
+    host_server::{enter_isolated_host_test, HostServer},
+    metadata_store::MetadataStore,
+    native_pi_manager::NativePiManager,
     remote_auth::RemoteAuth,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -29,7 +31,11 @@ async fn request(socket: &mut Socket, frame: Value) -> Value {
 
 #[tokio::test]
 async fn discovers_starts_observes_and_cleans_up_tasks_through_the_real_host() {
+    if !enter_isolated_host_test() {
+        return;
+    }
     let fixture = Fixture::runnable();
+    let other_workspace = Fixture::new();
     let public = fixture.0.join("public");
     std::fs::create_dir_all(&public).unwrap();
     let metadata = MetadataStore::open(&fixture.0.join("metadata.sqlite3")).unwrap();
@@ -38,7 +44,10 @@ async fn discovers_starts_observes_and_cleans_up_tasks_through_the_real_host() {
         public,
         NativePiManager::new(8),
         auth,
-        std::collections::HashMap::from([("project".into(), fixture.0.clone())]),
+        std::collections::HashMap::from([
+            ("project".into(), fixture.0.clone()),
+            ("other".into(), other_workspace.0.clone()),
+        ]),
     )
     .await
     .unwrap();
@@ -91,6 +100,9 @@ async fn discovers_starts_observes_and_cleans_up_tasks_through_the_real_host() {
         .any(|item| item["path"] == "service"));
     let invalid = request(&mut socket, json!({"type":"data_request", "requestId":"outside", "operation":"project_task_catalog", "workspaceId":"project", "directory":"../outside"})).await;
     assert_eq!(invalid["error"]["message"], "task_directory_invalid");
+    let validated = request(&mut socket, json!({"type":"data_request", "requestId":"validate-directory", "operation":"project_task_validate_directory", "workspaceId":"project", "directory":"service"})).await;
+    assert_eq!(validated["type"], "data_response");
+    assert_eq!(validated["directory"], "service");
     let nested = request(&mut socket, json!({"type":"data_request", "requestId":"nested-preview", "operation":"project_task_catalog", "workspaceId":"project", "directory":"service"})).await;
     let started = request(&mut socket, json!({"type":"host_request", "requestId":"nested-start", "operation":"start_project_task", "workspaceId":"project", "directory":"service", "name":"ok", "fingerprint":nested["catalog"]["fingerprint"]})).await;
     assert_eq!(started["run"]["directory"], "service");
@@ -111,6 +123,9 @@ async fn discovers_starts_observes_and_cleans_up_tasks_through_the_real_host() {
     let watch = request(&mut socket, json!({"type":"host_request", "requestId":"watch", "operation":"start_project_task", "workspaceId":"project", "name":"watch", "fingerprint":fingerprint})).await;
     assert_eq!(watch["run"]["status"], "running");
     let pid = child_pid(&fixture).await;
+    let wrong_workspace = request(&mut socket, json!({"type":"host_request", "requestId":"stop-other", "operation":"stop_project_task", "workspaceId":"other", "runId":watch["run"]["id"]})).await;
+    assert_eq!(wrong_workspace["error"]["code"], "project_task_failed");
+    assert_eq!(wrong_workspace["error"]["message"], "task_run_not_found");
     let stopped = request(&mut socket, json!({"type":"host_request", "requestId":"stop", "operation":"stop_project_task", "workspaceId":"project", "runId":watch["run"]["id"]})).await;
     assert_eq!(stopped["run"]["status"], "stopping");
     tokio::time::timeout(Duration::from_secs(8), async {
@@ -121,6 +136,10 @@ async fn discovers_starts_observes_and_cleans_up_tasks_through_the_real_host() {
         }
     }).await.unwrap();
     assert_child_exited(&fixture, pid).await;
+    let repeated = request(&mut socket, json!({"type":"host_request", "requestId":"stop-again", "operation":"stop_project_task", "workspaceId":"project", "runId":watch["run"]["id"]})).await;
+    assert_eq!(repeated["type"], "host_response");
+    assert_eq!(repeated["run"]["id"], watch["run"]["id"]);
+    assert_eq!(repeated["run"]["status"], "cancelled");
     // Remove only fixture-owned markers so a second run cannot reuse the old PID.
     std::fs::remove_file(fixture.0.join("child.pid")).unwrap();
     std::fs::remove_file(fixture.0.join("heartbeat")).unwrap();
