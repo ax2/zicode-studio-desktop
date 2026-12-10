@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
 import { ModelProxySettings } from "./ModelProxySettings";
@@ -60,6 +60,20 @@ it("allows a failed desktop settings read to be retried", async () => {
   expect(invoke.mock.calls).toEqual([
     ["desktop_model_proxy_get"], ["desktop_model_proxy_get"],
   ]);
+});
+
+it("reloads on host changes and ignores a previous host's in-flight result", async () => {
+  let finishPrevious = (_value: string) => {};
+  const previous = vi.fn(() => new Promise<string>((resolve) => { finishPrevious = resolve; }));
+  const next = vi.fn().mockResolvedValue("http://127.0.0.1:1080");
+  const view = render(<ModelProxySettings invoke={previous} />);
+  expect(previous).toHaveBeenCalledExactlyOnceWith("desktop_model_proxy_get");
+
+  view.rerender(<ModelProxySettings invoke={next} />);
+  expect(await screen.findByDisplayValue("http://127.0.0.1:1080")).toBeTruthy();
+  await act(async () => finishPrevious("http://127.0.0.1:9000"));
+  expect(screen.queryByDisplayValue("http://127.0.0.1:9000")).toBeNull();
+  expect(screen.getByDisplayValue("http://127.0.0.1:1080")).toBeTruthy();
 });
 
 it("does not show a proxy form outside the desktop host", () => {

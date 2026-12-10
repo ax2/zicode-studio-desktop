@@ -3,6 +3,7 @@ import { localizeHostError } from "../../shared/hostErrors";
 import { t } from "../../shared/i18n";
 import { channelModelDetailsJson, channelModelsFromDetails } from "./channelModelDetails";
 import { fallbackSceneProfiles } from "./sceneProfiles";
+import { matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId } from "../../../../contracts/model-channel-presets";
 
 function localizeError(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
@@ -52,6 +53,7 @@ export interface ConfigGatewayResult {
     models?: string[];
     revision?: string;
     provider?: string;
+    credentialPending?: boolean;
     enabled?: boolean;
     runtimeReady?: boolean;
     results?: Array<{
@@ -96,6 +98,7 @@ export interface ChannelEditorForm {
   modelDetailsJson: string;
   keyPrefix: string | null;
   expectedRevision: string;
+  preset?: ModelChannelPresetId;
   copySourceProvider?: string;
   copySourceRevision?: string;
 }
@@ -143,6 +146,7 @@ interface ConfigState {
   setAllModelsVisibility(provider: string, visible: boolean): Promise<void>;
   loadChannels(): Promise<void>;
   openChannelEditor(channel: ProviderChannel | null): Promise<void>;
+  openChannelPreset(preset: ModelChannelPresetId): void;
   duplicateChannel(channel: ProviderChannel): void;
   closeChannelEditor(): void;
   setChannelForm(patch: Partial<ChannelEditorForm>): void;
@@ -701,7 +705,39 @@ export function createConfigStore(options: ConfigStoreOptions) {
       }
     },
 
+    openChannelPreset(provider) {
+      const state = getState();
+      if (state.channelStatus !== "ready" || state.channelSaving) return;
+      const current = state.channels.find((channel) => channel.provider === provider);
+      if (current && !matchesModelChannelPreset(provider, current)) {
+        set({ channelError: t("This channel ID uses a custom endpoint or protocol. Edit it in custom channels.") });
+        return;
+      }
+      const preset = modelChannelPresets[provider];
+      set({
+        channelEditor: {
+          sceneId: activeSceneId(),
+          originalProvider: current ? provider : "",
+          provider,
+          displayName: preset.displayName,
+          baseUrl: preset.baseUrl,
+          api: preset.api,
+          authHeader: true,
+          apiKey: "",
+          modelsText: "",
+          modelDetailsJson: "{}",
+          keyPrefix: null,
+          expectedRevision: current?.revision || "",
+          preset: provider,
+        },
+        channelError: null,
+        channelEditorError: null,
+        channelEditorNotice: null,
+      });
+    },
+
     async openChannelEditor(channel) {
+      if (getState().channelSaving) return;
       const sceneId = activeSceneId();
       const generation = sceneGeneration;
       let keyPrefix: string | null = null;
@@ -735,7 +771,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
 
     duplicateChannel(channel) {
       const source = getState().channels.find((entry) => entry.provider === channel.provider);
-      if (getState().channelStatus !== "ready" || !source?.provider) return;
+      if (getState().channelStatus !== "ready" || getState().channelSaving || !source?.provider) return;
       if (!source.revision) {
         set({ channelError: t("Channel revision is unavailable. Refresh or update the desktop runtime before copying.") });
         return;
@@ -787,6 +823,43 @@ export function createConfigStore(options: ConfigStoreOptions) {
       }
       if (form.originalProvider && !form.expectedRevision) {
         set({ channelEditorError: t("Channel revision is unavailable. Refresh or update the desktop runtime before editing.") });
+        return;
+      }
+      if (form.preset) {
+        if (getState().channelSaving) return;
+        const apiKey = form.apiKey.trim();
+        if (!apiKey) {
+          set({ channelEditorError: t("Enter the API key for this model channel.") });
+          return;
+        }
+        set({ channelSaving: true, channelEditorError: null });
+        try {
+          const response = await call("configure_provider_preset", {
+            provider: form.preset,
+            apiKey,
+            expectedRevision: form.expectedRevision,
+          }, { target, timeoutMs: 30_000 });
+          if (!response?.ok) throw new Error(response?.error || t("Failed to refresh model catalog."));
+          let warning: string | null = null;
+          try {
+            await storeSystemCredential(form.sceneId, form.preset, apiKey);
+            if (response.data?.credentialPending) {
+              warning = invoke
+                ? t("Channel and system credential saved. Reopen this conversation to reload the API key.")
+                : t("Channel saved, but the API key could not be loaded. Retry from model settings.");
+            }
+          } catch {
+            warning = t("Channel saved, but its system credential could not be updated. Check this channel's API key in model settings.");
+          }
+          if (!isCurrentScene(form.sceneId, generation)) return;
+          set({ channelEditor: null, channelSaving: false });
+          await refreshEverything();
+          if (warning && isCurrentScene(form.sceneId, generation)) set({ channelError: warning });
+        } catch (error) {
+          if (isCurrentScene(form.sceneId, generation)) {
+            set({ channelSaving: false, channelEditorError: localizeError(error, t("Failed to refresh model catalog.")) });
+          }
+        }
         return;
       }
       const modelIds = form.modelsText

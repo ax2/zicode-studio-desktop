@@ -16,8 +16,9 @@ export function ModelProxySettings({
 }) {
   const [saved, setSaved] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
+  const [completedRead, setCompletedRead] = useState<{ attempt: number; invoke: Invoke } | null>(null);
+  const loading = completedRead?.attempt !== attempt || completedRead?.invoke !== invoke;
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<"saved" | "invalid" | "failed" | null>(null);
 
@@ -32,7 +33,7 @@ export function ModelProxySettings({
         setDraft(address);
       })
       .catch(() => { if (current) setSaved(null); })
-      .finally(() => { if (current) setLoading(false); });
+      .finally(() => { if (current) setCompletedRead({ attempt, invoke }); });
     return () => { current = false; };
   }, [attempt, invoke]);
 
@@ -68,10 +69,9 @@ export function ModelProxySettings({
       {loading ? <p role="status">{t("Loading...")}</p> : saved === null ? (
         <>
           <p role="alert">{t("Could not read the model proxy setting.")}</p>
-          <button type="button" className="ui-button ui-button--secondary" onClick={() => {
-            setLoading(true);
-            setAttempt((value) => value + 1);
-          }}>{t("Retry")}</button>
+          <button type="button" className="ui-button ui-button--secondary" onClick={() => setAttempt((value) => value + 1)}>
+            {t("Retry")}
+          </button>
         </>
       ) : (
         <form onSubmit={(event) => { event.preventDefault(); void save(); }}>

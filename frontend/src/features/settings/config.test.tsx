@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
 import { ConfigTab } from "./ConfigTab";
@@ -26,6 +26,52 @@ function makeGateway(overrides: Record<string, unknown> = {}): {
 afterEach(cleanup);
 
 describe("settings config store", () => {
+  it("loads models from a preset on save, keeps failed input for retry, and uses the vault only on success", async () => {
+    let successful = false;
+    const { gateway, calls } = makeGateway({
+      list_provider_channels: async () => ({ ok: true, data: { channels: [] } }),
+      configure_provider_preset: async () => successful
+        ? { ok: true }
+        : { ok: false, error: "Model catalog request failed (401)." },
+    });
+    const invoke = vi.fn(async () => null);
+    const store = createConfigStore({ configGateway: gateway, invoke });
+    await store.getState().loadChannels();
+    store.getState().openChannelPreset("openrouter-studio");
+    store.getState().setChannelForm({ apiKey: "synthetic-preset-key" });
+    await store.getState().saveChannel();
+    expect(store.getState().channelEditorError).toContain("401");
+    expect(store.getState().channelEditor?.apiKey).toBe("synthetic-preset-key");
+    expect(invoke).not.toHaveBeenCalled();
+    successful = true;
+    await store.getState().saveChannel();
+    expect(calls.filter(({ op }) => op === "configure_provider_preset")).toEqual([
+      { op: "configure_provider_preset", params: { provider: "openrouter-studio", apiKey: "synthetic-preset-key", expectedRevision: "" } },
+      { op: "configure_provider_preset", params: { provider: "openrouter-studio", apiKey: "synthetic-preset-key", expectedRevision: "" } },
+    ]);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("store_scene_credential", {
+      sceneId: "programming", provider: "openrouter-studio", secret: "synthetic-preset-key",
+    });
+    expect(store.getState().channelEditor).toBeNull();
+  });
+
+
+  it("reports a saved preset whose runtime credential must be reloaded", async () => {
+    const { gateway } = makeGateway({
+      list_provider_channels: async () => ({ ok: true, data: { channels: [] } }),
+      configure_provider_preset: async () => ({ ok: true, data: { credentialPending: true } }),
+    });
+    const invoke = vi.fn(async () => null);
+    const store = createConfigStore({ configGateway: gateway, invoke });
+    await store.getState().loadChannels();
+    store.getState().openChannelPreset("openai-studio");
+    store.getState().setChannelForm({ apiKey: "synthetic-preset-key" });
+    await store.getState().saveChannel();
+    expect(store.getState().channelEditor).toBeNull();
+    expect(store.getState().channelError).toBe(t("Channel and system credential saved. Reopen this conversation to reload the API key."));
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
   it("loads a legacy empty gateway without syncing and only refreshes its catalog on request", async () => {
     const channel = { provider: "qveris", builtIn: true, catalogSync: "qveris" as const, configured: true, models: [] };
     const { gateway, calls } = makeGateway({ list_provider_channels: async () => ({ ok: true, data: { channels: [channel] } }) });
@@ -319,6 +365,8 @@ describe("settings config React tab", () => {
     render(<ConfigTab store={store} widgets={createSettingsWidgetsStore()} />);
     expect(screen.getByText("OpenAI")).toBeTruthy();
     expect(screen.getByText("team-proxy")).toBeTruthy();
+    const presets = screen.getByRole("group", { name: t("Model channel presets") });
+    expect(within(presets).getAllByRole("button")).toHaveLength(3);
     expect(document.getElementById("inline-config-textarea")).toBeTruthy();
     expect(document.getElementById("inline-models-textarea")).toBeTruthy();
     expect(document.querySelector(".api-model-row")?.getAttribute("data-model-id")).toBe("gpt-5.2");

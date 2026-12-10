@@ -8,6 +8,7 @@ import {
   safeModelHealthError,
 } from "./model-health-response";
 import { fetchOpenAIModelIds } from "./openai-model-catalog";
+import { matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId } from "../contracts/model-channel-presets";
 // Configuration data plane for the native ZiCode Studio Desktop Settings → Configuration tab.
 //
 // The legacy `embedded-server.ts` served these operations over its own HTTP/WS
@@ -792,6 +793,9 @@ function validateProviderId(value: unknown): string {
   return provider;
 }
 
+// The public OpenRouter catalog can return models even for an invalid key.
+const OPENROUTER_PRESET_CATALOG = { path: "models/user", maxModels: 1200, redirect: "error" } as const;
+
 function normalizeChannelModels(value: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(value) || value.length === 0) {
     throw new Error("at least one model is required");
@@ -1195,6 +1199,59 @@ export async function handlePicotConfig(
         return { ok: true, data: { provider: QVERIS_PROVIDER_ID, modelSync } };
       }
 
+      case "configure_provider_preset": {
+        const providerId = validateProviderId(params.provider);
+        if (!Object.hasOwn(modelChannelPresets, providerId)) throw new Error("Unknown model channel preset.");
+        const provider = providerId as ModelChannelPresetId;
+        const preset = modelChannelPresets[provider];
+        const apiKey = asString(params.apiKey);
+        if (!apiKey) throw new Error("Enter the API key for this model channel.");
+        const expectedRevision = asString(params.expectedRevision);
+        const current = readModelsDocument().providers[provider];
+        if (current && !matchesModelChannelPreset(provider, current)) {
+          throw new Error("This channel ID uses a custom endpoint or protocol. Edit it in custom channels.");
+        }
+        if ((current ? channelRevision(current) : "") !== expectedRevision) {
+          throw new Error("Model channel changed while syncing. Refresh and try again.");
+        }
+        const found = await fetchOpenAIModelIds(preset.baseUrl, apiKey, globalThis.fetch,
+          provider === "openrouter-studio" ? OPENROUTER_PRESET_CATALOG : { redirect: "error" });
+        // OpenAI's general models endpoint also lists non-conversational products.
+        const modelIds = provider === "openai-studio" ? found.filter((id) =>
+          /^(?:gpt-(?:[0-9]|oss)|chatgpt-|o[1-9])/i.test(id)
+          && !/-(?:audio|realtime|transcrib[a-z]*|tts|image|instruct|search-preview)(?:[-_.]|$)/i.test(id)
+        ) : found;
+        if (!modelIds.length) throw new Error("Model catalog has no usable model IDs.");
+        withModelsDocumentLock(() => {
+          const document = readModelsDocument();
+          const latest = document.providers[provider];
+          if ((latest ? channelRevision(latest) : "") !== expectedRevision) {
+            throw new Error("Model channel changed while syncing. Refresh and try again.");
+          }
+          const existing = Array.isArray(latest?.models) ? latest.models : [];
+          const ids = new Set(existing.map((model) => asString(model?.id)));
+          document.providers[provider] = {
+            ...preset,
+            ...latest,
+            authHeader: true,
+            apiKey: providerKeyReference(provider),
+            models: [...existing, ...modelIds.filter((id) => !ids.has(id)).map((id) => ({ id }))],
+          };
+          writeModelsDocument(document);
+        });
+        let refreshed = false;
+        let credentialPending = false;
+        try {
+          await setStoredApiKey(registry, provider, apiKey);
+          preferences.rotateCredential(provider);
+          refreshed = await refreshRegistry(registry);
+          await sealBrokerAuthConfig(registry);
+        } catch {
+          credentialPending = true;
+        }
+        return { ok: true, data: { provider, refreshed, credentialPending } };
+      }
+
       case "discover_provider_models": {
         const provider = validateProviderId(params.provider);
         const config = readModelsDocument().providers[provider];
@@ -1213,7 +1270,9 @@ export async function handlePicotConfig(
           throw new Error("Configure this channel's API key before discovering models.");
         }
         requireEnabledModelChannel(provider);
-        const models = await fetchOpenAIModelIds(baseUrl, apiKey);
+        const openRouterPreset = provider === "openrouter-studio" && matchesModelChannelPreset(provider, config);
+        const models = await fetchOpenAIModelIds(baseUrl, apiKey, globalThis.fetch,
+          openRouterPreset ? OPENROUTER_PRESET_CATALOG : undefined);
         const latest = readModelsDocument().providers[provider];
         if (!latest || channelRevision(latest) !== revision) {
           throw new Error("Model channel changed while syncing. Refresh and try again.");

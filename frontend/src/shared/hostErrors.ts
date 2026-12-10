@@ -39,6 +39,17 @@ export function localizeHostError(error: unknown): Error {
     "Model cost needs both input and output prices.",
     "Model cost must contain nonnegative per-million-token prices.",
   ].includes(code)) return new Error(t(code));
+  const modelCatalogStatus = /^Model catalog request failed \((\d{3})\)\.$/.exec(code)?.[1];
+  if (modelCatalogStatus === "401" || modelCatalogStatus === "403") {
+    return new Error(t("The model catalog rejected the API key ({status}). Check the key and its permissions.").replace("{status}", modelCatalogStatus));
+  }
+  if (code === "model_catalog_proxy_unreachable") {
+    return new Error(t("The model catalog could not connect through the proxy. Check model settings and start a new Pi session after changing the proxy."));
+  }
+  if (code === "Model catalog request failed.") {
+    return new Error(t("Could not reach the model catalog. Check your network and model proxy settings."));
+  }
+  if (code === "Model catalog request timed out.") return new Error(t("The model catalog request timed out. Retry when the connection is available."));
   if (code === "model_channel_busy") return new Error(t("Another window is saving model channels. Wait briefly and retry."));
   if (code === "task_conflict" || code === "task_revision_required") return new Error(t("Tasks changed elsewhere. Refresh the task list before saving again."));
   if (code === "task_store_busy") return new Error(t("Another process is saving tasks. Wait briefly, then refresh and retry."));
