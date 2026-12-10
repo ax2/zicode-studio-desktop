@@ -4644,6 +4644,9 @@ fn now_seconds() -> u64 {
 }
 
 #[cfg(test)]
+pub(crate) use tests::enter_isolated_host_test;
+
+#[cfg(test)]
 mod tests {
     use super::{
         is_public_ip, lan_qr_issuer_allowed, messages_from_entries_response, HostMode, HostServer,
@@ -6911,7 +6914,7 @@ mod tests {
 
     // Studio's profile is process-wide. Run only this test in the child before
     // starting the Host, so other tests keep their own profiles and credentials.
-    fn enter_isolated_host_test() -> bool {
+    pub(crate) fn enter_isolated_host_test() -> bool {
         const CHILD: &str = "ZICODE_TEST_HOST_CHILD";
         let thread = std::thread::current();
         let name = thread.name().expect("named Rust test thread");
