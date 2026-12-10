@@ -1,4 +1,8 @@
+//! Session handshake and WebSocket/P2P runtime transport.
 use super::*;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+
+const MAX_WS_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 pub(super) async fn websocket_upgrade(
     State(state): State<Arc<HostState>>,
@@ -51,7 +55,7 @@ pub(super) async fn websocket_upgrade_public(
         })
 }
 
-pub(super) fn websocket_origin_allowed(
+fn websocket_origin_allowed(
     peer_ip: IpAddr,
     headers: &HeaderMap,
     allowed_origins: &HashSet<String>,
@@ -71,7 +75,7 @@ fn websocket_origin_allowed_strict(headers: &HeaderMap, allowed_origins: &HashSe
         .is_some_and(|origin| allowed_origins.contains(origin))
 }
 
-pub(super) async fn handle_websocket(
+async fn handle_websocket(
     mut socket: WebSocket,
     state: Arc<HostState>,
     peer_ip: IpAddr,
@@ -363,3 +367,133 @@ pub(super) async fn handle_websocket(
         router.disconnect(&client_id);
     }
 }
+
+/// Send one runtime frame to the session: over the P2P DataChannel when a
+/// P2P connection is live, otherwise over the WebSocket. Signaling frames
+/// (`p2p_*`) always stay on the WebSocket.
+async fn send_runtime_frame(
+    socket: &mut WebSocket,
+    p2p: &Option<Arc<crate::p2p::P2pAnswerer>>,
+    value: &Value,
+) -> bool {
+    let text = value.to_string();
+    if let Some(answerer) = p2p {
+        if answerer.is_connected() {
+            return answerer.send(text.into_bytes()).await.is_ok();
+        }
+    }
+    socket.send(Message::Text(text.into())).await.is_ok()
+}
+
+/// Route one inbound runtime frame (from the WebSocket or a P2P DataChannel)
+/// through the host router and send the response back over the active data
+/// sink. Returns `Err(())` when the sink is gone.
+async fn process_runtime_frame(
+    state: &Arc<HostState>,
+    client_id: &str,
+    subscriptions: &mut HashSet<RuntimeTarget>,
+    frame: Value,
+    socket: &mut WebSocket,
+    p2p: &Option<Arc<crate::p2p::P2pAnswerer>>,
+) -> Result<(), ()> {
+    let request_id = frame
+        .get("requestId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let routed = state
+        .router
+        .lock()
+        .map_err(|_| ("router_unavailable", "Host router unavailable".to_string()))
+        .and_then(|router| {
+            router
+                .route(client_id, &frame)
+                .map_err(|error| (error.code, error.message))
+        });
+    let mut after_response = Vec::new();
+    let response = match routed {
+        Ok(RoutedAction::Subscribe {
+            request_id, target, ..
+        }) => match serde_json::from_value::<RuntimeTarget>(target) {
+            Ok(target) => {
+                subscriptions.insert(target.clone());
+                let owns_session = state
+                    .session_owners
+                    .lock()
+                    .map(|mut owners| {
+                        owners
+                            .entry(target.clone())
+                            .or_insert_with(|| client_id.to_string())
+                            == client_id
+                    })
+                    .unwrap_or(false);
+                if owns_session {
+                    if let Ok(pending) = state.runtimes.pending_extension_ui(&target) {
+                        after_response.extend(pending.into_iter().map(runtime_event_frame));
+                    }
+                }
+                Ok(json!({ "type": "runtime_subscribed", "requestId": request_id }))
+            }
+            Err(_) => Err(("invalid_target", "Runtime target is invalid".into())),
+        },
+        Ok(action) => dispatch(action, state).await,
+        Err((code, message)) => Err((code, message)),
+    };
+    let outgoing = match response {
+        Ok(value) => value,
+        Err((code, message)) => structured_error(request_id.as_deref(), code, &message),
+    };
+    if !send_runtime_frame(socket, p2p, &outgoing).await {
+        return Err(());
+    }
+    for replay in after_response {
+        if !send_runtime_frame(socket, p2p, &replay).await {
+            return Err(());
+        }
+    }
+    Ok(())
+}
+
+fn extension_ui_requires_owner(event: &Value) -> bool {
+    if event.get("type").and_then(Value::as_str) != Some("extension_ui_request") {
+        return false;
+    }
+    matches!(
+        event.get("method").and_then(Value::as_str),
+        Some("select" | "confirm" | "input" | "editor")
+    )
+}
+
+fn runtime_event_frame(event: crate::native_pi_manager::NativeRuntimeEvent) -> Value {
+    json!({
+        "type": "runtime_event",
+        "target": event.target,
+        "sequence": event.sequence,
+        "event": event.event,
+    })
+}
+
+async fn send_error(
+    socket: &mut WebSocket,
+    request_id: Option<&str>,
+    code: &'static str,
+    message: &str,
+) -> Result<(), axum::Error> {
+    socket
+        .send(Message::Text(
+            structured_error(request_id, code, message)
+                .to_string()
+                .into(),
+        ))
+        .await
+}
+
+fn structured_error(request_id: Option<&str>, code: &'static str, message: &str) -> Value {
+    json!({
+        "type": "error",
+        "requestId": request_id,
+        "error": { "code": code, "message": message },
+    })
+}
+
+#[cfg(test)]
+mod tests;
