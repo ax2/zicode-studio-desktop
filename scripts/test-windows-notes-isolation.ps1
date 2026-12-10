@@ -108,6 +108,15 @@ static class SyntheticNotesWindow {
   $desktop = [Issue64Gui]::CreateDesktop($desktopName,[IntPtr]::Zero,[IntPtr]::Zero,0,0x1ff,[IntPtr]::Zero)
   if ($desktop -eq [IntPtr]::Zero) { throw [ComponentModel.Win32Exception]::new([Runtime.InteropServices.Marshal]::GetLastWin32Error()) }
   $environment = Get-NotesCandidateEnvironment $root
+  $fixtureHome = Join-Path $root 'home'
+  foreach ($entry in @{ APPDATA = 'AppData/Roaming'; LOCALAPPDATA = 'AppData/Local' }.GetEnumerator()) {
+    $path = Join-Path $fixtureHome $entry.Value
+    $available = ($environment -ccontains "$($entry.Key)=$path") -and (Test-Path -LiteralPath $path -PathType Container)
+    Assert $available 'The synthetic Windows home must provide its ordinary AppData directories'
+  }
+  $cache = Join-Path $fixtureHome 'AppData/Local/Microsoft/Windows/INetCache'
+  $cacheTarget = [IO.Directory]::CreateDirectory((Join-Path $cache 'IE')).FullName
+  $null = New-Item -ItemType Junction -Path (Join-Path $cache 'Content.IE5') -Target $cacheTarget
   $normalDirectory = [IO.Directory]::CreateDirectory((Join-Path $root 'graceful')).FullName
   $lingerDirectory = [IO.Directory]::CreateDirectory((Join-Path $root 'timeout')).FullName
   $normal = [StudioNotesCandidateProcess]::Start($exe,$normalDirectory,$root,$desktopName,$environment)
