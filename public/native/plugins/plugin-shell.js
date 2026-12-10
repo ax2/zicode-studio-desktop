@@ -17,6 +17,9 @@ import { resourceViewTarget } from "./plugin-view-resource.js";
 import { createHabitsEntry, HABITS_APP_ID, HABITS_PACKAGE_ID } from "./habits-entry.js";
 
 const CHAT_PLUGIN_ID = "core.chat";
+const WATCH_APP_ID = "com.zicode.watch";
+const WATCH_HISTORY_PACKAGE_ID = "com.zicode.watch.studio-package";
+const WATCH_HISTORY_VIEW_ID = "watch.history";
 const MANAGER_VIEW_ID = "core.pluginManager";
 const SETTINGS_VIEW_ID = "core.settings";
 const HELP_VIEW_ID = "core.help";
@@ -184,8 +187,27 @@ export function setupPluginShell({
   let registrySceneId = null;
   const mobileShellMedia = globalThis.matchMedia?.(MOBILE_SHELL_QUERY);
 
+  function watchHasStorage() {
+    const watch = registry.get(WATCH_APP_ID);
+    return watch?.enabled === true && watch.permissions?.["storage.plugin"] === true;
+  }
+
+  function canOpenWatchHistory(plugin) {
+    return canManagePlugins && pluginViewHost &&
+      plugin?.origin === "developer" && plugin.enabled &&
+      plugin.permissions?.["storage.plugin"] === true &&
+      plugin.views?.some(view => view.id === WATCH_HISTORY_VIEW_ID && view.location === "main") &&
+      watchHasStorage();
+  }
+
+  function watchHistoryFallbackId() {
+    if (watchHasStorage()) return WATCH_APP_ID;
+    return canManagePlugins ? MANAGER_VIEW_ID : CHAT_PLUGIN_ID;
+  }
+
   function pluginAvailableOnClient(plugin) {
     if (plugin?.id === HABITS_PACKAGE_ID) return false;
+    if (plugin?.id === WATCH_HISTORY_PACKAGE_ID) return Boolean(canOpenWatchHistory(plugin));
     return (
       canManagePlugins ||
       (plugin?.origin !== "developer" && plugin?.origin !== "signed")
@@ -313,7 +335,19 @@ export function setupPluginShell({
     return activation;
   }
 
+  function restoreWatchEntry(isCurrent = () => true) {
+    const activation = activationTail.then(() => {
+      if (activePluginId !== WATCH_HISTORY_PACKAGE_ID || !isCurrent()) return;
+      pluginViewHost?.deactivate?.(WATCH_HISTORY_PACKAGE_ID);
+      return activateInner(watchHistoryFallbackId(), { focus: false, historyMode: "replace" });
+    });
+    activationTail = activation.catch(error => notify(error?.message ?? String(error)));
+  }
+
   async function activateInner(pluginId, { focus = true, historyMode = "none" } = {}) {
+    if (pluginId === WATCH_HISTORY_PACKAGE_ID && !canOpenWatchHistory(registry.get(pluginId))) {
+      pluginId = watchHistoryFallbackId();
+    }
     if (!isWorkspaceApplicationVisible(pluginId)) pluginId = TOOL_CENTER_ID;
     const previousPluginId = activePluginId;
     if (
@@ -473,7 +507,7 @@ export function setupPluginShell({
     }
     const requested = requestedAppPluginId();
     if (!requested || requested === HABITS_PACKAGE_ID) return CHAT_PLUGIN_ID;
-    if (SHELL_VIEW_IDS.has(requested)) return requested;
+    if (requested === WATCH_HISTORY_PACKAGE_ID || SHELL_VIEW_IDS.has(requested)) return requested;
     if (registry.isEnabled(requested)) {
       if (pluginAvailableOnClient(registry.get(requested))) return requested;
       pendingUnavailablePluginId = requested;
@@ -722,6 +756,24 @@ export function setupPluginShell({
       return;
     }
     const plugin = registry.get(pluginId);
+    if (pluginId === WATCH_HISTORY_PACKAGE_ID) {
+      const scope = resourceViewTarget(getTarget());
+      const current = () => activePluginId === pluginId && resourceViewTarget(getTarget()) === scope;
+      const restore = () => restoreWatchEntry(current);
+      const verify = () => {
+        if (!current()) return false;
+        if (canOpenWatchHistory(registry.get(pluginId))) return true;
+        restore();
+        return false;
+      };
+      if (!verify()) return;
+      try {
+        pluginViewHost.renderContent(pluginMain, plugin, WATCH_HISTORY_VIEW_ID, { verify, onFailure: restore });
+      } catch {
+        restore();
+      }
+      return;
+    }
     if ((plugin?.origin === "developer" || plugin?.origin === "signed") && pluginViewHost) {
       failedRenderPluginId = null;
       try {
@@ -951,6 +1003,10 @@ export function setupPluginShell({
   const unsubscribe = registry.subscribe(() => {
     catalogRevision += 1;
     window.dispatchEvent(new Event("zicode:plugin-catalog-changed"));
+    if (activePluginId === WATCH_HISTORY_PACKAGE_ID && !canOpenWatchHistory(registry.get(activePluginId))) {
+      restoreWatchEntry();
+      return;
+    }
     if (!SHELL_VIEW_IDS.has(activePluginId) && !registry.isEnabled(activePluginId)) {
       if (activePluginId === HABITS_APP_ID) habitsEntry?.leave();
       activate(CHAT_PLUGIN_ID, { focus: false });
