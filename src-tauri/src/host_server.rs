@@ -190,6 +190,8 @@ struct HostState {
     plugins: Mutex<PluginRegistry>,
     plugin_catalog_search_slots: Arc<tokio::sync::Semaphore>,
     capability_broker: Mutex<CapabilityBroker>,
+    #[cfg(test)]
+    capability_watch_fetch: Mutex<Option<watch_routes::CapabilityWatchFetch>>,
     plugin_calls: plugin_call_lifecycle::Calls,
     manual_tool_calls: manual_tool_calls::Calls,
     plugin_results: Mutex<plugin_results::Store>,
@@ -535,6 +537,8 @@ impl HostServer {
             plugins: Mutex::new(plugins),
             plugin_catalog_search_slots: Arc::new(tokio::sync::Semaphore::new(4)),
             capability_broker: Mutex::new(capability_broker),
+            #[cfg(test)]
+            capability_watch_fetch: Mutex::new(None),
             plugin_calls: plugin_call_lifecycle::Calls::default(),
             manual_tool_calls: manual_tool_calls::Calls::default(),
             plugin_results: Mutex::new(plugin_results::Store::default()),

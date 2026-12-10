@@ -392,9 +392,10 @@ impl CapabilityBroker {
             ("com.zicode.watch", "watch.add") => {
                 self.add_watch(&invocation.workspace_id, &invocation.input)
             }
-            ("com.zicode.watch", "watch.check") => {
-                self.check_watch(&invocation.workspace_id, &invocation.input)
-            }
+            ("com.zicode.watch", "watch.check") => Err(CapabilityError::new(
+                "capability_unavailable",
+                "Web Watch checks require a scoped Host call",
+            )),
             ("com.zicode.ocr", "ocr.text") => {
                 self.extract_text(&invocation.workspace_id, &invocation.input)
             }
@@ -593,22 +594,6 @@ impl CapabilityBroker {
             CapabilityError::new(
                 "serialization_failed",
                 format!("Cannot serialize watch item: {error}"),
-            )
-        })
-    }
-
-    fn check_watch(&self, workspace_id: &str, input: &Value) -> Result<Value, CapabilityError> {
-        let workspace_root = self.workspace_root(workspace_id)?;
-        let id = input
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| CapabilityError::new("invalid_parameters", "Watch id is required"))?;
-        let result = crate::web_watch::check(&workspace_root, id)
-            .map_err(|error| CapabilityError::new("check_failed", error))?;
-        serde_json::to_value(result).map_err(|error| {
-            CapabilityError::new(
-                "serialization_failed",
-                format!("Cannot serialize watch result: {error}"),
             )
         })
     }

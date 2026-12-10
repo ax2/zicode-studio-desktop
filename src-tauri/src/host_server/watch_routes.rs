@@ -1,6 +1,8 @@
 //! HTTP routes for workspace-scoped web watches.
 use super::*;
+use crate::plugin_capabilities::detached_worker::Invocation;
 use crate::web_watch;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const WATCH_PLUGIN_ID: &str = "com.zicode.watch";
 type WatchApiError = (StatusCode, Json<Value>);
@@ -175,7 +177,7 @@ fn with_current_watch_scope<T>(
     state: &HostState,
     request: &WatchIdRequest,
     scope: &WatchCheckScope,
-    action: impl FnOnce() -> Result<T, String>,
+    action: impl FnOnce(&PluginRegistry) -> Result<T, WatchApiError>,
 ) -> Result<T, WatchApiError> {
     let unavailable = || api_error(StatusCode::SERVICE_UNAVAILABLE, "workspace_unavailable");
     // Closing or re-registering a workspace uses the same write gate first.
@@ -197,7 +199,7 @@ fn with_current_watch_scope<T>(
     {
         return Err(watch_scope_changed());
     }
-    action().map_err(watch_check_failed)
+    action(&registry)
 }
 
 fn watch_check_failed(error: String) -> WatchApiError {
@@ -218,15 +220,15 @@ async fn run_watch_check(
         }
     };
     let result = tokio::task::spawn_blocking(move || {
-        let before = with_current_watch_scope(&state, &request, &scope, || {
-            web_watch::prepare_check(&scope.root, &request.id)
+        let before = with_current_watch_scope(&state, &request, &scope, |_| {
+            web_watch::prepare_check(&scope.root, &request.id).map_err(watch_check_failed)
         })?;
 
         // Resolving and fetching the URL can block, and must run without any of the scope locks.
         let url = web_watch::validate_url(&before.url).map_err(watch_check_failed)?;
         let (bytes, title) = fetch(&url).map_err(watch_check_failed)?;
-        with_current_watch_scope(&state, &request, &scope, || {
-            web_watch::record_check(&scope.root, &before, &bytes, title)
+        with_current_watch_scope(&state, &request, &scope, |_| {
+            web_watch::record_check(&scope.root, &before, &bytes, title).map_err(watch_check_failed)
         })
     })
     .await
@@ -237,6 +239,102 @@ async fn run_watch_check(
             "Cannot serialize watch result",
         )
     })?))
+}
+
+#[cfg(test)]
+pub(super) type CapabilityWatchFetch =
+    Arc<dyn Fn(&reqwest::Url) -> Result<(Vec<u8>, Option<String>), String> + Send + Sync>;
+
+fn fetch_for_capability(
+    _state: &HostState,
+    url: &reqwest::Url,
+) -> Result<(Vec<u8>, Option<String>), String> {
+    #[cfg(test)]
+    {
+        let fetch = _state.capability_watch_fetch.lock().unwrap().clone();
+        if let Some(fetch) = fetch {
+            return fetch(url);
+        }
+    }
+    web_watch::fetch_page(url)
+}
+
+pub(super) fn run_watch_capability(
+    state: &HostState,
+    job: Invocation,
+    cancelled: &AtomicBool,
+    authorize: impl Fn(&PluginRegistry) -> Result<(), WatchApiError>,
+) -> Result<Value, WatchApiError> {
+    let (call, root, execution_revision) = job.watch_scope();
+    let request = WatchIdRequest {
+        scene_id: call.scene_id.clone(),
+        workspace_id: call.workspace_id.clone(),
+        id: call.input["id"]
+            .as_str()
+            .expect("Watch id was validated")
+            .to_owned(),
+    };
+    let scope = WatchCheckScope {
+        root: root.to_path_buf(),
+        execution_revision,
+    };
+    let check_failed = |message| {
+        capability_api_error(CapabilityError {
+            code: "check_failed",
+            message,
+        })
+    };
+    let mut job = Some(job);
+    let result = (|| {
+        let before = with_current_watch_scope(state, &request, &scope, |registry| {
+            authorize(registry)?;
+            if cancelled.load(Ordering::Acquire) {
+                return Err(capability_api_error(CapabilityError {
+                    code: "worker_cancelled",
+                    message: "Plugin call cancelled before execution".into(),
+                }));
+            }
+            web_watch::prepare_check(&scope.root, &request.id).map_err(check_failed)
+        })?;
+        let url = web_watch::validate_url(&before.url).map_err(check_failed)?;
+        let (bytes, title) = fetch_for_capability(state, &url).map_err(check_failed)?;
+        with_current_watch_scope(state, &request, &scope, |registry| {
+            let mut broker = state.capability_broker.lock().map_err(|_| {
+                api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "capability_broker_unavailable",
+                )
+            })?;
+            authorize(registry)?;
+            broker
+                .finish_watch_invocation(
+                    registry,
+                    job.take().expect("Write back once"),
+                    cancelled,
+                    || {
+                        let result = web_watch::record_check(&scope.root, &before, &bytes, title)
+                            .map_err(|message| CapabilityError {
+                            code: "check_failed",
+                            message,
+                        })?;
+                        serde_json::to_value(result).map_err(|error| CapabilityError {
+                            code: "serialization_failed",
+                            message: error.to_string(),
+                        })
+                    },
+                )
+                .map_err(capability_api_error)
+        })
+    })();
+    if let (Some(job), Err((_, response))) = (job, &result) {
+        if let Ok(mut broker) = state.capability_broker.lock() {
+            let code = response.0["error"]["code"]
+                .as_str()
+                .unwrap_or("capability_unavailable");
+            broker.fail_detached(&job, code);
+        }
+    }
+    result
 }
 
 pub(super) async fn remove_watch_http(

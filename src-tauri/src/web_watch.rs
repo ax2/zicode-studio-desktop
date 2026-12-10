@@ -173,13 +173,6 @@ pub fn update(workspace_root: &Path, id: &str, name: &str, url: &str) -> Result<
     })
 }
 
-pub fn check(workspace_root: &Path, id: &str) -> Result<WatchCheckResult, String> {
-    let before = prepare_check(workspace_root, id)?;
-    let url = validate_url(&before.url)?;
-    let (bytes, title) = fetch_page(&url)?;
-    record_check(workspace_root, &before, &bytes, title)
-}
-
 pub(crate) fn prepare_check(workspace_root: &Path, id: &str) -> Result<WatchItem, String> {
     read_file(workspace_root)?
         .items

@@ -33,29 +33,13 @@ pub(super) async fn invoke(
                 let desktop = desktop_http_token_authorized(&headers, &state.desktop_token);
                 if !desktop
                     && (request.capture_result
-                        || registry.plugin_origin(&request.plugin_id).is_some_and(|origin| {
-                            origin != PluginOrigin::BuiltIn
-                        }))
+                        || registry
+                            .plugin_origin(&request.plugin_id)
+                            .is_some_and(|origin| origin != PluginOrigin::BuiltIn))
                 {
                     return Err(plugin_api_error(StatusCode::FORBIDDEN, "desktop_only", ""));
                 }
-                if let Some(revision) = &request.catalog_revision {
-                    registry
-                        .manual_tool_detail(&crate::plugin_registry::manual_catalog::DetailQuery {
-                            scene_id: request.scene_id.clone(),
-                            plugin_id: request.plugin_id.clone(),
-                            capability_id: request.capability_id.clone(),
-                            revision: revision.clone(),
-                            resource_mime_type: None,
-                        })
-                        .map_err(|code| {
-                            plugin_api_error(
-                                StatusCode::CONFLICT,
-                                code,
-                                "Reload the tool before execution",
-                            )
-                        })?;
-                }
+                validate_catalog(&registry, &request)?;
                 let proof = request
                     .capture_result
                     .then(|| plugin_results::source_proof(&registry, &request));
@@ -81,6 +65,11 @@ pub(super) async fn invoke(
             };
             let result = match dispatch {
                 Dispatch::Complete(outcome) => outcome.map_err(capability_api_error)?,
+                Dispatch::Watch(job) => {
+                    watch_routes::run_watch_capability(&state, *job, &cancelled, |registry| {
+                        validate_catalog(registry, &request)
+                    })?
+                }
                 Dispatch::Worker(mut job) => {
                     // Neither registry nor broker is held while waiting for the child process.
                     let outcome = job.execute(&cancelled);
@@ -136,3 +125,28 @@ fn broker_unavailable() -> ApiError {
 #[cfg(test)]
 #[path = "plugin_desktop_execution_tests.rs"]
 mod tests;
+
+fn validate_catalog(
+    registry: &PluginRegistry,
+    request: &CapabilityInvokeRequest,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let Some(revision) = &request.catalog_revision else {
+        return Ok(());
+    };
+    registry
+        .manual_tool_detail(&crate::plugin_registry::manual_catalog::DetailQuery {
+            scene_id: request.scene_id.clone(),
+            plugin_id: request.plugin_id.clone(),
+            capability_id: request.capability_id.clone(),
+            revision: revision.clone(),
+            resource_mime_type: None,
+        })
+        .map_err(|code| {
+            plugin_api_error(
+                StatusCode::CONFLICT,
+                code,
+                "Reload the tool before execution",
+            )
+        })?;
+    Ok(())
+}

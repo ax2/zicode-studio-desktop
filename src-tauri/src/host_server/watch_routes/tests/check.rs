@@ -194,3 +194,215 @@ async fn check_writeback_revalidates_authorization_and_workspace_while_fetching_
     host.stop_and_wait().await.unwrap();
     temp.close().unwrap();
 }
+
+struct DelayedCapability {
+    release: std::sync::mpsc::Sender<()>,
+    task: tokio::task::JoinHandle<reqwest::Response>,
+}
+
+impl DelayedCapability {
+    async fn begin(state: &HostState, request: reqwest::RequestBuilder) -> Self {
+        let (entered, waiting) = tokio::sync::oneshot::channel();
+        let (release, allow_result) = std::sync::mpsc::channel();
+        let channels = Mutex::new(Some((entered, allow_result)));
+        *state.capability_watch_fetch.lock().unwrap() = Some(Arc::new(move |url| {
+            assert_eq!(url.as_str(), ORIGINAL_URL);
+            let (entered, allow_result) =
+                channels.lock().unwrap().take().expect("One fetch per call");
+            entered.send(()).unwrap();
+            allow_result.recv_timeout(Duration::from_secs(8)).unwrap();
+            Ok((
+                b"synthetic capability page".to_vec(),
+                Some("Capability title".into()),
+            ))
+        }));
+        let task = tokio::spawn(async move { request.send().await.unwrap() });
+        tokio::time::timeout(Duration::from_secs(4), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        Self { release, task }
+    }
+
+    async fn finish(self, status: StatusCode) -> Value {
+        self.release.send(()).unwrap();
+        let reply = self.task.await.unwrap();
+        let actual = reply.status();
+        let body: Value = reply.json().await.unwrap();
+        assert_eq!(actual, status, "{body}");
+        body
+    }
+}
+
+#[tokio::test]
+#[ignore = "run alone because the real Host initializes a process-wide isolated profile"]
+async fn desktop_and_pi_watch_capabilities_revalidate_before_saving_and_replay_once() {
+    let temp = tempfile::Builder::new()
+        .prefix("studio-watch-capability-")
+        .tempdir()
+        .unwrap();
+    let profile = temp.path().join("profile");
+    crate::desktop_profile::initialize(["--isolated-profile".into(), profile.clone().into()])
+        .unwrap();
+    assert_eq!(
+        crate::desktop_profile::root().unwrap(),
+        profile.canonicalize().unwrap()
+    );
+    assert!(!crate::desktop_profile::system_credentials_enabled());
+    let public = temp.path().join("public");
+    fs::create_dir(&public).unwrap();
+    fs::write(public.join("index.html"), "<p>Watch capability fixture</p>").unwrap();
+    let workspace = temp.path().join("workspace");
+    let replacement = temp.path().join("replacement");
+    let (file, original) = saved_watch(&workspace, "Original watch");
+    let (replacement_file, replacement_bytes) = saved_watch(&replacement, "Replacement workspace");
+    let metadata = MetadataStore::open(&temp.path().join("metadata.sqlite3")).unwrap();
+    let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(metadata)))));
+    let pi = NativePiManager::new(4);
+    let target = RuntimeTarget::new(
+        WORKSPACE,
+        "temporary-watch-fixture-session",
+        "watch-fixture-runtime",
+    );
+    let _runtime = pi.register_in_memory(target.clone()).unwrap();
+    let host = HostServer::start_with_mode(
+        public,
+        pi,
+        auth,
+        HashMap::from([(WORKSPACE.into(), workspace.clone())]),
+        HostMode::IsolatedDesktop,
+    )
+    .await
+    .unwrap();
+    let token = "isolated-watch-capability-token";
+    host.state.plugin_tokens.lock().unwrap().insert(
+        target.instance_id.clone(),
+        RuntimePluginToken {
+            token_hash: sha256_hex(token.as_bytes()),
+            target: target.clone(),
+            expires_at: SystemTime::now() + PLUGIN_BROKER_TOKEN_TTL,
+        },
+    );
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(6))
+        .build()
+        .unwrap();
+    let desktop = |path: &str, input: Value| {
+        client
+            .post(format!("{}{path}", host.origin()))
+            .header("x-zicode-desktop-token", host.desktop_token())
+            .json(&input)
+    };
+    let permission = |name, allowed| {
+        desktop(
+            "/v2/plugins/permission",
+            json!({
+                "sceneId":SCENE, "pluginId":WATCH_PLUGIN_ID, "permission":name, "granted":allowed
+            }),
+        )
+    };
+    let capability = || {
+        desktop(
+            "/v2/plugin-capabilities/invoke",
+            json!({
+                "sceneId":SCENE, "workspaceId":WORKSPACE, "pluginId":WATCH_PLUGIN_ID, "capabilityId":"watch.check",
+                "input":{"id":WATCH_ID}
+            }),
+        )
+    };
+    let pi_tool = |call, id| {
+        client
+            .post(format!("{}/v2/plugin-tools/invoke", host.origin()))
+            .bearer_auth(token)
+            .json(&json!({
+                "runtimeId":target.instance_id, "sessionId":target.session_id,
+                "toolCallId":call, "toolName":"watch_check", "input":{"id":id}
+            }))
+    };
+    let cancel_pi = |call| {
+        client.post(format!("{}/v2/plugin-tools/cancel", host.origin()))
+        .bearer_auth(token).json(&json!({
+            "schemaVersion":1, "runtimeId":target.instance_id, "sessionId":target.session_id, "toolCallId":call
+        }))
+    };
+    response_json(
+        desktop(
+            "/v2/plugins/enablement",
+            json!({
+                "sceneId":SCENE, "pluginId":WATCH_PLUGIN_ID, "enabled":true
+            }),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    response_json(permission("network.fetch", true), StatusCode::OK).await;
+    response_json(permission("pi.tools.register", true), StatusCode::OK).await;
+
+    let stale = DelayedCapability::begin(&host.state, capability()).await;
+    assert!(host.state.capability_broker.try_lock().is_ok());
+    response_json(permission("network.fetch", false), StatusCode::OK).await;
+    response_json(permission("network.fetch", true), StatusCode::OK).await;
+    assert_eq!(
+        stale.finish(StatusCode::CONFLICT).await["error"]["code"],
+        "watch_scope_changed"
+    );
+    assert_eq!(fs::read(&file).unwrap(), original);
+
+    let cancelled = DelayedCapability::begin(&host.state, pi_tool("cancelled", WATCH_ID)).await;
+    let pending = response_json(pi_tool("cancelled", WATCH_ID), StatusCode::CONFLICT).await;
+    assert_eq!(pending["error"]["code"], "plugin_call_in_progress");
+    response_json(cancel_pi("cancelled"), StatusCode::OK).await;
+    assert_eq!(
+        cancelled.finish(StatusCode::CONFLICT).await["error"]["code"],
+        "worker_cancelled"
+    );
+    assert_eq!(fs::read(&file).unwrap(), original);
+
+    let completed = DelayedCapability::begin(&host.state, pi_tool("saved", WATCH_ID)).await;
+    let saved = completed.finish(StatusCode::OK).await;
+    assert_eq!(saved["result"]["previousHash"], "original-hash");
+    assert_eq!(saved["result"]["title"], "Capability title");
+    let checked = fs::read(&file).unwrap();
+    let persisted: Value = serde_json::from_slice(&checked).unwrap();
+    assert_eq!(persisted["items"][0]["changeCount"], 4);
+    assert_eq!(persisted["items"][0]["lastHash"], saved["result"]["hash"]);
+    // The fetch fixture is one-shot. A repeat must return the receipt without running again.
+    assert_eq!(
+        response_json(pi_tool("saved", WATCH_ID), StatusCode::OK).await,
+        saved
+    );
+    assert_eq!(fs::read(&file).unwrap(), checked);
+    let conflict = response_json(pi_tool("saved", "different-watch"), StatusCode::CONFLICT).await;
+    assert_eq!(conflict["error"]["code"], "idempotency_conflict");
+
+    host.register_workspace(WORKSPACE, replacement.clone())
+        .unwrap();
+    let moved = response_json(pi_tool("saved", WATCH_ID), StatusCode::CONFLICT).await;
+    assert_eq!(moved["error"]["code"], "idempotency_authority_changed");
+    assert_eq!(fs::read(&replacement_file).unwrap(), replacement_bytes);
+    host.register_workspace(WORKSPACE, workspace.clone())
+        .unwrap();
+
+    let changed_session =
+        DelayedCapability::begin(&host.state, pi_tool("changed-session", WATCH_ID)).await;
+    let bound = host
+        .state
+        .runtimes
+        .bind_session_id(&target, "new-watch-fixture-session")
+        .unwrap();
+    assert_ne!(bound.session_id, target.session_id);
+    assert_eq!(
+        changed_session.finish(StatusCode::CONFLICT).await["error"]["code"],
+        "runtime_scope_changed"
+    );
+    assert_eq!(fs::read(&file).unwrap(), checked);
+
+    let desktop_check = DelayedCapability::begin(&host.state, capability()).await;
+    let desktop_result = desktop_check.finish(StatusCode::OK).await;
+    assert_eq!(desktop_result["result"]["hash"], saved["result"]["hash"]);
+    assert_eq!(desktop_result["result"]["changed"], false);
+
+    host.stop_and_wait().await.unwrap();
+    temp.close().unwrap();
+}

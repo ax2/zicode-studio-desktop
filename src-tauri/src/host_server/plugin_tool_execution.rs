@@ -184,6 +184,32 @@ pub(super) async fn invoke(
                 drop(registry);
                 outcome.map_err(capability_api_error)
             }
+            crate::plugin_capabilities::detached_worker::Dispatch::Watch(job) => {
+                drop(broker);
+                drop(registry);
+                watch_routes::run_watch_capability(&state, *job, &lease.flag, |registry| {
+                    let current = plugin_tool_auth::authorize(
+                        &state,
+                        &headers,
+                        &request.runtime_id,
+                        &request.session_id,
+                    )?;
+                    if current.target != record.target {
+                        return Err(plugin_api_error(
+                            StatusCode::CONFLICT,
+                            "runtime_scope_changed",
+                            "",
+                        ));
+                    }
+                    plugin_tool_catalog::validate_invocation(
+                        registry,
+                        &record.target.scene_id,
+                        &request.tool_name,
+                        request.tool_id.as_deref(),
+                        request.catalog_revision.as_deref(),
+                    )
+                })
+            }
             crate::plugin_capabilities::detached_worker::Dispatch::Worker(mut job) => {
                 drop(broker);
                 drop(registry);

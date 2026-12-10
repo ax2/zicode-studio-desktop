@@ -6,6 +6,7 @@ pub(super) struct Authority {
     revision: (uuid::Uuid, uuid::Uuid),
     capability: String,
     module_hash: Option<String>,
+    workspace_root: Option<PathBuf>,
 }
 
 impl Authority {
@@ -20,10 +21,17 @@ impl Authority {
                 &serde_json::to_vec(capability).expect("Capability is serializable"),
             ),
             module_hash,
+            workspace_root: None,
         }
     }
 
+    pub(super) fn with_workspace_root(mut self, root: PathBuf) -> Self {
+        self.workspace_root = Some(root);
+        self
+    }
+
     fn current(
+        broker: &CapabilityBroker,
         registry: &PluginRegistry,
         request: &CapabilityInvocation,
         capability: &PluginCapabilityDescriptor,
@@ -31,7 +39,7 @@ impl Authority {
         let external = registry
             .plugin_origin(&request.plugin_id)
             .is_some_and(|origin| origin != crate::plugin_registry::PluginOrigin::BuiltIn);
-        Ok(Self::new(
+        let authority = Self::new(
             registry.execution_revision(&request.scene_id, &request.plugin_id),
             capability,
             if external {
@@ -39,7 +47,12 @@ impl Authority {
             } else {
                 None
             },
-        ))
+        );
+        Ok(if detached_worker::is_watch_check(registry, request) {
+            authority.with_workspace_root(broker.workspace_root(&request.workspace_id)?)
+        } else {
+            authority
+        })
     }
 }
 
@@ -61,17 +74,17 @@ impl CapabilityBroker {
                 ));
             }
             validate_value(&capability.input_schema, &request.input, "$")?;
-            let authority = Authority::current(registry, request, &capability)?;
+            let authority = Authority::current(self, registry, request, &capability)?;
             if authority != cached.authority {
                 return Err(CapabilityError::new("idempotency_authority_changed", "Previous call cannot be replayed after plugin or permission changes; review its effect before a new call"));
             }
             output_contract::validate_result(&capability, &cached.result)?;
             return Ok(cached.result.clone());
         }
-        let authority = Authority::current(registry, request, &capability)?;
+        let authority = Authority::current(self, registry, request, &capability)?;
         let result = self.invoke_uncached(registry, request, cancelled)?;
         let current = self.current_capability(registry, request)?;
-        if Authority::current(registry, request, &current)? != authority {
+        if Authority::current(self, registry, request, &current)? != authority {
             return Err(CapabilityError::new(
                 "capability_changed",
                 "Plugin changed during execution; review its effect before a new call",

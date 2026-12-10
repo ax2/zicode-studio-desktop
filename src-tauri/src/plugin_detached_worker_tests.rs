@@ -89,6 +89,7 @@ fn prepare(
     match broker.prepare_worker_invocation(registry, request.clone(), &AtomicBool::new(false)) {
         Dispatch::Worker(job) => job,
         Dispatch::Complete(result) => panic!("Expected prepared Worker: {result:?}"),
+        Dispatch::Watch(_) => panic!("Expected prepared Worker"),
     }
 }
 
