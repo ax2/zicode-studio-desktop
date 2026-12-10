@@ -118,6 +118,17 @@ jobs:
         if: inputs.rust_profile == 'standard'
         run: node ./node_modules/vitest/vitest.mjs run --config scripts/windows-notes-restart-preflight.config.mjs
 
+      - name: Prepare runtime and extension inputs for candidate frontend tests
+        if: inputs.rust_profile == 'standard' && inputs.attest_candidate
+        shell: pwsh
+        run: |
+          bun run fetch:pi && bun run fetch:portable-git && bun run fetch:webview2 && bun run fetch:bun-runtime && bun run build:extensions
+          exit $LASTEXITCODE
+
+      - name: Test frontend and packaging guards before candidate packaging
+        if: inputs.rust_profile == 'standard' && inputs.attest_candidate
+        run: bun run test
+
       - name: Build one Windows installer
         id: package
         shell: pwsh

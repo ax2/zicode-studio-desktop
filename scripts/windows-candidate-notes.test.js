@@ -47,7 +47,7 @@ it("uploads one Windows installer and makes its receipt independently available 
   const receiptUpload = steps.find(step => step.with?.name?.startsWith("studio-windows-receipt-"));
   const replay = steps.find(step => step.id === "notes-replay");
   const evidence = steps.find(step => step.with?.name?.startsWith("studio-windows-notes-replay-"));
-  expect(steps.filter(step => step.run?.includes("bun run build"))).toHaveLength(1);
+  expect(steps.filter(step => /^\s*bun run build(?:\s|$)/m.test(step.run ?? ""))).toHaveLength(1);
   expect(steps.indexOf(installUpload)).toBeLessThan(steps.indexOf(replay));
   expect(installUpload.with.path.trim().split("\n")).toEqual([
     "${{ steps.candidate.outputs.installer }}", "target/release/bundle/nsis/receipt.json",

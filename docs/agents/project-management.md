@@ -37,6 +37,7 @@ gh api repos/ax2/zicode-studio-desktop/issues/<number>/dependencies/blocked_by
 
 - 各 Issue 负责人在发版前完成与改动相称的验证，将源码或产物标识、检查范围、结果和实际缺口写入对应 Issue。产品变更验证受影响的正常入口和回归，纯文档变更检查内容、差异和链接。遵循仓库现有合并要求。
 - 日常开发和短回归在本机复用共享缓存。GitHub Actions 优先复用同工具链的 Rust 缓存、锁文件匹配的 Bun 下载缓存和按摘要锁定的嵌入运行时缓存。共享 Windows 运行时缓存从默认分支写入，候选和发布只读取。需要完整编译和 Windows 安装打包时优先使用 [Windows candidate](../../.github/workflows/windows-candidate.yml)，每个验收批次构建一次，正式发布优先接力同一份有来源证明的安装包。提交作业后继续独立任务，取得候选后核对提交、版本和摘要，再用独立资料验证同批功能。
+- 用于正式发布的标准 Windows 候选先完成前端和包装检查，再生成安装包。来源证明、冻结源码、候选工作流和成功步骤都吻合时，正式发布可以复用这次检查。旧候选、工作流变化和显式全量对照继续执行原检查；Rust、安装与启动仍各自验收。
 - 普通 PR 和 main 推送运行一项 Windows 轻量检查。根据改动选择 TypeScript、lint、设计和定向测试，涉及 Rust 或原生构建接线时才运行一次严格 Clippy，合并完成类型检查与 lint。文档或无产品改动仍产生检查结果。Tests、Developer platform 和 Documentation 保留手动全量入口。正式 Windows 发布继续由标签或已有手动发行入口触发。
 - 提交到普通 PR 或 main 时，请省略 `[skip ci]`、`[ci skip]` 等跳过指令，包括 squash 合并的提交说明。轻量作业会自行选择检查范围，纯文档也会很快返回状态。启用必需检查前，在 #773 核对真实 PR 和 main 的检查结果。[GitHub 跳过工作流说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs)
 - 复用能对应当前改动和产物的已有回执。新增改动、失败或尚未解决的具体问题需要补验时，补做相应范围。保留历史日志和失败记录。

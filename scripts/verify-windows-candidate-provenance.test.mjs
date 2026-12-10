@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { addProvenance } from './windows-candidate-provenance.mjs';
-import { verifyCandidateMetadata } from './verify-windows-candidate-provenance.mjs';
+import { canReuseCandidateFrontendChecks, verifyCandidateMetadata } from './verify-windows-candidate-provenance.mjs';
 
 // Shape and run identity are from historical Actions run 47784442997. The
 // schema-2 receipt and file are synthetic, not that historical artifact.
@@ -37,6 +37,31 @@ const clone = (v) => structuredClone(v);
 
 test('accepts matching trusted run metadata and schema-2 candidate identity', () => {
   assert.equal(verifyCandidateMetadata(metadata, expected, receipt), true);
+});
+
+test('reuses frontend checks only when the trusted candidate workflow ran them before packaging', () => {
+  const workflowBlob = 'a'.repeat(40);
+  const frontendSteps = [
+    'Prepare runtime and extension inputs for candidate frontend tests',
+    'Test frontend and packaging guards before candidate packaging',
+    'Build one Windows installer',
+  ].map((name, index) => ({ name, number: index + 4, status: 'completed', conclusion: 'success' }));
+  assert.equal(canReuseCandidateFrontendChecks(frontendSteps, workflowBlob, workflowBlob), true);
+  assert.equal(canReuseCandidateFrontendChecks(frontendSteps, workflowBlob, 'b'.repeat(40)), false);
+  assert.equal(canReuseCandidateFrontendChecks(frontendSteps, undefined, workflowBlob), false);
+  assert.equal(canReuseCandidateFrontendChecks(steps, workflowBlob, workflowBlob), false);
+  for (const mutate of [
+    (steps) => { steps[0].conclusion = 'skipped'; },
+    (steps) => { steps[1].conclusion = 'failure'; },
+    (steps) => { steps[1].status = 'in_progress'; },
+    (steps) => { steps[1].number = steps[2].number + 1; },
+    (steps) => { steps[2].number = steps[1].number; },
+    (steps) => { steps.push(steps[1]); },
+  ]) {
+    const changed = clone(frontendSteps);
+    mutate(changed);
+    assert.equal(canReuseCandidateFrontendChecks(changed, workflowBlob, workflowBlob), false);
+  }
 });
 
 test('fails closed for historical schema and metadata/receipt mismatches', () => {
