@@ -11,6 +11,7 @@ import {MailDelivery} from "./MailDelivery";
 
 import { MailAccountManagement, type MailAccount } from "./MailAccountManagement";
 import { MailSettings, useMailPreferences } from "./MailSettings";
+import { defaultDirectory, type MailDirectory, type MailDirectoryChange } from "./mail-directory-state";
 export type Draft={id?:string,revision:number,recipient:string,subject:string,body:string,gmailReply?:boolean,attachments?:{id:string,name:string,size:number}[]};
 export type Invoke=<T>(request:Record<string,unknown>)=>Promise<T>;
 type AttachmentRefresh = { account: string; id: string; revision: number; receiptError?: string };
@@ -46,7 +47,11 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
   const [draftsUnavailable, setDraftsUnavailable] = useState(false);
   const [attachmentRefresh, setAttachmentRefresh] = useState<AttachmentRefresh | null>(null);
   const lock=useRef(true);
-  const source = useRef<{ invoke: Invoke } | null>(null);
+  const source = useRef<{
+    invoke: Invoke;
+    directories: Map<string, MailDirectory>;
+    pendingDirectories: Map<string, Promise<unknown>>;
+  } | null>(null);
   const manageAccountsButton = useRef<HTMLButtonElement>(null);
   const composeBody=useRef<HTMLTextAreaElement>(null);
   const addAttachmentButton = useRef<HTMLButtonElement>(null);
@@ -59,7 +64,30 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
   const [alibabaAuthorizations, setAlibabaAuthorizations] = useState(() => new Map<string, AlibabaAuthorization>());
   const [mailActivity,setMailActivity]=useState<{account:string;activity:AlibabaActivity}|null>(null);
   const owner=accounts.find(a=>a.id===account);
-  const [label,setLabel]=useState("INBOX");
+  const directory = owner?.directory ?? defaultDirectory;
+  const changeDirectory = useCallback((change: MailDirectoryChange, clearedGeneration?: number | null) => {
+    const binding = source.current;
+    if (!binding || !account) return;
+    const current = binding.directories.get(account) ?? defaultDirectory;
+    const next = clearedGeneration === undefined
+      ? { ...current, ...change }
+      : { ...defaultDirectory, generation: clearedGeneration ?? current.generation + 1 };
+    binding.directories.set(account, next);
+    setAccounts(rows => rows.map(row => row.id === account ? { ...row, directory: next } : row));
+    if (clearedGeneration !== undefined) return;
+    const previous = binding.pendingDirectories.get(account) ?? Promise.resolve();
+    const saved = previous.then(() => {
+      if (binding.directories.get(account)?.generation !== next.generation) return;
+      return binding.invoke({ kind: "writeDirectoryPreferences", account, generation: next.generation, ...change });
+    }).catch(() => { /* Keep the selected directory usable even if its preference cannot be saved. */ });
+    binding.pendingDirectories.set(account, saved);
+    void saved.then(() => {
+      if (binding.pendingDirectories.get(account) === saved) binding.pendingDirectories.delete(account);
+    });
+  }, [account]);
+  const setLabel = useCallback((current: string) => changeDirectory({ current }), [changeDirectory]);
+  const setCollapsedBranches = useCallback((collapsed: readonly string[]) => changeDirectory({ collapsed }), [changeDirectory]);
+  const resetDirectory = useCallback((generation?: number | null) => changeDirectory({}, generation ?? null), [changeDirectory]);
   const [gmailAuthorizations, setGmailAuthorizations] = useState(() => new Map<string, GmailAuthorization>());
   const latestAuthorizations = useRef({ gmail: gmailAuthorizations, alibaba: alibabaAuthorizations });
   latestAuthorizations.current = { gmail: gmailAuthorizations, alibaba: alibabaAuthorizations };
@@ -92,7 +120,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
     }finally{if(isCurrent()){lock.current=false;setBusy(false)}}
   }
   function applyAccount(id:string, rows:Draft[] | null, draftId?: string){
-    if(id!==account){setLabel("INBOX");setPasswordOwner("");setMailActivity(null)}
+    if(id!==account){setPasswordOwner("");setMailActivity(null)}
     const refreshedDraft = draftId ? rows?.find(draft => draft.id === draftId) : undefined;
     setAccount(id);setDrafts(rows ?? []);setDraftsUnavailable(rows === null);setEdit(refreshedDraft ?? blank());
     setDirty(false);setAttachmentRefresh(null);
@@ -127,7 +155,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
     }, reason=>{throw reason});
   }
   useLayoutEffect(() => {
-    const nextSource = { invoke };
+    const nextSource = { invoke, directories: new Map<string, MailDirectory>(), pendingDirectories: new Map<string, Promise<unknown>>() };
     source.current = nextSource;
     lock.current = true;
     setBusy(true);
@@ -139,7 +167,6 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
     setEdit(blank());
     setDirty(false);
     setAttachmentRefresh(null);
-    setLabel("INBOX");
     setDraftsUnavailable(false);
     setPasswordOwner("");
     setAlibabaAuthorizations(new Map());
@@ -154,6 +181,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
         const id = rows[0]?.id ?? "";
         const drafts = id ? await nextSource.invoke<Draft[]>({ kind: "drafts", account: id }).catch(() => null) : [];
         if (source.current !== nextSource) return;
+        for (const row of rows) {
+          if (row.directory) nextSource.directories.set(row.id, row.directory);
+        }
         setAccounts(rows);
         setAccount(id);
         setDrafts(drafts ?? []);
@@ -233,7 +263,15 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
       added = true;
       try {
         const rows = await invoke<MailAccount[]>({ kind: "accounts" });
-        if (isCurrent()) setAccounts(rows);
+        const binding = source.current;
+        if (isCurrent() && binding) {
+          const refreshed = rows.map(row => {
+            const directory = binding.directories.get(row.id) ?? row.directory;
+            if (directory) binding.directories.set(row.id, directory);
+            return { ...row, directory };
+          });
+          setAccounts(refreshed);
+        }
       } catch {
         if (!isCurrent()) return;
         const normalized = address.trim().replace(/[A-Z]/g, letter => letter.toLowerCase());
@@ -398,9 +436,11 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy}/>}
-    {gmail&&owner&&<GmailInbox key={account} id={account} address={owner.address} label={label} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
+    {gmail&&owner&&<GmailInbox key={account} id={account} address={owner.address} label={directory.current} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
+      collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked} autoDownloadMessageBody={preferences.autoDownloadMessageBody}/>}
-    {alibaba&&<AlibabaInbox key={account} id={account} folder={label} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
+    {alibaba&&<AlibabaInbox key={account} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
+      collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       onConfigured={reportAlibabaCredential} readRejected={alibabaAuthorization?.readRejected} onReadRejection={reportAlibabaReadRejection}
       onReply={openReply} draftBusy={draftBlocked} autoDownloadMessageBody={preferences.autoDownloadMessageBody}/>}
     {account&&draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>

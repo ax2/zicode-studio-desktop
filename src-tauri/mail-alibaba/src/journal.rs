@@ -135,7 +135,7 @@ impl<'a> Mailbox<'a> {
     pub fn invalidate_pending_operations(&self) -> Result<()> {
         advance_cache_generation(self.db, &self.scope, &self.account.id)
     }
-    pub fn clear_cache(&mut self) -> Result<()> {
+    pub fn clear_cache(&mut self) -> Result<Option<i64>> {
         let tx = self.db.transaction().map_err(db_err)?;
         advance_cache_generation(&tx, &self.scope, &self.account.id)?;
         for table in ["alibaba_inbox", "alibaba_epoch", "alibaba_folders", "alibaba_sync_revision", "alibaba_sync_gap"] {
@@ -145,7 +145,10 @@ impl<'a> Mailbox<'a> {
             )
             .map_err(db_err)?;
         }
-        tx.commit().map_err(db_err)
+        let directory_generation =
+            crate::directory_preferences::reset(&tx, &self.scope, &self.account.id).map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(directory_generation)
     }
     pub fn folders(&self, adapter: &Alibaba, password: &str) -> Result<Vec<Folder>> {
         let folders = adapter.folders(self.address(), password)?;

@@ -41,17 +41,20 @@ function buildDirectoryTree(options: DirectoryEntry[], provider: DirectoryProvid
   return { roots, parents };
 }
 
-export function MailboxDirectory({ directories, provider, current, label, onSelect, keepCurrent, children }: {
+export function MailboxDirectory({ directories, provider, current, label, onSelect, keepCurrent,
+  collapsedBranches, onCollapsedChange, children }: {
   directories: DirectoryEntry[];
   provider: DirectoryProvider;
   current: string;
   label: string;
   onSelect: (id: string) => void;
   keepCurrent?: boolean;
+  collapsedBranches?: readonly string[];
+  onCollapsedChange?: (collapsed: readonly string[]) => void;
   children: ReactNode;
 }) {
   const baseId = useId();
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const collapsed = new Set(collapsedBranches);
   const inbox = { ...directories.find(row => row.id === "INBOX"), id: "INBOX", name: t("Inbox") };
   const byId = new Map(directories.map(row => [row.id, row]));
   byId.delete("INBOX");
@@ -74,15 +77,13 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
       next.delete(parent);
       parent = parents.get(parent);
     }
-    if (next.size !== collapsed.size) setCollapsed(next);
+    if (next.size !== collapsed.size) onCollapsedChange?.([...next]);
     onSelect(id);
   }
   function toggleBranch(id: string) {
-    setCollapsed(previous => {
-      const next = new Set(previous);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+    const next = new Set(collapsed);
+    if (!next.delete(id)) next.add(id);
+    onCollapsedChange?.([...next]);
   }
   function branch({ row, index, caption, children: entries }: DirectoryNode): ReactNode {
     const group = entries.length > 0;

@@ -2,6 +2,7 @@ use rusqlite::{functions::FunctionFlags, params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
+use studio_alibaba_mail::directory_preferences;
 use tauri::{Manager, WebviewWindow};
 use uuid::Uuid;
 
@@ -10,6 +11,12 @@ use uuid::Uuid;
 pub(crate) enum Request {
     Accounts,
     ReadPreferences,
+    WriteDirectoryPreferences {
+        account: String,
+        generation: i64,
+        current: Option<String>,
+        collapsed: Option<Vec<String>>,
+    },
     WritePreferences {
         #[serde(rename = "autoDownloadMessageBody")]
         auto_download_message_body: bool,
@@ -111,6 +118,8 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
       );
       CREATE TABLE IF NOT EXISTS accounts(scope TEXT NOT NULL,id TEXT NOT NULL,provider TEXT NOT NULL,address TEXT NOT NULL,PRIMARY KEY(scope,id),UNIQUE(scope,provider,address));
       CREATE TABLE IF NOT EXISTS drafts(scope TEXT NOT NULL,account TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,recipient TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(scope,account,id),FOREIGN KEY(scope,account) REFERENCES accounts(scope,id));").map_err(|_|"mail_storage")?;
+    db.execute_batch(directory_preferences::SCHEMA)
+        .map_err(|_| "mail_storage")?;
     db.execute_batch(studio_alibaba_mail::DRAFT_ATTACHMENT_SCHEMA)
         .map_err(|_| "mail_storage")?;
     db.execute_batch(crate::gmail::reply::SCHEMA).map_err(|_| "mail_storage")?;
@@ -137,6 +146,23 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
             ).map_err(|_| "mail_storage")?;
             Ok(json!({ "autoDownloadMessageBody": auto_download_message_body }))
         }
+        Request::WriteDirectoryPreferences { account, generation, current, collapsed } => {
+            let valid_id = |value: &str| !value.is_empty() && !value.chars().any(char::is_control);
+            if generation < 0 || (current.is_none() && collapsed.is_none()) ||
+                current.as_ref().is_some_and(|id| !valid_id(id)) ||
+                collapsed.as_ref().is_some_and(|ids| ids.iter().any(|id| !valid_id(id)))
+            {
+                return Err("mail_invalid".into());
+            }
+            let collapsed = collapsed.map(|ids| json!(ids).to_string());
+            let saved = directory_preferences::save(
+                &db, scope, &account, generation, current.as_deref(), collapsed.as_deref(),
+            ).map_err(|_| "mail_storage")?;
+            if !saved {
+                return Err("mail_directory_changed".into());
+            }
+            Ok(json!({ "saved": true }))
+        }
         Request::RemoveAttachment { account,id,revision,attachment } => {
             let tx = db.transaction().map_err(|_| "mail_storage")?;
             advance_revision(&tx, scope, &account, &id, revision)?;
@@ -147,11 +173,9 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
             Ok(json!({"changed":true,"revision":revision+1}))
         }
         Request::Search { account, label, query, offset } => search_cache(&mut db, scope, account.as_deref(), label.as_deref(), &query, offset),
-        Request::Accounts => {
-            let mut q=db.prepare("SELECT id,provider,address FROM accounts WHERE scope=? ORDER BY address,provider").map_err(|_|"mail_storage")?;
-            let rows=q.query_map([scope],|r| Ok(json!({"id":r.get::<_,String>(0)?,"provider":r.get::<_,String>(1)?,"address":r.get::<_,String>(2)?}))).map_err(|_|"mail_storage")?.collect::<Result<Vec<_>,_>>().map_err(|_|"mail_storage")?;
-            Ok(json!(rows))
-        }
+        Request::Accounts => Ok(json!(
+            directory_preferences::accounts(&db, scope).map_err(|_| "mail_storage")?
+        )),
         Request::Add { provider, address } => {
             let address = address.trim().to_ascii_lowercase();
             if !matches!(provider.as_str(), "gmail" | "alibaba")

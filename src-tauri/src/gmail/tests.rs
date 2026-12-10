@@ -782,7 +782,7 @@ fn disconnect_retries_cache_cleanup_with_the_original_revocation_credential() {
     let disconnect = || {
         store::disconnect_local(
             || Ok(*saved.borrow()),
-            || store::clear_cache(&path, "one", "gmail"),
+            || store::clear_cache(&path, "one", "gmail").map(|_| ()),
             || {
                 removed.set(removed.get() + 1);
                 saved.borrow_mut().take();

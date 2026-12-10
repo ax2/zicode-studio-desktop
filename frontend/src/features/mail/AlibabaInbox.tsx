@@ -59,10 +59,12 @@ export function mailError(error:unknown) {
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
 }
-export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true}:{
+export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,collapsedBranches,onCollapsedChange,onDirectoryCleared}:{
   id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
   onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean)=>void;onBusy:(activity:AlibabaActivity)=>void;
   readRejected?:boolean;onReadRejection?:(rejected:boolean)=>void;autoDownloadMessageBody?:boolean;
+  collapsedBranches?: readonly string[]; onCollapsedChange?: (collapsed: readonly string[]) => void;
+  onDirectoryCleared?: (generation?: number | null) => void;
 }) {
   const [folders,setFolders]=useState<Folder[]>([]);
   const [savedFoldersState, setSavedFoldersState] = useState<"failed" | "empty" | null>(null);
@@ -120,18 +122,35 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   useEffect(()=>{live.current=true;const epoch=++generation.current;lock.current=true;setActivity("blocking");setSavedFoldersState(null);
     applyCredentialStatus(null);
     void checkCredentialStatus(epoch);
+    const savedFolder = activeFolder.current;
+    const readCachedPage = (directory: string) => invoke<Page>({
+      kind: "cachedPage", accountId: id, limit: 20,
+      ...(directory === "INBOX" ? {} : { folder: directory }),
+    });
+    const isCurrent = () => live.current && generation.current === epoch;
     void(async()=>{try{
       const [inbox,directory]=await Promise.allSettled([
-        invoke<Page>({kind:"cachedPage",accountId:id,limit:20}),
+        readCachedPage(savedFolder),
         invoke<Folder[]>({kind:"cachedFolders",accountId:id})]);
-      if(!live.current||generation.current!==epoch)return;
+      if (!isCurrent()) return;
       if (directory.status === "fulfilled") applySavedFolders(directory.value);
       else setSavedFoldersState("failed");
-      if(inbox.status==="fulfilled")setPage(inbox.value);
-      else if(!String(inbox.reason).includes("mail_cache_empty"))setError(mailError(inbox.reason));
-    }finally{if(live.current&&generation.current===epoch){lock.current=false;setActivity(null)}}})();
+      const expiredFolder = savedFolder !== "INBOX" && directory.status === "fulfilled" &&
+        Array.isArray(directory.value) && !directory.value.some(item => item.id === savedFolder) &&
+        (inbox.status === "fulfilled" ? !inbox.value : mailErrorCode(inbox.reason) === "mail_cache_empty");
+      if (expiredFolder) {
+        setFolder("INBOX");
+        try {
+          const restoredInbox = await readCachedPage("INBOX");
+          if (isCurrent()) setPage(restoredInbox);
+        } catch (error) {
+          if (isCurrent() && mailErrorCode(error) !== "mail_cache_empty") setError(mailError(error));
+        }
+      } else if (inbox.status === "fulfilled") setPage(inbox.value);
+      else if (mailErrorCode(inbox.reason) !== "mail_cache_empty") setError(mailError(inbox.reason));
+    }finally{if(isCurrent()){lock.current=false;setActivity(null)}}})();
     return()=>{live.current=false;generation.current++}
-  },[id,invoke,applyCredentialStatus,applySavedFolders,checkCredentialStatus]);
+  },[id,invoke,applyCredentialStatus,applySavedFolders,checkCredentialStatus,setFolder]);
   async function run<T>(
     work:(isCurrent:()=>boolean)=>Promise<T>, apply:(value:T)=>void,
     { reportError, scopeCurrent, activity = "blocking", readError = false }: {
@@ -299,15 +318,15 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         <label>{t("Client password")}<input className="ui-input" type="password" autoComplete="new-password" maxLength={1024} disabled={!enabled||credentialPending} value={secret} onChange={e=>setSecret(e.target.value)}/></label>
         <button className="ui-button" disabled={!enabled||credentialPending||!secret}>{t("Save client password")}</button>
         <MailDisconnect connected={configured} label={t("Remove client password")} prompt={t("Remove this account’s saved client password?")}
-          disconnect={clear=>run(()=>req("forgetPassword",{clearCache:clear}),()=>{
+          disconnect={clear=>run(()=>req<{ directoryGeneration?: number | null }>("forgetPassword",{clearCache:clear}),receipt=>{
             setSecret("");setConfigured(false);setOnline(false);setCatchUpInterrupted(false);onConfig.current(false,true);
-            if(clear){applySavedFolders([]);setFolder("INBOX");setUseCachedInbox(false);setPage(null);setSelected(null);setBody(null);setAttachmentRefresh(null);window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
+            if(clear){applySavedFolders([]);if (onDirectoryCleared) onDirectoryCleared(receipt.directoryGeneration); else setFolder("INBOX");setUseCachedInbox(false);setPage(null);setSelected(null);setBody(null);setAttachmentRefresh(null);window.dispatchEvent(new CustomEvent("studio-mail-cache-cleared",{detail:id}))}
           })}/>
       </form>
     </fieldset>
     <fieldset disabled={busy}><legend>{t("Inbox")}</legend>
       <MailInboxLayout
-        directory={<MailboxDirectory provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => load(false, null, id)} keepCurrent>
+        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => load(false, null, id)} keepCurrent>
           <button className="ui-button" type="button" disabled={!canReadFromServer} onClick={refreshFolders}>{t("Refresh folder list")}</button>
           {savedFoldersState === "failed" && <>
             <p role="status">{t("Could not read saved IMAP folders.")}</p>

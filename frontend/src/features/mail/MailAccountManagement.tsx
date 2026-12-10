@@ -2,8 +2,9 @@
 import { useEffect, useId, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
+import type { MailDirectory } from "./mail-directory-state";
 
-export type MailAccount = { id: string; address: string; provider: string };
+export type MailAccount = { id: string; address: string; provider: string; directory?: MailDirectory };
 type SupportedProvider = "gmail" | "alibaba";
 type GrantLoss = "connection" | "sending";
 type Connection = "checking" | "disabled" | "local-only" | "unavailable" | "not-authorized" |

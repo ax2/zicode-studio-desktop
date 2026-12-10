@@ -202,8 +202,8 @@ pub(crate) async fn mail_alibaba(
                     Err(_) => return Err("mail_vault_unavailable".into()),
                 }
             }
-            if clear_cache { mailbox.clear_cache()?; }
-            Ok(json!({"configured":false}))
+            let directory_generation = if clear_cache { mailbox.clear_cache()? } else { None };
+            Ok(json!({"configured":false,"directoryGeneration":directory_generation}))
           }
           Request::Folders{..}=>Ok(json!(mailbox.folders(&adapter,pwd()?.as_str())?)),
           Request::CachedFolders{..}=>Ok(json!(mailbox.cached_folders()?)),

@@ -56,7 +56,7 @@ pub(super) fn disconnect_local<T>(
     delete_credential()?;
     Ok(credential)
 }
-pub fn clear_cache(p: &Path, scope: &str, account: &str) -> Result<()> {
+pub fn clear_cache(p: &Path, scope: &str, account: &str) -> Result<Option<i64>> {
     let mut db = db(p)?;
     let tx = db.transaction().map_err(|_| "gmail_storage")?;
     tx.execute("INSERT INTO gmail_cache_generation VALUES(?,?,1) ON CONFLICT(workspace,account) DO UPDATE SET generation=generation+1",params![scope,account]).map_err(|_|"gmail_storage")?;
@@ -65,7 +65,11 @@ pub fn clear_cache(p: &Path, scope: &str, account: &str) -> Result<()> {
         params![scope, account],
     )
     .map_err(|_| "gmail_storage")?;
-    tx.commit().map_err(|_| "gmail_storage")
+    let directory_generation =
+        studio_alibaba_mail::directory_preferences::reset(&tx, scope, account)
+            .map_err(|_| "gmail_storage")?;
+    tx.commit().map_err(|_| "gmail_storage")?;
+    Ok(directory_generation)
 }
 pub fn cached(p: &Path, scope: &str, a: &str, kind: &str, key: &str) -> Result<Value> {
     let text:Option<String>=db(p)?.query_row("SELECT value FROM gmail_cache WHERE workspace=? AND account=? AND kind=? AND cache_key=?",params![scope,a,kind,key],|r|r.get(0)).optional().map_err(|_|"gmail_storage")?;
