@@ -95,13 +95,14 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   const [builtSite, setBuiltSite] = useState<{ root: string; id: string | null; active: boolean } | null>(null);
   const lock = useRef(false);
 
-  const run = useCallback(async (work: () => Promise<void>, buildFramework?: Framework) => {
+  const run = useCallback(async (work: () => Promise<void>, buildFramework?: Framework, confirmDiscard = false) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
-    setStatus("");
-    setPullDivergence(null);
     try {
+      if (confirmDiscard && !(await window.confirm(t("Discard unsaved article changes?")))) return;
+      setStatus("");
+      setPullDivergence(null);
       await work();
     } catch (error) {
       setStatus(t(messageForError(error, buildFramework)));
@@ -140,11 +141,13 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
   const framework = site?.framework ?? "astro";
-  const discard = () => !dirty || window.confirm(t("Discard unsaved article changes?"));
+  function navigate(work: () => Promise<void>) {
+    void run(work, undefined, dirty);
+  }
   function open(path: string | null) {
-    if (!site?.root || !discard()) return;
+    if (!site?.root) return;
     const root = site.root;
-    void run(async () => {
+    navigate(async () => {
       const text =
         path === null ? null : await invoke<string>({ action: "read", site: root, path });
       setEdit(editor(path ?? "", text, framework));
@@ -219,17 +222,14 @@ export function Blog({ invoke }: { invoke: Invoke }) {
         <button
           className="ui-button"
           disabled={busy || (builtSite?.root === root && builtSite.active)}
-          onClick={() => {
-            if (discard())
-              void run(async () => {
-                const next = await invoke<Site>({ action: "choose" });
-                if (next.root !== root) {
-                  setEdit(null);
-                  setDirty(false);
-                }
-                await loadSite(next);
-              });
-          }}
+          onClick={() => navigate(async () => {
+            const next = await invoke<Site>({ action: "choose" });
+            if (next.root !== root) {
+              setEdit(null);
+              setDirty(false);
+            }
+            await loadSite(next);
+          })}
         >
           {t("Choose blog folder")}
         </button>

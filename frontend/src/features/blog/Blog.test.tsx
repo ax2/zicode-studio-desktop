@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
 import { Blog, type Invoke, type Site } from "./index";
@@ -54,6 +54,51 @@ it("keeps the unsaved Astro draft and explains recovery when the file changed ex
   expect((view.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toBe("My unsaved body");
   expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ action:"save", expected:original }));
   confirm.mockRestore();
+});
+
+it.each(["next.md", "New article", "Choose blog folder"])("waits for the desktop discard decision before %s", async destination => {
+  setLocale("en");
+  const site: Site = { root: "C:/fixture/site", paths: ["old.md", "next.md"], framework: "astro",
+    homepagePicks: false, changedPaths: [], pendingPush: false };
+  const invoke = vi.fn(async request => {
+    if (request.action === "list") return site;
+    if (request.action === "choose") return { ...site, root: "C:/fixture/second", paths: ["second-site.md"] };
+    if (request.action === "read") return `---\ntitle: Article\nslug: article\npubDate: 2024-01-01\n---\nBody of ${request.path}`;
+    throw Error("Unexpected action");
+  }) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  fireEvent.click(await view.findByRole("button", { name: "old.md" }));
+  const body = await view.findByLabelText("Markdown text") as HTMLTextAreaElement;
+  fireEvent.change(body, { target: { value: "Unsaved draft" } });
+  const action = view.getByRole("button", { name: destination });
+  const requests = vi.mocked(invoke).mock.calls.length;
+  let decide!: (choice: boolean) => void;
+  const confirm = vi.fn(() => new Promise<boolean>(resolve => { decide = resolve; }));
+  vi.stubGlobal("confirm", confirm);
+  try {
+    fireEvent.click(action);
+    fireEvent.click(view.getByRole("button", { name: "New article" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledTimes(requests);
+    expect(body.value).toBe("Unsaved draft");
+    await act(async () => decide(false));
+    expect(body.value).toBe("Unsaved draft");
+    expect(invoke).toHaveBeenCalledTimes(requests);
+    expect((view.getByRole("button", { name: "Save article" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(action);
+    await act(async () => decide(true));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    if (destination === "Choose blog folder") {
+      expect(view.getByRole("button", { name: "second-site.md" })).toBeTruthy();
+      expect(view.queryByLabelText("Markdown text")).toBeNull();
+    } else {
+      expect(body.value).toBe(destination === "New article" ? "" : "Body of next.md");
+      expect((view.getByRole("button", { name: "Save article" }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect(invoke).toHaveBeenCalledTimes(requests + (destination === "New article" ? 0 : 1));
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("reports a saved Astro article even when the subsequent site refresh fails", async () => {
@@ -677,6 +722,7 @@ it.each([
   try {
     fireEvent.click(view.getByText("next.md"));
     expect(view.getByRole("article")).toBeTruthy();
+    await waitFor(() => expect((view.getByRole("button", { name: "next.md" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(view.getByText("next.md"));
     await waitFor(() => expect(view.queryByRole("article")).toBeNull());
     expect(body.value).toContain("Next body");
