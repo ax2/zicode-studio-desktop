@@ -59,9 +59,11 @@ export function createResourceCallRecords({ container, gateway, getTarget, scope
     finally { if (valid() && token === sequence) { busy = false; controls(false); } }
   }
   async function forget(record, card) {
-    if (!valid() || busy || !confirm(t("Forget this local record? This does not cancel or confirm execution. Check the original runtime before running again.")) || !valid()) return;
+    if (!valid() || !open || busy || card.parentNode !== list) return;
     const token = ++sequence; busy = true; controls(true);
     try {
+      const approved = await confirm(t("Forget this local record? This does not cancel or confirm execution. Check the original runtime before running again."));
+      if (approved !== true || !valid() || token !== sequence) return;
       await gateway.resourceCalls.remove(record);
       if (valid() && token === sequence) { card.remove(); status.textContent = t("Local record forgotten. No execution was cancelled or confirmed."); }
     } catch { if (valid() && token === sequence) status.textContent = t("Call records are unavailable. Existing records were kept."); }
