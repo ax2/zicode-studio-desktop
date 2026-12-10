@@ -312,7 +312,9 @@ fn snapshot(values: &[(&str, &[u8])]) -> Snapshot {
 
 fn synced(result: Result<SyncOutcome, SyncError>) -> (Manifest, Snapshot) {
     match result.unwrap() {
-        SyncOutcome::Synced { manifest, snapshot } => (manifest, snapshot),
+        SyncOutcome::Synced {
+            manifest, snapshot, ..
+        } => (manifest, snapshot),
         SyncOutcome::Conflicts(_) => panic!("Unexpected conflict"),
     }
 }

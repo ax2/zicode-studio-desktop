@@ -295,6 +295,7 @@ mod contract_tests {
         first.finish(Ok(SyncOutcome::Synced {
             manifest: Manifest::empty(&uuid::Uuid::new_v4().to_string()).unwrap(),
             snapshot: Snapshot::new(),
+            local_changed: false,
         }));
         assert_response("synced", runs.status("workspace-a").unwrap());
         runs.begin("workspace-a")
