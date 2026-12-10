@@ -11664,6 +11664,7 @@ dependencies = [
  "gif",
  "glob",
  "hmac 0.12.1",
+ "httpdate",
  "image",
  "jsonc-parser",
  "keyring",

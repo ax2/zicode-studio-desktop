@@ -1,6 +1,6 @@
 use super::{SyncError, MAX_OBJECT_BYTES};
 use reqwest::{header, Client, Method, Response, StatusCode, Url};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
 
 pub(super) struct WebDav {
@@ -275,14 +275,29 @@ fn response_error(response: &Response) -> SyncError {
         401 | 403 => SyncError::Authentication,
         412 => SyncError::RemoteChanged,
         429 | 503 => SyncError::RateLimited {
-            retry_after_seconds: response
-                .headers()
-                .get(header::RETRY_AFTER)
-                .and_then(|h| h.to_str().ok())
-                .and_then(|h| h.parse::<u64>().ok())
-                .unwrap_or(60)
-                .clamp(1, 3600),
+            retry_after_seconds: retry_after_seconds(response.headers()),
         },
         n => SyncError::Http(n),
     }
+}
+
+fn retry_after_seconds(headers: &header::HeaderMap) -> u64 {
+    let delay = headers
+        .get(header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| {
+            if let Ok(seconds) = value.parse::<u64>() {
+                return Some(seconds);
+            }
+            let retry_at = httpdate::parse_http_date(value).ok()?;
+            // Use the server's clock when available so local clock skew cannot shorten the pause.
+            let sent_at = headers
+                .get(header::DATE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| httpdate::parse_http_date(value).ok())
+                .unwrap_or_else(SystemTime::now);
+            let wait = retry_at.duration_since(sent_at).unwrap_or_default();
+            Some(wait.as_secs() + u64::from(wait.subsec_nanos() != 0))
+        });
+    delay.unwrap_or(60).clamp(1, 3600)
 }

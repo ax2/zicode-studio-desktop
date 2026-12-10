@@ -122,6 +122,31 @@ async fn authentication_and_rate_limit_have_bounded_safe_errors_without_retries(
 }
 
 #[tokio::test]
+async fn retry_after_accepts_http_dates_and_keeps_existing_delay_bounds() {
+    for (retry, seconds) in [
+        ("Sun, 06 Nov 1994 08:51:40 GMT", 123),
+        ("Sunday, 06-Nov-94 08:51:40 GMT", 123),
+        ("Sun Nov  6 08:51:40 1994", 123),
+        ("Sun, 06 Nov 1994 08:48:00 GMT", 1),
+        ("Sun, 06 Nov 1994 12:00:00 GMT", 3600),
+        ("invalid", 60),
+    ] {
+        let server = Server::start().await;
+        server.set_rate_limit_date("Sun, 06 Nov 1994 08:49:37 GMT", retry);
+        let (key, _) = SyncKey::generate();
+        assert_eq!(
+            server.connect(key).await.err(),
+            Some(SyncError::RateLimited {
+                retry_after_seconds: seconds,
+            }),
+            "{retry}",
+        );
+        assert_eq!(server.request_count(), 1);
+        assert_eq!(server.writes(), 0);
+    }
+}
+
+#[tokio::test]
 async fn redirects_are_not_followed_and_credentials_never_reach_other_server() {
     let source = Server::start().await;
     let other = Server::start().await;
