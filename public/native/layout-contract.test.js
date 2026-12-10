@@ -543,6 +543,16 @@ describe("desktop three-region layout contract", () => {
     );
   });
 
+  it("keeps the More apps backdrop viewport-fixed without blurring the workspace", () => {
+    const bar = mobileCss.match(/\.plugin-activity-bar\s*\{([^}]+)\}/)?.[1];
+    const backdrop = mobileCss.match(/\.plugin-mobile-activity-backdrop:not\(\[hidden\]\)\s*\{([^}]+)\}/)?.[1];
+    expect(bar).toContain("position: fixed");
+    expect(bar).toContain("background: var(--bg-solid)");
+    expect(bar).not.toContain("backdrop-filter");
+    expect(backdrop).toContain("inset: 0 0 var(--mobile-nav-height)");
+    expect(backdrop).not.toContain("backdrop-filter");
+  });
+
   it("keeps the command palette centered and scrollable on narrow screens", () => {
     expect(commandPaletteCss).toMatch(
       /\.command-palette\s*\{[\s\S]*?width:\s*640px[\s\S]*?max-width:\s*90vw/,
