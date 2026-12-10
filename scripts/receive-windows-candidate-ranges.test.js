@@ -3,20 +3,19 @@ import { expect, it } from "vitest";
 
 const windows = process.platform === "win32" ? it : it.skip;
 
-windows("appends two staged candidate ranges in order and preserves an existing prefix on failure", () => {
+windows("resumes each stored candidate range and changes the archive only after its digest matches", () => {
   const script = `
 $ErrorActionPreference = 'Stop'
 $parseErrors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+$ast = [Management.Automation.Language.Parser]::ParseFile(
   (Join-Path $PWD 'scripts/receive-windows-candidate.ps1'), [ref]$null, [ref]$parseErrors
 )
 if ($parseErrors) { throw 'Production receiver did not parse.' }
-$parallel = $ast.Find({
-  param($node)
-  $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-    $node.Name -eq 'Copy-ParallelCandidateRanges'
-}, $false)
-. ([scriptblock]::Create($parallel.Extent.Text))
+$names = @('Copy-ParallelCandidateRanges', 'Get-CandidateRangeStage', 'Clear-CandidateRangeStage', 'Add-CandidateRangeDigest')
+$functions = $ast.EndBlock.Statements | Where-Object {
+  $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in $names
+}
+. ([scriptblock]::Create(($functions.Extent.Text -join [Environment]::NewLine)))
 function Read-DownloadBytes {}
 function Copy-ArchiveRange(
     $OutputStream, [long]$ExpectedSize, [long]$ArtifactId,
@@ -24,27 +23,81 @@ function Copy-ArchiveRange(
 ) {
   $content = [Text.Encoding]::ASCII.GetBytes('abcdefghijklmnop')
   if ($ExpectedSize -ne $content.Length -or !$Quiet) { throw 'Unexpected test range.' }
-  $OutputStream.Write($content, [int]$RangeStart, [int]($RangeEnd - $RangeStart + 1))
-  if ($ArtifactId -eq 2 -and $RangeStart -gt 6) { throw 'Simulated incomplete response.' }
+  $received = $OutputStream.Length
+  $trace = Join-Path $env:ZICODE_TEST_CANDIDATE_TRACE "$ArtifactId-$RangeStart.log"
+  [IO.File]::AppendAllText($trace, "$received,")
+  $OutputStream.Position = $received
+  $start = $RangeStart + $received
+  if ($received -eq 0 -and $ArtifactId -eq 2 -and $RangeStart -eq 10) {
+    $OutputStream.Write($content, [int]$start, 2)
+    throw 'Simulated second connection interrupted.'
+  }
+  if ($received -eq 0 -and $ArtifactId -eq 3 -and $RangeStart -eq 5) {
+    $OutputStream.Write($content, [int]$start, 1)
+    throw 'Simulated first connection interrupted.'
+  }
+  if ($ArtifactId -eq 4) { $content[5] = 0 }
+  $OutputStream.Write($content, [int]$start, [int]($RangeEnd - $start + 1))
 }
-$results = foreach ($artifact in 1,2) {
-  $archive = [IO.MemoryStream]::new()
-  try {
-    $archive.Write([Text.Encoding]::ASCII.GetBytes('abcde'))
-    $failed = $false
-    try { Copy-ParallelCandidateRanges $archive 16 $artifact } catch { $failed = $true }
-    @{ bytes = [Text.Encoding]::ASCII.GetString($archive.ToArray()); failed = $failed }
-  } finally { $archive.Dispose() }
+
+$root = [IO.Directory]::CreateTempSubdirectory('studio-range-test-')
+$env:ZICODE_TEST_CANDIDATE_TRACE = $root.FullName
+$encoding = [Text.Encoding]::ASCII
+$expected = $encoding.GetBytes('abcdefghijklmnop')
+$digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($expected))
+try {
+  $results = foreach ($artifact in 1,2,3,4) {
+    $archive = [IO.MemoryStream]::new()
+    $stage = Join-Path $root.FullName "$artifact.ranges"
+    try {
+      $archive.Write($encoding.GetBytes('abcde'))
+      $firstError = $null
+      try { Copy-ParallelCandidateRanges $archive 16 $artifact $stage $digest }
+      catch { $firstError = $_.Exception.Message }
+      $initial = $encoding.GetString($archive.ToArray())
+      if ($artifact -in @(2,3)) {
+        # An interrupted copy may have expanded the archive past its stored prefix.
+        $archive.Position = $archive.Length
+        $archive.Write($encoding.GetBytes('zz'))
+        Copy-ParallelCandidateRanges $archive 16 $artifact $stage $digest
+      }
+      $first = [IO.File]::ReadAllText((Join-Path $root.FullName "$artifact-5.log"))
+      $second = [IO.File]::ReadAllText((Join-Path $root.FullName "$artifact-10.log"))
+      $storedBeforeCleanup = [IO.Directory]::Exists($stage)
+      Clear-CandidateRangeStage $stage
+      @{
+        initial = $initial; final = $encoding.GetString($archive.ToArray())
+        error = $firstError; first = $first; second = $second
+        storedBeforeCleanup = $storedBeforeCleanup; cleaned = ![IO.Directory]::Exists($stage)
+      }
+    } finally { $archive.Dispose() }
+  }
+  $stage = [IO.Directory]::CreateDirectory((Join-Path $root.FullName 'linked.ranges'))
+  $foreign = Join-Path $root.FullName 'unrelated.part'
+  [IO.File]::WriteAllText($foreign, 'unrelated bytes')
+  New-Item -ItemType HardLink -Path (Join-Path $stage.FullName 'first.part') -Target $foreign | Out-Null
+  $linkError = $null
+  try { Clear-CandidateRangeStage $stage.FullName } catch { $linkError = $_.Exception.Message }
+  ConvertTo-Json -Compress @{cases=@($results);linked=@{error=$linkError;unrelated=[IO.File]::ReadAllText($foreign)}}
+} finally {
+  $temp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())
+  if ($root.Parent.FullName -ine $temp -or !$root.Name.StartsWith('studio-range-test-')) {
+    throw 'Unexpected temporary test directory.'
+  }
+  [IO.Directory]::Delete($root.FullName, $true)
 }
-ConvertTo-Json -Compress -InputObject @($results)
 `;
   const report = execFileSync(
     "pwsh.exe",
     ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
     { encoding: "utf8", timeout: 20_000, windowsHide: true },
   );
-  expect(JSON.parse(report)).toEqual([
-    { bytes: "abcdefghijklmnop", failed: false },
-    { bytes: "abcde", failed: true },
+  const { cases, linked } = JSON.parse(report);
+  expect(cases).toEqual([
+    { initial: "abcdefghijklmnop", final: "abcdefghijklmnop", error: null, first: "0,", second: "0,", storedBeforeCleanup: true, cleaned: true },
+    { initial: "abcde", final: "abcdefghijklmnop", error: expect.stringContaining("resume both stored ranges"), first: "0,", second: "0,2,", storedBeforeCleanup: true, cleaned: true },
+    { initial: "abcde", final: "abcdefghijklmnop", error: expect.stringContaining("resume both stored ranges"), first: "0,1,", second: "0,", storedBeforeCleanup: true, cleaned: true },
+    { initial: "abcde", final: "abcde", error: expect.stringContaining("did not match the approved SHA-256"), first: "0,", second: "0,", storedBeforeCleanup: false, cleaned: true },
   ]);
+  expect(linked).toEqual({ error: expect.stringContaining("Unexpected entry"), unrelated: "unrelated bytes" });
 });

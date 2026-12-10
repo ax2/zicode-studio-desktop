@@ -98,49 +98,120 @@ function Copy-ArchiveRange(
     }
 }
 
-function Copy-ParallelCandidateRanges($OutputStream, [long]$ExpectedSize, [long]$ArtifactId) {
-    $offset = $OutputStream.Length
+function Get-CandidateRangeStage([string]$Path, [switch]$Create) {
+    $stage = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (!$stage -and $Create) { $stage = [IO.Directory]::CreateDirectory($Path) }
+    if (!$stage) { return }
+    if ($stage -isnot [IO.DirectoryInfo] -or ($stage.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The candidate range cache must be a regular directory.'
+    }
+    foreach ($entry in Get-ChildItem -LiteralPath $stage.FullName -Force) {
+        if ($entry.Name -cnotin @('prefix-bytes', 'first.part', 'second.part') -or
+            $entry.PSIsContainer -or $entry.LinkType -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected entry in the candidate range cache.'
+        }
+    }
+    $stage
+}
+
+function Clear-CandidateRangeStage([string]$Path) {
+    $stage = Get-CandidateRangeStage $Path
+    if (!$stage) { return }
+    foreach ($name in @('prefix-bytes', 'first.part', 'second.part')) {
+        [IO.File]::Delete((Join-Path $stage.FullName $name))
+    }
+    [IO.Directory]::Delete($stage.FullName)
+}
+
+function Add-CandidateRangeDigest($Hash, $Stream, [long]$Remaining) {
+    $Stream.Position = 0
+    $buffer = [byte[]]::new(1MB)
+    while ($Remaining -gt 0) {
+        $count = $Stream.Read($buffer, 0, [int][Math]::Min($buffer.Length, $Remaining))
+        if ($count -eq 0) { throw 'A candidate segment ended before hashing finished.' }
+        $Hash.AppendData($buffer, 0, $count)
+        $Remaining -= $count
+    }
+}
+
+function Copy-ParallelCandidateRanges(
+    $OutputStream, [long]$ExpectedSize, [long]$ArtifactId, [string]$StagePath, [string]$Digest
+) {
+    # The archive stays exclusively open while resuming its own ranges.
+    $stage = Get-CandidateRangeStage $StagePath -Create
+    $anchor = Join-Path $stage.FullName 'prefix-bytes'
+    if (![IO.File]::Exists($anchor)) {
+        if (Get-ChildItem -LiteralPath $stage.FullName -Force | Select-Object -First 1) {
+            throw 'The stored ranges do not have an archive prefix.'
+        }
+        [IO.File]::WriteAllText($anchor, $OutputStream.Length.ToString([Globalization.CultureInfo]::InvariantCulture))
+    }
+    if ((Get-Item -LiteralPath $anchor).Length -gt 20) { throw 'Invalid candidate range prefix.' }
+    [long]$offset = 0
+    if (![long]::TryParse([IO.File]::ReadAllText($anchor), [Globalization.NumberStyles]::None,
+            [Globalization.CultureInfo]::InvariantCulture, [ref]$offset) -or
+        $offset -gt $OutputStream.Length -or $ExpectedSize - $offset -lt 2) {
+        throw 'Invalid candidate range prefix.'
+    }
     $middle = $offset + [long][Math]::Floor(($ExpectedSize - $offset) / 2)
-    $stage = [IO.Directory]::CreateTempSubdirectory('studio-candidate-ranges-')
     $ranges = @(
         @{ start = $offset; end = $middle - 1; path = Join-Path $stage.FullName 'first.part' }
         @{ start = $middle; end = $ExpectedSize - 1; path = Join-Path $stage.FullName 'second.part' }
     )
-    # The workers run the same strict HTTP parser in separate PowerShell runspaces.
     $definitions = @(
         'function Read-DownloadBytes {', ${function:Read-DownloadBytes}.ToString(), '}',
         'function Copy-ArchiveRange {', ${function:Copy-ArchiveRange}.ToString(), '}'
     ) -join [Environment]::NewLine
-    try {
-        $results = @($ranges | ForEach-Object -ThrottleLimit 2 -Parallel {
-            $ErrorActionPreference = 'Stop'
+    $results = @($ranges | ForEach-Object -ThrottleLimit 2 -Parallel {
+        $ErrorActionPreference = 'Stop'
+        try {
+            . ([scriptblock]::Create($using:definitions))
+            $part = [IO.File]::Open($_.path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
             try {
-                . ([scriptblock]::Create($using:definitions))
-                $part = [IO.File]::Open($_.path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-                try {
+                $length = $_.end - $_.start + 1
+                if ($part.Length -gt $length) { throw 'Candidate range exceeds its expected length.' }
+                if ($part.Length -lt $length) {
                     Copy-ArchiveRange $part $using:ExpectedSize $using:ArtifactId -RangeStart $_.start -RangeEnd $_.end -Quiet
-                } finally { $part.Dispose() }
-                @{ ok = $true }
-            } catch { @{ ok = $false } }
-        })
-        if ($results.Count -ne 2 -or @($results | Where-Object { !$_.ok }).Count) {
-            throw 'Parallel candidate transfer failed. Retry without -ParallelCandidateDownload to resume the existing prefix.'
-        }
-        foreach ($range in $ranges) {
-            $part = Get-Item -LiteralPath $range.path -Force
-            if ($part.PSIsContainer -or ($part.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                $part.Length -ne ($range.end - $range.start + 1)) {
-                throw 'Unexpected candidate range length or cache entry.'
+                }
+            } finally {
+                try { $part.Flush($true) } finally { $part.Dispose() }
+            }
+            $true
+        } catch { $false }
+    })
+    if ($results.Count -ne 2 -or $results -contains $false) {
+        throw 'Parallel candidate transfer failed. Retry with -ParallelCandidateDownload to resume both stored ranges.'
+    }
+
+    # Verify the whole archive before copying the ranges over the original prefix.
+    $streams = @()
+    $matches = $false
+    try {
+        $sha = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
+        try {
+            Add-CandidateRangeDigest $sha $OutputStream $offset
+            foreach ($range in $ranges) {
+                $part = [IO.File]::OpenRead($range.path)
+                $streams += $part
+                $length = $range.end - $range.start + 1
+                if ($part.Length -ne $length) { throw 'Unexpected candidate range length.' }
+                Add-CandidateRangeDigest $sha $part $length
+            }
+            $matches = [Convert]::ToHexString($sha.GetHashAndReset()) -ieq $Digest
+        } finally { $sha.Dispose() }
+        if ($matches) {
+            $OutputStream.Position = $offset
+            foreach ($part in $streams) {
+                $part.Position = 0
+                $part.CopyTo($OutputStream)
             }
         }
-        $OutputStream.Position = $offset
-        foreach ($range in $ranges) {
-            $partStream = [IO.File]::OpenRead($range.path)
-            try { $partStream.CopyTo($OutputStream) } finally { $partStream.Dispose() }
-        }
     } finally {
-        foreach ($range in $ranges) { [IO.File]::Delete($range.path) }
-        [IO.Directory]::Delete($stage.FullName)
+        foreach ($part in $streams) { $part.Dispose() }
+    }
+    if (!$matches) {
+        Clear-CandidateRangeStage $StagePath
+        throw 'The candidate ranges did not match the approved SHA-256. The original prefix was kept.'
     }
 }
 
@@ -163,8 +234,10 @@ function Receive-Archive($Artifact, [string]$Directory, [switch]$Parallel) {
         $offset = $file.Length
         if ($offset -gt $expectedSize) { throw 'The cached archive exceeds its approved size.' }
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        if ($Parallel -and $expectedSize - $offset -ge 8MB) {
-            Copy-ParallelCandidateRanges $file $expectedSize $Artifact.id
+        $stagePath = "$path.ranges"
+        if ($Parallel -and $offset -lt $expectedSize -and
+            ($expectedSize - $offset -ge 8MB -or (Test-Path -LiteralPath $stagePath))) {
+            Copy-ParallelCandidateRanges $file $expectedSize $Artifact.id $stagePath $digest
         } elseif ($offset -lt $expectedSize) {
             Copy-ArchiveRange $file $expectedSize $Artifact.id
         }
@@ -175,6 +248,8 @@ function Receive-Archive($Artifact, [string]$Directory, [switch]$Parallel) {
         $file.Position = 0
         $actual = (Get-FileHash -InputStream $file -Algorithm SHA256).Hash
         if ($actual -ine $digest) { throw "The cached archive for artifact $($Artifact.id) does not match its approved SHA-256." }
+        try { Clear-CandidateRangeStage $stagePath }
+        catch { Write-Warning 'The archive is verified. Its range cache could not be safely cleared.' }
         $timer.Stop()
         [ordered]@{ id = $Artifact.id; path = $path; bytes = $expectedSize; sha256 = $digest;
             resumedAt = $offset; downloadedBytes = $expectedSize - $offset; downloadMs = $downloadMs; verifyMs = $timer.ElapsedMilliseconds }
