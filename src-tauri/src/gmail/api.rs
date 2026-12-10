@@ -103,6 +103,10 @@ pub async fn labels(client: &Client, base: &str, token: &str) -> Result<Value> {
         2 * 1024 * 1024,
     )
     .await?;
+    label_directory(&data)
+}
+
+fn label_directory(data: &Value) -> Result<Value> {
     let rows = data["labels"].as_array().ok_or("gmail_invalid_response")?;
     let mut labels = Vec::with_capacity(rows.len());
     for row in rows {
@@ -114,10 +118,34 @@ pub async fn labels(client: &Client, base: &str, token: &str) -> Result<Value> {
             .as_str()
             .filter(|name| !name.is_empty())
             .ok_or("gmail_invalid_response")?;
-        labels.push(json!({"id":id,"name":name}));
+        let mut label = json!({ "id": id, "name": name });
+        if let Some(label_type @ ("system" | "user")) = row["type"].as_str() {
+            label["type"] = json!(label_type);
+        }
+        labels.push(label);
     }
     Ok(json!(labels))
 }
+
+#[cfg(test)]
+mod label_directory_tests {
+    use super::*;
+
+    #[test]
+    fn label_metadata_keeps_provider_identity_type_and_legacy_shape() {
+        let raw = json!({ "labels": [
+            { "id": "INBOX", "name": "Inbox", "type": "system" },
+            { "id": "Label_12", "name": "Projects/Archive", "type": "user" },
+            { "id": "old", "name": "Cached", "other": true }
+        ] });
+        assert_eq!(label_directory(&raw).unwrap(), json!([
+            { "id": "INBOX", "name": "Inbox", "type": "system" },
+            { "id": "Label_12", "name": "Projects/Archive", "type": "user" },
+            { "id": "old", "name": "Cached" }
+        ]));
+    }
+}
+
 pub async fn list(
     client: &Client,
     base: &str,

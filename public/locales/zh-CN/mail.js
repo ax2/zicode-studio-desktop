@@ -12,6 +12,8 @@ export default {
   "Remove this account’s saved client password?": "移除本机保存的这个账号的客户端安全密码？",
   "Inbox": "收件箱",
   "Mailbox folders": "邮箱文件夹",
+  "Collapse {folder}": "折叠 {folder}",
+  "Expand {folder}": "展开 {folder}",
   "{name} ({id})": "{name}（{id}）",
   "Message list": "邮件列表",
   "Reading pane": "阅读区",

@@ -41,8 +41,17 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   padding-inline-start: var(--space-3);
 }
 .mail-inbox-back, .mail-inbox-directory .mail-directory-picker { display: none; }
-.mail-directory-list { list-style: none; margin: var(--space-2) 0; padding: 0; }
-.mail-directory-list .ui-button {
+.mail-directory-list, .mail-directory-list ul { list-style: none; padding: 0; }
+.mail-directory-list { margin: var(--space-2) 0; }
+.mail-directory-list ul { padding-inline-start: var(--space-3); }
+.mail-directory-item {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mail-directory-item[data-branch] { grid-template-columns: auto minmax(0, 1fr); }
+.mail-local .mail-directory-toggle { margin-inline: 0; }
+.mail-directory-list .mail-directory-open {
   display: grid;
   gap: var(--space-1);
   justify-items: start;

@@ -19,7 +19,7 @@ export function gmailReplyNeedsRefresh(reason: unknown): boolean {
 type Grant = { connected: boolean; read?: boolean; send?: boolean; needsReconnect?: boolean };
 type Message = { id: string; from: string; subject: string; date: string; snippet: string };
 type Page = { items: Message[]; nextCursor: string | null };
-type Label = {id:string; name:string};
+type Label = {id:string; name:string; type?:string};
 type Body = Message & { plainText: string | null; html?: string | null; attachments?: Attachment[] };
 const none: Grant = { connected: false };
 
@@ -409,7 +409,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     </div>}
     <fieldset disabled={Boolean(busy)}><legend>{t("Inbox")}</legend>
       <MailInboxLayout
-        directory={<MailboxDirectory label={t("Gmail label")} directories={labels} current={label} onSelect={id => load(false, null, id)}>
+        directory={<MailboxDirectory provider="gmail" label={t("Gmail label")} directories={labels} current={label} onSelect={id => load(false, null, id)}>
           <button className="ui-button" type="button" disabled={!grant.read} onClick={refreshLabels}>{t("Refresh Gmail labels")}</button>
           {cachedLabelsFailed && <>
             <p role="status">{t("Could not read saved Gmail labels.")}</p>
