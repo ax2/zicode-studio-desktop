@@ -1238,6 +1238,7 @@ async function openBrowserDraftConversation({ target: source, isCurrent }) {
 
 const browserApp = setupBrowserApp({
   modelGateway: config,
+  onOpenCommandPalette: options => commandPaletteHandle.open(options),
   notify: notifications.notify, getTarget: () => target, onPrepareDraft: projectChatDraftHandoff,
   canOpenDraftConversation: canOpenBrowserDraftConversation, openDraftConversation: openBrowserDraftConversation,
   onTranslateSelection: (text, provenance) => translationNavigation.open(text, { historyMode: "push" }, undefined, provenance),

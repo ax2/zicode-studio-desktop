@@ -13,7 +13,7 @@ import {
 import { runWithRecent, type ToolAccessScope, type ToolAccessStore } from "./tool-access";
 
 export interface CommandPaletteHandle {
-  open(): void;
+  open(options?: { onRestoreFocus?: () => void }): void;
   close(options?: { restoreFocus?: boolean }): void;
 }
 
@@ -60,6 +60,7 @@ export function setupCommandPalette({
 
   const root: Root = createRoot(container);
   let previousFocus: HTMLElement | null = null;
+  let nativeFocusRestore: (() => void) | undefined;
   let openGeneration = 0;
   let openedScope: ToolAccessScope | undefined;
   let composingTarget: EventTarget | null = null;
@@ -71,11 +72,15 @@ export function setupCommandPalette({
     flushSync(() => {
       root.render(null);
     });
-    if (restoreFocus) {
-      restorePaletteFocus(previousFocus, trigger);
-    }
+    const focus = previousFocus;
+    const restoreNativeFocus = nativeFocusRestore;
     previousFocus = null;
     openedScope = undefined;
+    nativeFocusRestore = undefined;
+    if (restoreFocus) {
+      restorePaletteFocus(focus, trigger);
+      restoreNativeFocus?.();
+    }
   }
 
   function runCommand(command: PaletteCommand, scope?: ToolAccessScope) {
@@ -83,9 +88,10 @@ export function setupCommandPalette({
     void runWithRecent(command, accessStore, scope).catch(onError);
   }
 
-  function open() {
+  function open({ onRestoreFocus }: { onRestoreFocus?: () => void } = {}) {
     if (!panel.classList.contains("hidden")) return;
     composingTarget = null;
+    nativeFocusRestore = onRestoreFocus;
     const activeToolApi = getToolApi?.() ?? toolApi;
     const scope = getScope?.();
     const fixedScope = scope ? { sceneId: scope.sceneId, workspaceId: scope.workspaceId } : undefined;
@@ -120,7 +126,7 @@ export function setupCommandPalette({
     (container.querySelector(".command-palette-search") as HTMLElement | null)?.focus();
   }
 
-  trigger.addEventListener("click", open);
+  trigger.addEventListener("click", () => open());
   backdrop.addEventListener("click", () => close());
   window.addEventListener("zicode:tool-target-changed", () => {
     if (panel.classList.contains("hidden")) return;
