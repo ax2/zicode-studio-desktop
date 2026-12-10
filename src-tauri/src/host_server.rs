@@ -108,8 +108,6 @@ use watch_routes::{
     add_watch_http, check_watch_http, list_watch_http, remove_watch_http, update_watch_http,
 };
 use websocket_session::{websocket_upgrade, websocket_upgrade_public};
-#[cfg(test)]
-use websocket_session::websocket_origin_allowed;
 
 use crate::artifact_store::{ArtifactDocument, ArtifactDraft, ArtifactError, ArtifactStore};
 use crate::host_data::{HostDataError, HostDataPlane};
@@ -126,7 +124,6 @@ use crate::remote_tls::PreparedRemoteTlsListener;
 use crate::runtime_coordinator::{RuntimeStatus, RuntimeTarget};
 use axum::body::Body;
 use axum::body::Bytes;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Json, State};
 use axum::extract::Query;
 use axum::http::header::{CACHE_CONTROL, PRAGMA};
@@ -158,7 +155,6 @@ const MAX_ATTACHMENT_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IDPHOTO_HTTP_BODY_BYTES: usize = 20 * 1024 * 1024;
 const MAX_DOCUMENT_HTTP_BODY_BYTES: usize = 50 * 1024 * 1024;
 const MAX_BACKUP_HTTP_BODY_BYTES: usize = 70 * 1024 * 1024;
-const MAX_WS_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 const PLUGIN_BROKER_TOKEN_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone)]
@@ -3821,110 +3817,6 @@ async fn resolve_workspace(
     Ok(Json(json!({ "workspaceId": workspace_id })))
 }
 
-/// Send one runtime frame to the session: over the P2P DataChannel when a
-/// P2P connection is live, otherwise over the WebSocket. Signaling frames
-/// (`p2p_*`) always stay on the WebSocket.
-async fn send_runtime_frame(
-    socket: &mut WebSocket,
-    p2p: &Option<Arc<crate::p2p::P2pAnswerer>>,
-    value: &Value,
-) -> bool {
-    let text = value.to_string();
-    if let Some(answerer) = p2p {
-        if answerer.is_connected() {
-            return answerer.send(text.into_bytes()).await.is_ok();
-        }
-    }
-    socket.send(Message::Text(text.into())).await.is_ok()
-}
-
-/// Route one inbound runtime frame (from the WebSocket or a P2P DataChannel)
-/// through the host router and send the response back over the active data
-/// sink. Returns `Err(())` when the sink is gone.
-async fn process_runtime_frame(
-    state: &Arc<HostState>,
-    client_id: &str,
-    subscriptions: &mut HashSet<RuntimeTarget>,
-    frame: Value,
-    socket: &mut WebSocket,
-    p2p: &Option<Arc<crate::p2p::P2pAnswerer>>,
-) -> Result<(), ()> {
-    let request_id = frame
-        .get("requestId")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let routed = state
-        .router
-        .lock()
-        .map_err(|_| ("router_unavailable", "Host router unavailable".to_string()))
-        .and_then(|router| {
-            router
-                .route(client_id, &frame)
-                .map_err(|error| (error.code, error.message))
-        });
-    let mut after_response = Vec::new();
-    let response = match routed {
-        Ok(RoutedAction::Subscribe {
-            request_id, target, ..
-        }) => match serde_json::from_value::<RuntimeTarget>(target) {
-            Ok(target) => {
-                subscriptions.insert(target.clone());
-                let owns_session = state
-                    .session_owners
-                    .lock()
-                    .map(|mut owners| {
-                        owners
-                            .entry(target.clone())
-                            .or_insert_with(|| client_id.to_string())
-                            == client_id
-                    })
-                    .unwrap_or(false);
-                if owns_session {
-                    if let Ok(pending) = state.runtimes.pending_extension_ui(&target) {
-                        after_response.extend(pending.into_iter().map(runtime_event_frame));
-                    }
-                }
-                Ok(json!({ "type": "runtime_subscribed", "requestId": request_id }))
-            }
-            Err(_) => Err(("invalid_target", "Runtime target is invalid".into())),
-        },
-        Ok(action) => dispatch(action, state).await,
-        Err((code, message)) => Err((code, message)),
-    };
-    let outgoing = match response {
-        Ok(value) => value,
-        Err((code, message)) => structured_error(request_id.as_deref(), code, &message),
-    };
-    if !send_runtime_frame(socket, p2p, &outgoing).await {
-        return Err(());
-    }
-    for replay in after_response {
-        if !send_runtime_frame(socket, p2p, &replay).await {
-            return Err(());
-        }
-    }
-    Ok(())
-}
-
-fn extension_ui_requires_owner(event: &Value) -> bool {
-    if event.get("type").and_then(Value::as_str) != Some("extension_ui_request") {
-        return false;
-    }
-    matches!(
-        event.get("method").and_then(Value::as_str),
-        Some("select" | "confirm" | "input" | "editor")
-    )
-}
-
-fn runtime_event_frame(event: crate::native_pi_manager::NativeRuntimeEvent) -> Value {
-    json!({
-        "type": "runtime_event",
-        "target": event.target,
-        "sequence": event.sequence,
-        "event": event.event,
-    })
-}
-
 fn annotate_live_sessions(sessions: &mut Value, statuses: Vec<RuntimeStatus>) {
     let Some(items) = sessions.as_array_mut() else {
         return;
@@ -5692,29 +5584,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-async fn send_error(
-    socket: &mut WebSocket,
-    request_id: Option<&str>,
-    code: &'static str,
-    message: &str,
-) -> Result<(), axum::Error> {
-    socket
-        .send(Message::Text(
-            structured_error(request_id, code, message)
-                .to_string()
-                .into(),
-        ))
-        .await
-}
-
-fn structured_error(request_id: Option<&str>, code: &'static str, message: &str) -> Value {
-    json!({
-        "type": "error",
-        "requestId": request_id,
-        "error": { "code": code, "message": message },
-    })
-}
-
 fn now_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -5725,8 +5594,7 @@ fn now_seconds() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        extension_ui_requires_owner, is_public_ip, lan_qr_issuer_allowed,
-        messages_from_entries_response, websocket_origin_allowed, HostServer,
+        is_public_ip, lan_qr_issuer_allowed, messages_from_entries_response, HostServer,
     };
     use crate::metadata_store::MetadataStore;
     use crate::native_pi_manager::NativePiManager;
@@ -5734,7 +5602,6 @@ mod tests {
     use crate::runtime_coordinator::RuntimeTarget;
     use futures_util::{SinkExt, StreamExt};
     use serde_json::{json, Value};
-    use std::collections::HashSet;
     use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
     use std::path::Path;
@@ -5761,30 +5628,6 @@ mod tests {
     }
 
     #[test]
-    fn requires_an_exact_allowed_origin_for_remote_websockets() {
-        let allowed = HashSet::from([
-            "http://127.0.0.1:57620".to_string(),
-            "https://192.168.1.20:57621".to_string(),
-        ]);
-        let remote = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42));
-        let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
-        let mut headers = axum::http::HeaderMap::new();
-
-        assert!(websocket_origin_allowed(loopback, &headers, &allowed));
-        assert!(!websocket_origin_allowed(remote, &headers, &allowed));
-        headers.insert(
-            axum::http::header::ORIGIN,
-            "https://192.168.1.20:57621".parse().unwrap(),
-        );
-        assert!(websocket_origin_allowed(remote, &headers, &allowed));
-        headers.insert(
-            axum::http::header::ORIGIN,
-            "https://192.168.1.20:57621.evil.example".parse().unwrap(),
-        );
-        assert!(!websocket_origin_allowed(remote, &headers, &allowed));
-    }
-
-    #[test]
     fn only_a_loopback_desktop_client_may_issue_mobile_qr_credentials() {
         assert!(lan_qr_issuer_allowed(IpAddr::V4(Ipv4Addr::LOCALHOST)));
         assert!(lan_qr_issuer_allowed(IpAddr::V6(
@@ -5793,22 +5636,6 @@ mod tests {
         assert!(!lan_qr_issuer_allowed(IpAddr::V4(Ipv4Addr::new(
             192, 168, 1, 20
         ))));
-    }
-
-    #[test]
-    fn only_blocking_extension_ui_requests_require_the_session_owner() {
-        assert!(extension_ui_requires_owner(&json!({
-            "type": "extension_ui_request",
-            "method": "select"
-        })));
-        assert!(!extension_ui_requires_owner(&json!({
-            "type": "extension_ui_request",
-            "method": "notify",
-            "message": "{\"__picotConfig\":\"cfg-1\",\"ok\":true}"
-        })));
-        assert!(!extension_ui_requires_owner(&json!({
-            "type": "agent_start"
-        })));
     }
 
     #[test]
