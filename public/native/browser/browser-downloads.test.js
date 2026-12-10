@@ -31,6 +31,36 @@ it("does not approve automatically, preserves the focused row during progress, a
   expect(dialog.querySelector('[data-download-id="one"]')).toBe(row); expect(document.activeElement).toBe(cancel);
   expect(row.querySelector("progress").value).toBe(54); expect(row.textContent).toContain("54 B / 100 B");
 });
+it("keeps download history and the explicit chooser usable when the default folder is unavailable", async () => {
+  const unavailable = "Downloads folder is unavailable. Choose a save location instead.";
+  const requests = [];
+  const invoke = vi.fn(async (_, { request }) => {
+    requests.push(request);
+    if (request.kind === "downloadSave") throw Error(unavailable);
+    if (request.kind === "downloadChoose") return null;
+    return { ...page([item("new"), item("completed", "completed", 100)]), directory: null };
+  });
+  const dialog = showBrowserDownloads({ invoke });
+  await tick();
+  const waiting = dialog.querySelector('[data-download-id="new"]');
+  const completed = dialog.querySelector('[data-download-id="completed"]');
+  expect(completed.textContent).toContain(t("Download complete"));
+  expect(dialog.textContent).toContain(t(unavailable));
+  expect(dialog.textContent).not.toContain(t("Default download location") + ": null");
+  const save = getByRole(waiting, "button", { name: t("Save to Downloads") });
+  const choose = getByRole(waiting, "button", { name: t("Choose save location") });
+  save.click();
+  await tick();
+  expect(getByRole(dialog, "status").textContent).toBe(t(unavailable));
+  expect(requests.filter(({ kind }) => kind === "downloadChoose")).toHaveLength(0);
+  choose.click();
+  await tick();
+  expect(requests).toContainEqual({ kind: "downloadChoose", id: "new" });
+  expect(dialog.querySelector('[data-download-id="new"]')).toBe(waiting);
+  expect(waiting.textContent).toContain(t("Waiting to save"));
+  expect(dialog.querySelector('[data-download-id="completed"]')).toBe(completed);
+});
+
 it("pauses and continues the same live download without replacing its row or progress", async () => {
   let state = "downloading";
   const calls = [];

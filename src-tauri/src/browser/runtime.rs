@@ -355,9 +355,13 @@ pub(super) fn execute_with_local_pdf(
             Request::DownloadLive => return serde_json::to_value(browser.engine.downloads.list()).map_err(|e| e.to_string()),
             Request::DownloadName { id } => return Ok(json!(browser.engine.downloads.name(&id)?)),
             Request::DownloadSave { id } => {
-                let directory = window.app_handle().path().download_dir().map_err(|e| e.to_string())?;
-                let path = super::engine::native_downloads::files::default_target(&directory, &browser.engine.downloads.name(&id)?)?;
-                browser.engine.downloads.save(&id, &path)?;
+                use super::{
+                    download_commands::default_download_directory,
+                    engine::native_downloads::files::DEFAULT_FOLDER_UNAVAILABLE,
+                };
+                let directory = default_download_directory(window.app_handle())
+                    .ok_or(DEFAULT_FOLDER_UNAVAILABLE)?;
+                browser.engine.downloads.save_in_default_folder(&id, &directory)?;
             },
             Request::DownloadCancel { id } => browser.engine.downloads.cancel(&id)?,
             Request::DownloadPause { id } => browser.engine.downloads.set_paused(&id, true)?,
