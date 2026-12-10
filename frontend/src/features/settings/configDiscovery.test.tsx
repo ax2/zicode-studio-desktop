@@ -1,0 +1,165 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { t } from "../../shared/i18n";
+import { ConfigTab } from "./ConfigTab";
+import { type ConfigGatewayResult, createConfigStore } from "./configStore";
+import { createSettingsWidgetsStore } from "./settingsWidgetsStore";
+
+vi.mock("@earendil-works/pi-coding-agent", () => ({
+  createAgentSession: vi.fn(),
+  ModelRuntime: { create: vi.fn() },
+  SessionManager: { inMemory: vi.fn() },
+}));
+
+it("retries a loopback catalog without losing channel name, model details, or settings", async () => {
+  const root = mkdtempSync(join(tmpdir(), "studio-model-catalog-"));
+  const agent = join(root, "agent");
+  mkdirSync(agent);
+  const requests: string[] = [];
+  let acceptCatalog = false;
+  const catalog = createServer((request, response) => {
+    requests.push(`${request.method} ${request.url}`);
+    if (!acceptCatalog) {
+      response.writeHead(407).end();
+    } else {
+      response.writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ data: [{ id: "fixture-existing" }, { id: "fixture-added" }] }));
+    }
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      catalog.once("error", reject);
+      catalog.listen(0, "127.0.0.1", resolve);
+    });
+    const address = catalog.address();
+    if (!address || typeof address === "string") throw new Error("Fixture listener missing");
+    vi.resetModules();
+    vi.stubEnv("PI_CODING_AGENT_DIR", agent);
+    vi.stubEnv("PI_DESKTOP_DATA_DIR", root);
+    vi.stubEnv("PI_DESKTOP_INSTANCE_DIR", join(root, "instance"));
+    vi.stubEnv("PI_DESKTOP_WORKSPACE_DIR", root);
+    vi.stubEnv("PI_DESKTOP_SCENE_ID", "programming");
+    vi.stubEnv("PI_DESKTOP_CREDENTIAL_BROKER", "");
+    const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url !== `${baseUrl}/models`) throw new Error("Fixture permits only its own local catalog");
+      return new Promise<Response>((resolve, reject) => {
+        const req = httpRequest(url, { method: init.method, headers: init.headers as Record<string, string> }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", chunk => { chunks.push(chunk); });
+          res.on("end", () => resolve(new Response(Buffer.concat(chunks).toString("utf8"), { status: res.statusCode })));
+        });
+        req.on("error", reject);
+        req.end();
+      });
+    });
+    const { handlePicotConfig } = await import("../../../../extensions/picot-config");
+    const credentials = vi.fn(async () => { throw new Error("No credential access in this fixture"); });
+    const ctx = { modelRegistry: {
+      getAll: () => [], getAvailable: () => [], getApiKeyForProvider: credentials,
+      getProviderAuthStatus: () => ({ configured: false }),
+      getProviderDisplayName: (provider: string) => provider,
+      refresh: () => undefined,
+    } };
+    const provider = "loopback-fixture";
+    const existing = { id: "fixture-existing", name: "Existing local model", contextWindow: 32000, maxTokens: 1024,
+      cost: { input: 1, output: 3, cacheRead: 0.5 }, reasoning: true };
+    const created = await handlePicotConfig("save_provider_channel", {
+      provider, displayName: "Retain this channel title", api: "openai-completions",
+      baseUrl, authHeader: false, models: [existing],
+    }, ctx);
+    expect(created.ok).toBe(true);
+    const settings = join(agent, "settings.json");
+    const defaults = JSON.stringify({ defaultProvider: provider, defaultModel: existing.id });
+    writeFileSync(settings, defaults);
+    expect((await handlePicotConfig("set_model_visibility", { provider, modelId: existing.id, visible: false }, ctx)).ok).toBe(true);
+    const visibility = join(agent, "picot-models.json");
+    const originalVisibility = readFileSync(visibility, "utf8");
+    const config = join(agent, "models.json");
+    const original = readFileSync(config, "utf8");
+
+    const store = createConfigStore({ configGateway: {
+      call: (op, params) => handlePicotConfig(op, (params ?? {}) as Record<string, unknown>, ctx) as Promise<ConfigGatewayResult>,
+    } });
+    await store.getState().loadChannels();
+    render(<ConfigTab store={store} widgets={createSettingsWidgetsStore()} />);
+    const discover = screen.getByRole<HTMLButtonElement>("button", { name: t("Discover models") });
+    fireEvent.click(discover);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/代理|proxy/i);
+    expect(readFileSync(config, "utf8")).toBe(original);
+
+    await waitFor(() => expect(discover.disabled).toBe(false));
+    acceptCatalog = true;
+    fireEvent.click(screen.getByRole("button", { name: t("Discover models") }));
+    await waitFor(() => expect(requests).toEqual(["GET /v1/models", "GET /v1/models"]));
+    const name = await screen.findByLabelText<HTMLInputElement>(t("Display name"));
+    const displayedName = name.value;
+    const form = name.form;
+    const details = form?.querySelector<HTMLTextAreaElement>("#provider-channel-model-details");
+    if (!form || !details) throw new Error("Discovery editor fields not found");
+    const displayedDetails = details.value;
+    fireEvent.submit(form);
+    await waitFor(() => expect(store.getState().channelEditor).toBeNull());
+    const stored = JSON.parse(readFileSync(config, "utf8")).providers[provider];
+    expect(stored.displayName).toBe("Retain this channel title");
+    expect(displayedName).toBe(stored.displayName);
+    expect(JSON.parse(displayedDetails)[existing.id]).toMatchObject({ contextWindow: 32000, cost: { input: 1, output: 3 } });
+    expect(stored.models).toEqual([JSON.parse(original).providers[provider].models[0], { id: "fixture-added" }]);
+    expect(readFileSync(settings, "utf8")).toBe(defaults);
+    expect(readFileSync(visibility, "utf8")).toBe(originalVisibility);
+    expect(requests).toEqual(["GET /v1/models", "GET /v1/models"]);
+    expect(credentials).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    catalog.closeAllConnections();
+    await new Promise<void>((resolve) => catalog.close(() => resolve()));
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("allows replacing an existing preset key and keeps distinct retry errors without writing credentials", async () => {
+  const syntheticKey = "synthetic-rejected-key";
+  const channel = { provider: "deepseek-studio", baseUrl: "https://api.deepseek.com", api: "openai-completions",
+    authHeader: true, revision: "existing-fixture-revision", configured: true };
+  const attempts: unknown[] = [];
+  const invoke = vi.fn(async () => null);
+  const store = createConfigStore({ invoke, configGateway: {
+    async call(op, params) {
+      if (op === "list_provider_channels") return { ok: true, data: { channels: [channel] } };
+      if (op !== "configure_provider_preset") throw new Error("Unexpected network operation");
+      attempts.push(params);
+      return { ok: false, error: attempts.length === 1 ? "Model catalog request failed (401)." : "model_catalog_proxy_unreachable" };
+    },
+  } });
+  try {
+    await store.getState().loadChannels();
+    render(<ConfigTab store={store} widgets={createSettingsWidgetsStore()} />);
+    fireEvent.click(screen.getByRole("button", { name: t("Set up {provider}").replace("{provider}", "DeepSeek") }));
+    const key = screen.getByLabelText<HTMLInputElement>(new RegExp(t("API key"), "i"));
+    expect(key.type).toBe("password");
+    expect(key.required).toBe(true);
+    expect(key.value).toBe("");
+    fireEvent.change(key, { target: { value: syntheticKey } });
+    const submit = () => screen.getByRole<HTMLButtonElement>("button", { name: t("Save and load models") });
+    fireEvent.click(submit());
+    await screen.findByText(/401/);
+    expect(key.value).toBe(syntheticKey);
+    await waitFor(() => expect(submit().disabled).toBe(false));
+    fireEvent.click(submit());
+    await screen.findByText(t("The model catalog could not connect through the proxy. Check model settings and start a new Pi session after changing the proxy."));
+    expect(key.value).toBe(syntheticKey);
+    expect(attempts).toEqual(Array.from({ length: 2 }, () => ({
+      provider: channel.provider, apiKey: syntheticKey, expectedRevision: channel.revision,
+    })));
+    expect(invoke).not.toHaveBeenCalled();
+    expect(store.getState().channels).toEqual([channel]);
+  } finally {
+    cleanup();
+  }
+});
