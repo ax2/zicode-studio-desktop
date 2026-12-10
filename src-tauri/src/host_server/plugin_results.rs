@@ -507,7 +507,7 @@ pub(super) async fn prepare(
     let write_guard = write_gate
         .lock()
         .map_err(|_| rejected("result_store_unavailable"))?;
-    if *write_guard {
+    if write_guard.closed {
         return Err(rejected("result_workspace_closed"));
     }
     let registry = state
@@ -549,7 +549,7 @@ pub(super) async fn commit(
     let write_guard = write_gate
         .lock()
         .map_err(|_| rejected("result_store_unavailable"))?;
-    if *write_guard {
+    if write_guard.closed {
         return Err(rejected("result_workspace_closed"));
     }
     let registry = state

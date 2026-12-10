@@ -159,7 +159,7 @@ impl CapabilityBroker {
         registry: &PluginRegistry,
         invocation: CapabilityInvocation,
     ) -> Result<Value, CapabilityError> {
-        self.invoke_cancellable(registry, invocation, None)
+        self.invoke_cancellable(registry, invocation, None, None)
     }
 
     pub fn invoke_cancellable(
@@ -167,6 +167,7 @@ impl CapabilityBroker {
         registry: &PluginRegistry,
         invocation: CapabilityInvocation,
         cancelled: Option<&AtomicBool>,
+        watch_generation: Option<uuid::Uuid>,
     ) -> Result<Value, CapabilityError> {
         let started = Instant::now();
         let input_bytes = serde_json::to_vec(&invocation.input).map_err(|_| {
@@ -223,7 +224,7 @@ impl CapabilityBroker {
                 "This invocation is already running",
             ))
         } else if let Some(key) = &cache_key {
-            self.invoke_cached(registry, &invocation, key, &request_hash, cancelled)
+            self.invoke_cached(registry, &invocation, key, &request_hash, cancelled, watch_generation)
         } else {
             self.invoke_uncached(registry, &invocation, cancelled)
         };
@@ -251,8 +252,7 @@ impl CapabilityBroker {
         outcome
     }
 
-    fn current_capability(
-        &self,
+    pub(crate) fn current_capability(
         registry: &PluginRegistry,
         invocation: &CapabilityInvocation,
     ) -> Result<PluginCapabilityDescriptor, CapabilityError> {
@@ -291,7 +291,7 @@ impl CapabilityBroker {
         invocation: &CapabilityInvocation,
         cancelled: Option<&AtomicBool>,
     ) -> Result<Value, CapabilityError> {
-        let capability = self.current_capability(registry, invocation)?;
+        let capability = Self::current_capability(registry, invocation)?;
         validate_value(&capability.input_schema, &invocation.input, "$")?;
         let result = self.dispatch(registry, &capability, invocation, cancelled)?;
         let output = serde_json::to_vec(&result).map_err(|_| {
@@ -392,9 +392,10 @@ impl CapabilityBroker {
             ("com.zicode.watch", "watch.add") => {
                 self.add_watch(&invocation.workspace_id, &invocation.input)
             }
-            ("com.zicode.watch", "watch.check") => {
-                self.check_watch(&invocation.workspace_id, &invocation.input)
-            }
+            ("com.zicode.watch", "watch.check") => Err(CapabilityError::new(
+                "capability_unavailable",
+                "Web Watch checks require a scoped Host call",
+            )),
             ("com.zicode.ocr", "ocr.text") => {
                 self.extract_text(&invocation.workspace_id, &invocation.input)
             }
@@ -593,22 +594,6 @@ impl CapabilityBroker {
             CapabilityError::new(
                 "serialization_failed",
                 format!("Cannot serialize watch item: {error}"),
-            )
-        })
-    }
-
-    fn check_watch(&self, workspace_id: &str, input: &Value) -> Result<Value, CapabilityError> {
-        let workspace_root = self.workspace_root(workspace_id)?;
-        let id = input
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| CapabilityError::new("invalid_parameters", "Watch id is required"))?;
-        let result = crate::web_watch::check(&workspace_root, id)
-            .map_err(|error| CapabilityError::new("check_failed", error))?;
-        serde_json::to_value(result).map_err(|error| {
-            CapabilityError::new(
-                "serialization_failed",
-                format!("Cannot serialize watch result: {error}"),
             )
         })
     }
@@ -1050,7 +1035,7 @@ mod tests {
         let flag = std::sync::atomic::AtomicBool::new(true);
         assert_eq!(
             broker
-                .invoke_cancellable(&registry, invocation.clone(), Some(&flag))
+                .invoke_cancellable(&registry, invocation.clone(), Some(&flag), None)
                 .unwrap_err()
                 .code,
             "worker_cancelled"
@@ -1061,7 +1046,7 @@ mod tests {
         assert!(!audit.contains("private-cancel-test-input"));
         flag.store(false, std::sync::atomic::Ordering::Release);
         assert!(broker
-            .invoke_cancellable(&registry, invocation, Some(&flag))
+            .invoke_cancellable(&registry, invocation, Some(&flag), None)
             .is_ok());
         assert_eq!(broker.idempotency.len(), 1);
         drop(broker);

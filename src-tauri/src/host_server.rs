@@ -190,6 +190,8 @@ struct HostState {
     plugins: Mutex<PluginRegistry>,
     plugin_catalog_search_slots: Arc<tokio::sync::Semaphore>,
     capability_broker: Mutex<CapabilityBroker>,
+    #[cfg(test)]
+    watch_fetch: Mutex<Option<watch_routes::WatchFetch>>,
     plugin_calls: plugin_call_lifecycle::Calls,
     manual_tool_calls: manual_tool_calls::Calls,
     plugin_results: Mutex<plugin_results::Store>,
@@ -215,17 +217,23 @@ struct HostState {
 }
 
 #[derive(Default)]
-struct WorkspaceWriteGates(Mutex<HashMap<String, Arc<Mutex<bool>>>>);
+struct WorkspaceWriteState {
+    closed: bool,
+    generation: uuid::Uuid,
+}
+
+#[derive(Default)]
+struct WorkspaceWriteGates(Mutex<HashMap<String, Arc<Mutex<WorkspaceWriteState>>>>);
 
 impl WorkspaceWriteGates {
-    fn gate(&self, workspace_id: &str) -> Result<Arc<Mutex<bool>>, String> {
+    fn gate(&self, workspace_id: &str) -> Result<Arc<Mutex<WorkspaceWriteState>>, String> {
         let mut gates = self
             .0
             .lock()
             .map_err(|_| "Workspace write gates are unavailable".to_string())?;
         Ok(gates
             .entry(workspace_id.to_owned())
-            .or_insert_with(|| Arc::new(Mutex::new(false)))
+            .or_default()
             .clone())
     }
 }
@@ -535,6 +543,8 @@ impl HostServer {
             plugins: Mutex::new(plugins),
             plugin_catalog_search_slots: Arc::new(tokio::sync::Semaphore::new(4)),
             capability_broker: Mutex::new(capability_broker),
+            #[cfg(test)]
+            watch_fetch: Mutex::new(None),
             plugin_calls: plugin_call_lifecycle::Calls::default(),
             manual_tool_calls: manual_tool_calls::Calls::default(),
             plugin_results: Mutex::new(plugin_results::Store::default()),
@@ -1187,14 +1197,15 @@ impl HostServer {
     /// folder as a workspace after startup.
     pub fn register_workspace(&self, workspace_id: &str, root: PathBuf) -> Result<(), String> {
         let gate = self.state.workspace_write_gates.gate(workspace_id)?;
-        let mut closed = gate
+        let mut workspace = gate
             .lock()
             .map_err(|_| "Workspace write gate is unavailable".to_string())?;
         self.state
             .data
             .register_workspace(workspace_id, root)
             .map_err(|error| format!("Cannot register workspace: {error:?}"))?;
-        *closed = false;
+        workspace.generation = uuid::Uuid::new_v4();
+        workspace.closed = false;
         Ok(())
     }
 
@@ -1205,10 +1216,11 @@ impl HostServer {
             return Err("Invalid workspace ID".into());
         }
         let gate = self.state.workspace_write_gates.gate(workspace_id)?;
-        let mut closed = gate
+        let mut workspace = gate
             .lock()
             .map_err(|_| "Workspace write gate is unavailable".to_string())?;
-        *closed = true;
+        workspace.generation = uuid::Uuid::new_v4();
+        workspace.closed = true;
         let mut runtime_ids = self
             .state
             .runtimes
@@ -6781,22 +6793,24 @@ mod tests {
             .unwrap()
             .values()
             .all(|token| token.target.workspace_id != first_workspace));
-        assert!(*host
+        assert!(host
             .state
             .workspace_write_gates
             .gate(&first_workspace)
             .unwrap()
             .lock()
-            .unwrap());
+            .unwrap()
+            .closed);
         host.register_workspace(&first_workspace, temp.join(&first_workspace))
             .unwrap();
-        assert!(!*host
+        assert!(!host
             .state
             .workspace_write_gates
             .gate(&first_workspace)
             .unwrap()
             .lock()
-            .unwrap());
+            .unwrap()
+            .closed);
 
         drop(store);
         host.stop_and_wait().await.unwrap();

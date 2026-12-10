@@ -6,9 +6,12 @@ fn replay(
     registry: &PluginRegistry,
     request: &CapabilityInvocation,
 ) -> Result<Value, CapabilityError> {
-    match broker.prepare_worker_invocation(registry, request.clone(), &AtomicBool::new(false)) {
+    match broker.prepare_worker_invocation(registry, request.clone(), &AtomicBool::new(false), None)
+    {
         Dispatch::Complete(result) => result,
-        Dispatch::Worker(_) => panic!("Cache replay must never spawn another Worker"),
+        Dispatch::Worker(_) | Dispatch::Watch(_) => {
+            panic!("Cache replay must never start another job")
+        }
     }
 }
 

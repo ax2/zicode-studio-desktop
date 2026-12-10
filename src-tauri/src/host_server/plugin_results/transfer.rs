@@ -365,6 +365,7 @@ fn commit_blocking(state: Arc<HostState>, request: Commit) -> Result<Json<Value>
                 input: mapped,
             },
             &cancelled,
+            None,
         );
         (
             result_id,
@@ -378,6 +379,11 @@ fn commit_blocking(state: Arc<HostState>, request: Commit) -> Result<Json<Value>
     // A slow or failed guest must not hold the registry, broker, or result store.
     let result = match dispatch {
         Dispatch::Complete(outcome) => outcome,
+        // Transfer proof accepts WASI targets only.
+        Dispatch::Watch(_) => Err(CapabilityError {
+            code: "result_profile_unsupported",
+            message: "Web Watch is a Host capability".into(),
+        }),
         Dispatch::Worker(mut job) => {
             let outcome = job.execute(&cancelled);
             let registry = state

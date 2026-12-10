@@ -14,9 +14,10 @@ impl HostServer {
             return Err("notes_sync_task_unavailable".into());
         }
         let gate = self.state.workspace_write_gates.gate(workspace)?;
-        if *gate
+        if gate
             .lock()
             .map_err(|_| "notes_sync_workspace_unavailable")?
+            .closed
         {
             return Err("notes_sync_workspace_unavailable".into());
         }
@@ -90,9 +91,10 @@ impl HostServer {
             return Err("notes_sync_task_unavailable".into());
         }
         let gate = self.state.workspace_write_gates.gate(workspace_id)?;
-        if *gate
+        if gate
             .lock()
             .map_err(|_| "notes_sync_workspace_unavailable")?
+            .closed
         {
             return Err("notes_sync_workspace_unavailable".into());
         }

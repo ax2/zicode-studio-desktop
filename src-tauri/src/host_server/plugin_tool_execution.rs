@@ -116,6 +116,14 @@ pub(super) async fn invoke(
                 message: "Plugin call cancelled before execution".into(),
             }));
         }
+        let watch_gate = (plugin_id == watch_routes::WATCH_PLUGIN_ID
+            && request.tool_name == "watch_check")
+            .then(|| watch_routes::watch_workspace_gate(&state, &record.target.workspace_id))
+            .transpose()?;
+        let watch_workspace = watch_gate
+            .as_deref()
+            .map(watch_routes::lock_watch_workspace)
+            .transpose()?;
         let registry = state.plugins.lock().map_err(|_| {
             plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
         })?;
@@ -177,12 +185,42 @@ pub(super) async fn invoke(
                 input: request.input,
             },
             &lease.flag,
+            watch_workspace
+                .as_ref()
+                .map(|workspace| workspace.generation),
         );
+        drop(watch_workspace);
         let result = match dispatch {
             crate::plugin_capabilities::detached_worker::Dispatch::Complete(outcome) => {
                 drop(broker);
                 drop(registry);
                 outcome.map_err(capability_api_error)
+            }
+            crate::plugin_capabilities::detached_worker::Dispatch::Watch(job) => {
+                drop(broker);
+                drop(registry);
+                watch_routes::run_watch_capability(&state, *job, &lease.flag, |registry| {
+                    let current = plugin_tool_auth::authorize(
+                        &state,
+                        &headers,
+                        &request.runtime_id,
+                        &request.session_id,
+                    )?;
+                    if current.target != record.target {
+                        return Err(plugin_api_error(
+                            StatusCode::CONFLICT,
+                            "runtime_scope_changed",
+                            "",
+                        ));
+                    }
+                    plugin_tool_catalog::validate_invocation(
+                        registry,
+                        &record.target.scene_id,
+                        &request.tool_name,
+                        request.tool_id.as_deref(),
+                        request.catalog_revision.as_deref(),
+                    )
+                })
             }
             crate::plugin_capabilities::detached_worker::Dispatch::Worker(mut job) => {
                 drop(broker);
