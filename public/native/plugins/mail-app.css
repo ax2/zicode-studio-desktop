@@ -14,9 +14,12 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 
 .mail-header { justify-content: space-between; flex-wrap: wrap; }
 .mail-header > h2 { margin: 0; font-size: var(--font-size-2xl); }
+.mail-header-actions, .mail-settings-form .ui-toolbar { flex-wrap: wrap; }
+.mail-local .mail-settings-form { display: block; }
+.mail-settings-form fieldset > p { color: var(--text-secondary); }
 .mail-local > div > p { color: var(--text-secondary); }
-.mail-account-management { margin-block-start: var(--space-4); }
-.mail-account-management > h3 { margin: 0; font-size: var(--font-size-lg); }
+.mail-account-management, .mail-settings { margin-block-start: var(--space-4); }
+.mail-account-management > h3, .mail-settings > h3 { margin: 0; font-size: var(--font-size-lg); }
 .mail-account-list { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
 .mail-account-entry, .mail-account-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .mail-account-entry { padding: var(--space-3); justify-content: space-between; }

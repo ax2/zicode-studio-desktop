@@ -43,9 +43,9 @@ export function gmailError(e: unknown): string {
     default:return t("Mail operation failed. Check the account and try again.");
   }
 }
-export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss}:{
+export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true}:{
   id:string;address:string;label:string;setLabel:(label:string)=>void;invoke:Invoke;onGrant:(access: GmailAccess, authorized?: boolean) => void;
-  onGrantLost:(loss:GmailGrantLoss)=>void;onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;
+  onGrantLost:(loss:GmailGrantLoss)=>void;onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;autoDownloadMessageBody?:boolean;
 }) {
   const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
   const [clientId, setClientId] = useState("");
@@ -339,7 +339,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           if (isCurrent()) setLocalBodyFailed(true);
           return { body: null, fresh: false };
         }
-        if (cached || mode === "cache" || !readFromServer || !isCurrent()) return { body: cached, fresh: false };
+        if (cached || mode === "cache" || !autoDownloadMessageBody || !readFromServer || !isCurrent()) return { body: cached, fresh: false };
       }
       return { body: await invoke<Body>({ kind: "read", ...target }), fresh: true };
     }, result => {
