@@ -20,6 +20,8 @@ const CHAT_PLUGIN_ID = "core.chat";
 const WATCH_APP_ID = "com.zicode.watch";
 const WATCH_HISTORY_PACKAGE_ID = "com.zicode.watch.studio-package";
 const WATCH_HISTORY_VIEW_ID = "watch.history";
+const WATCH_MANAGED_VIEW_ID = "watch.main";
+const WATCH_PACKAGE_VIEWS = new Map([["0.1.0", WATCH_HISTORY_VIEW_ID], ["1.0.0", WATCH_MANAGED_VIEW_ID]]);
 const MANAGER_VIEW_ID = "core.pluginManager";
 const SETTINGS_VIEW_ID = "core.settings";
 const HELP_VIEW_ID = "core.help";
@@ -192,12 +194,24 @@ export function setupPluginShell({
     return watch?.enabled === true && watch.permissions?.["storage.plugin"] === true;
   }
 
-  function canOpenWatchHistory(plugin) {
-    return canManagePlugins && pluginViewHost &&
-      plugin?.origin === "developer" && plugin.enabled &&
-      plugin.permissions?.["storage.plugin"] === true &&
-      plugin.views?.some(view => view.id === WATCH_HISTORY_VIEW_ID && view.location === "main") &&
-      watchHasStorage();
+  let watchMount = null;
+
+  function watchPackageEntry(plugin = registry.get(WATCH_HISTORY_PACKAGE_ID)) {
+    const viewId = WATCH_PACKAGE_VIEWS.get(plugin?.version);
+    if (!canManagePlugins || !pluginViewHost || plugin?.origin !== "developer" || !plugin.enabled ||
+        !plugin.activationReview?.packageRevision || !plugin.permissions?.["storage.plugin"] ||
+        !viewId || !plugin.views?.some(view => view.id === viewId && view.location === "main" &&
+          view.entry === "views/main.html") || !watchHasStorage()) return null;
+    // The Host verifies the registered content when it serves this View and again on invocation.
+    const stamp = JSON.stringify([viewId, plugin.activationReview.packageRevision,
+      plugin.permissions["network.fetch"], registry.get(WATCH_APP_ID)?.permissions?.["network.fetch"]]);
+    return { plugin, viewId, stamp };
+  }
+
+  function unmountWatchPackage() {
+    if (!watchMount) return;
+    watchMount = null;
+    pluginViewHost?.deactivate?.(WATCH_HISTORY_PACKAGE_ID);
   }
 
   function watchHistoryFallbackId() {
@@ -207,7 +221,7 @@ export function setupPluginShell({
 
   function pluginAvailableOnClient(plugin) {
     if (plugin?.id === HABITS_PACKAGE_ID) return false;
-    if (plugin?.id === WATCH_HISTORY_PACKAGE_ID) return Boolean(canOpenWatchHistory(plugin));
+    if (plugin?.id === WATCH_HISTORY_PACKAGE_ID) return watchPackageEntry(plugin)?.viewId === WATCH_HISTORY_VIEW_ID;
     return (
       canManagePlugins ||
       (plugin?.origin !== "developer" && plugin?.origin !== "signed")
@@ -338,15 +352,17 @@ export function setupPluginShell({
   function restoreWatchEntry(isCurrent = () => true) {
     const activation = activationTail.then(() => {
       if (activePluginId !== WATCH_HISTORY_PACKAGE_ID || !isCurrent()) return;
-      pluginViewHost?.deactivate?.(WATCH_HISTORY_PACKAGE_ID);
+      unmountWatchPackage();
       return activateInner(watchHistoryFallbackId(), { focus: false, historyMode: "replace" });
     });
     activationTail = activation.catch(error => notify(error?.message ?? String(error)));
   }
 
   async function activateInner(pluginId, { focus = true, historyMode = "none" } = {}) {
-    if (pluginId === WATCH_HISTORY_PACKAGE_ID && !canOpenWatchHistory(registry.get(pluginId))) {
-      pluginId = watchHistoryFallbackId();
+    if (pluginId === WATCH_HISTORY_PACKAGE_ID) {
+      const entry = watchPackageEntry();
+      if (entry?.viewId === WATCH_MANAGED_VIEW_ID) pluginId = WATCH_APP_ID;
+      else if (!entry) pluginId = watchHistoryFallbackId();
     }
     if (!isWorkspaceApplicationVisible(pluginId)) pluginId = TOOL_CENTER_ID;
     const previousPluginId = activePluginId;
@@ -370,6 +386,10 @@ export function setupPluginShell({
       if (habitsEntry?.packageActive() &&
           (await pluginViewHost.canDeactivate?.(HABITS_PACKAGE_ID)) === false) return;
       habitsEntry?.leave();
+    }
+    if (pluginId !== activePluginId && watchMount) {
+      if ((await pluginViewHost?.canDeactivate?.(WATCH_HISTORY_PACKAGE_ID)) === false) return;
+      unmountWatchPackage();
     }
     if (pluginId !== activePluginId) activeApplication?.deactivate?.();
     const previousPlugin = registry.get(activePluginId);
@@ -751,29 +771,39 @@ export function setupPluginShell({
       return;
     }
     const application = applicationViews.get(pluginId);
+    if (pluginId === WATCH_APP_ID || pluginId === WATCH_HISTORY_PACKAGE_ID) {
+      unmountWatchPackage();
+      const entry = watchPackageEntry();
+      if (entry && (pluginId === WATCH_HISTORY_PACKAGE_ID || entry.viewId === WATCH_MANAGED_VIEW_ID)) {
+        const scope = resourceViewTarget(getTarget());
+        watchMount = entry;
+        application?.deactivate?.();
+        const current = () => watchMount === entry && activePluginId === pluginId &&
+          resourceViewTarget(getTarget()) === scope;
+        const restore = () => {
+          if (!current()) return;
+          if (pluginId === WATCH_HISTORY_PACKAGE_ID) {
+            restoreWatchEntry(current);
+            return;
+          }
+          unmountWatchPackage();
+          pluginMain.replaceChildren();
+          application?.renderContent?.(pluginMain);
+        };
+        const verify = () => current() && watchPackageEntry()?.stamp === entry.stamp;
+        try {
+          pluginViewHost.renderContent(pluginMain, entry.plugin, entry.viewId, { verify, onFailure: restore });
+        } catch {
+          restore();
+        }
+        return;
+      }
+    }
     if (application) {
       application.renderContent?.(pluginMain);
       return;
     }
     const plugin = registry.get(pluginId);
-    if (pluginId === WATCH_HISTORY_PACKAGE_ID) {
-      const scope = resourceViewTarget(getTarget());
-      const current = () => activePluginId === pluginId && resourceViewTarget(getTarget()) === scope;
-      const restore = () => restoreWatchEntry(current);
-      const verify = () => {
-        if (!current()) return false;
-        if (canOpenWatchHistory(registry.get(pluginId))) return true;
-        restore();
-        return false;
-      };
-      if (!verify()) return;
-      try {
-        pluginViewHost.renderContent(pluginMain, plugin, WATCH_HISTORY_VIEW_ID, { verify, onFailure: restore });
-      } catch {
-        restore();
-      }
-      return;
-    }
     if ((plugin?.origin === "developer" || plugin?.origin === "signed") && pluginViewHost) {
       failedRenderPluginId = null;
       try {
@@ -1003,9 +1033,19 @@ export function setupPluginShell({
   const unsubscribe = registry.subscribe(() => {
     catalogRevision += 1;
     window.dispatchEvent(new Event("zicode:plugin-catalog-changed"));
-    if (activePluginId === WATCH_HISTORY_PACKAGE_ID && !canOpenWatchHistory(registry.get(activePluginId))) {
-      restoreWatchEntry();
-      return;
+    if (activePluginId === WATCH_HISTORY_PACKAGE_ID || activePluginId === WATCH_APP_ID) {
+      const entry = watchPackageEntry();
+      if (!entry && activePluginId === WATCH_HISTORY_PACKAGE_ID) {
+        restoreWatchEntry();
+        return;
+      }
+      if (!watchHasStorage() && watchMount) {
+        unmountWatchPackage();
+        activate(watchHistoryFallbackId(), { focus: false, historyMode: "replace" });
+        return;
+      }
+      const shouldMount = entry && (activePluginId === WATCH_HISTORY_PACKAGE_ID || entry.viewId === WATCH_MANAGED_VIEW_ID);
+      if (watchMount?.stamp !== (shouldMount ? entry.stamp : undefined)) renderMain(activePluginId, true);
     }
     if (!SHELL_VIEW_IDS.has(activePluginId) && !registry.isEnabled(activePluginId)) {
       if (activePluginId === HABITS_APP_ID) habitsEntry?.leave();

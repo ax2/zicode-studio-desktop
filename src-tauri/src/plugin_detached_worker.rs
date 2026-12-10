@@ -45,13 +45,21 @@ enum InvocationTarget {
     Watch {
         root: PathBuf,
         generation: uuid::Uuid,
+        legacy_revision: (uuid::Uuid, uuid::Uuid),
     },
 }
 
-pub(super) fn is_watch_check(registry: &PluginRegistry, request: &CapabilityInvocation) -> bool {
-    request.plugin_id == "com.zicode.watch"
+pub(super) fn is_detached_watch_operation(
+    registry: &PluginRegistry,
+    request: &CapabilityInvocation,
+) -> bool {
+    (request.plugin_id == watch_history_host::LEGACY_PLUGIN_ID
         && request.capability_id == "watch.check"
-        && registry.plugin_origin(&request.plugin_id) == Some(PluginOrigin::BuiltIn)
+        && registry.plugin_origin(&request.plugin_id) == Some(PluginOrigin::BuiltIn))
+        || watch_history_host::is_detached_package_operation(
+            &request.plugin_id,
+            &request.capability_id,
+        )
 }
 
 impl Invocation {
@@ -70,10 +78,40 @@ impl Invocation {
         uuid::Uuid,
         (uuid::Uuid, uuid::Uuid),
     ) {
-        let InvocationTarget::Watch { root, generation } = &self.target else {
+        let InvocationTarget::Watch {
+            root,
+            generation,
+            legacy_revision,
+        } = &self.target
+        else {
             unreachable!("Only Watch jobs have a workspace scope");
         };
-        (&self.request, root, *generation, self.epoch)
+        (&self.request, root, *generation, *legacy_revision)
+    }
+
+    pub(crate) fn recheck_watch_package(
+        &self,
+        registry: &PluginRegistry,
+    ) -> Result<(), CapabilityError> {
+        if watch_history_host::is_detached_package_operation(
+            &self.request.plugin_id,
+            &self.request.capability_id,
+        ) {
+            watch_history_host::authorize_package_operation(
+                registry,
+                &self.request.scene_id,
+                &self.request.capability_id,
+            )?;
+            if registry.execution_revision(&self.request.scene_id, &self.request.plugin_id)
+                != self.epoch
+            {
+                return Err(CapabilityError::new(
+                    "capability_changed",
+                    "Web Watch package permissions changed during the check",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn authority(&self) -> cache_authority::Authority {
@@ -83,10 +121,10 @@ impl Invocation {
                 &self.capability,
                 Some(module_hash.clone()),
             ),
-            InvocationTarget::Watch { root, generation } => {
-                cache_authority::Authority::new(self.epoch, &self.capability, None)
-                    .with_workspace_scope(root.clone(), *generation)
-            }
+            InvocationTarget::Watch {
+                root, generation, ..
+            } => cache_authority::Authority::new(self.epoch, &self.capability, None)
+                .with_workspace_scope(root.clone(), *generation),
         }
     }
 }
@@ -100,7 +138,7 @@ impl CapabilityBroker {
         watch_generation: Option<uuid::Uuid>,
     ) -> Dispatch {
         // Web Watch releases the locks while it reads the public page.
-        let watch = is_watch_check(registry, &request);
+        let watch = is_detached_watch_operation(registry, &request);
         if watch && watch_generation.is_none() {
             return Dispatch::Complete(Err(CapabilityError::new(
                 "workspace_unavailable",
@@ -190,10 +228,24 @@ impl CapabilityBroker {
             let capability = Self::current_capability(registry, &request)?;
             validate_value(&capability.input_schema, &request.input, "$")?;
             let (target, launch) = if let Some(generation) = watch_generation {
+                if watch_history_host::is_detached_package_operation(
+                    &request.plugin_id,
+                    &request.capability_id,
+                ) {
+                    watch_history_host::authorize_package_operation(
+                        registry,
+                        &request.scene_id,
+                        &request.capability_id,
+                    )?;
+                }
                 (
                     InvocationTarget::Watch {
                         root: self.workspace_root(&request.workspace_id)?,
                         generation,
+                        legacy_revision: registry.execution_revision(
+                            &request.scene_id,
+                            watch_history_host::LEGACY_PLUGIN_ID,
+                        ),
                     },
                     None,
                 )

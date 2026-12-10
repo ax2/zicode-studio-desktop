@@ -516,19 +516,22 @@ describe("Web Watch history entry", () => {
   );
   const storagePermission = "storage.plugin";
 
-  function setupHistoryEntry() {
+  function setupHistoryEntry({ managed = false } = {}) {
+    const managedDefinition = managed ? JSON.parse(readFileSync(
+      join(process.cwd(), "packages/watch-view/plugin.json"), "utf8",
+    )) : null;
     const target = { sceneId: "programming", workspaceId: "first", sessionId: "session-a" };
     const legacy = {
       id: builtin, name: "Web Watch", origin: "builtIn", enabled: true,
-      permissionGrants: { [storagePermission]: true },
-      permissions: { required: [{ name: storagePermission }], optional: [] },
+      permissionGrants: { [storagePermission]: true, "network.fetch": true },
+      permissions: { required: [{ name: storagePermission }], optional: [{ name: "network.fetch" }] },
       contributes: { activities: [{ id: "watch", title: "Web Watch" }] },
     };
     const historyView = {
-      ...definition,
+      ...(managedDefinition ?? definition),
       origin: "developer",
       enabled: false,
-      permissionGrants: { [storagePermission]: false },
+      permissionGrants: { [storagePermission]: false, "network.fetch": managed },
       activationReview: { packageRevision: "approved", sceneRevision: "programming:disabled" },
     };
     let installed = false;
@@ -548,7 +551,7 @@ describe("Web Watch history entry", () => {
       setPermission: async (_sceneId, id, permission, granted) => {
         const plugin = descriptor(id);
         plugin.permissionGrants[permission] = granted;
-        if (!granted) plugin.enabled = false;
+        if (!granted && permission === storagePermission) plugin.enabled = false;
       },
       uninstall: async () => { installed = false; },
     } });
@@ -644,6 +647,62 @@ describe("Web Watch history entry", () => {
       expect(frame.isConnected).toBe(false);
       expect(capabilityGateway.invoke).not.toHaveBeenCalled();
       if (expected === builtin) expect(document.body.textContent).toContain("Built-in watch controls");
+    } finally {
+      shell.destroy();
+    }
+  });
+
+  it("uses the original entry for an approved full package and refreshes network grants without losing history", async () => {
+    const { shell, testRegistry, target, enableHistory, viewSource, capabilityGateway } = setupHistoryEntry({ managed: true });
+    try {
+      await testRegistry.setScene(target.sceneId);
+      await shell.activate("core.chat", { focus: false });
+      await shell.activate(builtin, { focus: false });
+      expect(document.body.textContent).toContain("Built-in watch controls");
+      await enableHistory();
+      const frame = await vi.waitFor(() => {
+        const mounted = document.querySelector(".plugin-view-frame");
+        expect(mounted).toBeTruthy();
+        return mounted;
+      });
+      expect(shell.getActivePluginId()).toBe(builtin);
+      expect(viewSource).toHaveBeenLastCalledWith("programming", packageId, "watch.main");
+      expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+      readHistory(frame);
+      await vi.waitFor(() => expect(capabilityGateway.invoke)
+        .toHaveBeenCalledWith("programming", "first", packageId, "watch.list", {}));
+
+      await testRegistry.setPermission(packageId, "network.fetch", false);
+      const refreshed = await vi.waitFor(() => {
+        const next = document.querySelector(".plugin-view-frame");
+        expect(next).toBeTruthy();
+        expect(next).not.toBe(frame);
+        return next;
+      });
+      readHistory(refreshed);
+      await vi.waitFor(() => expect(capabilityGateway.invoke).toHaveBeenCalledTimes(2));
+      await testRegistry.setEnabled(packageId, false);
+      expect(refreshed.isConnected).toBe(false);
+      expect(shell.getActivePluginId()).toBe(builtin);
+      expect(document.body.textContent).toContain("Built-in watch controls");
+    } finally {
+      shell.destroy();
+    }
+  });
+
+  it("keeps the original entry when the Host rejects the full package or it is uninstalled", async () => {
+    const { shell, testRegistry, enableHistory, viewSource, capabilityGateway } = setupHistoryEntry({ managed: true });
+    try {
+      await enableHistory();
+      viewSource.mockRejectedValueOnce(new Error("plugin_not_trusted"));
+      await shell.activate(builtin, { focus: false });
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Built-in watch controls"));
+      expect(capabilityGateway.invoke).not.toHaveBeenCalled();
+      await shell.activate(builtin, { focus: false });
+      await vi.waitFor(() => expect(document.querySelector(".plugin-view-frame")).toBeTruthy());
+      await testRegistry.uninstall(packageId);
+      expect(document.querySelector(".plugin-view-frame")).toBeNull();
+      expect(document.body.textContent).toContain("Built-in watch controls");
     } finally {
       shell.destroy();
     }

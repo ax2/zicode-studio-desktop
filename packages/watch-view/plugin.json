@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "id": "com.zicode.watch.studio-package",
+  "name": "Web Watch",
+  "displayName": "网页监控",
+  "description": "Manage public page subscriptions and view saved checks in the current workspace.",
+  "version": "1.0.0",
+  "publisher": "zicode",
+  "engines": { "zicode": ">=0.8.10 <1.0.0", "pluginApi": "^1.0.0" },
+  "activationEvents": ["onView:watch.main"],
+  "contributes": {
+    "activities": [{ "id": "watch-package", "title": "Web Watch", "order": 200 }],
+    "views": [
+      {
+        "id": "watch.main",
+        "activity": "watch-package",
+        "location": "main",
+        "title": "Web Watch",
+        "entry": "views/main.html",
+        "order": 100
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "watch.list",
+        "title": "List saved watches",
+        "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+      },
+      {
+        "id": "watch.add",
+        "title": "Add a public page watch",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "name": { "type": "string" }, "url": { "type": "string", "maxLength": 8192 } },
+          "required": ["name", "url"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "watch.update",
+        "title": "Edit a public page watch",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "name": { "type": "string" },
+            "url": { "type": "string", "maxLength": 8192 }
+          },
+          "required": ["id", "name", "url"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "watch.check",
+        "title": "Check a watched public page",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "id": { "type": "string" } },
+          "required": ["id"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "watch.remove",
+        "title": "Delete a saved watch",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "id": { "type": "string" } },
+          "required": ["id"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "permissions": {
+    "required": [
+      { "name": "storage.plugin", "reason": "Read or update watches for the active workspace." }
+    ],
+    "optional": [
+      { "name": "network.fetch", "reason": "Allow Studio to check watched public pages." }
+    ]
+  }
+}

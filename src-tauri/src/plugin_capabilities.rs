@@ -5,7 +5,7 @@ pub(crate) mod detached_worker;
 #[path = "habits_host.rs"]
 pub(crate) mod habits_host;
 #[path = "watch_history_host.rs"]
-mod watch_history_host;
+pub(crate) mod watch_history_host;
 #[path = "plugin_output_contract.rs"]
 pub(crate) mod output_contract;
 #[path = "plugin_schema_constraints.rs"]
@@ -48,7 +48,7 @@ pub struct CapabilityError {
 }
 
 impl CapabilityError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -400,7 +400,7 @@ impl CapabilityBroker {
                 self.extract_text(&invocation.workspace_id, &invocation.input)
             }
             (plugin, operation) if watch_history_host::handles_host_operation(plugin, operation) => {
-                self.dispatch_watch_history(registry, invocation)
+                self.dispatch_watch_package(registry, invocation)
             }
             _ => self.invoke_developer_worker(registry, invocation, cancelled),
         }

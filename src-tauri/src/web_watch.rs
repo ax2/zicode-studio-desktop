@@ -107,7 +107,12 @@ pub(crate) fn fetch_page(url: &reqwest::Url) -> Result<(Vec<u8>, Option<String>)
     Ok((page.bytes, Some(title)))
 }
 
-pub fn add(workspace_root: &Path, name: &str, url: &str) -> Result<WatchItem, String> {
+pub(crate) struct PreparedWatchTarget {
+    name: String,
+    url: String,
+}
+
+pub(crate) fn prepare_target(name: &str, url: &str) -> Result<PreparedWatchTarget, String> {
     let trimmed_name = name.trim();
     if trimmed_name.is_empty() {
         return Err("Watch name is required".to_string());
@@ -118,6 +123,20 @@ pub fn add(workspace_root: &Path, name: &str, url: &str) -> Result<WatchItem, St
         ));
     }
     validate_url(url)?;
+    Ok(PreparedWatchTarget {
+        name: trimmed_name.to_string(),
+        url: url.trim().to_string(),
+    })
+}
+
+pub fn add(workspace_root: &Path, name: &str, url: &str) -> Result<WatchItem, String> {
+    add_prepared(workspace_root, prepare_target(name, url)?)
+}
+
+pub(crate) fn add_prepared(
+    workspace_root: &Path,
+    target: PreparedWatchTarget,
+) -> Result<WatchItem, String> {
     mutate(workspace_root, |file| {
         if file.items.len() >= MAX_WATCHERS {
             return Err(format!(
@@ -126,8 +145,8 @@ pub fn add(workspace_root: &Path, name: &str, url: &str) -> Result<WatchItem, St
         }
         let item = WatchItem {
             id: Uuid::new_v4().simple().to_string(),
-            name: trimmed_name.to_string(),
-            url: url.trim().to_string(),
+            name: target.name,
+            url: target.url,
             last_hash: None,
             last_checked_at: None,
             change_count: 0,
@@ -151,24 +170,22 @@ pub fn remove(workspace_root: &Path, id: &str) -> Result<bool, String> {
 }
 
 pub fn update(workspace_root: &Path, id: &str, name: &str, url: &str) -> Result<WatchItem, String> {
-    let trimmed_name = name.trim();
-    if trimmed_name.is_empty() {
-        return Err("Watch name is required".to_string());
-    }
-    if trimmed_name.chars().count() > MAX_NAME_CHARS {
-        return Err(format!(
-            "Watch name exceeds the {MAX_NAME_CHARS} character limit"
-        ));
-    }
-    validate_url(url)?;
+    update_prepared(workspace_root, id, prepare_target(name, url)?)
+}
+
+pub(crate) fn update_prepared(
+    workspace_root: &Path,
+    id: &str,
+    target: PreparedWatchTarget,
+) -> Result<WatchItem, String> {
     mutate(workspace_root, |file| {
         let item = file
             .items
             .iter_mut()
             .find(|item| item.id == id)
             .ok_or_else(|| "Watcher not found".to_string())?;
-        item.name = trimmed_name.to_string();
-        item.url = url.trim().to_string();
+        item.name = target.name;
+        item.url = target.url;
         Ok(item.clone())
     })
 }
