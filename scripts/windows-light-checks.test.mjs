@@ -71,7 +71,9 @@ test("browser engine scripts and workflow changes select production and workflow
   assert.deepEqual(browser.vitest, ["public/native/browser/"]);
   const workflow = classify([".github/workflows/windows-light-checks.yml", "scripts/windows-light-checks.mjs"]);
   assert.deepEqual(workflow.vitest, ["scripts/workflow-triggers.test.js"]);
-  assert.deepEqual(workflow.nodeTests, ["scripts/windows-light-checks.test.mjs"]);
+  assert.deepEqual(workflow.nodeTests, [
+    "scripts/windows-light-checks.test.mjs", "scripts/windows-release-test-plan.test.mjs",
+  ]);
   assert.equal(workflow.rust, false);
 });
 

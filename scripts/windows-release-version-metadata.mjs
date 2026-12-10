@@ -53,7 +53,7 @@ function maskVersion(text, pattern) {
 
 // Accept only the synchronized stable-release edit used by the four manifests.
 // Keep the exact text on both sides of each version so other edits stay visible.
-export function verifiedReleaseVersionPaths(changes, readBlob) {
+export function verifiedReleaseVersionPaths(changes, readBlob, { windowsVersionBounds = false } = {}) {
   const entries = changes.filter(({ path }) => versionPaths.has(path));
   if (entries.length !== versionPaths.size) return [];
 
@@ -72,6 +72,8 @@ export function verifiedReleaseVersionPaths(changes, readBlob) {
     ) {
       return [];
     }
+    if (windowsVersionBounds && [before.version, after.version].some(version =>
+      version.split(".").some(part => Number(part) > 65535))) return [];
     versions.add(`${before.version} → ${after.version}`);
   }
   return versions.size === 1 ? entries.map(({ path }) => path) : [];

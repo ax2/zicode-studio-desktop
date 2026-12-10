@@ -67,6 +67,19 @@ function exactCommit(cwd, value) {
   return git(cwd, ["cat-file", "-t", sha])?.trim() === "commit" ? sha : null;
 }
 
+export function isWindowsReleaseVersionOnly(cwd, before, after) {
+  const changes = readChanges(cwd, before, after);
+  if (changes === null) return false;
+  const paths = new Set(verifiedReleaseVersionPaths(changes, sha => git(cwd, ["cat-file", "blob", sha]), {
+    windowsVersionBounds: true,
+  }));
+  // Release notes can accompany the four synchronized versions. Every other
+  // changed file keeps the ordinary Windows Cargo check.
+  return paths.size > 0 && changes.every(({ path, regular, modeChanged, status }) =>
+    paths.has(path) || (regular && !modeChanged && (status === "A" || status === "M") &&
+      /^docs\/releases\/v\d+\.\d+\.\d+\.(?:issues\.json|md)$/.test(path)));
+}
+
 // The caller obtains the last public release commit and the frozen candidate commit.
 // This observer only uses local Git objects and emits fixed test identities, not commands.
 export function planWindowsReleaseTests({ baseline, candidate, forceFull = false, cwd = process.cwd() }) {
