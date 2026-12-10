@@ -74,6 +74,7 @@ use desktop_window_controls::desktop_window_control;
 mod desktop_profile;
 mod desktop_single_instance;
 mod desktop_startup_gate;
+mod desktop_startup_timing;
 mod startup_sessions;
 use startup_sessions::{
     ensure_agent_inbox_session, find_latest_session_boot_target, select_fresh_startup_target,
@@ -561,8 +562,13 @@ fn open_native_workspace_window_named(
     let url = native_workspace_url(host.origin(), target, app_param)?;
     // The script is injected only into the native WebView and never served by
     // the HTTP Host. Guard its origin because WebViews can navigate elsewhere.
+    let startup_timing = if desktop_startup_timing::enabled() {
+        " Object.defineProperty(window, '__zicodeStartupTiming', { value: true });"
+    } else {
+        ""
+    };
     let desktop_init = format!(
-        "if (window.top === window && window.location.origin === {}) {{ Object.defineProperty(window, '__zicodeDesktopToken', {{ value: {}, configurable: false, writable: false }}); }}",
+        "if (window.top === window && window.location.origin === {}) {{ Object.defineProperty(window, '__zicodeDesktopToken', {{ value: {}, configurable: false, writable: false }});{startup_timing} }}",
         serde_json::to_string(host.origin()).map_err(|error| error.to_string())?,
         serde_json::to_string(host.desktop_token()).map_err(|error| error.to_string())?,
     );
@@ -640,6 +646,7 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
     runtime_assets::validate(&static_dir)?;
     configure_bundled_tool_path(&static_dir)?;
     notes_vault::configure_bundled_bun(&static_dir)?;
+    desktop_startup_timing::mark("bundled_resources_checked");
     let system_root = app_paths::system_root()?;
     fs::create_dir_all(&system_root)
         .map_err(|error| format!("Cannot create {}: {error}", system_root.display()))?;
@@ -675,6 +682,7 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
     if removed_instances > 0 {
         log::info!("[picot-native] removed {removed_instances} abandoned empty runtime instances");
     }
+    desktop_startup_timing::mark("profile_maintenance_complete");
     let default_cwd = app_paths::global_workspace_root()?;
     fs::create_dir_all(&default_cwd)
         .map_err(|error| format!("Cannot create {}: {error}", default_cwd.display()))?;
@@ -698,11 +706,13 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
         // switcher always offers it as the default workspace.
         metadata.workspace_id_for_path(&default_cwd)?;
     }
+    desktop_startup_timing::mark("metadata_opened");
     let restore_workspaces = metadata
         .lock()
         .map_err(|_| "ZiCode Studio Desktop metadata store is unavailable".to_string())?
         .list_workspaces()?;
     restore_startup::apply(app.handle(), &restore_workspaces)?;
+    desktop_startup_timing::mark("restore_checked");
     // Include every registered workspace's `.zicode/sessions` when resuming
     // the most recently used session (legacy app-data roots still apply).
     let initial_app = browser::startup::initial_app()?;
@@ -746,6 +756,7 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
         .lock()
         .map_err(|_| "ZiCode Studio Desktop metadata store is unavailable".to_string())?
         .workspace_id_for_path(Path::new(&cwd))?;
+    desktop_startup_timing::mark("session_selected");
     // Snapshot the resumed workspace's app data on startup (at most once per
     // day per workspace) so accidental data loss has a recovery path.
     let now_secs = std::time::SystemTime::now()
@@ -764,6 +775,7 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
             Err(error) => log::warn!("[picot-native] workspace backup skipped: {error}"),
         }
     }
+    desktop_startup_timing::mark("backup_considered");
     let session_id = format!(
         "{}-{}",
         if tools_only { "tools" } else { "temporary" },
@@ -811,13 +823,16 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
             seeded_workspace_roots,
         )
         .await?;
+        desktop_startup_timing::mark("host_started");
         if tools_only {
             host.start_tool_session(target.clone())?;
+            desktop_startup_timing::mark("tools_session_initialized");
         } else {
             let mut launch =
                 launch_resolver.native_launch_spec(&cwd, session_path.as_deref(), &target)?;
             host.configure_plugin_broker(&target, &mut launch)?;
             runtimes.spawn(target.clone(), launch)?;
+            desktop_startup_timing::mark("pi_process_spawned");
         }
         Ok::<HostServer, String>(host)
     })?;
@@ -830,6 +845,7 @@ fn setup_native_runtime(app: &mut tauri::App, static_dir: PathBuf) -> Result<(),
         runtimes.stop_all();
         return Err(error);
     }
+    desktop_startup_timing::mark("workspace_windows_created");
     log::info!(
         "[picot-native] started workspace_id={} session_id={} instance_id={} origin={}",
         target.workspace_id,
@@ -880,6 +896,7 @@ fn main() {
         }
         return;
     }
+    desktop_startup_timing::begin();
     if let Err(error) = desktop_profile::initialize(std::env::args_os().skip(1)) {
         eprintln!("[desktop-profile] {error}");
         std::process::exit(1);
@@ -1065,11 +1082,13 @@ fn main() {
                 )
                 .into());
             }
+            desktop_startup_timing::mark("primary_setup_entered");
             app.manage(desktop_tools::ToolCenter::default());
             app.manage(BackgroundWorkerUpdateLease::default());
             if let Err(error) = desktop_tray::install(app) {
                 log::warn!("[desktop-tray] could not initialize notification area: {error}");
             }
+            desktop_startup_timing::mark("tray_attempt_complete");
             // Best-effort cleanup: drop workspace trash entries older than 30 days.
             if let Ok(trash_root) = crate::app_paths::data_root().map(|root| root.join("trash")) {
                 let now_secs = std::time::SystemTime::now()
@@ -1080,9 +1099,11 @@ fn main() {
                     log::error!("[projects] startup trash purge failed: {error}");
                 }
             }
+            desktop_startup_timing::mark("trash_cleanup_complete");
             let static_dir = find_static_dir(app);
             let worker_public_dir = static_dir.clone();
             if let Err(error) = setup_native_runtime(app, static_dir) {
+                desktop_startup_timing::mark("startup_failed");
                 log::error!("[picot-native] startup failed: {error}");
                 if let Err(window_error) = open_bootstrap_window(&app.handle().clone(), &error) {
                     log::error!(
@@ -1238,6 +1259,7 @@ fn main() {
             // Re-apply the remembered size once all windows are ready so
             // restore works deterministically on every launch.
             tauri::RunEvent::Ready => {
+                desktop_startup_timing::mark("event_loop_ready");
                 #[cfg(windows)]
                 if let Err(error) = desktop_clipboard_translation::install(app_handle) {
                     log::warn!("[clipboard-translation] {error}");
