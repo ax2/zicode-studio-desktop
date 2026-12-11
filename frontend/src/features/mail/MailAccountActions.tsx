@@ -42,12 +42,24 @@ export function MailAccountActions({ account, provider, busy, canDisconnect, onA
   async function confirmAction(trigger: HTMLButtonElement, message: string, action: AccountAction) {
     if (confirming.current) return false;
     confirming.current = true;
+    let completed = false;
     try {
       if (!await window.confirm(message) || !mounted.current) return false;
-      return await onAction(account, action);
+      completed = await onAction(account, action);
+      return completed;
     } finally {
       confirming.current = false;
-      if (mounted.current) restoreFocus(trigger, danger.current?.querySelector("summary"));
+      if (mounted.current && !(completed && action.kind === "removeAccount")) {
+        const disclosure = danger.current;
+        const disconnected = completed && action.kind === "disconnect";
+        if (disconnected && disclosure) disclosure.open = false;
+        // WebView2 can return focus after the native dialog promise resolves.
+        requestAnimationFrame(() => {
+          if (mounted.current && !confirming.current) {
+            restoreFocus(trigger, disclosure?.querySelector("summary"), disconnected);
+          }
+        });
+      }
     }
   }
 
@@ -55,13 +67,7 @@ export function MailAccountActions({ account, provider, busy, canDisconnect, onA
     const message = clearCache
       ? t("Disconnect {account} and clear its local mail cache? Unsent drafts and server mail will be kept.")
       : t("Disconnect {account} on this device? Cached mail, unsent drafts and server mail will be kept.");
-    const done = await confirmAction(trigger, message.replace("{account}", () => identity), { kind: "disconnect", clearCache });
-    const disclosure = danger.current;
-    if (done && disclosure) {
-      const focused = trigger.ownerDocument.activeElement;
-      disclosure.open = false;
-      if (focused === trigger || focused === trigger.ownerDocument.body) disclosure.querySelector("summary")?.focus();
-    }
+    await confirmAction(trigger, message.replace("{account}", () => identity), { kind: "disconnect", clearCache });
   }
 
   async function removeAccount(trigger: HTMLButtonElement) {

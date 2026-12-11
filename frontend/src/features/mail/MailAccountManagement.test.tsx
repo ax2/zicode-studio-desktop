@@ -154,6 +154,38 @@ it.each(["Remove account", "Disconnect and clear cache"])("waits for native conf
   expect(mail.drafts.has("gmail-a")).toBe(true);
 });
 
+
+it.each([
+  ["Remove account", false],
+  ["Disconnect and keep cache", true],
+] as const)("recovers focus after the native dialog releases %s", async (action, accepted) => {
+  const mail = fixture();
+  let releaseFocus = () => {};
+  const nativeFocusReleased = new Promise<void>(resolve => { releaseFocus = resolve; });
+  vi.spyOn(window, "confirm").mockImplementation(() => {
+    requestAnimationFrame(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      releaseFocus();
+    });
+    return accepted;
+  });
+  render(<Mail {...mail.props} />);
+  await manage();
+  const gmail = accountRow(first);
+  const disclosure = openOptions(gmail, "Disconnect or remove account");
+  const button = gmail.getByRole("button", { name: action });
+  button.focus();
+  fireEvent.click(button);
+  await nativeFocusReleased;
+
+  await waitFor(() => expect(document.activeElement).toBe(accepted ? disclosure : button));
+  expect(disclosure.closest("details")?.open).toBe(!accepted);
+  expect(mail.invoke.mock.calls.some(([request]) => request.kind === "removeAccount")).toBe(false);
+  expect(mail.connected.has("gmail-a")).toBe(!accepted);
+  expect(mail.cache.has("gmail-a")).toBe(true);
+  expect(mail.drafts.get("gmail-a")).toHaveLength(1);
+});
+
 it("disconnects either provider with the chosen cache policy and keeps drafts and peer authorization", async () => {
   const mail = fixture();
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
