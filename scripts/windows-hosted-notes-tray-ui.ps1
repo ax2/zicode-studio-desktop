@@ -239,7 +239,13 @@ function Invoke-HostedPinnedNotesStages(
     $entry.originalWindowRestored=$true
     $entry.original=$original.ToInt64()
     $entry.product=Run-Stage "after-$name"
-    if($entry.product.Contains("error")){throw "The real selected Notes row did not open: $($entry.product.error)"}
+    if($entry.product.Contains('observation')){
+      Write-Host ('Hosted Notes observation for '+$name+': '+($entry.product.observation|ConvertTo-Json -Depth 8 -Compress))
+    }
+    if($entry.product.status -cne 'correct-twin-opened'){
+      if($entry.product.Contains('failure')){throw "The real selected Notes row did not open: $($entry.product.failure)"}
+      throw 'No positive same-title selection result was observed'
+    }
   }
   $Proof.notesTrayVerified=$true
 }

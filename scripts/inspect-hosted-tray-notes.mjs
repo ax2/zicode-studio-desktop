@@ -33,8 +33,9 @@ if (phase === "self-test") {
     return { hostBootstrapped: evaluations >= 3, nativeInvoke: true, nativeWindow: true };
   }, async () => {});
   assert.equal(evaluations, 3);
+  await verifyFailedObservationTransport();
   console.log(JSON.stringify({ status: "fixture-checked", pins: ordered.length, trayLimit: limit,
-    startupRetryChecked: true, nativeRuntime: false }));
+    startupRetryChecked: true, failedObservationRetained: true, nativeRuntime: false }));
 } else {
   assert.ok(["seed", "twins", "before-alpha", "before-beta", "after-alpha", "after-beta"].includes(phase));
   assert.ok(isAbsolute(profile) && basename(profile) === "profile" && basename(dirname(profile)).startsWith("studio-notes-restart-"),
@@ -53,6 +54,53 @@ if (phase === "self-test") {
   if (phase === "seed") await waitForNotesShell(debug.href, host.href);
   const observed = await inspectInstalledShell(debug.href, host.href, probe, phase, ordered, anchor, limit);
   console.log(JSON.stringify(observed));
+}
+
+async function verifyFailedObservationTransport() {
+  const debug = "http://127.0.0.1:59811/";
+  const host = "http://127.0.0.1:59812/";
+  const expected = {
+    status: "note-did-not-open",
+    failure: "Synthetic selection mismatch",
+    observation: {
+      events: [{ target: "alpha", visible: true }],
+      readings: [{ selection: "anchor", visibility: "visible", control: "preview" }],
+      final: { selection: "anchor", visibility: "visible", notesError: true },
+    },
+  };
+  const originalFetch = globalThis.fetch;
+  const OriginalWebSocket = globalThis.WebSocket;
+  let returned = expected;
+  try {
+    globalThis.fetch = async url => {
+      assert.equal(url.href, debug + "json/list");
+      return {
+        ok: true,
+        json: async () => [{ type: "page", url: host, webSocketDebuggerUrl: "ws://127.0.0.1:59811/devtools/page/synthetic" }],
+      };
+    };
+    globalThis.WebSocket = class extends EventTarget {
+      constructor(url) {
+        super();
+        assert.equal(url.href, "ws://127.0.0.1:59811/devtools/page/synthetic");
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      send(request) {
+        const { id, method } = JSON.parse(request);
+        assert.equal(method, "Runtime.evaluate");
+        this.dispatchEvent(new MessageEvent("message", {
+          data: JSON.stringify({ id, result: { result: { value: returned } } }),
+        }));
+      }
+      close() {}
+    };
+    assert.deepEqual(await inspectInstalledShell(debug, host, () => null), expected);
+    returned = { error: "Synthetic transport or setup error" };
+    await assert.rejects(inspectInstalledShell(debug, host, () => null), /transport or setup error/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.WebSocket = OriginalWebSocket;
+  }
 }
 
 async function waitForNotesShell(debugUrl, hostUrl, inspect = inspectInstalledShell, pause = delay) {
@@ -252,6 +300,9 @@ async function probe(phase, ordered, anchor, limit) {
     return { status: "correct-twin-opened", phase, label: state.label, matchedNotebook: chosen,
       originalNotesUnchanged: true, observation: observation() };
   } catch (error) {
-    return { error: error.message || String(error), observation: observation?.() };
+    const message = error.message || String(error);
+    // Only transport/setup failures use the evaluator's reserved error field.
+    if (!observation) return { error: message };
+    return { status: "note-did-not-open", failure: message, observation: observation() };
   }
 }
