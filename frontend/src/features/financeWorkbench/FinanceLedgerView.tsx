@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../shared/i18n";
 
 type ViewCommand =
@@ -53,11 +53,11 @@ function LedgerGrant({ entry, revision, connect, fallback }: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  function stop() {
+  const stop = useCallback(() => {
     const previous = grant.current;
     grant.current = null;
     if (previous) void previous.connection.request({ action: "revoke", id: previous.id }).catch(() => {});
-  }
+  }, []);
 
   useLayoutEffect(() => {
     current.current = true;
@@ -65,7 +65,7 @@ function LedgerGrant({ entry, revision, connect, fallback }: {
       current.current = false;
       stop();
     };
-  }, []);
+  }, [stop]);
 
   useLayoutEffect(() => {
     const sessionGrant = grant.current;
@@ -97,7 +97,7 @@ function LedgerGrant({ entry, revision, connect, fallback }: {
     } catch {
       restore();
     }
-  }, [open, entry, revision]);
+  }, [open, entry, revision, stop]);
 
   async function prepare() {
     setBusy(true);

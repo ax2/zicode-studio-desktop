@@ -139,7 +139,8 @@ describe("finance workbench", () => {
     expect(mount).not.toHaveBeenCalled();
     fireEvent.click(button("Allow this session"));
     await waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
-    const guarded = mount.mock.calls[0]![1];
+    const guarded = mount.mock.calls[0]?.[1];
+    if (!guarded) throw new Error("missing scoped View mount");
     expect(await guarded.verify()).toBe(true);
     expect(await guarded.read()).toEqual({ accounts: [{ id: "first", name: "Same name" }] });
     expect(await guarded.read("first")).toEqual({

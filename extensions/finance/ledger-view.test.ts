@@ -41,8 +41,9 @@ it("renders existing simulated order and fill details and selects equal account 
   );
   try {
     const { document, Event } = view.window;
-    const details = document.querySelector("#detail")!;
-    const accounts = document.querySelector<HTMLSelectElement>("#accounts")!;
+    const details = document.querySelector("#detail");
+    const accounts = document.querySelector<HTMLSelectElement>("#accounts");
+    if (!details || !accounts) throw new Error("missing account picker or details");
     await vi.waitFor(() => expect(details.textContent).toContain("TEST-A"));
     expect(document.documentElement.lang).toBe("zh-CN");
     expect(document.documentElement.style.colorScheme).toBe("dark");
