@@ -138,7 +138,8 @@ try {
   $proof.stage='physical-quick-tools-submenu'
   $ready=Wait-ProbeSignal 'studio-tray-ready.json'
   $proof.dragObservation=$ready.dropProof
-  if($ready.title -cne 'JSON 文件格式化'){throw 'Unexpected favorite tool target'}
+  if($ready.title -cne 'JSON 文件格式化' -or !$ready.expectedAccessId){throw 'Unexpected favorite tool target'}
+  $proof.expectedCatalogAccessId=$ready.expectedAccessId
   $proof.nativeTray=Invoke-HostedJsonTrayShortcut $tray $desktop $run.Id $ready.title
   $proof.stage='verify-tool-observations'
   if(!$nodeProcess.WaitForExit(30000)){throw 'Owned foreground WebView probe did not finish'}

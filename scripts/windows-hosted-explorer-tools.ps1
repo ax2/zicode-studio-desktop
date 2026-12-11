@@ -134,8 +134,15 @@ function Invoke-HostedJsonTrayShortcut($Tray,[IntPtr]$Desktop,[uint32]$StudioPid
   $matches=@(for($i=0;$i -lt $submenu.labels.Count;$i++){
     if($submenu.labels[$i] -cin @($ToolTitle,($ToolTitle+' · ZiDevTools'))){$i}
   })
-  if($matches.Count -ne 1 -or ![StudioHostedPinnedNotesUi]::PointAt($submenu.window,$StudioPid,$child,$matches[0],$true)){
-    throw 'The submenu did not expose the exact enabled JSON tool row'
+  if($matches.Count -ne 1){
+    throw ('The submenu did not expose exactly one JSON tool row; observed labels: '+($submenu.labels -join ' / '))
   }
-  return @{submenu=$root.labels[$position];tool=$submenu.labels[$matches[0]];physicalClick=$true}
+  $ready=[DateTime]::UtcNow.AddSeconds(2)
+  do {
+    if([StudioHostedPinnedNotesUi]::PointAt($submenu.window,$StudioPid,$child,$matches[0],$true)){
+      return @{submenu=$root.labels[$position];tool=$submenu.labels[$matches[0]];physicalClick=$true}
+    }
+    Start-Sleep -Milliseconds 100
+  }while([DateTime]::UtcNow -lt $ready)
+  throw ('The exact visible JSON tool row did not accept the hit-tested pointer; observed labels: '+($submenu.labels -join ' / '))
 }

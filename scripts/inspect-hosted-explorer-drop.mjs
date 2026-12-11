@@ -181,6 +181,12 @@ try {
     const name = basename(selectedFile);
     await search(title);
     await focusFormat();
+  await evaluate(() => {
+    window.__studioQuickFavoriteProjection = null;
+    window.addEventListener("zicode:quick-tools-changed", event => {
+      window.__studioQuickFavoriteProjection = event.detail;
+    });
+  });
     await until(title => {
       const favorite = [...document.querySelectorAll(".manual-tool-directory article button")]
         .find(el => el.getAttribute("aria-label") === "Favorite: " + title);
@@ -290,6 +296,11 @@ try {
     result.trustedCancelClearedPreview = true;
     result.noByteReadOrResourceRequest = true;
   }
+  await until(id => {
+    const projection = window.__studioQuickFavoriteProjection;
+    return !projection?.loading && !projection?.error &&
+      projection?.items?.filter(item => item.id === id).length === 1;
+  }, "normal favorites snapshot projected by Studio", expectedAccessId);
   resourceRequests.length = 0;
   await evaluate(() => {
     window.__studioObservedShortcut = [];
@@ -299,7 +310,7 @@ try {
     document.querySelector('button[data-plugin-id="com.zicode.mail"]').click();
   });
   await until(() => document.body.dataset.activePlugin === "com.zicode.mail", "normal Mail entry before tray shortcut");
-  await writeFile(join(signals,"studio-tray-ready.json"), JSON.stringify({title, dropProof:result}), {flag:"wx"});
+  await writeFile(join(signals,"studio-tray-ready.json"), JSON.stringify({title, expectedAccessId, dropProof:result}), {flag:"wx"});
   const shortcut = await until(title => {
     const list = window.__studioObservedShortcut;
     const active = document.querySelector(".tool-open-tab[data-active=true] button[data-open-tool-id]");
