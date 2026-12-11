@@ -30,7 +30,7 @@ import {
 } from "./notesLogic";
 import type { NotesOperationScope } from "./operation-scope";
 import { createNotesOperationScope } from "./operation-scope";
-import { createShortcutRepository, referenceKey, type NoteReference, type ShortcutRepository } from "./shortcut-repository";
+import { createShortcutRepository, referenceKey, type NoteReference, type NoteShortcuts, type ShortcutChange, type ShortcutRepository } from "./shortcut-repository";
 import { defaultChooseFile, defaultChooseFolder, defaultDownloadFile, defaultFileToBase64 } from "./transfer-files";
 import type { TrayNoteLocation } from "./tray-pinned-notes";
 import { createTrashActions, type TrashExpectation } from "./trash-actions";
@@ -57,6 +57,7 @@ interface ExternalNotesSelection {
 }
 
 export interface NotesGatewayLike {
+  shortcuts?(sceneId: string, workspaceId: string, action: ShortcutChange | { kind: "read" }, legacy?: NoteShortcuts): Promise<unknown>;
   listModels?(sceneId: string): Promise<{ models: ModelToolChoice[] }>;
   list(sceneId: string, workspaceId: string, filters: { notebookId?: string | null; query?: string; tag?: string | null; sourceOnly?: boolean }): Promise<{ snapshot?: NotesSnapshot }>;
   get(sceneId: string, workspaceId: string, notebookId: string, noteId: string): Promise<{ note: Note }>;

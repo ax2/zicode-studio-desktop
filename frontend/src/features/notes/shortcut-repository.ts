@@ -55,8 +55,7 @@ export function applyShortcutChange(record: NoteShortcuts, action: ShortcutChang
       : record.pinned.filter((note) => referenceKey(note) !== key),
   };
 }
-function parse(value: unknown): NoteShortcuts {
-  if (value === undefined) return emptyShortcuts();
+export function parseNoteShortcuts(value: unknown): NoteShortcuts {
   const record = value as NoteShortcuts | null;
   const valid = (list: unknown, limit: number) =>
     Array.isArray(list) &&
@@ -114,7 +113,7 @@ export function createShortcutRepository(): ShortcutRepository {
       let failure: unknown;
       request.onsuccess = () => {
         try {
-          record = parse(request.result);
+          record = request.result === undefined ? emptyShortcuts() : parseNoteShortcuts(request.result);
           if (action) {
             record = applyShortcutChange(record, action);
             store.put(record, scope);
