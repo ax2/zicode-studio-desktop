@@ -108,3 +108,15 @@ it("reads release tag and publication data across pages without loading release 
   expect(read.mock.calls[1][1]).toEqual({ owner: "owner", name: "studio", cursor: "next-release" });
   expect(read.mock.calls[0][0]).not.toMatch(/\b(body|description|releaseAssets)\b/);
 });
+
+it("reads public release Markdown only when the capacity audit requests it", async () => {
+  const release = { tag_name: "v1.2.3", draft: false, published_at: "2026-11-20", body: "## 已完成 Issue" };
+  const read = vi.fn().mockReturnValue({
+    repository: { releases: { nodes: [release], pageInfo: pageInfo() } },
+  });
+  await expect(readRepositoryReleases(read, repository, { includeNotes: true })).resolves.toEqual([release]);
+  expect(read.mock.calls[0][0]).toContain("body:description");
+  await expect(readRepositoryReleases(() => ({
+    repository: { releases: { nodes: [{ ...release, body: undefined }], pageInfo: pageInfo() } },
+  }), repository, { includeNotes: true })).rejects.toThrow("Incomplete GitHub repository release response");
+});

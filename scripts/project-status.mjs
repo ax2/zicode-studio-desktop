@@ -3,7 +3,7 @@
 import { readGitHubJson as gh, readRepositoryIssues, readRepositoryReleases } from "./project-api.mjs";
 import { openIssuesInPublishedMilestones, summarizeHierarchy, summarizeVersionReserve } from "./project-hierarchy.mjs";
 
-import { summarizeOpenMilestones, summarizePlanningFields } from "./project-planning.mjs";
+import { publicationTransition, summarizeOpenMilestones, summarizePlanningFields, summarizeReleaseCapacity } from "./project-planning.mjs";
 
 async function graphql(query, variables) {
   const operationName = /^query (\w+)/.exec(query)?.[1];
@@ -59,11 +59,12 @@ async function allPages(endpoint) {
 }
 
 const repo = "ax2/zicode-studio-desktop";
+const checkCapacity = process.argv.includes("--check-release-capacity");
 try {
   const [{ project, items }, { issues: repositoryIssues, parents }, releases, repositoryMilestones] = await Promise.all([
     readProjectItems(),
     readRepositoryIssues(graphql, repo),
-    readRepositoryReleases(graphql, repo),
+    readRepositoryReleases(graphql, repo, { includeNotes: checkCapacity }),
     allPages(`repos/${repo}/milestones?state=all`),
   ]);
   const openPublishedMilestoneIssues = openIssuesInPublishedMilestones(repositoryIssues, releases);
@@ -86,7 +87,12 @@ try {
       [`milestone:${m.title}`, `milestone:"${m.title}"`].includes(view.filter)));
   const milestoneSummary = ({ title, html_url }) => ({ title, url: html_url });
   const releaseMilestonesWithoutView = missingVersionViews.map(milestoneSummary);
-  const releaseReserve = summarizeVersionReserve(repositoryMilestones, releases, versionMilestone, missingVersionViews);
+  const transition = publicationTransition(repositoryMilestones, releases);
+  const plannedMilestones = repositoryMilestones.filter(milestone => milestone.title !== transition?.title);
+  const releaseReserve = summarizeVersionReserve(plannedMilestones, releases, versionMilestone, missingVersionViews);
+  const releaseCapacity = checkCapacity
+    ? summarizeReleaseCapacity(repositoryMilestones, repositoryIssues, releases, releaseReserve, items, repo)
+    : null;
   // GitHub milestone counters can include pull requests or lag behind issue moves.
   const activeVersionTitles = new Set(repositoryIssues.filter(i => i.state === "open").map(i => i.milestone?.title));
   const activeReleaseMilestonesWithoutView = missingVersionViews
@@ -97,9 +103,13 @@ try {
   const untracked = repositoryIssues
     .filter(issue => issue.state === "open" && !known.has(issue.html_url))
     .map(issueSummary);
-  console.log(JSON.stringify({ checkedAt: new Date().toISOString(), ...project, items, milestones, releaseReserve, untracked, openPublishedMilestoneIssues, issuesWithoutMilestone, issuesWithoutVersionMilestone, releaseMilestonesWithoutView, activeReleaseMilestonesWithoutView, hierarchy, planningFields,
+  console.log(JSON.stringify({ checkedAt: new Date().toISOString(), ...project, items, milestones, releaseReserve, ...(releaseCapacity && { releaseCapacity }), untracked, openPublishedMilestoneIssues, issuesWithoutMilestone, issuesWithoutVersionMilestone, releaseMilestonesWithoutView, activeReleaseMilestonesWithoutView, hierarchy, planningFields,
     instruction: "Read selected issue body, all comments and dependencies before work. Untracked items are for review only; do not automatically re-add removed work." }, null, 2));
 
+  if (releaseCapacity && (releaseReserve.shortfall || releaseReserve.missingViews.length ||
+      releaseCapacity.missingThemes.length || releaseCapacity.versionsBelowMinimum.length)) {
+    process.exitCode = 1;
+  }
   if (process.argv.includes("--check-planning-fields") && (planningFields.missingFields.length || planningFields.issuesWithoutType.length)) {
     process.exitCode = 1;
   }

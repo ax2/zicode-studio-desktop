@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { summarizeOpenMilestones, summarizePlanningFields } from "./project-planning.mjs";
+import { publicationTransition, summarizeOpenMilestones, summarizePlanningFields, summarizeReleaseCapacity } from "./project-planning.mjs";
+import { summarizeVersionReserve } from "./project-hierarchy.mjs";
 
 test("planning fields apply to open active project issues, type labels to all repository issues", () => {
   const fields = {Status:"待开发", 优先级:"P1", 模块:"博客", 阶段:"近期", 负责会话:"主会话"};
@@ -42,4 +43,64 @@ test("milestone totals count repository issues instead of stale REST summaries",
     { title: "v0.8.11", url: "/38", dueOn: "2026-12-31", openIssues: 1, closedIssues: 0 },
     { title: "v0.8.12", url: "/39", dueOn: null, openIssues: 0, closedIssues: 0 },
   ]);
+});
+
+test("release capacity counts distinct work and reports reserves, exclusions and the publication transition", () => {
+  const repo = "owner/studio";
+  const makeMilestone = (title, description = "浏览器") =>
+    ({ title, state: "open", description, html_url: "/" + title });
+  const stable = "v0.8.19", small = "v0.8.20", transitionVersion = "v0.8.18";
+  const milestones = [makeMilestone(transitionVersion), makeMilestone(stable), makeMilestone(small, null),
+    makeMilestone("v0.0.0"), makeMilestone("v0.8.17"), { ...makeMilestone("v0.8.16"), state: "closed" }];
+  const completion = number => "- [#" + number + "](https://github.com/Owner/Studio/issues/" + number + ") verified";
+  const releases = [
+    { tag_name: "v0.8.17", draft: false, published_at: "2026-12-01",
+      body: "## Changes\n" + completion(1) + "\n## 已完成 Issue\r\n\r\n" + completion(13) +
+        "\r\n- [#2](https://github.com/other/repo/issues/2) another repository" +
+        "\r\n- [#3](https://github.com/Owner/Studio/pull/3) a PR" +
+        "\r\n## 已知问题\r\n" + completion(4) },
+    { tag_name: transitionVersion, draft: true, published_at: null, body: "## 已完成 Issue\n" + completion(5) },
+  ];
+  const transition = publicationTransition(milestones, releases);
+  assert.equal(transition.title, transitionVersion);
+  const reserve = summarizeVersionReserve(
+    milestones.filter(milestone => milestone.title !== transition.title), releases, /^v\d+\.\d+\.\d+$/, [milestones[2]]);
+  const issue = (number, title = stable, overrides = {}) => ({
+    number, state: "open", labels: [{ name: "type:feature" }], milestone: { title }, ...overrides,
+  });
+  const shippedEarlier = issue(13);
+  const issues = [
+    ...Array.from({ length: 10 }, (_, i) => issue(i + 1)),
+    issue(11, stable, { state: "closed", state_reason: "COMPLETED" }),
+    issue(1),
+    issue(12, stable, { labels: [{ name: "type:release" }] }),
+    shippedEarlier,
+    issue(14, stable, { labels: [{ name: "type:epic" }] }),
+    issue(15, stable, { labels: [{ name: "duplicate" }] }),
+    issue(16, stable, { state: "closed", state_reason: "NOT_PLANNED" }),
+    issue(17, stable, { pull_request: {} }),
+    issue(18, stable, { state: "closed", state_reason: "DUPLICATE" }),
+    ...Array.from({ length: 10 }, (_, i) => issue(21 + i, small)),
+    issue(41, transitionVersion),
+  ];
+  const project = [
+    { __typename: "Issue", number: 1, repository: { nameWithOwner: "Owner/Studio" }, fields: { Status: "受阻" } },
+    { __typename: "Issue", number: 2, repository: { nameWithOwner: "Owner/Studio" }, fields: { Status: "待验证" }, archived: true },
+    { __typename: "PullRequest", number: 3, repository: { nameWithOwner: "Owner/Studio" }, fields: { Status: "开发中" } },
+  ];
+  const report = summarizeReleaseCapacity(milestones, issues, releases, reserve, project, repo);
+  assert.equal(report.minimumIssues, 11);
+  assert.deepEqual(report.transition, { title: transitionVersion, url: "/" + transitionVersion, reason: "already-in-formal-publication" });
+  assert.equal(report.reserve.shortfall, 4);
+  assert.deepEqual(report.missingThemes, [small]);
+  assert.deepEqual(report.versionsBelowMinimum, [{ title: small, issueCount: 10, shortfall: 1 }]);
+  assert.equal(report.versions[0].issueCount, 11);
+  assert.deepEqual(report.versions[0].open, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(report.versions[0].closedCompleted, [11]);
+  assert.deepEqual(report.versions[0].blocked, [1]);
+  assert.deepEqual(report.versions[0].statuses, { 受阻: 1, 未纳入项目: 9 });
+  assert.deepEqual(report.versions[0].excluded, {
+    releaseTracking: [12], roadmaps: [14], duplicates: [15, 18], shipped: [13], closedWithoutCompletion: [16],
+  });
+  assert.equal(publicationTransition(milestones, [{ tag_name: transitionVersion, draft: false, published_at: "2026-12-11" }]), null);
 });
