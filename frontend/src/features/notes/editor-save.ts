@@ -49,7 +49,7 @@ export function createNoteEditorSave({
       scope.isCurrent() &&
       get().selectedNote?.id === note.id &&
       get().selectedNote?.notebookId === note.notebookId;
-    set({ saveDisabled: true, saveState: "saving" });
+    set({ saveDisabled: true, saveState: "saving", ...(draft.saveState === "failed" ? { error: null } : {}) });
     try {
       const response = await gateway.save(scope.sceneId, scope.workspaceId, {
         ...note,
@@ -81,7 +81,7 @@ export function createNoteEditorSave({
         set({
           ...(conflict ? { editorConflict: failure, error: null } : { error: failure }),
           dirty: true,
-          saveState: "dirty",
+          saveState: "failed",
         });
       }
     } finally {

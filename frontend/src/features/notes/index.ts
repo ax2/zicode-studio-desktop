@@ -1,5 +1,6 @@
 import { notifyNotesSyncLocalChange, watchNotesSyncLocalChanges } from "../../shared/notes-sync-refresh";
 import { createElement, type ReactNode } from "react";
+import { isImeComposing } from "../../shared/ime";
 import { createRoot, type Root } from "react-dom/client";
 import { createDesktopNoteDraftRepository } from "./desktop-draft-repository";
 import { NotesContent, NotesNav } from "./NotesApp";
@@ -53,6 +54,7 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
   }).catch((error) => console.warn("Could not listen for Notes sync changes", error));
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
+  let contentMount: HTMLElement | null = null;
 
   function mountNavRoot(container: HTMLElement, element: ReactNode) {
     if (navRoot) {
@@ -68,6 +70,10 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
   }
 
   function mountContentRoot(container: HTMLElement, element: ReactNode) {
+    if (contentRoot && contentMount?.parentElement === container) {
+      contentRoot.render(element);
+      return;
+    }
     if (contentRoot) {
       contentRoot.unmount();
       contentRoot = null;
@@ -77,12 +83,13 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     wrapper.dataset.notesRoot = "content";
     wrapper.className = "notes-main";
     container.append(wrapper);
+    contentMount = wrapper;
     contentRoot = createRoot(wrapper);
     contentRoot.render(element);
   }
 
   const handleKeydown = (event: KeyboardEvent) => {
-    if (document.body.dataset.activePlugin !== "com.zicode.notes") return;
+    if (document.body.dataset.activePlugin !== "com.zicode.notes" || isImeComposing(event)) return;
     const meta = event.ctrlKey || event.metaKey;
     if (!meta) return;
     const key = event.key.toLowerCase();
@@ -205,6 +212,7 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
       navRoot = null;
       contentRoot?.unmount();
       contentRoot = null;
+      contentMount = null;
     },
   };
 }

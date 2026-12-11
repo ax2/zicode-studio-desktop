@@ -18,15 +18,13 @@ export function NotePreviewOutline({
     let frame = 0;
     const updateActive = () => {
       frame = 0;
-      const items = entries
-        .map((entry) => ({
-          id: entry.id,
-          top: document.getElementById(entry.id)?.getBoundingClientRect().top ?? 0,
-        }))
-        .filter((item) => item.top >= 0);
-      // getBoundingClientRect().top is viewport-relative, so the reading
-      // line sits at `line` pixels from the viewport top (viewportTop = 0).
-      setActiveOutlineId(findActiveOutlineId(items, 0));
+      const scrollHost = outlineListRef.current?.closest(".plugin-main-view");
+      const viewportTop = scrollHost?.getBoundingClientRect().top ?? 0;
+      const items = entries.flatMap(({ id }) => {
+        const heading = document.getElementById(id);
+        return heading ? [{ id, top: heading.getBoundingClientRect().top }] : [];
+      });
+      setActiveOutlineId(findActiveOutlineId(items, viewportTop));
     };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(updateActive);
@@ -36,21 +34,19 @@ export function NotePreviewOutline({
     // catches scrolls from any scrollable container (the app main view
     // scrolls internally, not the window).
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("resize", onScroll);
     return () => {
       document.removeEventListener("scroll", onScroll, { capture: true } as EventListenerOptions);
+      window.removeEventListener("resize", onScroll);
       if (frame) cancelAnimationFrame(frame);
     };
   }, [entries]);
 
   useEffect(() => {
-    if (!activeOutlineId) return;
+    if (collapsed || !activeOutlineId) return;
     const list = outlineListRef.current;
     if (!list) return;
-    // Only follow the active heading inside an independently scrollable
-    // outline panel (the desktop sticky sidebar). On narrow layouts the
-    // outline is a static block below the article, so scrolling it into
-    // view on open would yank the reader away from the note toolbar and
-    // content (the toolbar ends up tucked under the session header).
+    // Follow the active heading within the outline list without scrolling the article.
     const listStyle = getComputedStyle(list);
     const independentlyScrollable =
       list.scrollHeight > list.clientHeight + 1 &&
@@ -59,8 +55,12 @@ export function NotePreviewOutline({
     const item = Array.from(list.querySelectorAll<HTMLElement>("li[data-outline-id]")).find(
       (entry) => entry.getAttribute("data-outline-id") === activeOutlineId,
     );
-    item?.scrollIntoView?.({ block: "nearest" });
-  }, [activeOutlineId]);
+    if (!item) return;
+    const bounds = list.getBoundingClientRect();
+    const row = item.getBoundingClientRect();
+    if (row.top < bounds.top) list.scrollTop -= bounds.top - row.top;
+    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+  }, [activeOutlineId, collapsed]);
 
   return (
     <nav className="notes-outline" aria-label={t("Outline")}>

@@ -128,3 +128,30 @@ it("gives edit, preview and save icons the shared visible-size wrapper", async (
     expect(view.container.querySelector(`${selector} > .notes-btn-icon > svg`)).toBeTruthy();
   }
 });
+
+it("keeps IME input and the selection intact when an open More menu is dismissed outside", async () => {
+  const { store, view } = await editor();
+  const textarea = view.getByRole("textbox", { name: t("Note content") }) as HTMLTextAreaElement;
+  const more = view.getByRole("button", { name: t("More actions") });
+  fireEvent.click(more);
+  await view.findByRole("menu");
+  fireEvent.pointerDown(textarea);
+  textarea.focus();
+  expect(view.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(textarea);
+
+  const cancel = vi.spyOn(store.getState(), "cancelAutosave");
+  const schedule = vi.spyOn(store.getState(), "scheduleAutosave");
+  fireEvent.compositionStart(textarea);
+  fireEvent.change(textarea, { target: { value: "Original 中文" } });
+  textarea.setSelectionRange(9, 11, "backward");
+  fireEvent.keyDown(textarea, { key: "Escape", isComposing: true });
+  expect(document.activeElement).toBe(textarea);
+  expect([textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection]).toEqual([9, 11, "backward"]);
+  expect(textarea.value).toBe("Original 中文");
+  expect(cancel).toHaveBeenCalled();
+  const previous = schedule.mock.calls.length;
+  fireEvent.compositionEnd(textarea);
+  expect(schedule).toHaveBeenCalledTimes(previous + 1);
+  store.getState().cancelAutosave();
+});
