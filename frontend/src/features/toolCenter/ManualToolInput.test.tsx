@@ -113,6 +113,9 @@ it("provides result navigation only after execution and never moves focus automa
     const button=(text:string)=>Array.from(container.querySelectorAll("button")).find(node=>node.textContent===text);
     const click=async(text:string)=>{const target=button(text);if(!target) throw new Error(`Missing button: ${text}`);await act(async()=>fireEvent.click(target));};
     expect(button("View latest execution")).toBeUndefined();
+    const empty = container.querySelector(".tool-detail-empty");
+    expect(empty?.textContent).toBe("Run the tool to see the result.");
+    expect(empty?.closest(".tool-detail-pane")?.previousElementSibling?.tagName).toBe("FORM");
     field("text").focus(); await submit();
     expect(document.activeElement).toBe(field("text")); expect(scroll).not.toHaveBeenCalled();
     await click("View latest execution");
@@ -123,7 +126,8 @@ it("provides result navigation only after execution and never moves focus automa
     expect(api.invoke).toHaveBeenCalledTimes(1);
     vi.mocked(api.invoke).mockResolvedValue({result:{contractVersion:"1.0.0-rc.1",ok:false,data:null,error:{code:"INVALID",message:"Try again"}}});
     await submit(); await click("View latest execution");
-    expect(document.activeElement?.textContent).toContain("INVALID");
+    expect(document.activeElement?.querySelector('[role="alert"]')?.textContent).toContain("INVALID");
+    expect(container.querySelector(".tool-detail-empty")).toBeNull();
     expect(api.invoke).toHaveBeenCalledTimes(2);
   } finally { HTMLElement.prototype.scrollIntoView=previous; }
 });
