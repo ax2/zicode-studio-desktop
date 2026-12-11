@@ -8,6 +8,8 @@ import type { SavedAtlasSource } from "./AnimationPanel";
 import { BackupPanel } from "./BackupPanel";
 import { CharacterPanel } from "./CharacterPanel";
 import { CreationSource } from "./CreationSource";
+import type { OpenArchivedOutput } from "./ComfyOutputReview";
+import { GenerationArchiveDetail, type GenerationArchiveLink } from "./GenerationArchiveDetail";
 import {
   AssetCollectionPicker,
   type Collection,
@@ -70,6 +72,21 @@ export function AssetLibrary({
   const [duplicatesOnly, setDuplicatesOnly] = useState(false);
   const [importItems, setImportItems] = useState<ImportItem[] | null>(null);
   const [previews, setPreviews] = useState<Record<number, { url: string; message: string }>>({});
+  const [openedArchive, setOpenedArchive] = useState<GenerationArchiveLink>();
+  const archiveTrigger = useRef<HTMLButtonElement>(null);
+  const libraryHeading = useRef<HTMLHeadingElement>(null);
+  const openArchived: OpenArchivedOutput = (attemptId, archived, trigger) => {
+    if (!library) return;
+    archiveTrigger.current = trigger;
+    setOpenedArchive({ workspaceId, libraryId: library.id, attemptId, archived });
+  };
+  const backToHistory = () => {
+    const trigger = archiveTrigger.current;
+    archiveTrigger.current = null;
+    setOpenedArchive(undefined);
+    if (trigger?.isConnected && !trigger.disabled) trigger.focus();
+    else libraryHeading.current?.focus();
+  };
   const grid = useRef<HTMLDivElement>(null);
   const editFocus = useRef<{ workspaceId: string; libraryId: string; assetId: number } | null>(null);
   const after = cursors[cursors.length - 1];
@@ -255,7 +272,7 @@ export function AssetLibrary({
   return (
     <section className="visual-assets-library" aria-label={t("Visual assets")}>
       <header className="visual-assets-library-heading">
-        <h3>{t("Materials and library")}</h3><div className="ui-toolbar">
+        <h3 ref={libraryHeading} tabIndex={-1}>{t("Materials and library")}</h3><div className="ui-toolbar">
         <button
           type="button"
           className="ui-button ui-button--primary"
@@ -284,6 +301,15 @@ export function AssetLibrary({
         </button>
       </div></header>
       <p>{t("Managed originals remain in your local visual library.")}</p>
+      {openedArchive && (
+        <GenerationArchiveDetail
+          key={JSON.stringify([openedArchive.workspaceId, openedArchive.libraryId, openedArchive.attemptId, openedArchive.archived.filename, openedArchive.archived.sha256])}
+          invoke={invoke}
+          target={openedArchive}
+          current={openedArchive.workspaceId === workspaceId && openedArchive.libraryId === library?.id}
+          onBack={backToHistory}
+        />
+      )}
       <form
         className="ui-toolbar visual-assets-query"
         aria-label={t("Search image filenames")}
@@ -402,6 +428,7 @@ export function AssetLibrary({
           assets={listing?.page.assets ?? []}
           disabled={busy || backupBusy || !listing}
           onChanged={refreshLibrary}
+          onOpenArchived={openArchived}
         />
       )}
       </div>

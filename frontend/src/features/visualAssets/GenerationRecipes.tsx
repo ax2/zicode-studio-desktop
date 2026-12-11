@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { t } from "../../shared/i18n";
 import { ComfyGeneration } from "./ComfyGeneration";
+import type { OpenArchivedOutput } from "./ComfyOutputReview";
 import { GenerationRecipeForm, type RecipeDraft, type RecipeVersion } from "./GenerationRecipeForm";
 import { type CharacterRequest, type RecordPage, useCharacterRecords } from "./useCharacterRecords";
 
@@ -11,6 +12,7 @@ type Props = {
   generation?: CharacterRequest;
   referenceSetsRevision?: number;
   confirmationState?: Uncertainty;
+  onOpenArchived?: OpenArchivedOutput;
 };
 type Summary = { id: string; name: string };
 type Review = {
@@ -51,7 +53,7 @@ export function GenerationRecipes(props: Props) {
 export type ConfirmationStatus = "pending" | "uncertain" | null;
 export type Uncertainty = { uncertain: Map<string, ConfirmationStatus>; markUncertain(key: string, value: ConfirmationStatus): void };
 
-function RecipeLibrary({ id, disabled, request, generation, referenceSetsRevision, uncertain, markUncertain }: Props & Uncertainty) {
+function RecipeLibrary({ id, disabled, request, generation, referenceSetsRevision, uncertain, markUncertain, onOpenArchived }: Props & Uncertainty) {
   const read = useCallback(
     async (after?: string) =>
       (await request({ kind: "recipes", id, after })) as RecordPage<Summary, string>,
@@ -116,6 +118,7 @@ function RecipeLibrary({ id, disabled, request, generation, referenceSetsRevisio
           referenceSetsRevision={referenceSetsRevision}
           uncertain={uncertain}
           markUncertain={markUncertain}
+          onOpenArchived={onOpenArchived}
         />
       ) : (
         <GenerationRecipeForm
@@ -139,6 +142,7 @@ function RecipeVersions({
   referenceSetsRevision,
   uncertain,
   markUncertain,
+  onOpenArchived,
 }: Props & Uncertainty & { recipeId: string }) {
   const read = useCallback(
     async (before?: number) =>
@@ -233,6 +237,7 @@ function RecipeVersions({
           version={review.recipe.version}
           disabled={disabled}
           request={generation}
+          onOpenArchived={onOpenArchived}
           confirmationStatus={uncertain.get(JSON.stringify([id, recipeId, review.recipe.version])) ?? null}
           onConfirmationStatusChange={(value) => markUncertain(JSON.stringify([id, recipeId, review.recipe.version]), value)}
         />

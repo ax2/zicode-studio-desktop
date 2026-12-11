@@ -26,7 +26,7 @@ pub(super) struct Archived {
     pub(super) filename: String,
     pub(super) asset_id: i64,
     pub(super) revision: i64,
-    pub(super) sha256: String,
+    pub(super) sha256: Option<String>,
 }
 
 pub(super) fn schema_present(db: &Connection) -> rusqlite::Result<bool> {
@@ -73,7 +73,7 @@ pub(super) fn archived(db: &Connection, attempt: &str) -> Result<Vec<Archived>> 
     }
     let mut statement = db.prepare(
         "SELECT a.filename,a.asset,a.revision,r.digest
-        FROM generation_output_archive a JOIN revision r ON r.asset=a.asset AND r.version=a.revision
+        FROM generation_output_archive a LEFT JOIN revision r ON r.asset=a.asset AND r.version=a.revision
         WHERE a.attempt_id=?1 ORDER BY a.filename",
     )?;
     let rows = statement.query_map([attempt], |row| {
@@ -85,6 +85,36 @@ pub(super) fn archived(db: &Connection, attempt: &str) -> Result<Vec<Archived>> 
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(super) fn open_archived(
+    db: &Connection,
+    root: &Path,
+    library: &str,
+    attempt: Uuid,
+    filename: &str,
+    owner: preview::Owner,
+    previews: &mut preview::Previews,
+) -> Result<(Archived, preview::Ticket)> {
+    generation_attempts::check_library(db, library)?;
+    let entry = archived(db, &attempt.to_string())?
+        .into_iter()
+        .find(|entry| entry.filename == filename && entry.sha256.is_some())
+        .ok_or("visual_assets_generation_archive_missing")?;
+    let available = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM asset WHERE id=?1)",
+        [entry.asset_id],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !available || super::reference_catalog::is_reference(db, entry.asset_id, entry.revision)? {
+        return Err("visual_assets_generation_archive_missing".into());
+    }
+    // A cache thumbnail can outlive the original file. Verify the managed bytes of
+    // this revision before issuing the existing owner-scoped thumbnail ticket.
+    imports::read_original(db, root, entry.asset_id, entry.revision)
+        .map_err(|_| "visual_assets_generation_archive_missing")?;
+    let ticket = previews.issue(db, owner, library, entry.asset_id, entry.revision)?;
+    Ok((entry, ticket))
 }
 
 pub(super) struct Source {
@@ -124,7 +154,10 @@ impl Source {
         let found = archived(db, &self.attempt.to_string())?
             .into_iter()
             .find(|entry| entry.filename == self.output.filename);
-        if found.as_ref().is_some_and(|entry| entry.sha256 != sha256) {
+        if found
+            .as_ref()
+            .is_some_and(|entry| entry.sha256.as_deref() != Some(sha256))
+        {
             return Err("visual_assets_comfy_output_changed".into());
         }
         Ok(found)
@@ -165,7 +198,7 @@ impl Source {
             filename: filename.clone(),
             asset_id: imported.asset_id,
             revision: 1,
-            sha256: sha256.to_string(),
+            sha256: Some(sha256.to_string()),
         })
     }
 }
