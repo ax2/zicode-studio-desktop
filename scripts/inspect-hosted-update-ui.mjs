@@ -66,7 +66,15 @@ async function checkNormalUpdates(expectedVersion, expectedFolder, action, targe
       mode.value = "download";
       mode.dispatchEvent(new Event("change", { bubbles: true }));
       await wait(() => mode.value === "download" && !mode.disabled, "saved install-on-quit preference");
+      let persistedMode;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        persistedMode = await window.__TAURI__.core.invoke("desktop_update_preference", {});
+        if (persistedMode === "download") break;
+        await new Promise((resolve) => setTimeout(resolve, 125));
+      }
+      if (persistedMode !== "download") throw new Error(`Native reread of the update preference was ${persistedMode}`);
       result.optInVisible = true;
+      result.nativeUpdateMode = persistedMode;
     } else if (action === "expect-verified" || action === "close-window" || action === "install") {
       await wait(() => !check.disabled && buttonText() === "Install and exit" && requestedVersion.test(updateStatus()), "fully verified matching update");
       result.verifiedStatusVisible = true;
@@ -105,7 +113,7 @@ for (let attempt = 0; ; attempt++) {
     console.log(JSON.stringify(await inspectInstalledShell(debug, host, checkNormalUpdates, version, directory, action, target)));
     break;
   } catch (error) {
-    if (action !== "preflight" || attempt === 5 || error.message !== "Installed Studio shell evaluation failed") throw error;
+    if (!["preflight", "check-result"].includes(action) || attempt === 5 || error.message !== "Installed Studio shell evaluation failed") throw error;
     // The WebView target and app port are published before the original startup page finishes navigating.
     await new Promise((resolve) => setTimeout(resolve, 500));
   }

@@ -232,7 +232,7 @@ function Invoke-HostedStudioTray($Tray,[IntPtr]$Desktop,[uint32]$StudioPid,[Vali
       }
       if ($targets.Count) { Invoke-HostedPointer $targets[0] $StudioPid $false }
       else { Invoke-VerifiedNativeHit ([StudioUpdateTrayQa]::Center($nativeMenu)) $menus[0] $StudioPid $false }
-      return
+      return @{ownedNotificationClick=$true;nativeMenuSelection=$true;action='quit'}
     }
     Start-Sleep -Milliseconds 220
   } while ([DateTime]::UtcNow -lt $deadline)
@@ -240,31 +240,41 @@ function Invoke-HostedStudioTray($Tray,[IntPtr]$Desktop,[uint32]$StudioPid,[Vali
 }
 
 function Complete-HostedStudioQuit([IntPtr]$Desktop,[uint32]$StudioPid,[ValidateSet('keep-running','quit')][string]$Choice,[string]$TargetVersion) {
-  $labels,$id=if($Choice -ceq 'keep-running') { @('Keep running','继续运行'),2 } else { @('Quit Studio','退出 Studio'),1 }
+  $labels=if($Choice -ceq 'keep-running') { @('Keep running','继续运行') } else { @('Quit Studio','退出 Studio') }
   $byId=[Windows.Automation.AutomationElement]::AutomationIdProperty
   $byContent=[Windows.Automation.PropertyCondition]::new($byId,'ContentText')
-  $byButton=[Windows.Automation.PropertyCondition]::new($byId,"CommandButton_$id")
+  $byType=[Windows.Automation.AutomationElement]::ControlTypeProperty
+  $byButton=[Windows.Automation.PropertyCondition]::new($byType,[Windows.Automation.ControlType]::Button)
   $scope=[Windows.Automation.TreeScope]::Descendants
   $accepted=@(
     "Quit Studio? Running tools will stop and unsaved results may be lost. Verified update v$TargetVersion will install after you quit.",
     "退出 Studio？正在运行的工具将停止，尚未保存的结果可能丢失。 退出后将安装已校验的 v$TargetVersion 更新。"
   )
+  $observations=@{}
   $deadline=[DateTime]::UtcNow.AddSeconds(13)
   do {
     $matches=@(foreach($hwnd in [Issue64Gui]::Windows($Desktop,$StudioPid)) {
       if ([Issue64Gui]::Class($hwnd) -cne '#32770' -or ![Issue64Gui]::Visible($hwnd) -or [StudioUpdateTrayQa]::Owner($hwnd) -ne $StudioPid) { continue }
       $dialog=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
       $summary=$dialog.FindFirst($scope,$byContent)
-      $button=$dialog.FindFirst($scope,$byButton)
-      if ($summary -and ($summary.Current.Name -replace '\s+',' ').Trim() -cin $accepted -and $button -and $button.Current.IsEnabled -and
-          $button.Current.ProcessId -eq $StudioPid -and $button.Current.Name.Replace('&','').Trim() -cin $labels) { @{handle=$hwnd;button=$button} }
+      $buttons=@($dialog.FindAll($scope,$byButton))
+      $content=if($summary){($summary.Current.Name -replace '\s+',' ').Trim()}else{''}
+      $observations[[string]$hwnd]=@{ caption=[Issue64Gui]::Text($hwnd);content=$content;
+        buttons=@(foreach($button in $buttons){@{name=$button.Current.Name;id=$button.Current.AutomationId}}) }
+      if ([Issue64Gui]::Text($hwnd) -cne 'ZiCode Studio Desktop' -or !$summary -or $content -cnotin $accepted) { continue }
+      foreach($button in $buttons) {
+        if (!$button.Current.IsEnabled -or $button.Current.ProcessId -ne $StudioPid -or $button.Current.Name.Replace('&','').Trim() -cnotin $labels) { continue }
+        if ($button.Current.AutomationId -cmatch '^CommandButton_(\d+)$') {
+          @{handle=$hwnd;id=[int]$Matches[1];buttonName=$button.Current.Name;content=$content}
+        }
+      }
     })
     if ($matches.Count -gt 1) { throw 'The installed update confirmation is ambiguous' }
     if ($matches.Count -eq 1) {
-      if (![Issue64Gui]::PostMessage($matches[0].handle,0x0466,[IntPtr]$id,[IntPtr]::Zero)) { throw 'Could not choose the exact owned update confirmation' }
-      return @{targetVersion=$TargetVersion;choice=$Choice;nativeConfirmation=$true}
+      if (![Issue64Gui]::PostMessage($matches[0].handle,0x0466,[IntPtr]$matches[0].id,[IntPtr]::Zero)) { throw 'Could not choose the exact owned update confirmation' }
+      return @{targetVersion=$TargetVersion;choice=$Choice;nativeConfirmation=$true;buttonId=$matches[0].id;button=$matches[0].buttonName;content=$matches[0].content}
     }
     Start-Sleep -Milliseconds 140
   } while ([DateTime]::UtcNow -lt $deadline)
-  throw 'No owned native prompt offered this exact target for installation on quit'
+  throw ('No owned native prompt offered this exact target for installation on quit. Observed owned dialogs: ' + (ConvertTo-Json -InputObject @($observations.Values) -Compress -Depth 6))
 }

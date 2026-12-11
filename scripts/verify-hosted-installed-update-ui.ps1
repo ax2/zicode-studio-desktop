@@ -153,6 +153,8 @@ try {
     $trial.originalAttachmentSha256=Sha256 $attachment
     $trial.originalProfileMarkerSha256=Sha256 $profileMarker
 
+    $report.stage="$kind wait for the trusted ordinary Software updates surface"
+    $trial.softwareUpdatesReady=Invoke-Settings $endpoints $baseline $updates 'preflight'
     $report.stage="$kind download in ordinary Software updates"
     $trial.productionDownload=Invoke-Settings $endpoints $baseline $updates 'start-download'
     $verifiedSetup=Wait-Observed 260 'the complete staged official package' {
@@ -210,7 +212,7 @@ try {
     } else {
       $report.stage='tray: enable install-on-quit and decline once'
       $trial.configuredByUser=Invoke-Settings $endpoints $baseline $updates 'set-install-on-quit'
-      Invoke-HostedStudioTray $tray $inputDesktop $primary.Id 'quit'
+      $trial.cancelMenuAction=Invoke-HostedStudioTray $tray $inputDesktop $primary.Id 'quit'
       $trial.cancelledPrompt=Complete-HostedStudioQuit $inputDesktop $primary.Id 'keep-running' $target
       Start-Sleep -Milliseconds 700
       if (!(Is-Live $primary) -or @(Get-Starts $verifiedSetup.Name $trialStarted).Count -or (Sha256 $verifiedSetup.FullName) -cne $targetSha) {
@@ -218,7 +220,7 @@ try {
       }
       $trial.cancellationKeptRunning=$true
       $report.stage='tray: approve the exact version in real native confirmation'
-      Invoke-HostedStudioTray $tray $inputDesktop $primary.Id 'quit'
+      $trial.approveMenuAction=Invoke-HostedStudioTray $tray $inputDesktop $primary.Id 'quit'
       $trial.installAction=Complete-HostedStudioQuit $inputDesktop $primary.Id 'quit' $target
     }
 
