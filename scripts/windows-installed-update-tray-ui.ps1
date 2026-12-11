@@ -22,6 +22,9 @@ public static class StudioUpdateTrayQa {
   [DllImport("user32.dll")] public static extern bool IsChild(IntPtr hwnd, IntPtr child);
   [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId id,out Rect rect);
   [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hwnd,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out IntPtr result);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageTimeoutW")]
+  static extern IntPtr ReadWindowText(IntPtr hwnd,uint msg,IntPtr w,StringBuilder text,uint flags,uint timeout,out IntPtr result);
+  [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
   [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetMenuString(IntPtr menu,uint item,StringBuilder buffer,int count,uint flags);
   [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu,uint item,uint flags);
@@ -40,6 +43,10 @@ public static class StudioUpdateTrayQa {
     return Shell_NotifyIconGetRect(ref id,out Rect rect)==0 && rect.right>rect.left && rect.bottom>rect.top ? (Rect?)rect : null;
   }
   public static Point Center(Rect rect) { return new Point { x=rect.left+(rect.right-rect.left)/2, y=rect.top+(rect.bottom-rect.top)/2 }; }
+  public static string ControlText(IntPtr hwnd) {
+    var result=new StringBuilder(180);
+    return ReadWindowText(hwnd,0xd,new IntPtr(result.Capacity),result,0x2,350,out IntPtr _)!=IntPtr.Zero ? result.ToString() : "";
+  }
   public static Rect? ExactMenuItem(IntPtr popup,string[] labels) {
     if(SendMessageTimeout(popup,0x1e1,IntPtr.Zero,IntPtr.Zero,0x2,500,out IntPtr menu)==IntPtr.Zero || menu==IntPtr.Zero) return null;
     Rect? found=null;
@@ -243,8 +250,7 @@ function Complete-HostedStudioQuit([IntPtr]$Desktop,[uint32]$StudioPid,[Validate
   $labels=if($Choice -ceq 'keep-running') { @('Keep running','继续运行') } else { @('Quit Studio','退出 Studio') }
   $byId=[Windows.Automation.AutomationElement]::AutomationIdProperty
   $byContent=[Windows.Automation.PropertyCondition]::new($byId,'ContentText')
-  $byType=[Windows.Automation.AutomationElement]::ControlTypeProperty
-  $byButton=[Windows.Automation.PropertyCondition]::new($byType,[Windows.Automation.ControlType]::Button)
+  $byName=[Windows.Automation.AutomationElement]::NameProperty
   $scope=[Windows.Automation.TreeScope]::Descendants
   $accepted=@(
     "Quit Studio? Running tools will stop and unsaved results may be lost. Verified update v$TargetVersion will install after you quit.",
@@ -257,22 +263,37 @@ function Complete-HostedStudioQuit([IntPtr]$Desktop,[uint32]$StudioPid,[Validate
       if ([Issue64Gui]::Class($hwnd) -cne '#32770' -or ![Issue64Gui]::Visible($hwnd) -or [StudioUpdateTrayQa]::Owner($hwnd) -ne $StudioPid) { continue }
       $dialog=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
       $summary=$dialog.FindFirst($scope,$byContent)
-      $buttons=@($dialog.FindAll($scope,$byButton))
       $content=if($summary){($summary.Current.Name -replace '\s+',' ').Trim()}else{''}
+      $native=@(foreach($child in [Issue64Gui]::Windows($Desktop,$StudioPid)) {
+        if ([StudioUpdateTrayQa]::IsChild($hwnd,$child) -and [StudioUpdateTrayQa]::Owner($child) -eq $StudioPid -and [Issue64Gui]::Visible($child)) {
+          @{window=$child;class=[Issue64Gui]::Class($child);id=[StudioUpdateTrayQa]::GetDlgCtrlID($child);text=[StudioUpdateTrayQa]::ControlText($child)}
+        }
+      })
+      $named=@(foreach($label in $labels) {
+        $property=[Windows.Automation.PropertyCondition]::new($byName,$label)
+        $dialog.FindAll($scope,$property)
+      })
       $observations[[string]$hwnd]=@{ caption=[Issue64Gui]::Text($hwnd);content=$content;
-        buttons=@(foreach($button in $buttons){@{name=$button.Current.Name;id=$button.Current.AutomationId}}) }
+        buttons=@(foreach($button in $named){@{name=$button.Current.Name;id=$button.Current.AutomationId}});
+        native=@(foreach($control in $native){@{class=$control.class;id=$control.id;text=$control.text}}) }
       if ([Issue64Gui]::Text($hwnd) -cne 'ZiCode Studio Desktop' -or !$summary -or $content -cnotin $accepted) { continue }
-      foreach($button in $buttons) {
+      $expectedNative=@($native | Where-Object { $_.class -ceq 'Button' -and $_.id -gt 0 -and $_.text.Replace('&','').Trim() -cin $labels -and [Issue64Gui]::Enabled($_.window) })
+      if ($expectedNative.Count -gt 1) { throw 'The exact owned native dialog button is ambiguous' }
+      if ($expectedNative.Count -eq 1) {
+        @{handle=$hwnd;id=$expectedNative[0].id;buttonName=$expectedNative[0].text;content=$content;identifiedBy='Win32 named child button'}
+        continue
+      }
+      foreach($button in $named) {
         if (!$button.Current.IsEnabled -or $button.Current.ProcessId -ne $StudioPid -or $button.Current.Name.Replace('&','').Trim() -cnotin $labels) { continue }
         if ($button.Current.AutomationId -cmatch '^CommandButton_(\d+)$') {
-          @{handle=$hwnd;id=[int]$Matches[1];buttonName=$button.Current.Name;content=$content}
+          @{handle=$hwnd;id=[int]$Matches[1];buttonName=$button.Current.Name;content=$content;identifiedBy='UIA named command button'}
         }
       }
     })
     if ($matches.Count -gt 1) { throw 'The installed update confirmation is ambiguous' }
     if ($matches.Count -eq 1) {
       if (![Issue64Gui]::PostMessage($matches[0].handle,0x0466,[IntPtr]$matches[0].id,[IntPtr]::Zero)) { throw 'Could not choose the exact owned update confirmation' }
-      return @{targetVersion=$TargetVersion;choice=$Choice;nativeConfirmation=$true;buttonId=$matches[0].id;button=$matches[0].buttonName;content=$matches[0].content}
+      return @{targetVersion=$TargetVersion;choice=$Choice;nativeConfirmation=$true;buttonId=$matches[0].id;button=$matches[0].buttonName;content=$matches[0].content;identifiedBy=$matches[0].identifiedBy}
     }
     Start-Sleep -Milliseconds 140
   } while ([DateTime]::UtcNow -lt $deadline)
