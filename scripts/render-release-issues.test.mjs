@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { assertPublicationMilestone, render } from "./render-release-issues.mjs";
 
@@ -137,5 +140,80 @@ test("the v0.8.18 exception preserves history while later numbered releases enfo
   for (const tag of ["v0.8.20", "v0.10.0", "v1.0.0"]) {
     assert.throws(() => render("Notes", { ...projectedPlan, milestones: [tag] }, [], tag, { publish: true }),
       /0 of 11 completed deliveries, 11 missing/);
+  }
+});
+
+const frozenReview = JSON.parse(readFileSync(new URL("../docs/releases/v0.8.19.notes-review.json", import.meta.url), "utf8"));
+const frozenPlan = { ...projectedPlan, known: [1302], knownNotes: { 1302: "Frozen pending acceptance." } };
+const frozenNotes = frozenReview.completeKnown[1302].map(edit => edit.before).join("\n\n");
+const accepted = Array.from({ length: 10 }, (_, index) => item(index + 1));
+const acceptedUpdate = item(1302);
+const retainedNoteReferenceIssue = item(1328, { state: "open", milestone: { title: "v0.8.20" } });
+const releaseTracking = item(1312, { state: "open", labels: [{ name: "type:release" }] });
+const frozenRows = [...accepted, acceptedUpdate, retainedNoteReferenceIssue, releaseTracking];
+const frozenContext = { publish: true, frozenSource: frozenReview.sourceCommit, review: frozenReview };
+
+test("reconciles a counted same-candidate completion and adds the later fix as a known limitation", () => {
+  assert.throws(() => render(frozenNotes, frozenPlan, frozenRows, frozenReview.version, { publish: true }),
+    /Review stale known issue: 1302/);
+  const result = render(frozenNotes, frozenPlan, frozenRows, frozenReview.version, frozenContext);
+  const [done, known] = result.split("## 已知问题");
+  assert.match(done, /^- \[#1302\]/m);
+  assert.doesNotMatch(known, /\[#1302\]/);
+  assert.match(known, /^- \[#1328\]/m);
+  for (const { before, after } of frozenReview.completeKnown[1302]) {
+    assert.ok(!result.includes(before));
+    assert.ok(result.includes(after));
+  }
+  const fixedLater = frozenRows.map(row => row.number === 1328
+    ? { ...row, state: "closed", state_reason: "completed" } : row);
+  assert.equal(render(frozenNotes, frozenPlan, fixedLater, frozenReview.version, frozenContext), result);
+  assert.deepEqual(frozenPlan.known, [1302]);
+});
+
+test("review cannot bypass open Issue, completion, version or ten-delivery gates", () => {
+  const updateWith = overrides => frozenRows.map(row => row.number === 1302 ? { ...row, ...overrides } : row);
+  const check = rows => render(frozenNotes, frozenPlan, rows, frozenReview.version, frozenContext);
+  assert.throws(() => check(updateWith({ state: "open" })), /open milestone issues #1302/);
+  assert.throws(() => check(frozenRows.slice(1)), /10 of 11 completed deliveries/);
+  assert.throws(() => check([...updateWith({ state_reason: "not_planned" }), item(11)]), /Review stale known issue: 1302/);
+  const later = check([...updateWith({ milestone: { title: "v0.8.22" } }), item(11)]);
+  assert.match(later, /^- \[#1302\].*Frozen pending acceptance\./m);
+  assert.ok(later.includes(frozenReview.completeKnown[1302][0].before));
+  assert.throws(() => render(frozenNotes, frozenPlan, frozenRows, frozenReview.version, {
+    ...frozenContext, releases: [{
+      tag_name: "v0.8.18", published_at: "2026-12-10T00:00:00Z",
+      body: "## 已完成 Issue\n\n- [#1302](https://github.com/ax2/zicode-studio-desktop/issues/1302) Already shipped.",
+    }],
+  }), /10 of 11 completed deliveries/);
+});
+
+test("review must match the exact version and source and each replacement must match once", () => {
+  assert.throws(() => render(frozenNotes, frozenPlan, frozenRows, frozenReview.version, {
+    ...frozenContext, frozenSource: "a".repeat(40),
+  }), /does not match the frozen source/);
+  assert.throws(() => render(frozenNotes, frozenPlan, frozenRows, frozenReview.version, {
+    ...frozenContext, review: { ...frozenReview, version: "v0.8.20" },
+  }), /does not match the frozen source/);
+  for (const base of ["Different notes.", frozenNotes + "\n" + frozenNotes]) {
+    assert.throws(() => render(base, frozenPlan, frozenRows, frozenReview.version, frozenContext),
+      /text does not match the frozen notes: 1302/);
+  }
+  assert.throws(() => render(frozenNotes, frozenPlan, frozenRows, frozenReview.version, {
+    ...frozenContext, publish: false,
+  }), /requires the verified candidate publication path/);
+});
+
+test("normal publication cannot opt into the candidate review command", () => {
+  const renderer = fileURLToPath(new URL("./render-release-issues.mjs", import.meta.url));
+  for (const [flag, env] of [
+    ["--publish", { ...process.env, RELEASE_CREATE_CANDIDATE_TAG: "false" }],
+    ["--bad", { ...process.env, RELEASE_CREATE_CANDIDATE_TAG: "true" }],
+  ]) {
+    const result = spawnSync(process.execPath, [
+      renderer, "v0.8.19", "notes.md", "out.md", flag, "--review", "review.json", frozenReview.sourceCommit,
+    ], { encoding: "utf8", env });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /with optional --publish or candidate --publish --review/);
   }
 });
