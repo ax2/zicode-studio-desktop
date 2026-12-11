@@ -38,6 +38,7 @@ import { applyTheme, getCurrentTheme } from "../themes.js";
 import { setupMessagesInsets } from "../ui/layout-insets.js";
 import { MOBILE_SHELL_QUERY, setupSidebarToggle } from "../ui/sidebar-toggle.js";
 import { buildCommandCatalog, resolveComposerInput } from "./composer/slash-commands.js";
+import { createComposerSubmitFeedback } from "./composer/submit-feedback.js";
 import { ExtensionUiHost } from "./extensions/extension-ui-host.js";
 import { createChatDraftHandoff } from "./features/chat-draft-handoff.js";
 import { setupDesktopTrayLocale } from "./features/desktop-tray-locale.js";
@@ -226,7 +227,7 @@ const { showError, markRuntimeDisconnected, resetRuntimeDisconnectNotice } =
   });
 const composer = setupComposer({
   onSubmit: ({ altKey }) => {
-    sendComposerInput({ altKey }).catch((error) => {
+    composerFeedback.submit({ altKey }).catch((error) => {
       if (isRuntimeProcessClosedError(error)) markRuntimeDisconnected();
       showError(error);
     });
@@ -248,6 +249,11 @@ const {
   modelDropdownMenu,
   thinkingBtn,
 } = composer ?? {};
+const composerFeedback = createComposerSubmitFeedback(
+  document.getElementById("composer-send-error"),
+  sendComposerInput,
+  () => target,
+);
 const statusText = document.getElementById("status-text");
 const statusIndicator = document.getElementById("status-indicator");
 const commandPalette = document.getElementById("command-palette");
@@ -288,7 +294,7 @@ const modelDropdownFeed = createModelDropdownFeed(
   }),
   {
     onSelect: async (model) => {
-      closeModelDropdown();
+      closeModelDropdown({ restoreFocus: true });
       try {
         await runtime.request(
           { type: "set_model", provider: model.provider, modelId: model.id },
@@ -308,7 +314,7 @@ const modelDropdownFeed = createModelDropdownFeed(
       loadAvailableModels();
     },
     onClose: () => {
-      closeModelDropdown();
+      closeModelDropdown({ restoreFocus: true });
     },
   },
 );
@@ -440,6 +446,7 @@ adapter.setConnectionListener(
     getTarget: () => target,
     requestTarget: (current) => requestBootstrapTarget(current, hostFetch, { recoverMissing: false }),
     applyTarget: (next) => {
+      composerFeedback.targetChanged(next);
       target = next;
       adapter.subscribeTarget(next);
     },
@@ -686,7 +693,7 @@ mobileSendLater = setupMobileSendLater({
       type: "success",
     });
   },
-  onSend: () => sendComposerInput({ altKey: false }),
+  onSend: () => composerFeedback.submit({ altKey: false }),
   sendButton,
 });
 const slashMenu = setupComposerSlashMenu({
@@ -2756,6 +2763,7 @@ async function adoptTarget(nextTarget, { updateRoute = true, waitForDraft = fals
       nextTarget.sessionId,
     );
   }
+  composerFeedback.targetChanged(nextTarget);
   target = nextTarget;
   if (
     sessionChanged &&
@@ -3052,6 +3060,8 @@ function setStatus(text) {
   const showAbort = isWorking || extensionUi.hasPending(target.sessionId);
   statusIndicator?.classList.toggle("streaming", isWorking);
   composerCard?.classList.toggle("streaming", isWorking);
+  const composerWorking = document.getElementById("composer-working-status");
+  if (composerWorking) composerWorking.hidden = !isWorking;
   abortButton?.classList.toggle("hidden", !showAbort);
   sendButton?.classList.toggle("hidden", showAbort);
   statusIndicator?.classList.toggle("disconnected", text === "Disconnected");
@@ -3086,7 +3096,7 @@ messagesElement.addEventListener("retrylastrequest", () => {
   }
   input.value = lastRetryableRequest.value;
   imageAttachments.setImages(lastRetryableRequest.images);
-  sendComposerInput({ altKey: lastRetryableRequest.altKey }).catch(showError);
+  composerFeedback.submit({ altKey: lastRetryableRequest.altKey }).catch(showError);
 });
 
 // ── Composer model dropdown & thinking button (functions & event wiring) ────────
@@ -3097,7 +3107,9 @@ function updateComposerModel(model) {
     Number(model?.contextWindow) || findModelContextWindow(currentModelId);
   contextUsage.setContextWindowSize(currentModelContextWindow);
   if (modelDropdownLabel) {
-    modelDropdownLabel.textContent = formatModelName(model) || "model";
+    const name = formatModelName(model) || t("Model");
+    modelDropdownLabel.textContent = name;
+    modelDropdownLabel.title = name;
   }
 }
 
@@ -3196,10 +3208,11 @@ function openModelDropdown() {
   requestAnimationFrame(() => modelDropdownMenu.querySelector(".model-dropdown-search")?.focus());
 }
 
-function closeModelDropdown() {
+function closeModelDropdown({ restoreFocus = false } = {}) {
   modelDropdownMenu?.classList.add("hidden");
   modelDropdown?.classList.remove("open");
   modelDropdownBtn?.setAttribute("aria-expanded", "false");
+  if (restoreFocus) modelDropdownBtn?.focus({ preventScroll: true });
 }
 
 if (modelDropdownBtn) {
@@ -3214,6 +3227,10 @@ if (modelDropdownBtn) {
     }
   });
 }
+
+modelDropdown?.addEventListener("focusout", (event) => {
+  if (event.relatedTarget && !modelDropdown.contains(event.relatedTarget)) closeModelDropdown();
+});
 
 document.addEventListener("click", (event) => {
   if (!event.target.closest("#model-dropdown")) closeModelDropdown();

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { getLocale, t } from "../../shared/i18n";
+import { isImeComposing } from "../../shared/ime";
+import { ComposerToolbar } from "./ComposerToolbar";
 import type { ImageItem } from "./imageLogic";
 import {
   activeSlashQuery,
@@ -100,17 +102,8 @@ export function ComposerApp({
     }
   };
 
-  const isImeComposing = (event?: React.KeyboardEvent) =>
-    Boolean(
-      (event as React.KeyboardEvent & { isComposing?: boolean; keyCode?: number })
-        ?.isComposing ||
-        (event as React.KeyboardEvent & { keyCode?: number })?.keyCode === 229 ||
-        composingRef.current,
-    );
-
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState(false);
-  const [hasText, setHasText] = useState(false);
   const recognitionRef = useRef<{ abort(): void } | null>(null);
   const speechGlobals = globalThis as unknown as {
     SpeechRecognition?: new () => SpeechRecognitionInstance;
@@ -241,19 +234,11 @@ export function ComposerApp({
 
   return (
     <>
-      <div className={`queued-messages${queueItems.length ? "" : " hidden"}`} id="queued-messages">
-        {queueItems.map((item) => (
-          <div key={`${item.label}-${item.message}`} className="queued-msg">
-            <span className="queued-msg-label">{item.label}</span>
-            <span className="queued-msg-text">{item.message}</span>
-          </div>
-        ))}
-      </div>
       <form
         id="chat-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (isImeComposing()) return;
+          if (composingRef.current) return;
           onSubmit?.({ altKey: false });
         }}
       >
@@ -375,7 +360,6 @@ export function ComposerApp({
               }, 0);
             }}
             onInput={(event) => {
-              setHasText(Boolean(event.currentTarget.value));
               updateSlashFromInput(event.currentTarget);
             }}
             onClick={(event) => {
@@ -385,7 +369,7 @@ export function ComposerApp({
               queueMicrotask(() => store.getState().setSlash(EMPTY_SLASH_STATE));
             }}
             onKeyDown={(event) => {
-              if (isImeComposing(event)) return;
+              if (isImeComposing(event.nativeEvent, composingRef.current)) return;
               const input = event.currentTarget;
               const state = store.getState();
               if (event.key === "Escape" && (state.slash.open || activeSlashQuery(input))) {
@@ -427,145 +411,30 @@ export function ComposerApp({
               onSubmit?.({ altKey: event.altKey });
             }}
           ></textarea>
-          <div className="composer-toolbar">
-            <div className="composer-toolbar-left">
-              {hasText ? (
-                <button
-                  type="button"
-                  className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost input-clear-btn"
-                  title={t("Clear input")}
-                  aria-label={t("Clear input")}
-                  onClick={() => {
-                    if (inputRef.current) {
-                      inputRef.current.value = "";
-                      inputRef.current.dispatchEvent(
-                        new Event("input", { bubbles: true }),
-                      );
-                      inputRef.current.focus();
-                      setHasText(false);
-                    }
-                  }}
-                >
-                  <span aria-hidden="true">×</span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost input-icon-btn"
-                id="attach-btn"
-                title={t("Attach image")}
-                aria-label={t("Attach image")}
-                aria-haspopup="dialog"
-                aria-expanded={imagePickerOpen}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="12" y1="5" x2="12" y2="19" />
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost input-icon-btn"
-                id="command-btn"
-                title={t("Commands (Ctrl+Shift+P)")}
-                aria-label={t("Open commands")}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 22v-5" />
-                  <path d="M9 8V2" />
-                  <path d="M15 8V2" />
-                  <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
-                </svg>
-              </button>
-              <input type="file" id="image-input" accept="image/*" multiple style={{ display: "none" }} />
-            </div>
-            <div className="composer-toolbar-right">
-              <div className="model-dropdown" id="model-dropdown">
-                <button
-                  type="button"
-                  className="ui-button ui-button--sm ui-button--ghost model-dropdown-btn"
-                  id="model-dropdown-btn"
-                  title={`${t("Switch model")} (Ctrl+M)`}
-                  aria-haspopup="listbox"
-                  aria-expanded="false"
-                >
-                  <span className="model-dropdown-label" id="model-dropdown-label">
-                    model
-                  </span>
-                  <svg className="model-dropdown-chevron" width="10" height="6" viewBox="0 0 10 6" fill="none">
-                    <path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </button>
-                <div className="model-dropdown-menu hidden" id="model-dropdown-menu"></div>
+          <ComposerToolbar
+            imagePickerOpen={imagePickerOpen}
+            hasDraft={() => Boolean(inputRef.current?.value)}
+            clearDraft={() => {
+              const input = inputRef.current;
+              if (!input || composingRef.current) return;
+              input.value = "";
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+              input.focus();
+            }}
+            voice={{
+              available: Boolean(SpeechRecognitionApi),
+              listening,
+              failed: voiceError,
+              onToggle: startVoiceInput,
+            }}
+          />
+          <div className={`queued-messages${queueItems.length ? "" : " hidden"}`} id="queued-messages" aria-live="polite">
+            {queueItems.map((item) => (
+              <div key={`${item.label}-${item.message}`} className="queued-msg">
+                <span className="queued-msg-label">{item.label}</span>
+                <span className="queued-msg-text">{item.message}</span>
               </div>
-              <button
-                type="button"
-                className="thinking-tag off"
-                id="thinking-btn"
-                title={`${t("Thinking effort controls reasoning depth. Click to cycle.")} (Ctrl+T)`}
-                aria-label={t("Thinking effort: off. Click to cycle reasoning depth.")}
-              >
-                {t("Think off")}
-              </button>
-              <button
-                type="button"
-                className={`ui-icon-button ui-icon-button--sm ui-icon-button--ghost input-mic-btn${
-                  listening ? " recording" : ""
-                }`}
-                id="mic-btn"
-                title={
-                  !SpeechRecognitionApi
-                    ? t("Voice input unavailable")
-                    : voiceError
-                    ? t("Voice input failed")
-                    : listening
-                      ? t("Listening")
-                      : t("Voice input")
-                }
-                aria-label={
-                  !SpeechRecognitionApi
-                    ? t("Voice input unavailable")
-                    : voiceError
-                    ? t("Voice input failed")
-                    : listening
-                      ? t("Listening")
-                      : t("Voice input")
-                }
-                aria-pressed={listening}
-                disabled={!SpeechRecognitionApi}
-                onClick={startVoiceInput}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                  <line x1="12" x2="12" y1="19" y2="22" />
-                </svg>
-              </button>
-              <button
-                type="submit"
-                id="send-btn"
-                title={t("Send message")}
-                aria-label={t("Send message")}
-              >
-                <span className="send-icon">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="12" y1="19" x2="12" y2="5" />
-                    <polyline points="5 12 12 5 19 12" />
-                  </svg>
-                </span>
-              </button>
-              <button
-                type="button"
-                id="abort-btn"
-                className="hidden"
-                title={t("Abort (Esc)")}
-                aria-label={t("Abort (Esc)")}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                  <rect x="4" y="4" width="16" height="16" rx="2" />
-                </svg>
-              </button>
-            </div>
+            ))}
           </div>
         </div>
       </form>
