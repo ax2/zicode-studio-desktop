@@ -72,6 +72,16 @@ function Find-HostedStudioTrayIcon($Tray,[switch]$IncludeElement) {
       if ($chevron.Count -eq 1) {
         $pattern=$chevron[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
         if ($pattern) { $pattern.Invoke(); $overflowOpened=$true }
+      } elseif ($chevron.Count -eq 0) {
+        # Windows Server 2022's classic Explorer exposes this visible chevron
+        # as an unnamed pane with ID 1502, observed in QA run 48719400610.
+        $root=[Windows.Automation.AutomationElement]::FromHandle($Tray.hwnd)
+        $classicId=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'1502')
+        $classic=@($root.FindAll([Windows.Automation.TreeScope]::Descendants,$classicId) | Where-Object {
+          $_.Current.ProcessId -eq $Tray.owner -and $_.Current.Name -ceq '' -and $_.Current.IsEnabled -and
+          !$_.Current.IsOffscreen -and !$_.Current.BoundingRectangle.IsEmpty -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Pane
+        })
+        if ($classic.Count -eq 1) { Invoke-HostedPointer $classic[0] $Tray.owner $false -ClassicChevron; $overflowOpened=$true }
       }
     }
     Start-Sleep -Milliseconds 230
@@ -97,19 +107,24 @@ function Get-HostedTrayAccessibilityEvidence($Tray) {
   }
 }
 
-function Invoke-HostedPointer($Element,[uint32]$Owner,[bool]$Right) {
-  $point=$Element.GetClickablePoint()
+function Invoke-HostedPointer($Element,[uint32]$Owner,[bool]$Right,[switch]$ClassicChevron) {
+  if ($ClassicChevron) {
+    if ($Element.Current.AutomationId -cne '1502' -or $Right) { throw 'Unexpected classic notification area control' }
+    $bounds=$Element.Current.BoundingRectangle
+    $point=[Windows.Point]::new($bounds.Left+$bounds.Width/2,$bounds.Top+$bounds.Height/2)
+  } else { $point=$Element.GetClickablePoint() }
+  $identity=$Element.GetRuntimeId() -join '/'
   $hit=[Windows.Automation.AutomationElement]::FromPoint($point)
-  if (!$hit -or $hit.Current.ProcessId -ne $Owner -or $hit.Current.Name -cne $Element.Current.Name) { throw 'The host pointer does not identify the exact expected control' }
+  if (!$hit -or $hit.Current.ProcessId -ne $Owner -or ($hit.GetRuntimeId() -join '/') -cne $identity) { throw 'The host pointer does not identify the exact expected control' }
   if (![StudioUpdateTrayQa]::SetCursorPos([int]$point.X,[int]$point.Y)) { throw 'Cannot position a pointer in the disposable Windows session' }
   $hit=[Windows.Automation.AutomationElement]::FromPoint($point)
-  if (!$hit -or $hit.Current.ProcessId -ne $Owner -or $hit.Current.Name -cne $Element.Current.Name) { throw 'The target changed while acknowledging pointer position' }
+  if (!$hit -or $hit.Current.ProcessId -ne $Owner -or ($hit.GetRuntimeId() -join '/') -cne $identity) { throw 'The target changed while acknowledging pointer position' }
   $down,$up=if($Right){0x08,0x10}else{0x02,0x04}
   [StudioUpdateTrayQa]::mouse_event($down,0,0,0,[UIntPtr]::Zero)
   [StudioUpdateTrayQa]::mouse_event($up,0,0,0,[UIntPtr]::Zero)
 }
 
-function Invoke-HostedStudioTray($Tray,[IntPtr]$Desktop,[uint32]$StudioPid,[ValidateSet('show','quit')][string]$Action) {
+function Invoke-HostedStudioTray($Tray,[IntPtr]$Desktop,[uint32]$StudioPid,[ValidateSet('show','quit','inspect-menu')][string]$Action) {
   $icon=Find-HostedStudioTrayIcon $Tray -IncludeElement
   if (!$icon) { throw 'The owned Studio notification icon is unavailable' }
   if ($Action -ceq 'show') {
@@ -125,7 +140,16 @@ function Invoke-HostedStudioTray($Tray,[IntPtr]$Desktop,[uint32]$StudioPid,[Vali
     })
     $targets=@(foreach($menu in $menus){ Get-OwnedAccessibleItems $menu $StudioPid $quitNames })
     if ($targets.Count -gt 1) { throw 'Multiple accessible actions match the owned Studio tray quit command' }
-    if ($targets.Count -eq 1) { Invoke-HostedPointer $targets[0] $StudioPid $false; return }
+    if ($targets.Count -eq 1) {
+      if ($Action -ceq 'inspect-menu') {
+        $quitLabel=$targets[0].Current.Name
+        $owner=@([Issue64Gui]::Windows($Desktop,$StudioPid) | Where-Object { [Issue64Gui]::Class($_) -ceq 'tray_icon_app' -and [StudioUpdateTrayQa]::Owner($_) -eq $StudioPid })
+        if ($owner.Count -ne 1 -or ![Issue64Gui]::PostMessage($owner[0],0x001f,[IntPtr]::Zero,[IntPtr]::Zero)) { throw 'The owned tray menu could not be dismissed' }
+        return @{rightClickOpenedOwnedTrayMenu=$true;quitLabel=$quitLabel;quitNotInvoked=$true}
+      }
+      Invoke-HostedPointer $targets[0] $StudioPid $false
+      return
+    }
     Start-Sleep -Milliseconds 220
   } while ([DateTime]::UtcNow -lt $deadline)
   throw 'Right click did not expose an identifiable owned Studio tray Quit command'

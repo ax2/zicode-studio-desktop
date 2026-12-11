@@ -65,6 +65,8 @@ try {
   } catch { $proof.settingsError=$_.Exception.Message }
   if (!$proof.settings -or $proof.settings.status -cne 'passed') { throw 'Ordinary Software updates UI did not pass preflight' }
   if (!$proof.notificationIcon) { throw 'Studio notification icon was not found by its exact accessible name' }
+  $proof.stage='observe actual right-click tray menu'
+  $proof.notificationMenu=Invoke-HostedStudioTray $tray $desktop $run.Id 'inspect-menu'
   if ($KeepPayload) { $proof.buildPayload=$payload }
   $proof.status='passed'
 } catch {
