@@ -32,6 +32,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.14
@@ -53,6 +57,11 @@ jobs:
         shell: pwsh
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          NO_PROXY: 'localhost,127.0.0.1,::1'
+          HTTP_PROXY: ''
+          HTTPS_PROXY: ''
+          ALL_PROXY: ''
+          NODE_USE_ENV_PROXY: '0'
         run: |
           $ErrorActionPreference = 'Stop'
           $approved = $env:CANDIDATE_APPROVAL | ConvertFrom-Json

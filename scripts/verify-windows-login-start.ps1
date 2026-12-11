@@ -166,7 +166,7 @@ try {
         $current.startedUtc -ne $debug.startedUtc -or $current.endpoint -ne $debug.endpoint) {
       throw 'The installed WebView debugger changed before the Settings probe'
     }
-    $observed = bun $scriptPath $Phase $debug.endpoint.AbsoluteUri $origin.AbsoluteUri | ConvertFrom-Json -AsHashtable
+    $observed = node $scriptPath $Phase $debug.endpoint.AbsoluteUri $origin.AbsoluteUri | ConvertFrom-Json -AsHashtable
     if ($observed['phase'] -cne $Phase) { throw 'Installed Settings probe returned unrelated evidence' }
   }
   Invoke-Phase 'enable'
