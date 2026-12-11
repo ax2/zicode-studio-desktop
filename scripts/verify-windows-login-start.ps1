@@ -52,6 +52,16 @@ function Wait-Window([IntPtr]$Window, [bool]$Restored) {
   throw "The original native window did not reach restored=$Restored"
 }
 
+function Invoke-LoginCleanupStep([string]$Name, [scriptblock]$Operation, [Collections.Generic.List[string]]$Errors) {
+  try {
+    & $Operation | Out-Null
+    return $true
+  } catch {
+    $Errors.Add("${Name}: $($_.Exception.Message)")
+    return $false
+  }
+}
+
 function Check-AbsentRegistration {
   if ($null -ne (Read-Value $userKey $runKey $entry) -or
       $null -ne (Read-Value $machineKey $runKey $entry) -or
@@ -74,9 +84,8 @@ $primary = $null
 $secondary = $null
 $client = $null
 $process = $null
-$debug = $null
+$webview = $null
 $installationOwned = $false
-$scriptPath = Join-Path $PSScriptRoot 'verify-windows-login-start.mjs'
 try {
   $received = Get-Content -LiteralPath $ReceiveReport -Raw | ConvertFrom-Json -AsHashtable
   $verified = $received['installation']['verified']
@@ -124,10 +133,10 @@ try {
   Check-AbsentRegistration
 
   $report.stage = 'normal-settings'
-  # Keep the actual runner profile and ordinary Studio paths. Grant the debugger
-  # only to this process, omit repository and provider tokens, and verify CDP ownership below.
+  # Keep the actual disposable runner profile and the application's ordinary paths.
+  # Limit the child environment and leave WebView debugging disabled.
   $environment = Get-NotesCandidateEnvironment $root
-  $normalEnvironment = @($environment | Where-Object { $_ -notmatch '^(USERPROFILE|APPDATA|LOCALAPPDATA)=' })
+  $normalEnvironment = @($environment | Where-Object { $_ -notmatch '^(USERPROFILE|APPDATA|LOCALAPPDATA|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS)=' })
   foreach ($name in 'USERPROFILE','APPDATA','LOCALAPPDATA') {
     $normalEnvironment += "$name=$([Environment]::GetEnvironmentVariable($name))"
   }
@@ -143,33 +152,62 @@ try {
   do {
     if ($process.HasExited) { throw 'Normal Studio process exited before its main window was ready' }
     $origin = Find-InstalledStartupHost $process $client
-    if ($origin) {
-      $debug = Find-StudioLoginDebugger $normalData $appStartedUtc
-      if ($debug) { break }
+    $windows = @([Issue64Gui]::Windows($desktop, $primary.Id) | Where-Object {
+      [Issue64Gui]::Text($_) -ceq 'ZiCode Studio Desktop' -and [StudioNotesCandidateProcess]::Restored($_)
+    })
+    if ($origin -and $windows.Count -eq 1) {
+      $webview = Find-StudioLoginWebView $normalData $appStartedUtc
+      if ($webview) { break }
     }
     Start-Sleep -Milliseconds 250
   } while ([DateTime]::UtcNow -lt $deadline)
-  if (!$origin -or !$debug) { throw 'The normal installed Host and its owned WebView were not ready' }
-  $report.debugger = [ordered]@{
-    processId = $debug.processId
-    jobMember = $primary.OwnsProcess($debug.processId)
+  if (!$origin -or $windows.Count -ne 1 -or !$webview) { throw 'The installed Host, owned window and fresh WebView were not ready' }
+  $original = $windows[0]
+  $report.webview = [ordered]@{
+    processId = $webview.processId
+    jobMember = $primary.OwnsProcess($webview.processId)
     freshProfileVerified = $true
     exited = $false
   }
+  $report.uiAutomation = [ordered]@{ ownedWindow=$true; enabled=$null; disabled=$null }
 
-  function Invoke-Phase([string]$Phase) {
-    if ($process.HasExited -or (Find-InstalledStartupHost $process $client) -ne $origin) {
-      throw 'The tested installed process no longer owns the verified Host endpoint'
+  function Invoke-LoginWindow([ValidateSet('enable','close','disable')][string]$Action) {
+    if ($process.HasExited -or (Find-InstalledStartupHost $process $client) -ne $origin -or
+        [Issue64Gui]::Windows($desktop, $primary.Id) -notcontains $original -or
+        ![StudioNotesCandidateProcess]::Restored($original)) {
+      throw 'The tested installed process no longer owns the normal window and verified Host'
     }
-    $current = Find-StudioLoginDebugger $normalData $appStartedUtc
-    if (!$current -or $current.processId -ne $debug.processId -or
-        $current.startedUtc -ne $debug.startedUtc -or $current.endpoint -ne $debug.endpoint) {
-      throw 'The installed WebView debugger changed before the Settings probe'
+    # Release UI Automation's provider connections before hiding or stopping Studio.
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($argument in '-NoProfile', '-NonInteractive', '-File', "$PSScriptRoot/windows-installed-login-uia.ps1",
+        '-DesktopName', $desktopName, '-WindowHandle', $original.ToInt64().ToString(),
+        '-TargetPid', $primary.Id.ToString(), '-Action', $Action) {
+      $start.ArgumentList.Add($argument)
     }
-    $observed = node $scriptPath $Phase $debug.endpoint.AbsoluteUri $origin.AbsoluteUri | ConvertFrom-Json -AsHashtable
-    if ($observed['phase'] -cne $Phase) { throw 'Installed Settings probe returned unrelated evidence' }
+    $probe = [Diagnostics.Process]::Start($start)
+    try {
+      $stdout = $probe.StandardOutput.ReadToEndAsync()
+      $stderr = $probe.StandardError.ReadToEndAsync()
+      if (!$probe.WaitForExit(40000)) { throw 'The owned Settings UI Automation probe timed out' }
+      if ($probe.ExitCode) { throw "Settings UI Automation failed: $($stderr.GetAwaiter().GetResult().Trim())" }
+      $result = $stdout.GetAwaiter().GetResult().Trim()
+      $expected = if ($Action -ceq 'close') { @('close-request') } else { @('settings-navigation/toggle','toggle') }
+      if ($result -cnotin $expected) { throw 'Unexpected private window probe response' }
+      return $result
+    } finally {
+      try {
+        if (!$probe.HasExited) {
+          $probe.Kill()
+          if (!$probe.WaitForExit(3000)) { throw 'The owned private window probe did not exit' }
+        }
+      } finally { $probe.Dispose() }
+    }
   }
-  Invoke-Phase 'enable'
+  $report.uiAutomation.enabled = Invoke-LoginWindow 'enable'
   $report.defaultOff = $true
   $command = Read-Value $userKey $runKey $entry
   if ($command -cne $expectedCommand -or $null -ne (Read-Value $machineKey $runKey $entry) -or
@@ -178,12 +216,7 @@ try {
   $report.exactCommand = $true
 
   $report.stage = 'existing-instance'
-  $windows = @([Issue64Gui]::Windows($desktop, $primary.Id) | Where-Object {
-    [Issue64Gui]::Text($_) -ceq 'ZiCode Studio Desktop' -and [StudioNotesCandidateProcess]::Restored($_)
-  })
-  if ($windows.Count -ne 1) { throw 'Expected one visible normal Studio window' }
-  $original = $windows[0]
-  Invoke-Phase 'close'
+  $report.uiAutomation.close = Invoke-LoginWindow 'close'
   Wait-Window $original $false
   if ((Read-Value $userKey $runKey $entry) -cne $expectedCommand) { throw 'Startup command changed before execution' }
   # The exact reported command was checked above. Start only that installed exe
@@ -200,7 +233,7 @@ try {
   $report.existingInstanceRestored = $true
 
   $report.stage = 'remove-entry'
-  Invoke-Phase 'disable'
+  $report.uiAutomation.disabled = Invoke-LoginWindow 'disable'
   Check-AbsentRegistration
   $report.removedNewEntry = $true
   $report.stage = 'cleanup'
@@ -208,47 +241,69 @@ try {
 } catch {
   $report.error = $_.Exception.Message
 } finally {
+  $cleanupErrors = [Collections.Generic.List[string]]::new()
   try {
-    if ($client) { $client.Dispose() }
-    if ($process) { $process.Dispose() }
+    [void](Invoke-LoginCleanupStep 'Release probes' {
+      try { if ($client) { $client.Dispose() } } finally { if ($process) { $process.Dispose() } }
+    } $cleanupErrors)
+
+    $report.ownedProcessesStopped = $true
     foreach ($child in @($secondary, $primary)) {
       if (!$child) { continue }
-      try { if ($child.Stop($desktop) -ne 0) { throw 'Owned Studio processes did not stop' } }
-      finally { $child.Dispose() }
+      $stopped = Invoke-LoginCleanupStep "Stop owned process $($child.Id)" {
+        try {
+          if ($child.Stop($desktop) -ne 0) { throw 'Owned Studio processes did not stop' }
+        } finally { $child.Dispose() }
+      } $cleanupErrors
+      if (!$stopped) { $report.ownedProcessesStopped = $false }
     }
-    $report.ownedProcessesStopped = $true
-    if ($desktop -ne [IntPtr]::Zero -and ![Issue64Gui]::CloseDesktop($desktop)) { throw 'The private desktop did not close' }
+    [void](Invoke-LoginCleanupStep 'Close owned desktop' {
+      if ($desktop -ne [IntPtr]::Zero -and ![Issue64Gui]::CloseDesktop($desktop)) { throw 'The private desktop did not close' }
+    } $cleanupErrors)
+
+    if ($webview) {
+      [void](Invoke-LoginCleanupStep 'Observe verified WebView shutdown' {
+        # The WebView2 browser process may live outside our Job. Observe its own
+        # exit after the owned app stops; no independent process is terminated.
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+          $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($webview.processId)"
+          if (!$owner -or ($owner.CreationDate -and ([DateTime]$owner.CreationDate).ToUniversalTime() -ne $webview.startedUtc)) {
+            $report.webview.exited = $true
+            break
+          }
+          Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (!$report.webview.exited) { throw 'The verified WebView did not exit after Studio stopped' }
+      } $cleanupErrors)
+    }
+
     if ($installationOwned) {
-      $actual = Read-Value $userKey $runKey $entry
-      if ($null -ne $actual) {
-        if ($actual -cne $expectedCommand) { throw 'A different command appeared in the runner startup entry' }
+      [void](Invoke-LoginCleanupStep 'Clear owned installation and registration' {
         $key = $userKey.OpenSubKey($runKey, $true)
-        try { $key.DeleteValue($entry, $false) } finally { $key.Dispose() }
-      }
-      Check-AbsentRegistration
-      Run-Setup $uninstaller "/S _?=$installed"
-      if ((Test-Path -LiteralPath "HKCU:\$uninstallKey") -or (Test-Path -LiteralPath $exe)) {
-        throw 'Uninstall did not clear the owned runner registration and application'
-      }
-    }
-    if ($debug) {
-      # The WebView2 browser process may live outside our Job. Observe its own
-      # exit after the owned app stops; no independent process is terminated.
-      $deadline = [DateTime]::UtcNow.AddSeconds(15)
-      do {
-        $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($debug.processId)"
-        if (!$owner -or ($owner.CreationDate -and ([DateTime]$owner.CreationDate).ToUniversalTime() -ne $debug.startedUtc)) {
-          $report.debugger.exited = $true
-          break
+        if ($key) {
+          try {
+            $actual = $key.GetValue($entry, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($null -ne $actual) {
+              if ($actual -cne $expectedCommand) { throw 'A different command appeared in the runner startup entry' }
+              $key.DeleteValue($entry, $false)
+            }
+          } finally { $key.Dispose() }
         }
-        Start-Sleep -Milliseconds 250
-      } while ([DateTime]::UtcNow -lt $deadline)
-      if (!$report.debugger.exited) { throw 'The verified WebView did not exit after Studio stopped' }
+        Check-AbsentRegistration
+        Run-Setup $uninstaller "/S _?=$installed"
+        if ((Test-Path -LiteralPath "HKCU:\$uninstallKey") -or (Test-Path -LiteralPath $exe)) {
+          throw 'Uninstall did not clear the owned runner registration and application'
+        }
+      } $cleanupErrors)
     }
   } catch {
-    $report.status = 'failed'
-    $report.cleanupError = $_.Exception.Message
+    $cleanupErrors.Add($_.Exception.Message)
   } finally {
+    if ($cleanupErrors.Count) {
+      $report.status = 'failed'
+      $report.cleanupError = $cleanupErrors -join [Environment]::NewLine
+    }
     $bytes = [Text.Encoding]::UTF8.GetBytes(($report | ConvertTo-Json -Depth 6) + [Environment]::NewLine)
     try { $summary.Write($bytes, 0, $bytes.Length) } finally { $summary.Dispose() }
   }
