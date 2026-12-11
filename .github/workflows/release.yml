@@ -752,7 +752,7 @@ jobs:
           }
 
       - name: Retain Windows acceptance candidate
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && needs.prepare-release.outputs.windows_candidate == ''
         uses: actions/upload-artifact@v4
         with:
           name: windows-candidate-${{ env.RELEASE_TAG }}
