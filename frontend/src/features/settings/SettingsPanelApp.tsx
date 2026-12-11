@@ -93,19 +93,20 @@ export function SettingsNav({ store }: { store: SettingsStore }) {
   const activeTab = store((state) => state.activeTab);
   const navigateTab = store((state) => state.navigateTab);
   return (
-    <aside className="settings-nav" aria-label={t("Settings")}>
+    <nav className="settings-nav" aria-label={t("Settings")}>
       {SETTINGS_TABS.map((tab) => (
         <button
           key={tab.key}
           type="button"
           className={`settings-nav-item${activeTab === tab.key ? " active" : ""}`}
+          aria-current={activeTab === tab.key ? "page" : undefined}
           data-settings-tab={tab.key}
           onClick={() => navigateTab(tab.key)}
         >
           {t(tab.label)}
         </button>
       ))}
-    </aside>
+    </nav>
   );
 }
 
@@ -217,8 +218,8 @@ function AppearancePreferences() {
     label: String(name),
   }));
   return (
-    <div className="settings-section">
-      <div className="settings-section-title">{t("Appearance")}</div>
+    <section className="settings-section settings-general-group" aria-labelledby="settings-appearance-title">
+      <h2 className="settings-section-title" id="settings-appearance-title">{t("Appearance")}</h2>
       <div className="settings-row">
         <span className="settings-label">{t("Theme")}</span>
         <Select
@@ -244,7 +245,7 @@ function AppearancePreferences() {
           onChange={(value) => setLocale(value)}
         />
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -333,8 +334,8 @@ function MemorySection({ memory }: { memory: MemoryStore }) {
   };
 
   return (
-    <div className="settings-section" id="memory-section">
-      <div className="settings-section-title">{t("Memory")}</div>
+    <details className="settings-section settings-general-group settings-general-disclosure" id="memory-section">
+      <summary><h2 className="settings-section-title">{t("Memory")}</h2></summary>
       <p className="settings-description">
         {t(
           "Remember your preferences and facts; entries are injected into new messages unless disabled.",
@@ -475,7 +476,7 @@ function MemorySection({ memory }: { memory: MemoryStore }) {
           ))}
         </ul>
       )}
-    </div>
+    </details>
   );
 }
 
@@ -601,8 +602,8 @@ function TemplateSection() {
   };
 
   return (
-    <div className="settings-section" id="chat-templates-section">
-      <div className="settings-section-title">{t("Conversation templates")}</div>
+    <details className="settings-section settings-general-group settings-general-disclosure" id="chat-templates-section">
+      <summary><h2 className="settings-section-title">{t("Conversation templates")}</h2></summary>
       <p className="settings-description">
         {t(
           "Starter prompts shown on the welcome screen. Built-in templates always stay available.",
@@ -737,7 +738,7 @@ function TemplateSection() {
           {t("Add custom template")}
         </button>
       )}
-    </div>
+    </details>
   );
 }
 
@@ -841,7 +842,7 @@ function WorkspaceBackupSection({ store }: { store: BackupStore }) {
 
   return (
     <div className="settings-section" id="workspace-backup-section">
-      <div className="settings-section-title">{t("Workspace data backup")}</div>
+      <h3 className="settings-section-title">{t("Workspace data backup")}</h3>
       <div className="settings-row">
         <span className="settings-label settings-label-stack">
           <span className="settings-label-main">{t("Back up this workspace")}</span>
@@ -1127,11 +1128,11 @@ export function GeneralTab({
     }
   };
   return (
-    <div className="settings-body">
+    <div className="settings-body settings-general">
       <AppearancePreferences />
       <DesktopIntegrationSettings />
-      <div className="settings-section">
-        <div className="settings-section-title">{t("Agent")}</div>
+      <section className="settings-section settings-general-group" aria-labelledby="settings-agent-title">
+        <h2 className="settings-section-title" id="settings-agent-title">{t("Agent")}</h2>
         <div className="settings-row" id="setting-auto-compact">
           <span className="settings-label">{t("Auto-compaction")}</span>
           <SettingsToggle
@@ -1179,14 +1180,13 @@ export function GeneralTab({
             onChange={() => widgets.getState().toggle("show-thinking")}
           />
         </div>
-      </div>
-      <MemorySection memory={controller.memoryStore} />
-      <TemplateSection />
-      <div
-        className={`settings-section${taskNotifications.hidden ? " hidden" : ""}`}
+      </section>
+      <section
+        className={`settings-section settings-general-group${taskNotifications.hidden ? " hidden" : ""}`}
         id="mobile-task-notification-section"
+        aria-labelledby="settings-mobile-title"
       >
-        <div className="settings-section-title">{t("Mobile")}</div>
+        <h2 className="settings-section-title" id="settings-mobile-title">{t("Mobile")}</h2>
         <div className="settings-row">
           <span className="settings-label settings-label-stack">
             <span className="settings-label-main">{t("Task completion alerts")}</span>
@@ -1247,9 +1247,11 @@ export function GeneralTab({
         >
           {storagePersistence.statusText}
         </p>
-      </div>
-      <div className="settings-section">
-        <div className="settings-section-title">{t("Data")}</div>
+      </section>
+      <MemorySection memory={controller.memoryStore} />
+      <TemplateSection />
+      <details className="settings-section settings-general-group settings-general-disclosure" id="settings-data-section">
+        <summary><h2 className="settings-section-title">{t("Data")}</h2></summary>
         <div className="settings-row">
           <span className="settings-label settings-label-stack">
             <span className="settings-label-main">{t("Export session backup")}</span>
@@ -1323,8 +1325,7 @@ export function GeneralTab({
               : ""}
         </p>
         <WorkspaceBackupSection store={controller.backupStore} />
-      </div>
-
+      </details>
     </div>
   );
 }

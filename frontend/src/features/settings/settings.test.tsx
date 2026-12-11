@@ -51,10 +51,30 @@ function renderApp(store: SettingsStore = createSettingsStore()) {
   return { store, controller, view };
 }
 
+function openDisclosure(selector: string) {
+  required<HTMLDetailsElement>(selector).open = true;
+}
+
+it("keeps frequent settings visible and marks the current category in navigation", () => {
+  const { store, view } = renderApp();
+  act(() => store.getState().openSettings("general"));
+  const navigation = within(view.getByRole("navigation", { name: t("Settings") }));
+  expect(navigation.getByRole("button", { name: t("General"), current: "page" })).toBeTruthy();
+  expect(view.getByRole("region", { name: t("Appearance") })).toBeTruthy();
+  expect(view.getByRole("region", { name: t("Agent") })).toBeTruthy();
+  for (const selector of ["#memory-section", "#chat-templates-section", "#settings-data-section"]) {
+    expect(required<HTMLDetailsElement>(selector).open).toBe(false);
+  }
+  fireEvent.click(navigation.getByRole("button", { name: t("Software updates") }));
+  expect(navigation.getByRole("button", { name: t("Software updates"), current: "page" })).toBeTruthy();
+  expect(navigation.getByRole("button", { name: t("General") }).hasAttribute("aria-current")).toBe(false);
+});
+
 describe("memory section", () => {
   it("renders export and import actions", async () => {
     renderApp();
     await waitFor(() => expect(document.getElementById("memory-section")).toBeTruthy());
+    openDisclosure("#memory-section");
     const actions = document.querySelector(".memory-actions");
     expect(actions).toBeTruthy();
     const labels = Array.from(actions?.querySelectorAll("button") ?? []).map((button) =>
@@ -70,6 +90,7 @@ describe("conversation templates section", () => {
   it("adds and deletes a custom template", async () => {
     renderApp();
     await waitFor(() => expect(document.getElementById("chat-templates-section")).toBeTruthy());
+    openDisclosure("#chat-templates-section");
     expect(document.querySelector("#add-chat-template")).toBeTruthy();
 
     fireEvent.click(required<HTMLButtonElement>("#add-chat-template"));
@@ -103,6 +124,7 @@ describe("conversation templates section", () => {
   it("requires a name and prompt before saving", async () => {
     renderApp();
     await waitFor(() => expect(document.getElementById("chat-templates-section")).toBeTruthy());
+    openDisclosure("#chat-templates-section");
     fireEvent.click(required<HTMLButtonElement>("#add-chat-template"));
     fireEvent.click(
       Array.from(document.querySelectorAll(".settings-template-actions button")).find(
@@ -122,6 +144,7 @@ describe("conversation templates section", () => {
     ]));
     const { store } = renderApp();
     act(() => store.getState().openSettings("general"));
+    openDisclosure("#chat-templates-section");
     const edit = required<HTMLButtonElement>('[data-template-id="custom-two"] button');
     edit.focus();
     fireEvent.click(edit);
@@ -138,6 +161,7 @@ describe("conversation templates section", () => {
   it("leaves invalid input in the form and respects focus outside it when cancelled", () => {
     const { store } = renderApp();
     act(() => store.getState().openSettings("general"));
+    openDisclosure("#chat-templates-section");
     const add = required<HTMLButtonElement>("#add-chat-template");
     add.focus();
     fireEvent.click(add);
@@ -164,6 +188,7 @@ describe("conversation templates section", () => {
   it("shows template transfer actions with export enabled once templates exist", async () => {
     renderApp();
     await waitFor(() => expect(document.getElementById("chat-templates-section")).toBeTruthy());
+    openDisclosure("#chat-templates-section");
     const buttons = Array.from(
       document.querySelectorAll('[aria-label="' + t("Template transfer") + '"] button'),
     ).map((button) => button.textContent?.trim());
@@ -363,6 +388,7 @@ describe("settings React panel", () => {
       const store = createSettingsStore();
       renderApp(store);
       act(() => store.getState().openSettings());
+      openDisclosure("#settings-data-section");
       const button = required<HTMLButtonElement>("#export-sessions");
       expect(button).toBeTruthy();
       fireEvent.click(button);
@@ -399,6 +425,7 @@ describe("settings React panel", () => {
       let workspaceId = "workspace-a";
       controller.getWorkspaceId = () => workspaceId;
       act(() => store.getState().openSettings());
+      openDisclosure("#settings-data-section");
       const input = required<HTMLInputElement>("#import-sessions-input");
       const button = required<HTMLButtonElement>("#import-sessions");
       const file = new File(
@@ -494,6 +521,7 @@ describe("workspace backup feedback", () => {
       backups: [record],
     });
     render(<SettingsApp store={createSettingsStore()} controller={controller} />);
+    openDisclosure("#settings-data-section");
     return {
       invoke,
       buttons: document.querySelectorAll<HTMLButtonElement>(".workspace-backup-item button"),
@@ -527,6 +555,7 @@ describe("workspace backup feedback", () => {
     const backupStore = createBackupStore({ getWorkspaceId: () => workspaceId, invoke });
     controller.backupStore = backupStore;
     render(<SettingsApp store={createSettingsStore()} controller={controller} />);
+    openDisclosure("#settings-data-section");
 
     await act(() => backupStore.getState().load());
     const rows = () => [...document.querySelectorAll(".workspace-backup-item")];
@@ -564,6 +593,7 @@ describe("workspace backup feedback", () => {
     const controller = controllerStub();
     controller.backupStore = createBackupStore({ getWorkspaceId: () => workspaceId, invoke });
     const view = render(<SettingsApp store={createSettingsStore()} controller={controller} />);
+    openDisclosure("#settings-data-section");
     await act(() => controller.backupStore.getState().restoreBackup("pending"));
     expect(view.getByText(t("Restore status is unknown. Refresh before trying again."))).toBeTruthy();
     const section = view.container.querySelector("#workspace-backup-section") as HTMLElement;
