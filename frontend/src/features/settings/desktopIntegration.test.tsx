@@ -4,9 +4,18 @@ import { t } from "../../shared/i18n";
 import { DesktopIntegrationSettings } from "./DesktopIntegrationSettings";
 afterEach(cleanup);
 const reply = (installed: number) => ({ supported: true, installed });
+type DesktopInvoke = NonNullable<Parameters<typeof DesktopIntegrationSettings>[0]["invoke"]>;
+const renderExplorer = (invoke: DesktopInvoke) =>
+  render(
+    <DesktopIntegrationSettings
+      invoke={(command, params) =>
+        command === "desktop_login_start" ? Promise.resolve("unavailable") : invoke(command, params)
+      }
+    />,
+  );
 it("reads only on mount and cancels without changing registration", async () => {
   const invoke = vi.fn().mockResolvedValue(reply(0));
-  const view = render(<DesktopIntegrationSettings invoke={invoke} />);
+  const view = renderExplorer(invoke);
   await waitFor(() =>
     expect(view.getByRole("button", { name: t("Add Explorer menu") })).toHaveProperty(
       "disabled",
@@ -29,7 +38,7 @@ it("requires confirmation, serializes writes and displays returned state", async
         }),
     )
     .mockResolvedValueOnce(reply(0));
-  const view = render(<DesktopIntegrationSettings invoke={invoke} />);
+  const view = renderExplorer(invoke);
   await waitFor(() =>
     expect(view.getByText(t("Add Explorer menu"))).toHaveProperty("disabled", false),
   );
@@ -54,7 +63,7 @@ it.each([
   "windows-only",
 ])("disables mutation when unsupported: %s", async (reason) => {
   const invoke = vi.fn().mockResolvedValue({ supported: false, reason });
-  const view = render(<DesktopIntegrationSettings invoke={invoke} />);
+  const view = renderExplorer(invoke);
   await waitFor(() =>
     expect(view.getByText(t("Check menu status"))).toHaveProperty("disabled", false),
   );
@@ -66,7 +75,7 @@ it("invalid response leaves state unknown; refresh is explicit", async () => {
     .fn()
     .mockResolvedValueOnce({ supported: true, installed: 99 })
     .mockResolvedValueOnce(reply(1));
-  const view = render(<DesktopIntegrationSettings invoke={invoke} />);
+  const view = renderExplorer(invoke);
   await waitFor(() =>
     expect(view.getByRole("status").textContent).toContain(
       t(
@@ -86,7 +95,7 @@ it("failed mutation does not retain an optimistic success or retry", async () =>
     .fn()
     .mockResolvedValueOnce(reply(3))
     .mockRejectedValueOnce(new Error("foreign installation"));
-  const view = render(<DesktopIntegrationSettings invoke={invoke} />);
+  const view = renderExplorer(invoke);
   await waitFor(() =>
     expect(view.getByText(t("Remove Explorer menu"))).toHaveProperty("disabled", false),
   );
@@ -104,7 +113,7 @@ it("hides the section without a desktop invoke bridge", () => {
 
 it.each([3, 4])("handles a %i-entry installation without automatic writes", async (count) => {
   const invoke = vi.fn().mockResolvedValue(reply(count));
-  const view = render(<DesktopIntegrationSettings invoke={invoke} />);
+  const view = renderExplorer(invoke);
   await waitFor(() =>
     expect(view.getByText(`${t("Registered Explorer entries")}: ${count}/4`)).toBeTruthy(),
   );
@@ -125,7 +134,7 @@ it.each([3, 4])("handles a %i-entry installation without automatic writes", asyn
 });
 it("offers repair when registered commands point to a moved Studio", async () => {
   const invoke = vi.fn().mockResolvedValueOnce({ supported: true, installed: 4, stale: 1 }).mockResolvedValueOnce({ supported: true, installed: 4, stale: 0 });
-  const view = render(<DesktopIntegrationSettings invoke={invoke} />);
+  const view = renderExplorer(invoke);
   await waitFor(() => expect(view.getByText(t("Repair Explorer menu"))).toHaveProperty("disabled", false));
   expect(view.getByRole("status").textContent).toContain(`1 ${t("need repair after Studio moved")}`);
   fireEvent.click(view.getByText(t("Repair Explorer menu")));
@@ -135,7 +144,7 @@ it("offers repair when registered commands point to a moved Studio", async () =>
 });
 it("shows the multi-selection COM entry without treating four legacy verbs as complete", async () => {
   const invoke = vi.fn().mockResolvedValue({ supported: true, installed: 4, total: 5, stale: 0 });
-  const view = render(<DesktopIntegrationSettings invoke={invoke} />);
+  const view = renderExplorer(invoke);
   await waitFor(() => expect(view.getByText(`${t("Registered Explorer entries")}: 4/5`)).toBeTruthy());
   expect(view.getByText(t("Add Explorer menu"))).toHaveProperty("disabled", false);
 });
