@@ -28,6 +28,26 @@ it("downloads the reviewed release and waits for an explicit second click before
   expect(state().status).toBe("Closing Studio to install…");
 });
 
+it("keeps a staged installer ready and shows the reason when an explicit handoff fails", async () => {
+  let handoffs = 0;
+  const invoke = vi.fn(async (command: string) => {
+    if (command === "check_desktop_update") return release;
+    if (command === "restart_desktop_after_update" && ++handoffs === 1) {
+      throw new Error("Downloaded installer checksum changed");
+    }
+  });
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  await state().installUpdate();
+  await state().installUpdate();
+  expect(state()).toMatchObject({ installerReady: true, disabled: false, button: "Install and exit" });
+  expect(state().status).toContain("Downloaded installer checksum changed");
+  await state().installUpdate();
+  expect(state().status).toBe("Closing Studio to install…");
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+    "check_desktop_update", "install_desktop_update", "restart_desktop_after_update", "restart_desktop_after_update",
+  ]);
+});
+
 it("can discard a verified installer and download again without exiting Studio", async () => {
   const invoke = vi.fn(async (command: string) => command === "check_desktop_update" ? release : undefined);
   vi.stubGlobal("__TAURI__", { core: { invoke } });

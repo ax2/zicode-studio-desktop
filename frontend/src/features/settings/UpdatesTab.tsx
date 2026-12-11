@@ -1,14 +1,31 @@
+import { useEffect, useState } from "react";
 import { t } from "../../shared/i18n";
 import { SettingsToggle } from "./SettingsToggle";
 import type { SettingsStore } from "./store";
 import type { SettingsWidgetsStore } from "./settingsWidgetsStore";
-import { useAppUpdaterStore } from "./updaterStore";
+import { desktopUpdateDownloadDirectory, useAppUpdaterStore } from "./updaterStore";
 import { ReleaseNotes } from "./ReleaseNotes";
 
 export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: SettingsWidgetsStore }) {
   const piVersion = store(state => state.piVersion), appVersion = store(state => state.appVersion);
   const toggles = widgets(state => state.toggles);
   const updater = useAppUpdaterStore();
+  const [downloadDirectory, setDownloadDirectory] = useState<string | null>(null);
+  const [directoryError, setDirectoryError] = useState(false);
+  useEffect(() => {
+    if (!updater.enabled) return;
+    let current = true;
+    void desktopUpdateDownloadDirectory().then(path => {
+      if (current) setDownloadDirectory(path);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [updater.enabled]);
+  async function openDownloadDirectory() {
+    setDirectoryError(false);
+    try {
+      if (!(await desktopUpdateDownloadDirectory(true))) setDirectoryError(true);
+    } catch { setDirectoryError(true); }
+  }
   return <>
       <div className="settings-section" id="setting-updater-section">
         <div className="settings-section-title">{t("Software updates")}</div>
@@ -76,6 +93,16 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
               </button>}
           </span>
         </div>
+        {updater.enabled && downloadDirectory && <div className="settings-row">
+          <span className="settings-label">{t("Download folder")}</span>
+          <div className="settings-update-controls">
+            <code className="settings-update-directory">{downloadDirectory}</code>
+            <button type="button" className="ui-button ui-button--secondary" onClick={() => void openDownloadDirectory()}>
+              {t("Open download folder")}
+            </button>
+            {directoryError && <span role="status">{t("Could not open the download folder.")}</span>}
+          </div>
+        </div>}
         {updater.enabled && <div className="settings-row">
           <label className="settings-label" htmlFor="desktop-update-mode">{t("Automatic updates")}</label>
           <select id="desktop-update-mode" disabled={updater.modeBusy} value={updater.mode} onChange={event => {
@@ -107,7 +134,7 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
     {!updater.enabled && <p className="ui-muted">{t("Check the latest version, release notes and Windows installer on GitHub.")}</p>}
     {updater.enabled && <a href="https://github.com/ax2/zicode-studio-desktop/releases/latest" target="_blank" rel="noopener noreferrer">{t("View releases on GitHub")}</a>}
     {updater.update?.fullInstaller
-      ? updater.installerReady && <p className="ui-muted">{t("Save your work before closing Studio to install.")}</p>
+      ? updater.installerReady && <p className="ui-muted">{t("Save your work, then choose Install and exit. Closing the window keeps Studio running in the tray.")}</p>
       : (updater.canInstall || updater.installing) && <p className="ui-muted">{t("Installing an update will restart Studio. Save your work first.")}</p>}
   </>;
 }

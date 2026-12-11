@@ -48,6 +48,61 @@ pub(crate) fn desktop_update_preference(
     update_mode(mode)
 }
 
+#[tauri::command]
+pub(crate) fn desktop_update_download_directory(
+    window: WebviewWindow,
+    reveal: bool,
+) -> Result<Option<String>, String> {
+    crate::require_workspace_window(&window)?;
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        let directory = crate::stable_update::directory()?;
+        if reveal {
+            reveal_download_directory(&directory)?;
+        }
+        Ok(Some(directory.to_string_lossy().into_owned()))
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        let _ = reveal;
+        Ok(None)
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn reveal_download_directory(directory: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+
+    let parent = directory.parent().ok_or("Invalid update directory")?;
+    let _parents = crate::windows_directory::hold_exact(parent)
+        .map_err(|_| "Cannot open the update download directory")?;
+    match std::fs::create_dir(directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err("Cannot create the update download directory".into()),
+    }
+    let _directory = crate::windows_directory::open(directory, false)
+        .map_err(|_| "Cannot open the update download directory")?;
+    let folder: Vec<u16> = directory.as_os_str().encode_wide().chain([0]).collect();
+    // ShellExecuteW receives only the managed directory, with no renderer path or parameters.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            folder.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL.0,
+        )
+    };
+    if result as isize <= 32 {
+        return Err("Cannot open the update download directory in File Explorer".into());
+    }
+    Ok(())
+}
+
 const BETA_ENDPOINT: &str =
     "https://github.com/ax2/zicode-studio-desktop/releases/download/beta/latest.json";
 #[derive(serde::Serialize)]

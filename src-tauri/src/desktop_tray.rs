@@ -45,29 +45,64 @@ fn exit_prompt_labels(locale: &str) -> (&'static str, &'static str, &'static str
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn finish_confirmed_quit(app: AppHandle, offered: Option<(String, String)>) {
-    // The preference or staged version can change while the confirmation is open.
-    let window = offered
-        .filter(|value| crate::stable_update::pending_quit_update().as_ref() == Some(value))
-        .and_then(|(owner, _)| app.get_webview_window(&owner));
-    let Some(window) = window else {
+    let Some(offered) = offered else {
         app.exit(0);
         return;
     };
     tauri::async_runtime::spawn(async move {
-        match crate::stable_update::handoff(&app, &window, false).await {
-            Ok(true) => (),
-            Ok(false) => app.exit(0),
-            Err(error) => {
-                log::warn!("Update on quit failed: {error}");
-                let exiting = app.clone();
-                app.dialog()
-                    .message(error)
-                    .title("ZiCode Studio Desktop")
-                    .kind(MessageDialogKind::Error)
-                    .show(move |_| exiting.exit(0));
-            }
-        }
+        // The preference or staged version can change while the confirmation is open.
+        let window = crate::stable_update::pending_quit_update()
+            .filter(|current| current == &offered)
+            .and_then(|(owner, _)| app.get_webview_window(&owner));
+        let error = match window {
+            Some(window) => match crate::stable_update::handoff(&app, &window, false).await {
+                Ok(true) => return,
+                Ok(false) => None,
+                Err(error) => Some(error),
+            },
+            None => None,
+        };
+        report_quit_update_failure(app, error);
     });
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn report_quit_update_failure(app: AppHandle, error: Option<String>) {
+    let locale = app
+        .try_state::<DesktopTray>()
+        .and_then(|tray| tray.locale.lock().ok().map(|locale| locale.clone()))
+        .unwrap_or_default();
+    let (message, quit) = if locale == "en" {
+        (
+            "Studio could not start the update. Keep Studio running to retry from Software updates.",
+            "Quit without installing",
+        )
+    } else {
+        (
+            "Studio 未能启动安装。保持运行后可在软件更新中重试。",
+            "退出但不安装",
+        )
+    };
+    let message = if let Some(error) = error {
+        log::warn!("Update on quit failed: {error}");
+        format!("{message}\n\n{error}")
+    } else {
+        message.to_owned()
+    };
+    let (_, _, keep) = exit_prompt_labels(&locale);
+    let callback_app = app.clone();
+    app.dialog()
+        .message(message)
+        .title("ZiCode Studio Desktop")
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::OkCancelCustom(quit.into(), keep.into()))
+        .show(move |quit_confirmed| {
+            if quit_confirmed {
+                callback_app.exit(0);
+            } else if let Some(tray) = callback_app.try_state::<DesktopTray>() {
+                tray.exit_prompt_open.store(false, Ordering::Release);
+            }
+        });
 }
 
 fn confirm_exit(app: &AppHandle) {

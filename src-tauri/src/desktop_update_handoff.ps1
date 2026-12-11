@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+# The Rust handshake reader requires UTF-8 even on a non-English Windows code page.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $handoff = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:ZICODE_UPDATE_HANDOFF)) | ConvertFrom-Json
 Remove-Item Env:ZICODE_UPDATE_HANDOFF
 $ready = $false
@@ -50,7 +52,7 @@ try {
     if ([IO.Path]::GetDirectoryName($installer) -ine [IO.Path]::GetFullPath($handoff.updatesDir) -or
         [IO.Path]::GetFileName($installer) -notmatch '^candidate-[0-9a-f-]{36}\.exe$' -or
         $handoff.expectedSha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid update candidate' }
-    $registered = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZiCode Studio Desktop'
+    $registered = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZiCode Studio Desktop' -ErrorAction SilentlyContinue
     if (!$registered.InstallLocation -or [IO.Path]::GetFullPath($registered.InstallLocation.Trim('"')).TrimEnd('\') -ine $target.TrimEnd('\')) {
         throw 'Start the installed copy of ZiCode Studio Desktop to update it'
     }

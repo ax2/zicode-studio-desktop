@@ -37,6 +37,13 @@ type TauriUpdater = {
   core?: { invoke?: (..._args: unknown[]) => Promise<unknown> };
 };
 
+export async function desktopUpdateDownloadDirectory(reveal = false): Promise<string | null> {
+  const invoke = (globalThis as unknown as TauriGlobal).__TAURI__?.core?.invoke;
+  if (!invoke) return null;
+  const path = await invoke("desktop_update_download_directory", { reveal });
+  return typeof path === "string" && path ? path : null;
+}
+
 type TauriGlobal = {
   __TAURI__?: TauriUpdater;
 };
@@ -324,8 +331,12 @@ export const useAppUpdaterStore = create<AppUpdaterState>()((set, get) => ({
         get().logger.warn?.("[Updater] Update failed:", error);
         cancelled ||= String(error).includes("UPDATE_CANCELLED");
         let failureStatus = state.installerReady ? t("Install failed") : t("Download failed");
-        if (String(error).includes("Close other Studio instances")) failureStatus = t("Close other Studio instances and try again.");
-        if (String(error).includes("Start the installed copy")) failureStatus = t("Open the installed copy of Studio to update it.");
+        const detail = String(error).replace(/^Error:\s*/, "").trim();
+        if (detail.includes("Close other Studio instances")) failureStatus = t("Close other Studio instances and try again.");
+        else if (detail.includes("Start the installed copy")) failureStatus = t("Open the installed copy of Studio to update it.");
+        else if (state.installerReady && detail) {
+          failureStatus = `${t("Could not start the installer. Try Install and exit again.")} ${detail}`;
+        }
         set({ status: cancelled ? t("Download cancelled") : failureStatus,
           button: state.installerReady ? t("Install and exit") : t("Download update"),
           disabled: false, canInstall: true, sidebarVisible: true });

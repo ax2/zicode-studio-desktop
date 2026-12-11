@@ -8,6 +8,29 @@ import { useAppUpdaterStore } from "./updaterStore";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it("shows the managed folder and reveals it only after the user clicks", async () => {
+  setLocale("en");
+  useAppUpdaterStore.getState().configure(true);
+  const path = "C:\\Synthetic Profile\\data\\desktop-updates";
+  let blocked = false;
+  const invoke = vi.fn(async (command: string, request: { reveal: boolean }) => {
+    expect(command).toBe("desktop_update_download_directory");
+    if (blocked && request.reveal) throw new Error("Cannot open in Explorer");
+    return path;
+  });
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  const view = render(<UpdatesTab store={createSettingsStore()} widgets={createSettingsWidgetsStore()} />);
+  expect(await view.findByText(path)).toBeTruthy();
+  expect(invoke.mock.calls).toEqual([["desktop_update_download_directory", { reveal: false }]]);
+  const button = view.getByRole("button", { name: "Open download folder" });
+  await act(async () => { fireEvent.click(button); });
+  expect(invoke.mock.lastCall).toEqual(["desktop_update_download_directory", { reveal: true }]);
+  blocked = true;
+  await act(async () => { fireEvent.click(button); });
+  expect(view.getByText("Could not open the download folder.")).toBeTruthy();
+  expect(view.getByText(path)).toBeTruthy();
+});
+
 it("renders release Markdown formatting and only web links without embedded content", () => {
   setLocale("en");
   useAppUpdaterStore.getState().configure(true);
@@ -41,9 +64,11 @@ it("persists the selected mode and prepares a verified stable installer without 
   await act(async () => { state().configure(true); await state().restoreMode(); });
   await act(async () => { await state().backgroundCheck(); });
   expect(state().mode).toBe("manual");
-  expect(invoke.mock.calls.every(([name]) => name === "desktop_update_preference")).toBe(true);
+  expect(invoke.mock.calls.every(([name]) => name === "desktop_update_preference" || name === "desktop_update_download_directory")).toBe(true);
   await act(async () => { fireEvent.change(select, { target: { value: "download" } }); });
-  expect(invoke.mock.calls.map(([name]) => name).filter(name => name !== "desktop_update_preference")).toEqual(["check_desktop_update", "install_desktop_update"]);
+  const updateCommands = invoke.mock.calls.map(([name]) => name)
+    .filter(name => name !== "desktop_update_preference" && name !== "desktop_update_download_directory");
+  expect(updateCommands).toEqual(["check_desktop_update", "install_desktop_update"]);
   expect(state().installerReady).toBe(true);
   expect(view.getByText("Install and exit")).toBeTruthy();
   expect(view.getByRole("status").textContent).toContain("v9.0.0");
@@ -103,13 +128,14 @@ it("rechecks an offered Windows update without starting the older install", asyn
   setLocale("en");
   localStorage.clear();
   const install = vi.fn();
-  const invoke = vi.fn(async () => ({ version: "0.7.2", fullInstaller: true }));
+  const invoke = vi.fn(async (command: string, _args?: unknown) => command === "check_desktop_update" ? { version: "0.7.2", fullInstaller: true } : null);
   vi.stubGlobal("__TAURI__", { core: { invoke } });
   useAppUpdaterStore.getState().configure(true);
   useAppUpdaterStore.getState().showAvailable({ version: "0.7.1", fullInstaller: true, downloadAndInstall: install });
   const view = render(<UpdatesTab store={createSettingsStore()} widgets={createSettingsWidgetsStore()} />);
   await act(async () => { fireEvent.click(view.getByRole("button", { name: "Check now" })); });
   expect(view.getByRole("status").textContent).toContain("0.7.2");
-  expect(invoke.mock.calls).toEqual([["check_desktop_update", { beta: false }]]);
+  expect(invoke.mock.calls.filter(([command]) => command !== "desktop_update_download_directory"))
+    .toEqual([["check_desktop_update", { beta: false }]]);
   expect(install).not.toHaveBeenCalled();
 });
