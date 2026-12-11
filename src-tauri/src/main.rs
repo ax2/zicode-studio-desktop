@@ -24,6 +24,10 @@ mod articles_config;
 mod artifact_store;
 mod automation_inventory;
 mod automation_login_start;
+mod desktop_login_start;
+use desktop_login_start::desktop_login_start;
+#[cfg(windows)]
+mod windows_startup;
 mod automation_persistence;
 mod automation_worker;
 mod backup_store;
@@ -765,6 +769,7 @@ fn main() {
             mail_gmail,
             clipboard_translation,
             desktop_explorer_menu,
+            desktop_login_start,
             select_project_resource_file,
             select_result_text_export,
             commit_result_text_export,
@@ -949,6 +954,10 @@ fn main() {
                 tauri::async_runtime::spawn_blocking(move || {
                     if let Err(error) = automation_login_start::repair_existing(&login_app) {
                         log::warn!("[automation-worker] login start repair failed: {error}");
+                    }
+                    #[cfg(windows)]
+                    if let Err(error) = desktop_login_start::repair_existing() {
+                        log::warn!("[desktop] login start repair failed: {error}");
                     }
                 });
                 tauri::async_runtime::spawn_blocking(move || {

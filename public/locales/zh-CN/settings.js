@@ -127,6 +127,13 @@ export default {
     "配置兼容 OpenAI、Anthropic 或 Google 的模型接口。",
   "No custom model channels.": "尚未配置自定义模型接口。",
   "Desktop integration": "桌面集成",
+  "Open Studio when I sign in to Windows": "登录 Windows 时打开 Studio",
+  "Windows disabled this startup entry. To enable it, open Windows Settings → Apps → Startup.":
+    "Windows 已禁用此启动项。可在 Windows 设置 → 应用 → 启动中重新启用。",
+  "Remove Studio startup entry": "移除 Studio 启动项",
+  "This startup entry is already used by another command.": "此启动项已被其他命令使用。",
+  "Could not read or change the Studio startup entry.": "无法读取或修改 Studio 启动项。",
+  "Check startup status": "核对启动状态",
   "Open files in the tool center or folders in Studio from Explorer. Windows 11 may show this under Show more options.":
     "从资源管理器右键菜单打开文件工具中心或项目文件夹。Windows 11 可能将此入口放在“显示更多选项”中。",
   "Explorer menu changes are disabled in this acceptance profile.":
