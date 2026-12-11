@@ -19,7 +19,7 @@ $registration="HKCU:\$uninstallKey"
 $report=[ordered]@{status='failed';stage='validate exact inputs';sourceCommit=$commit;testSourceVersion=$baseline;targetVersion=$target;
   exactFrozenSource=$false;ordinaryRegistration=$false;requestedScenario=$Scenario;trials=[ordered]@{};error=$null}
 $output=[IO.File]::Open([IO.Path]::GetFullPath($Receipt),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-$root=$client=$primary=$inputDesktop=$null
+$root=$client=$primary=$inputDesktop=$processClock=$null
 $testProcesses=[Collections.Generic.List[object]]::new()
 $trace='StudioUpdateUi1302-'+[guid]::NewGuid().ToString('N')
 
@@ -135,6 +135,9 @@ try {
     $environment=Get-NotesCandidateEnvironment $trialRoot
     $primary=[StudioNotesCandidateProcess]::Start($installedExe,$profile,$installed,'Default',$environment)
     $testProcesses.Add($primary)
+    if ($processClock) { $processClock.Dispose() }
+    $processClock=[Diagnostics.Process]::GetProcessById($primary.Id)
+    $null=$processClock.Handle
     $endpoints=Wait-NotesCandidateEndpoints $primary @{Executable=$installedExe} $inputDesktop $profile $client $trial
     $installedWindow=Wait-Observed 25 'the only restored owned Studio window' {
       $windows=@([Issue64Gui]::Windows($inputDesktop,$primary.Id) | Where-Object { [Issue64Gui]::Text($_) -ceq 'ZiCode Studio Desktop' -and [StudioNotesCandidateProcess]::Restored($_) })
@@ -221,15 +224,41 @@ try {
 
     $report.stage="$kind installer result and original data"
     $trial.oldProcessExited=[bool](Wait-Observed 37 'only the original owned Studio exit' { !(Is-Live $primary) })
-    $trial.installedVersion=Wait-Observed 220 'the real updated installation' {
-      $currentImage=Get-Item -LiteralPath $installedExe -ErrorAction SilentlyContinue
-      if ($currentImage -and $currentImage.VersionInfo.ProductVersion -in $target,"$target.0") { $target }
+    $trial.oldProcessExitedFileTime=$processClock.ExitTime.ToUniversalTime().ToFileTimeUtc()
+    $trial.installerStarts=@(Wait-Observed 20 'the Windows process-start record for that exact installer' { @(Get-Starts $verifiedSetup.Name $trialStarted) })
+    if ($trial.installerStarts.Count -ne 1 -or $trial.installerStarts[0].fileTime -lt $trial.oldProcessExitedFileTime) {
+      throw 'The verified installer did not start exactly once after the original Studio exited'
     }
+    $terminal=Wait-Observed 220 'the installer exit, completed handoff and registered replacement' {
+      $setupProcess=Get-Process -Id $trial.installerStarts[0].pid -ErrorAction SilentlyContinue
+      if ($setupProcess -and $setupProcess.ProcessName -ieq [IO.Path]::GetFileNameWithoutExtension($verifiedSetup.Name)) { return }
+      $outcome=Join-Path $updates 'result.json'
+      if (Test-Path -LiteralPath $outcome -PathType Leaf) {
+        try { $pendingResult=Get-Content -LiteralPath $outcome -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable }
+        catch { $pendingResult=$null }
+        if ($pendingResult -and $pendingResult.status -ceq 'failed') {
+          $trial.updateResultFile=$pendingResult
+          throw 'The real updater helper wrote a failed terminal result'
+        }
+      }
+      $currentImage=Get-Item -LiteralPath $installedExe -ErrorAction SilentlyContinue
+      $registered=Get-ItemProperty -LiteralPath $registration -ErrorAction SilentlyContinue
+      if ($currentImage -and $currentImage.VersionInfo.ProductVersion -in $target,"$target.0" -and $registered -and
+          $registered.PSObject.Properties['DisplayVersion'] -and $registered.PSObject.Properties['InstallLocation'] -and
+          $registered.PSObject.Properties['MainBinaryName'] -and
+          $registered.DisplayVersion -in $target,"$target.0" -and $registered.InstallLocation.Trim('"') -ieq $installed -and
+          $registered.MainBinaryName -ceq 'zicode-studio-desktop.exe' -and !(Test-Path -LiteralPath $verifiedSetup.FullName)) {
+        @{ productVersion=$currentImage.VersionInfo.ProductVersion; registeredVersion=$registered.DisplayVersion;
+          registeredLocationMatches=$true;installerStopped=$true;helperReleasedStagedInstaller=$true }
+      }
+    }
+    $trial.terminalInstall=$terminal
+    $trial.installedVersion=$terminal.productVersion
     $trial.updateResultFile= & {
       $path=Join-Path $updates 'result.json'
       if (Test-Path -LiteralPath $path -PathType Leaf) { Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable }
     }
-    $trial.installerStarts=@(Wait-Observed 8 'the Windows process-start record for that exact installer' { @(Get-Starts $verifiedSetup.Name $trialStarted) })
+    $trial.installerStarts=@(Get-Starts $verifiedSetup.Name $trialStarted)
     $trial.updatedRegistry=(Get-ItemProperty -LiteralPath $registration).DisplayVersion -in $target,"$target.0"
     $trial.updatedExecutable=(Get-Item -LiteralPath $installedExe).VersionInfo.ProductVersion -in $target,"$target.0"
     Read-Preserved $trial $note $attachment $profileMarker
@@ -287,6 +316,7 @@ finally {
   Unregister-Event -SourceIdentifier $trace -ErrorAction SilentlyContinue
   Get-Event -SourceIdentifier $trace -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
   if ($client) { $client.Dispose() }
+  if ($processClock) { $processClock.Dispose() }
   if ($inputDesktop) { [void][Issue64Gui]::CloseDesktop($inputDesktop) }
   if ($root -and $report.ownedProcessesStopped) {
     try { Remove-NotesCandidateFiles $root } catch { $report.cleanupError=$_.Exception.Message }
