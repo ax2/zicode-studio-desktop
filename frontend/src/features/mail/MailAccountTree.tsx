@@ -1,4 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { isImeComposing } from "../../shared/ime";
 import { t } from "../../shared/i18n";
 import { type MailAccount, type MailConnection, mailConnectionCopy, providerName, readConnection } from "./MailAccountManagement";
 import { type DirectoryEntry, MailboxDirectory, MailDirectoryTarget } from "./MailInboxLayout";
@@ -8,10 +10,10 @@ import type { Invoke } from "./index";
 type MailProvider = "gmail" | "alibaba";
 type SelectAccount = (account: string, change?: MailDirectoryChange) => Promise<boolean>;
 
-function navigateTree(event: KeyboardEvent<HTMLElement>) {
-  if (!(event.target instanceof HTMLButtonElement)) return;
+function navigateTree(event: KeyboardEvent<HTMLElement>, navigationTarget?: HTMLElement) {
+  if (isImeComposing(event.nativeEvent) || !(event.target instanceof HTMLButtonElement)) return;
   const tree = event.target.closest(".mail-account-nodes");
-  if (!tree || !event.currentTarget.contains(tree)) return;
+  if (!tree || !event.currentTarget.contains(tree) && !navigationTarget?.contains(tree)) return;
   const controls = [...tree.querySelectorAll<HTMLButtonElement>(
     ".mail-directory-open, .mail-directory-toggle",
   )].filter(button => !button.matches(":disabled, [aria-disabled=true]") &&
@@ -56,7 +58,7 @@ function CachedAccountFolders({ account, provider, invoke, blocked, onSelect, on
   if (entries === undefined) return <p role="status">{t("Loading saved mail folders…")}</p>;
   if (entries === null) return <>
     <p role="status">{t("Could not read saved labels or folders.")}</p>
-    <button className="ui-button ui-button--sm" type="button" onClick={() => setRetry(value => value + 1)}>
+    <button className="ui-button ui-button--sm" type="button" data-keep-function-area-open onClick={() => setRetry(value => value + 1)}>
       {t("Retry saved labels or folders")}
     </button>
   </>;
@@ -111,12 +113,13 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
   return <li className="mail-account-node" data-active={active ? "" : undefined}>
     <div className="mail-directory-item" data-branch="">
       <button className="ui-icon-button ui-icon-button--sm mail-directory-toggle" type="button"
-        aria-expanded={expanded} aria-controls={id}
+        data-keep-function-area-open aria-expanded={expanded} aria-controls={id}
         aria-label={t(expanded ? "Collapse account {account}" : "Expand account {account}").replace("{account}", () => name)}
         onClick={() => onChange({ expanded: !expanded })}>
         <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
       </button>
       <button className="ui-button ui-button--ghost mail-directory-open" type="button" ref={button}
+        data-keep-function-area-open
         aria-current={active ? "true" : undefined} aria-disabled={!active && blocked || undefined}
         aria-label={t("Open mailbox {address} ({provider})").replace("{address}", () => name).replace("{provider}", () => service)}
         aria-describedby={account.isDefault ? `${id}-default ${id}-status` : `${id}-status`}
@@ -148,7 +151,7 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
   </li>;
 }
 
-export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, connection, onSelect, onChange, children }: {
+export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, connection, onSelect, onChange, navigationTarget, navigationHidden, children }: {
   accounts: MailAccount[];
   current: string;
   gmail?: Invoke;
@@ -157,6 +160,8 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
   connection: (account: MailAccount) => MailConnection | undefined;
   onSelect: SelectAccount;
   onChange: (id: string, change: MailDirectoryChange) => void;
+  navigationTarget?: HTMLElement;
+  navigationHidden?: boolean;
   children?: ReactNode;
 }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
@@ -172,8 +177,8 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
   const region = owner?.provider === "gmail" && gmail ? t("Gmail inbox")
     : owner?.provider === "alibaba" && alibaba ? t("Alibaba Mail inbox") : undefined;
   // The active directory portals from the content pane into the tree.
-  return <section className="mail-account-workspace" aria-label={region} data-has-accounts={accounts.length ? "" : undefined} onKeyDown={navigateTree}>
-    {accounts.length > 0 && <nav className="mail-account-tree" aria-label={t("Mailbox accounts")}>
+  const navigation = accounts.length > 0 && <nav className="mail-account-tree" aria-label={t("Mailbox accounts")}
+    hidden={navigationHidden}>
       <label className="mail-account-picker">{t("Mail account")}
         <select className="ui-select ui-select--sm" value={current} disabled={blocked} ref={picker} onChange={event => {
           const select = event.currentTarget;
@@ -192,7 +197,10 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
           connection={connection(account)} invoke={account.provider === "gmail" ? gmail : account.provider === "alibaba" ? alibaba : undefined}
           onSelect={onSelect} onChange={change => onChange(account.id, change)} directoryTarget={setTarget} />)}
       </ul>
-    </nav>}
+    </nav>;
+  return <section className="mail-account-workspace" aria-label={region} data-has-accounts={accounts.length ? "" : undefined}
+    data-workspace-sidebar={navigationTarget ? "" : undefined} onKeyDown={event => navigateTree(event, navigationTarget)}>
+    {navigationTarget ? createPortal(navigation, navigationTarget) : navigation}
     <div className="mail-account-content"><MailDirectoryTarget.Provider value={target}>{children}</MailDirectoryTarget.Provider></div>
   </section>;
 }

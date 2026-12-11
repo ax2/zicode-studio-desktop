@@ -32,6 +32,7 @@ const COMPACT_CONTENT_FIRST_IDS = new Set([
   SETTINGS_VIEW_ID,
   "com.zicode.automation",
   "com.zicode.tasks",
+  "com.zicode.mail",
 ]);
 const MOBILE_PRIMARY_ACTIVITY_IDS = new Set([
   "com.zicode.mail",

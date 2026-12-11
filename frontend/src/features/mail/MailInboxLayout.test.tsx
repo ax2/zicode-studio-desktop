@@ -371,3 +371,51 @@ it.each(["gmail", "alibaba"] as const)("filters only known unread %s rows in the
   expect(remote.mock.calls.every(([request]) =>
     ["status", "credentialStatus", "cachedLabels", "cachedFolders", "cachedPage", "cachedBody"].includes(String(request.kind)))).toBe(true);
 });
+
+it("keeps the sidebar outside the inbox and remembers the reading split after reopening", async () => {
+  const navigation = document.createElement("aside");
+  document.body.append(navigation);
+  const layoutKey = "studio.mail.readingLayout";
+  const previousLayout = localStorage.getItem(layoutKey);
+  localStorage.removeItem(layoutKey);
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return [{ id: "fixture", provider: "gmail", address: "fixture@example.test" }];
+    if (request.kind === "drafts") return [];
+    if (request.kind === "readPreferences") return { autoDownloadMessageBody: false, pageSize: 20, showMessageSnippet: true };
+    throw Error("Unexpected fixture request");
+  });
+  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "cachedLabels") return [{ id: "Label_5", name: "Reference", type: "user" }];
+    if (request.kind === "cachedPage") return { items: [], nextCursor: null };
+    throw Error("Unexpected fixture request");
+  });
+  const view = <Mail invoke={local as Invoke} preferencesTransport={local as Invoke}
+    gmailTransport={gmail as Invoke} navigationTarget={navigation} />;
+  try {
+    const first = render(view);
+    const tree = within(navigation);
+    const inbox = await within(navigation).findByRole("button", { name: "Inbox" });
+    expect(tree.getByRole("navigation", { name: "Mailbox accounts" })).toBeTruthy();
+    expect(first.container.querySelector(".mail-account-tree")).toBeNull();
+    inbox.focus();
+    fireEvent.keyDown(inbox, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(await within(navigation).findByRole("button", { name: "Reference" }));
+
+    const layout = first.container.querySelector(".mail-inbox-layout");
+    fireEvent.click(await first.findByRole("button", { name: "Stacked mail panes" }));
+    expect(layout?.getAttribute("data-reading-layout")).toBe("rows");
+    expect(first.container.querySelector(".mail-inbox-layout")).toBe(layout);
+    expect(localStorage.getItem(layoutKey)).toBe("rows");
+    first.unmount();
+
+    const next = render(view);
+    expect((await next.findByRole("button", { name: "Stacked mail panes" })).getAttribute("aria-pressed")).toBe("true");
+    expect(next.container.querySelector(".mail-inbox-layout")?.getAttribute("data-reading-layout")).toBe("rows");
+    next.unmount();
+  } finally {
+    navigation.remove();
+    if (previousLayout === null) localStorage.removeItem(layoutKey);
+    else localStorage.setItem(layoutKey, previousLayout);
+  }
+});

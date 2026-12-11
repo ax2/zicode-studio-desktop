@@ -1288,6 +1288,7 @@ pluginShell = setupPluginShell({
     }),
     "com.zicode.mail": setupLazyBuiltinContent({
       commandId: "mail.open",
+      hasNavigation: true,
       load: () => import("./react/mail.js"),
       setup: ({ setupMailApp }) => setupMailApp(
         request => globalThis.__TAURI__.core.invoke("mail_local", { request }),

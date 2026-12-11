@@ -1684,7 +1684,9 @@ it("hides an absent external sidebar and restores declared or builtin navigation
   const testRegistry = new BuiltinPluginRegistry({ storage: { getItem: () => null, setItem: () => {} },
     hostGateway: { list: vi.fn(async () => ({ diagnostics: [], plugins })) } });
   const pluginViewHost = { renderNavigation: vi.fn(), renderContent: vi.fn(), destroy: vi.fn() };
+  const mailApp = { renderNavigation: vi.fn(), renderContent: vi.fn() };
   const shell = setupPluginShell({ registry: testRegistry, pluginViewHost,
+    builtinApps: { "com.zicode.mail": mailApp },
     notesApp: { renderNavigation: vi.fn(), renderContent: vi.fn() } });
   const sidebar = document.getElementById("sidebar");
   try {
@@ -1699,7 +1701,12 @@ it("hides an absent external sidebar and restores declared or builtin navigation
     await shell.activate("com.zicode.visual-assets");
     expect(sidebar.hidden).toBe(true);
     await shell.activate("com.zicode.mail");
-    expect(sidebar.hidden).toBe(true);
+    expect(sidebar.hidden).toBe(false);
+    expect(mailApp.renderNavigation).toHaveBeenCalledWith(sidebar.querySelector(".plugin-sidebar-surface"));
+    const onRequest = vi.fn();
+    document.addEventListener("zicode:function-area-request", onRequest, { once: true });
+    document.querySelector('[data-plugin-id="com.zicode.mail"]').click();
+    await vi.waitFor(() => expect(onRequest.mock.calls[0]?.[0].detail).toEqual({ open: false }));
     await shell.activate("com.zicode.notes");
     expect(sidebar.hidden).toBe(false);
     await shell.activate("fixture.main-only");

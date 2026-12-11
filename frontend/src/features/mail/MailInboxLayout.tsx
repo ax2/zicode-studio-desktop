@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
 
 export type DirectoryEntry = { id: string; name: string; delimiter?: string | null; type?: string; specialUse?: string };
+export type MailReadingLayout = "columns" | "rows";
 type DirectoryProvider = "gmail" | "imap";
 type DirectoryNode = { row: DirectoryEntry; index: number; caption: string; children: DirectoryNode[] };
 export const MailDirectoryTarget = createContext<HTMLElement | null | undefined>(undefined);
@@ -123,7 +124,7 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
           {group && <button
             className="ui-icon-button ui-icon-button--sm mail-directory-toggle"
             type="button"
-            aria-expanded={expanded}
+            data-keep-function-area-open aria-expanded={expanded}
             aria-controls={groupId}
             aria-label={t(expanded ? "Collapse {folder}" : "Expand {folder}").replace("{folder}", () => folderLabel(row))}
             onClick={() => toggleBranch(row.id)}
@@ -131,6 +132,7 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
           <button
             className="ui-button ui-button--ghost mail-directory-open"
             type="button"
+            data-keep-function-area-open={inactive || undefined}
             aria-label={caption === row.name ? undefined : folderLabel(row)}
             aria-description={current === row.id ? unreadDescription : undefined}
             aria-current={!inactive && current === row.id ? "page" : undefined}
@@ -163,6 +165,7 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
           {roots.filter(node => Number.isFinite(shortcutRank(node.row, provider))).map(branch)}
           {shortcuts.map(row =>
             <li key={row.id}><button className="ui-button ui-button--ghost mail-directory-open" type="button"
+              data-keep-function-area-open={inactive || undefined}
               aria-label={t("Open shortcut to {folder}").replace("{folder}", () => folderLabel(row))}
               onClick={() => chooseFolder(row.id)}>{folderLabel(row)}</button></li>)}
           {roots.filter(node => !Number.isFinite(shortcutRank(node.row, provider))).map(branch)}
@@ -177,10 +180,11 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   );
 }
 
-export function MailInboxLayout({ directory, messages, reader }: {
+export function MailInboxLayout({ directory, messages, reader, layout = "columns" }: {
   directory: ReactNode;
   messages: (openReader: (origin: HTMLButtonElement) => void) => ReactNode;
   reader: ReactNode;
+  layout?: MailReadingLayout;
 }) {
   const [reading, setReading] = useState(false);
   const origin = useRef<HTMLButtonElement>(null);
@@ -210,7 +214,7 @@ export function MailInboxLayout({ directory, messages, reader }: {
   }, [hasReader, reading]);
 
   return (
-    <div className="mail-inbox-layout" data-external-directory={target !== undefined ? "" : undefined} data-reading={reading && hasReader ? "" : undefined}>
+    <div className="mail-inbox-layout" data-reading-layout={layout} data-external-directory={target !== undefined ? "" : undefined} data-reading={reading && hasReader ? "" : undefined}>
       {target === undefined ? directory : target && createPortal(directory, target)}
       <section className="mail-inbox-messages" aria-label={t("Message list")} ref={listPane} tabIndex={-1}>
         {messages(button => {
