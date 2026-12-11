@@ -90,8 +90,9 @@ async function checkNormalUpdates(expectedVersion, expectedFolder, action, targe
       }
       result.observedButton = buttonText();
       result.observedUpdateStatus = updateStatus();
+      result.specificInstanceReasonVisible = updateStatus()?.startsWith("Close other Studio instances and try again.");
       result.explicitRetryStillAvailable = !check.disabled && buttonText() === "Install and exit" &&
-        updateStatus()?.startsWith("Close other Studio instances and try again.");
+        (result.specificInstanceReasonVisible || updateStatus()?.startsWith("Could not start the installer. Try Install and exit again."));
     } else if (action === "check-result") {
       const status = await wait(() => [...document.querySelectorAll('[role="status"]')].map((node) => node.textContent.trim())
         .find((value) => (value.startsWith("Installed version ") || value.startsWith("已安装版本")) && requestedVersion.test(value)), "ordinary update result feedback");
