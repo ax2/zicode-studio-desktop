@@ -436,6 +436,11 @@
   min-width: 0;
 }
 
+.settings-update-directory {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .settings-update-controls .settings-static-value {
   max-width: none;
 }

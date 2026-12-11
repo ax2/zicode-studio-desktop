@@ -103,7 +103,11 @@ export default {
   "Open the installed copy of Studio to update it.": "请从已安装的 Studio 中进行更新。",
   "Installed version {version}": "已安装版本 {version}",
   "Could not install version {version}": "未能安装版本 {version}",
-  "Save your work before closing Studio to install.": "安装时将退出 Studio，请先保存正在编辑的内容。",
+  "Save your work, then choose Install and exit. Closing the window keeps Studio running in the tray.": "请先保存内容，再选择「安装并退出」。关闭窗口只会将 Studio 收到托盘。",
+  "Could not start the installer. Try Install and exit again.": "无法启动安装程序。请解决以下问题后，再选择「安装并退出」。",
+  "Download folder": "下载目录",
+  "Open download folder": "打开下载目录",
+  "Could not open the download folder.": "无法打开下载目录。",
   "Open a conversation before changing model settings.": "请先打开一个对话，再修改模型设置。",
   "The system credential was updated. Check the API key in model settings before retrying.":
     "系统凭据已更新，请在模型设置中核对 API 密钥后再重试。",

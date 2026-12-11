@@ -511,6 +511,7 @@ permissions = [
   "allow-stop-system-temperature-monitor",
   "allow-check-desktop-update",
   "allow-desktop-update-preference",
+  "allow-desktop-update-download-directory",
   "allow-install-desktop-update",
   "allow-restart-desktop-after-update",
   "allow-cancel-desktop-update",
@@ -604,6 +605,11 @@ commands.allow = ["get_system_information"]
 identifier = "allow-check-desktop-update"
 description = "Allow the trusted desktop window to check desktop update using the official Windows installer or configured signed feed."
 commands.allow = ["check_desktop_update"]
+
+[[permission]]
+identifier = "allow-desktop-update-download-directory"
+description = "Show the Studio-managed Windows update download directory."
+commands.allow = ["desktop_update_download_directory"]
 
 [[permission]]
 identifier = "allow-desktop-update-preference"
