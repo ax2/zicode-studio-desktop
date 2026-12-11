@@ -152,6 +152,26 @@ describe("mobile draft recovery", () => {
     controller.dispose();
   });
 
+  it("does not clear the current draft when an older queued dismissal settles after navigation", async () => {
+    const first = target("session-1");
+    const second = target("session-2");
+    const drafts = new Map([[mobileDraftId(second), "Second session draft"]]);
+    const vault = createVault(drafts);
+    let finish;
+    vault.clearQueued.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const mobile = setupMobileDraftRecovery({ clientType: "remote", getTarget: () => first, input, vault });
+    const previous = mobile.clearAfterSubmit();
+    await Promise.resolve();
+    expect(vault.clearQueued).toHaveBeenCalledWith(first);
+    await mobile.setTarget(second);
+    finish();
+    await expect(previous).resolves.toEqual({ status: "ignored" });
+    expect(vault.clear).not.toHaveBeenCalledWith(second);
+    expect(input.value).toBe("Second session draft");
+    mobile.dispose();
+  });
+
+
   it("clears a successfully submitted draft and stays inactive on desktop", async () => {
     const vault = createVault();
     const mobile = setupMobileDraftRecovery({

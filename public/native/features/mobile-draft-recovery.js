@@ -206,17 +206,21 @@ export function setupMobileDraftRecovery({
     return { status: "cleared" };
   }
 
-  async function clearAfterSubmit() {
+  async function clearAfterSubmit(isCurrent = () => true) {
+    if (!isCurrent()) return { status: "ignored" };
+    const submitted = activeTarget;
     cancelTimer();
     persistImagesOnNextSave = false;
     if (draftVault.clearQueued) {
-      await safe(() => draftVault.clearQueued(activeTarget)).catch(() => {});
+      await safe(() => draftVault.clearQueued(submitted)).catch(() => {});
     }
+    if (!isCurrent() || mobileDraftId(activeTarget) !== mobileDraftId(submitted)) return { status: "ignored" };
     if (input.value.trim() || getImages().length > 0) {
-      await persist(activeTarget, snapshot(), { includeImages: true });
+      await persist(submitted, snapshot(), { includeImages: true });
       return { status: "preserved" };
     }
-    return clear();
+    await safe(() => draftVault.clear(submitted)).catch(() => {});
+    return { status: "cleared" };
   }
 
   async function clearQueued() {
