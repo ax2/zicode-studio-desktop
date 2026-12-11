@@ -183,8 +183,10 @@ try {
           !$trial.bothInstancesStillRunning -or $trial.installerStarts.Count -or !$trial.verifiedInstallerPreserved) {
         throw 'The independent second-instance resistance or its retry feedback was not fully established'
       }
-      $trial.status='passed'
-      continue
+      if ($busy.Stop($inputDesktop) -ne 0) { throw 'The exact owned second Studio process did not stop' }
+      if (!(Is-Live $primary) -or (Sha256 $verifiedSetup.FullName) -cne $targetSha) { throw 'The original trial lost the same verified installer before retry' }
+      $report.stage='manual retry with the same verified package after the owned second instance exits'
+      $trial.installAction=Invoke-Settings $endpoints $baseline $updates 'install'
     }
 
     if ($kind -ceq 'manual') {
@@ -209,7 +211,7 @@ try {
       })
       $report.stage='manual: Install and exit'
       $trial.installAction=Invoke-Settings $endpoints $baseline $updates 'install'
-    } else {
+    } elseif ($kind -ceq 'tray') {
       $report.stage='tray: enable install-on-quit and decline once'
       $trial.configuredByUser=Invoke-Settings $endpoints $baseline $updates 'set-install-on-quit'
       $trial.cancelMenuAction=Invoke-HostedStudioTray $tray $inputDesktop $primary.Id 'quit'
@@ -268,7 +270,7 @@ try {
         !$trial.updatedRegistry -or !$trial.updatedExecutable -or !$trial.originalNote -or !$trial.originalAttachment -or !$trial.originalProfileMarker) {
       throw 'The real installer, successful result, installed version, or preserved original data differs'
     }
-    if ($kind -ceq 'manual') {
+    if ($kind -cne 'tray') {
       $newProcess=Wait-Observed 35 'the production relaunch of the updated registered app' {
         $all=@(Get-CimInstance Win32_Process -Filter "Name='zicode-studio-desktop.exe'" | Where-Object { $_.ExecutablePath -ieq $installedExe -and $_.ProcessId -ne $primary.Id })
         if ($all.Count -eq 1 -and $all[0].CommandLine.Contains($profile,[StringComparison]::OrdinalIgnoreCase) -and $primary.OwnsProcess([uint32]$all[0].ProcessId)) { $all[0] }
