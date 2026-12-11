@@ -29,7 +29,24 @@ Use the spacing scale to express relationships. A practical desktop starting poi
 
 Use the theme accent for the primary action, current location or selection. Convey state with a label, shape or other visible cue as well as color. Keep timestamps and supporting text legible. Use a visible keyboard focus ring on input, action and navigation controls. Support reduced motion and system forced colors. Test wrapping with real filenames and translated labels. Visually group icons of the same purpose and give icon-only actions accessible names.
 
-For each changed page family, capture the normal entry point before and after using comparable content, theme and viewport. Inspect one compact size as well as desktop, active and empty states, and at least one genuine task such as opening a result, editing a field or cancelling a dialog. For shared tokens check all built-in themes. Record the screenshots and any gaps in the feature Issue. External websites and user-authored documents retain their own presentation.
+### Information hierarchy
+
+| Role | How it appears |
+| --- | --- |
+| Main work | Give the list, document, editor, preview or result the largest useful area. Use the title to name the task or object once. |
+| Task controls | Put search, inputs and common actions beside the content they affect. Give the current task's main action the strongest button emphasis. Keep cancel and close predictable. |
+| Supporting information | Use smaller legible text for context, metadata and help. Put advanced settings and infrequent actions in a labeled disclosure or menu. Keep data scope and any prerequisite visible when the user needs to act. |
+| Feedback | Place progress, empty results, validation and recovery beside the relevant control or result. Explain failures in text and keep partial work visible when it is still usable. |
+| Surfaces | Use spacing and alignment first, then a border or tonal surface to distinguish a useful region. Reserve shadow for layered surfaces such as menus and dialogs. |
+
+### Page review
+
+- Start from the normal navigation entry and perform the common task. Check that the input, primary action, result and next step are identifiable in their visual order.
+- Compare normal and narrow Windows layouts with short and long Chinese and English text. Check that labels wrap, the focus ring fits, and important actions remain reachable. For wide data such as tables, keep scrolling inside the affected region.
+- Check light and dark themes. For shared token changes, check all built-in themes. Check keyboard traversal, current location, disclosure and cancel. Inspect an empty state or a real error in addition to populated content.
+- Capture before and after at the same viewport, theme and content when the layout changes. Record the navigation path, scenario, evidence and outstanding checks in the Issue. The [workspace audit](design-page-audit.md) records the current priorities.
+
+External websites and user-authored documents retain their own presentation.
 
 These conventions adapt the spacing and grouping principles in [Microsoft Fluent 2 Layout](https://fluent2.microsoft.design/layout) and keyboard guidance in [W3C Understanding Focus Visible](https://www.w3.org/WAI/WCAG22/Understanding/focus-visible.html).
 
