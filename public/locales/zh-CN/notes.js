@@ -1,7 +1,7 @@
 export default {
   "Text color": "文字颜色",
-  "Red": "红色",
-  "Blue": "蓝色",
+  "Red text": "红色",
+  "Blue text": "蓝色",
   "Green": "绿色",
   "Purple": "紫色",
   "Insert image": "插入图片",

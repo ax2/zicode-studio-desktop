@@ -1778,8 +1778,8 @@ function NoteEditor({ store }: { store: NotesStore }) {
               }}
             >
               <option value="">{t("Text color")}</option>
-              <option value="#d05258">{t("Red")}</option>
-              <option value="#3480cb">{t("Blue")}</option>
+              <option value="#d05258">{t("Red text")}</option>
+              <option value="#3480cb">{t("Blue text")}</option>
               <option value="#328458">{t("Green")}</option>
               <option value="#9162c4">{t("Purple")}</option>
             </select>
