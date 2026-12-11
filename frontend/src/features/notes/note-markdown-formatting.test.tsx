@@ -7,6 +7,7 @@ import { NotesContent } from "./NotesApp";
 import type { Note } from "./notesLogic";
 import { createNotesStore, type NotesGatewayLike } from "./notesStore";
 import { emptyShortcuts } from "./shortcut-repository";
+import { defaultChooseFile } from "./transfer-files";
 
 const attachmentId = "00000000-0000-0000-0000-000000000000.png";
 const oldContent = "# 笔记 / Note\n\nLegacy **bold** and \x60inline code\x60.";
@@ -28,7 +29,7 @@ afterEach(() => {
   setLocale("zh-CN");
 });
 
-function fixture() {
+function fixture(pickFile?: typeof defaultChooseFile) {
   let saved: Note = { id: "note-1", notebookId: "book-1", title: "笔记", content: oldContent, tags: [], version: 1 };
   const uploadAttachment = vi.fn(async () => ({
     attachment: { markdown: "![local.png](/attachments/note-1/" + attachmentId + ")" },
@@ -48,7 +49,7 @@ function fixture() {
   return {
     async open() {
       const store = createNotesStore({
-        gateway, chooseFile, fileToBase64: async () => "bG9jYWw=",
+        gateway, chooseFile: pickFile ?? chooseFile, fileToBase64: async () => "bG9jYWw=",
         getTarget: () => ({ sceneId: "programming", workspaceId: "format-fixture" }),
         draftRepository: { list: async () => ({ drafts: [], unreadable: 0 }), put: async () => {}, remove: async () => {} },
         shortcutRepository: { read: async () => emptyShortcuts(), change: async () => emptyShortcuts() },
@@ -136,6 +137,32 @@ it("inserts a selected color and a local image while preserving notes and existi
   expect(store.getState().draftContent).toContain("/attachments/note-1/" + attachmentId);
   act(() => store.getState().setPreview(true));
   expect(view.container.querySelector("img")?.getAttribute("src")).toBe("http://127.0.0.1/synthetic-note-attachment/" + attachmentId);
+});
+
+it("inserts the image when Windows restores focus before delivering the file selection", async () => {
+  setLocale("en");
+  const f = fixture(defaultChooseFile);
+  const { store, view, editor } = await f.open();
+  const insertImage = view.getByRole("button", { name: "Insert image" });
+  const picker = () => document.querySelector<HTMLInputElement>('input[type="file"][accept=".png,.jpg,.jpeg,.gif,.webp"]')!;
+  expect(picker()).toBeNull();
+  fireEvent.click(insertImage);
+  const cancelledPicker = picker();
+  fireEvent(cancelledPicker, new Event("cancel", { bubbles: true }));
+  await waitFor(() => expect(store.getState().attachmentTarget).toBeNull());
+  expect(cancelledPicker.isConnected).toBe(false);
+  expect(f.uploadAttachment).not.toHaveBeenCalled();
+
+  fireEvent.click(insertImage);
+  const selectedPicker = picker();
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  fireEvent.change(selectedPicker, { target: { files: [new File(["local"], "local.png", { type: "image/png" })] } });
+  await waitFor(() => expect(editor().value).toContain("![local.png]"));
+  expect(selectedPicker.isConnected).toBe(false);
+  expect(f.uploadAttachment).toHaveBeenCalledTimes(1);
 });
 
 it("does not replace or submit composing text from the format controls or clipboard", async () => {

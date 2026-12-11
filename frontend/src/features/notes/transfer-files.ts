@@ -22,17 +22,11 @@ function openNotesPicker(accept: string, directory: boolean): Promise<File[]> {
       if (settled) return;
       settled = true;
       input.remove();
-      window.removeEventListener("focus", onWindowFocus);
       resolve(files);
     };
-    const selected = () => Array.from(input.files ?? []);
-    const onWindowFocus = () => {
-      // Native file dialogs are modal. Let the file change event finish first.
-      setTimeout(() => finish(selected()), 0);
-    };
+    // WebView2 can restore window focus before delivering the file selection.
     input.addEventListener("cancel", () => finish([]), { once: true });
-    input.addEventListener("change", () => finish(selected()), { once: true });
-    window.addEventListener("focus", onWindowFocus);
+    input.addEventListener("change", () => finish(Array.from(input.files ?? [])), { once: true });
     document.body.append(input);
     input.click();
   });
