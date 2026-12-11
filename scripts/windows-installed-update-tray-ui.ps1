@@ -5,11 +5,27 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class StudioUpdateTrayQa {
+  [StructLayout(LayoutKind.Sequential)] public struct Point { public int x,y; }
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left,top,right,bottom; }
+  [StructLayout(LayoutKind.Sequential)] struct IconId {
+    public uint size;
+    public IntPtr window;
+    public uint id;
+    public Guid guid;
+  }
   [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string className, string title);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll", SetLastError=true)] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+  [DllImport("user32.dll")] public static extern bool IsChild(IntPtr hwnd, IntPtr child);
+  [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId id,out Rect rect);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hwnd,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out IntPtr result);
+  [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetMenuString(IntPtr menu,uint item,StringBuilder buffer,int count,uint flags);
+  [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu,uint item,uint flags);
+  [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr window,IntPtr menu,uint item,out Rect rect);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
   static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder name, int capacity, out int actual);
@@ -18,6 +34,23 @@ public static class StudioUpdateTrayQa {
     var name=new StringBuilder(128);
     if (!GetUserObjectInformation(handle,2,name,name.Capacity*2,out int size)) throw new Win32Exception();
     return name.ToString();
+  }
+  public static Rect? IconRect(IntPtr ownedWindow,uint icon) {
+    var id=new IconId { size=(uint)Marshal.SizeOf<IconId>(), window=ownedWindow, id=icon };
+    return Shell_NotifyIconGetRect(ref id,out Rect rect)==0 && rect.right>rect.left && rect.bottom>rect.top ? (Rect?)rect : null;
+  }
+  public static Point Center(Rect rect) { return new Point { x=rect.left+(rect.right-rect.left)/2, y=rect.top+(rect.bottom-rect.top)/2 }; }
+  public static Rect? ExactMenuItem(IntPtr popup,string[] labels) {
+    if(SendMessageTimeout(popup,0x1e1,IntPtr.Zero,IntPtr.Zero,0x2,500,out IntPtr menu)==IntPtr.Zero || menu==IntPtr.Zero) return null;
+    Rect? found=null;
+    int count=Math.Min(32,GetMenuItemCount(menu));
+    for(uint i=0;i<count;i++) {
+      var text=new StringBuilder(160);
+      if(GetMenuString(menu,i,text,text.Capacity,0x400)<=0 || Array.IndexOf(labels,text.ToString().Replace("&",""))<0) continue;
+      if(found.HasValue || (GetMenuState(menu,i,0x400)&3)!=0 || !GetMenuItemRect(popup,menu,i,out Rect rect)) return null;
+      found=rect;
+    }
+    return found;
   }
 }
 '@
@@ -44,7 +77,38 @@ function Get-OwnedAccessibleItems([IntPtr]$Window,[uint32]$Owner,[string[]]$Name
   }
 }
 
-function Find-HostedStudioTrayIcon($Tray,[switch]$IncludeElement) {
+function Get-HostedStudioIconByRect($Tray,[IntPtr]$Desktop,[uint32]$StudioPid,[switch]$ObserveOnly) {
+  $owned=@([Issue64Gui]::Windows($Desktop,$StudioPid) | Where-Object { [Issue64Gui]::Class($_) -ceq 'tray_icon_app' -and [StudioUpdateTrayQa]::Owner($_) -eq $StudioPid })
+  if ($owned.Count -ne 1) {
+    if ($ObserveOnly) { return @{ownedTrayWindows=$owned.Count;iconRect=$false} }
+    return
+  }
+  $overflow=[StudioUpdateTrayQa]::FindWindow('NotifyIconOverflowWindow',$null)
+  $surfaces=@($Tray.hwnd)
+  if ($overflow -ne [IntPtr]::Zero -and [StudioUpdateTrayQa]::Owner($overflow) -eq $Tray.owner -and [StudioUpdateTrayQa]::IsWindowVisible($overflow)) { $surfaces+=$overflow }
+  # The pinned crate has one callback window per icon and a monotonic small
+  # counter. Query bounds for that exact owned window only. No shell message is sent.
+  $detected=@(for($id=0;$id -lt 8;$id++) {
+    $rect=[StudioUpdateTrayQa]::IconRect($owned[0],$id)
+    if (!$rect) { continue }
+    $point=[StudioUpdateTrayQa]::Center($rect)
+    $hit=[StudioUpdateTrayQa]::WindowFromPoint($point)
+    $hitClass=[Issue64Gui]::Class($hit)
+    $ownedHit=[StudioUpdateTrayQa]::Owner($hit) -eq $Tray.owner
+    $belongs=@($surfaces | Where-Object { [StudioUpdateTrayQa]::IsChild($_,$hit) }).Count -eq 1
+    @{location='Explorer notification toolbar';identification='Shell_NotifyIconGetRect';id=$id;point=$point;hit=$hit;
+      hitClass=$hitClass;ownedHit=$ownedHit;belongsToNotificationSurface=$belongs}
+  })
+  if ($ObserveOnly) {
+    return @{ownedTrayWindows=1;rectangles=@(foreach($item in $detected) { @{id=$item.id;hitClass=$item.hitClass;
+      ownedHit=$item.ownedHit;belongsToNotificationSurface=$item.belongsToNotificationSurface} })}
+  }
+  $matches=@($detected | Where-Object { $_.ownedHit -and $_.belongsToNotificationSurface -and $_.hitClass -ceq 'ToolbarWindow32' })
+  if ($matches.Count -gt 1) { throw 'Owned Studio tray callback produced ambiguous Explorer icon bounds' }
+  if ($matches.Count -eq 1) { return $matches[0] }
+}
+
+function Find-HostedStudioTrayIcon($Tray,[IntPtr]$Desktop,[uint32]$StudioPid,[switch]$IncludeElement) {
   $names=@('ZiCode Studio Desktop · Runs after windows close','ZiCode Studio Desktop · 关闭窗口后继续运行','ZiCode Studio Desktop')
   $overflowOpened=$false
   $deadline=[DateTime]::UtcNow.AddSeconds(15)
@@ -65,6 +129,11 @@ function Find-HostedStudioTrayIcon($Tray,[switch]$IncludeElement) {
         return $result
       }
       if ($matches.Count -gt 1) { throw 'More than one matching Studio tray icon in the overflow' }
+      $byRect=Get-HostedStudioIconByRect $Tray $Desktop $StudioPid
+      if ($byRect) {
+        if ($IncludeElement) { return $byRect }
+        return @{location=$byRect.location;identification=$byRect.identification;ownedIconId=$byRect.id}
+      }
     } elseif (!$overflowOpened) {
       $chevron=@(Get-OwnedAccessibleItems $Tray.hwnd $Tray.owner @('Show hidden icons','Notification Chevron') | Where-Object {
         $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button
@@ -124,14 +193,26 @@ function Invoke-HostedPointer($Element,[uint32]$Owner,[bool]$Right,[switch]$Clas
   [StudioUpdateTrayQa]::mouse_event($up,0,0,0,[UIntPtr]::Zero)
 }
 
+function Invoke-VerifiedNativeHit($Point,[IntPtr]$Window,[uint32]$Owner,[bool]$Right) {
+  $hit=[StudioUpdateTrayQa]::WindowFromPoint($Point)
+  if ($hit -ne $Window -or [StudioUpdateTrayQa]::Owner($hit) -ne $Owner -or ![StudioUpdateTrayQa]::SetCursorPos($Point.x,$Point.y) -or
+      [StudioUpdateTrayQa]::WindowFromPoint($Point) -ne $Window) { throw 'The genuine cursor target is no longer the expected owned native control' }
+  $down,$up=if($Right){0x08,0x10}else{0x02,0x04}
+  [StudioUpdateTrayQa]::mouse_event($down,0,0,0,[UIntPtr]::Zero)
+  [StudioUpdateTrayQa]::mouse_event($up,0,0,0,[UIntPtr]::Zero)
+}
+
 function Invoke-HostedStudioTray($Tray,[IntPtr]$Desktop,[uint32]$StudioPid,[ValidateSet('show','quit','inspect-menu')][string]$Action) {
-  $icon=Find-HostedStudioTrayIcon $Tray -IncludeElement
+  $icon=Find-HostedStudioTrayIcon $Tray $Desktop $StudioPid -IncludeElement
   if (!$icon) { throw 'The owned Studio notification icon is unavailable' }
-  if ($Action -ceq 'show') {
-    Invoke-HostedPointer $icon.element $Tray.owner $false
-    return
+  $right=$Action -cne 'show'
+  if ($icon.ContainsKey('element')) { Invoke-HostedPointer $icon.element $Tray.owner $right }
+  else {
+    $fresh=Get-HostedStudioIconByRect $Tray $Desktop $StudioPid
+    if (!$fresh -or $fresh.id -ne $icon.id -or $fresh.hit -ne $icon.hit -or $fresh.point.x -ne $icon.point.x -or $fresh.point.y -ne $icon.point.y) { throw 'The Explorer icon moved before the real click' }
+    Invoke-VerifiedNativeHit $fresh.point $fresh.hit $Tray.owner $right
   }
-  Invoke-HostedPointer $icon.element $Tray.owner $true
+  if (!$right) { return }
   $quitNames=@('Quit ZiCode Studio','退出 ZiCode Studio')
   $deadline=[DateTime]::UtcNow.AddSeconds(10)
   do {
@@ -140,14 +221,17 @@ function Invoke-HostedStudioTray($Tray,[IntPtr]$Desktop,[uint32]$StudioPid,[Vali
     })
     $targets=@(foreach($menu in $menus){ Get-OwnedAccessibleItems $menu $StudioPid $quitNames })
     if ($targets.Count -gt 1) { throw 'Multiple accessible actions match the owned Studio tray quit command' }
-    if ($targets.Count -eq 1) {
+    $nativeMenu=$null
+    if (!$targets.Count -and $menus.Count -eq 1) { $nativeMenu=[StudioUpdateTrayQa]::ExactMenuItem($menus[0],$quitNames) }
+    if ($targets.Count -eq 1 -or $nativeMenu) {
       if ($Action -ceq 'inspect-menu') {
-        $quitLabel=$targets[0].Current.Name
+        $quitLabel=if($targets.Count){$targets[0].Current.Name}else{'exact native Quit label'}
         $owner=@([Issue64Gui]::Windows($Desktop,$StudioPid) | Where-Object { [Issue64Gui]::Class($_) -ceq 'tray_icon_app' -and [StudioUpdateTrayQa]::Owner($_) -eq $StudioPid })
         if ($owner.Count -ne 1 -or ![Issue64Gui]::PostMessage($owner[0],0x001f,[IntPtr]::Zero,[IntPtr]::Zero)) { throw 'The owned tray menu could not be dismissed' }
         return @{rightClickOpenedOwnedTrayMenu=$true;quitLabel=$quitLabel;quitNotInvoked=$true}
       }
-      Invoke-HostedPointer $targets[0] $StudioPid $false
+      if ($targets.Count) { Invoke-HostedPointer $targets[0] $StudioPid $false }
+      else { Invoke-VerifiedNativeHit ([StudioUpdateTrayQa]::Center($nativeMenu)) $menus[0] $StudioPid $false }
       return
     }
     Start-Sleep -Milliseconds 220
