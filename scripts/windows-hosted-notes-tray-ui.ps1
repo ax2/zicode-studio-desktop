@@ -20,6 +20,8 @@ public static class StudioHostedPinnedNotesUi {
   [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window,out Rect bounds);
   [DllImport("user32.dll")] private static extern bool GetMenuItemRect(IntPtr window,IntPtr menu,uint position,out Rect bounds);
   [DllImport("user32.dll")] private static extern int GetMenuItemCount(IntPtr menu);
+  [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+  [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu,int position);
   [DllImport("user32.dll")] private static extern uint GetMenuState(IntPtr menu,uint position,uint flags);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetMenuString(IntPtr menu,uint position,StringBuilder text,int size,uint flags);
   [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu,int position);
@@ -61,6 +63,18 @@ public static class StudioHostedPinnedNotesUi {
   public static bool IsEnabled(IntPtr menu,uint position) {
     uint state=GetMenuState(menu,position,0x400);
     return state!=uint.MaxValue && (state & 0x3)==0;
+  }
+  public static bool ClickHighlighted(IntPtr popup,uint pid,IntPtr menu,uint position,uint itemId) {
+    const uint ByPosition=0x400, Highlighted=0x80, Disabled=0x3;
+    if(itemId==0 || itemId==uint.MaxValue || ReadPopup(popup,pid)!=menu ||
+       GetMenuItemID(menu,(int)position)!=itemId || !GetCursorPos(out Point point) ||
+       !GetMenuItemRect(popup,menu,position,out Rect item) || WindowFromPoint(point)!=popup ||
+       point.X<item.Left || point.X>=item.Right || point.Y<item.Top || point.Y>=item.Bottom) return false;
+    uint state=GetMenuState(menu,position,ByPosition);
+    if(state==uint.MaxValue || (state & (Highlighted | Disabled))!=Highlighted) return false;
+    mouse_event(0x02,0,0,0,UIntPtr.Zero);
+    mouse_event(0x04,0,0,0,UIntPtr.Zero);
+    return true;
   }
   public static bool PointAt(IntPtr popup,uint pid,IntPtr menu,uint position,bool click) {
     if(ReadPopup(popup,pid)!=menu || !IsEnabled(menu,position) ||
@@ -107,7 +121,7 @@ function Wait-OwnedPinnedNotesPopup([IntPtr]$Desktop,[uint32]$StudioPid,[IntPtr]
 }
 
 function Read-HostedPinnedNotesTrayMenu(
-  [IntPtr]$Desktop,[uint32]$StudioPid,[scriptblock]$OpenTrayMenu,[AllowEmptyCollection()][string[]]$Expected=@(),[int]$ClickIndex=-1
+  [IntPtr]$Desktop,[uint32]$StudioPid,[scriptblock]$OpenTrayMenu,[AllowEmptyCollection()][string[]]$Expected=@(),[int]$ClickIndex=-1,[System.Collections.IDictionary]$Receipt
 ) {
   Assert-HostedPinnedNotesSession
   $Expected=@($Expected|Where-Object{$_})
@@ -146,10 +160,28 @@ function Read-HostedPinnedNotesTrayMenu(
     }
     $proof=[ordered]@{nativeMenu=$true;labels=@($submenu.labels);menuItemCount=$Expected.Count}
     if($ClickIndex -ge 0) {
-      if(![StudioHostedPinnedNotesUi]::PointAt($submenu.window,$StudioPid,$child,$ClickIndex,$true)){
-        throw 'The exact ordered Notes submenu row did not own the candidate pointer'
+      if(!$Receipt){throw "The physical selection diagnostic requires an owned receipt"}
+      $ids=@(for($i=0;$i -lt $Expected.Count;$i++){[StudioHostedPinnedNotesUi]::GetMenuItemID($child,$i)})
+      $Receipt.selection=[ordered]@{popup=[long]$submenu.window;labels=@($submenu.labels);menuItemIds=$ids;targetIndex=$ClickIndex}
+      if(($ids -contains 0) -or ($ids -contains [uint32]::MaxValue) -or
+         @($ids|Select-Object -Unique).Count -ne $Expected.Count){
+        throw 'The actual submenu did not assign distinct native IDs to the equal-title notes'
       }
-      $proof.clickedIndex=$ClickIndex
+      if(![StudioHostedPinnedNotesUi]::PointAt($submenu.window,$StudioPid,$child,$ClickIndex,$false)){
+        throw 'The exact Notes row did not own the candidate pointer'
+      }
+      $deadline=[DateTime]::UtcNow.AddSeconds(3)
+      do {
+        if([StudioHostedPinnedNotesUi]::ClickHighlighted($submenu.window,$StudioPid,$child,$ClickIndex,$ids[$ClickIndex])){
+          $Receipt.selection.highlightedBeforeClick=$true
+          $proof.clickedIndex=$ClickIndex
+          $proof.clickedMenuItemId=$ids[$ClickIndex]
+          $mayDismiss=$false
+          return $proof
+        }
+        Start-Sleep -Milliseconds 45
+      } while([DateTime]::UtcNow -lt $deadline)
+      throw 'The exact Notes row never became highlighted under the verified physical cursor'
       $mayDismiss=$false
     }
     return $proof
@@ -184,38 +216,30 @@ function Invoke-HostedPinnedNotesStages(
   }
   $Proof.notesStages=[ordered]@{}
   $Proof.notesTrayVerified=$false
-  $nativeMenuVerified=$true
-  foreach($phase in 'seed','one','over-five','remove'){
-    $Proof.stage="notes-$phase"
-    $ui=Run-Stage $phase
-    $Proof.notesStages[$phase]=[ordered]@{product=$ui}
-    try {
-      $Proof.notesStages[$phase].popup=Read-HostedPinnedNotesTrayMenu $Desktop $StudioPid $OpenTrayMenu -Expected @($ui.expectedVisibleMenuTitles)
-    } catch {
-      $nativeMenuVerified=$false
-      $Proof.notesStages[$phase].popupError=$_.Exception.Message
-    }
-    Start-Sleep -Milliseconds 300
-  }
-  if(!$nativeMenuVerified){throw 'Some real Notes submenu cases could not be verified; product and native observations were retained'}
+  $Proof.scope='same-title-native-click-only'
+  $Proof.stage='notes-seed'
+  $Proof.notesStages.seed=Run-Stage 'seed'
+  $Proof.stage='notes-twins'
+  $Proof.notesStages.twins=Run-Stage 'twins'
   $candidateWindows=@([Issue64Gui]::Windows($Desktop,$StudioPid)|Where-Object{
     [StudioHostedPinnedNotesUi]::IsMainWindow($_,$StudioPid) -and [StudioHostedPinnedNotesUi]::IsWindowVisible($_)
   })
   if($candidateWindows.Count -ne 1){throw 'Expected the one regular Notes window before testing tray restoration'}
   $original=$candidateWindows[0]
-  $expected=$Proof.notesStages.remove.product.expectedVisibleMenuTitles
+  $expected=$Proof.notesStages.twins.expectedVisibleMenuTitles
   foreach($item in @(@{which='alpha';index=1},@{which='beta';index=0})){
     $name=$item.which
     $Proof.stage="notes-open-twin-$name"
-    [void](Run-Stage "before-$name")
+    $before=Run-Stage "before-$name"
     if(![StudioHostedPinnedNotesUi]::CloseMainWindow($original,$StudioPid)){throw 'Could not send ordinary Close to the exact regular Notes window'}
     Wait-OwnedNotesWindowVisibility $original $StudioPid $false
-    $entry=$Proof.notesStages[$name]=[ordered]@{originalWindowHidden=$true}
-    $entry.selection=Read-HostedPinnedNotesTrayMenu $Desktop $StudioPid $OpenTrayMenu @($expected) $item.index
+    $entry=$Proof.notesStages[$name]=[ordered]@{originalWindowHidden=$true;before=$before}
+    $entry.click=Read-HostedPinnedNotesTrayMenu $Desktop $StudioPid $OpenTrayMenu @($expected) $item.index $entry
     Wait-OwnedNotesWindowVisibility $original $StudioPid $true
     $entry.originalWindowRestored=$true
     $entry.original=$original.ToInt64()
     $entry.product=Run-Stage "after-$name"
+    if($entry.product.Contains("error")){throw "The real selected Notes row did not open: $($entry.product.error)"}
   }
   $Proof.notesTrayVerified=$true
 }

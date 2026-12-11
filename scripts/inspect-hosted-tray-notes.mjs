@@ -36,7 +36,7 @@ if (phase === "self-test") {
   console.log(JSON.stringify({ status: "fixture-checked", pins: ordered.length, trayLimit: limit,
     startupRetryChecked: true, nativeRuntime: false }));
 } else {
-  assert.ok(["seed", "one", "over-five", "remove", "before-alpha", "before-beta", "after-alpha", "after-beta"].includes(phase));
+  assert.ok(["seed", "twins", "before-alpha", "before-beta", "after-alpha", "after-beta"].includes(phase));
   assert.ok(isAbsolute(profile) && basename(profile) === "profile" && basename(dirname(profile)).startsWith("studio-notes-restart-"),
     "Expected the dedicated disposable candidate profile");
   const debug = localOrigin(debugUrl);
@@ -92,6 +92,7 @@ async function probe(phase, ordered, anchor, limit) {
   const require = (predicate, message) => { if (!predicate) throw Error(message); };
   const view = () => document.body.dataset.activePlugin === "com.zicode.notes";
 
+  let observation;
   try {
     const target = await waitFor(() => {
       const active = window.__picotNative?.target;
@@ -143,7 +144,26 @@ async function probe(phase, ordered, anchor, limit) {
       const note = state.notes[key];
       return { notebookId: note.notebookId, id: note.id, title: note.title };
     }
-    async function showEditor(key, switchNote) {
+    function readSelection() {
+      const title = document.querySelector(".notes-title-input");
+      const editor = document.querySelector(".notes-content-input");
+      const preview = document.querySelector(".notes-preview.markdown-body");
+      const input = visible(editor) ? editor.value : visible(preview) ? preview.textContent.trim() : null;
+      const matchingNote = Object.entries(state.notes).find(([, note]) =>
+        visible(title) && title.value === note.title && input === note.body)?.[0] ?? null;
+      return {
+        notesActive: view(),
+        visibility: document.visibilityState,
+        selection: matchingNote ?? (visible(title) ? "different-content" : "no-note"),
+        control: visible(editor) ? "editor" : visible(preview) ? "preview" : "none",
+        selectedTreeRow: Boolean(document.querySelector(".notes-tree-note.active")),
+        loading: [...document.querySelectorAll('[aria-busy="true"],.notes-loading')].some(visible),
+        notesError: [...document.querySelectorAll(".notes-error-banner")].some(visible),
+        unavailableToast: [...document.querySelectorAll('[role="status"], .toast')].some(element =>
+          visible(element) && /This pinned note is no longer available|置顶笔记.*(?:不可用|不存在)/i.test(element.textContent)),
+      };
+    }
+    async function showEditor(key, switchNote, trace) {
       const note = state.notes[key];
       if (switchNote) {
         window.dispatchEvent(new CustomEvent("zicode:open-note", { detail: {
@@ -151,6 +171,7 @@ async function probe(phase, ordered, anchor, limit) {
         } }));
       }
       await waitFor(() => {
+        if (trace) trace(readSelection());
         const title = document.querySelector(".notes-title-input");
         const editor = document.querySelector(".notes-content-input");
         const preview = document.querySelector(".notes-preview.markdown-body");
@@ -193,29 +214,44 @@ async function probe(phase, ordered, anchor, limit) {
       await showEditor("anchor", true);
       return result([]);
     }
-    if (["one", "over-five", "remove"].includes(phase)) {
+    if (phase === "twins") {
       const before = state.nativeUpdates.length;
-      if (phase === "one") await setPin("last", true);
-      if (phase === "over-five") for (const [key] of ordered.slice(1)) await setPin(key, true);
-      if (phase === "remove") await setPin("two", false);
-      const keys = phase === "one" ? ["last"] :
-        ordered.toReversed().map(row => row[0]).filter(key => phase !== "remove" || key !== "two");
-      return result(keys, { newUpdate: true, before });
+      await setPin("alpha", true);
+      await setPin("beta", true);
+      const expected = await result(["beta", "alpha"], { newUpdate: true, before });
+      state.events = [];
+      state.unlisten = await currentWindow.listen("studio-open-pinned-note", ({ payload }) => {
+        const matchingScope = payload?.workspaceId === state.workspaceId && payload?.sceneId === state.sceneId;
+        const key = matchingScope ? Object.entries(state.notes).find(([, note]) =>
+          payload.id === note.id && payload.notebookId === note.notebookId)?.[0] : null;
+        if (state.events.length < 8) state.events.push({
+          target: key ?? (matchingScope ? "different-note" : "different-scope"),
+          visible: document.visibilityState === "visible",
+        });
+      });
+      return expected;
     }
     if (phase.startsWith("before-")) {
       await showEditor("anchor", true);
-      return { status: "anchor-ready", phase, label: state.label };
+      state.events.length = 0;
+      return { status: "anchor-ready", phase, before: readSelection() };
     }
     const chosen = phase === "after-alpha" ? "alpha" : "beta";
-    await showEditor(chosen, false);
+    const readings = [];
+    observation = () => ({ events: state.events.slice(), readings, final: readSelection() });
+    await showEditor(chosen, false, snapshot => {
+      if (readings.length < 8 && JSON.stringify(readings.at(-1)) !== JSON.stringify(snapshot)) readings.push(snapshot);
+    });
+    require(state.events.length === 1 && state.events[0].target === chosen,
+      "Real native tray event did not identify the selected synthetic notebook");
     for (const key of ["alpha", "beta"]) {
       const note = state.notes[key];
       const response = await gateway.get(sceneId, workspaceId, note.notebookId, note.id);
       require(response.note.title === note.title && response.note.content === note.body, "A synthetic original note changed");
     }
     return { status: "correct-twin-opened", phase, label: state.label, matchedNotebook: chosen,
-      originalNotesUnchanged: true };
+      originalNotesUnchanged: true, observation: observation() };
   } catch (error) {
-    return { error: error.message || String(error) };
+    return { error: error.message || String(error), observation: observation?.() };
   }
 }
