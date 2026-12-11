@@ -279,26 +279,52 @@ async fn table_merge_frozen_host_preserves_ordered_files_and_both_exports() {
                 .unwrap()
                 .contains("18446744073709551615"));
         }
-        let preview: Value = post("prepare-save", json!({"schemaVersion":1,"source":access}))
+        let save = || post("prepare-save", json!({"schemaVersion":1,"source":access}));
+        let preview: Value = save()
             .await
             .error_for_status()
             .unwrap()
             .json()
             .await
             .unwrap();
-        let path = workspace.join(preview["preview"]["relativePath"].as_str().unwrap());
+        let occupied = workspace.join(preview["preview"]["relativePath"].as_str().unwrap());
         let mut confirm = json!({"schemaVersion":1,"source":access,"grantId":preview["grantId"],"confirmed":false});
         assert!(!post("commit-save", confirm.clone())
             .await
             .status()
             .is_success());
-        assert!(!path.exists());
+        assert!(!occupied.exists());
+        let previous = b"existing local output must remain intact";
+        let output_folder = occupied.parent().unwrap();
+        std::fs::create_dir_all(output_folder).unwrap();
+        std::fs::write(&occupied, previous).unwrap();
         confirm["confirmed"] = json!(true);
-        post("commit-save", confirm)
+        let refused = post("commit-save", confirm).await;
+        assert!(!refused.status().is_success());
+        let refused: Value = refused.json().await.unwrap();
+        assert_eq!(refused["error"]["code"], "resource_save_conflict");
+        assert_eq!(std::fs::read(&occupied).unwrap(), previous);
+        assert!(!output_folder.join("receipt.json").exists());
+
+        let retry: Value = save()
             .await
             .error_for_status()
+            .unwrap()
+            .json()
+            .await
             .unwrap();
+        let path = workspace.join(retry["preview"]["relativePath"].as_str().unwrap());
+        assert_ne!(path, occupied);
+        assert!(!path.exists());
+        post(
+            "commit-save",
+            json!({"schemaVersion":1,"source":access,"grantId":retry["grantId"],"confirmed":true}),
+        )
+        .await
+        .error_for_status()
+        .unwrap();
         assert_eq!(std::fs::read(path).unwrap(), exported);
+        assert_eq!(std::fs::read(occupied).unwrap(), previous);
     }
     let oversized = output_http::material(
         &host,
