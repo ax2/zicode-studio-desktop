@@ -19,6 +19,7 @@ on:
           - login
           - update-handoff
           - desktop-capability
+          - update-ui-preflight
 
 permissions:
   actions: read
@@ -119,5 +120,23 @@ jobs:
         with:
           name: windows-installed-tray-capability-receipt
           path: ${{ runner.temp }}/installed-tray-capability.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Verify existing candidate Settings and tray on the hosted desktop
+        if: inputs.acceptance == 'update-ui-preflight'
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./scripts/verify-hosted-update-desktop-preflight.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
+            -Receipt (Join-Path $env:RUNNER_TEMP 'installed-update-ui-preflight.json')
+
+      - name: Retain hosted updater preflight receipt
+        if: always() && inputs.acceptance == 'update-ui-preflight'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installed-update-ui-preflight-receipt
+          path: ${{ runner.temp }}/installed-update-ui-preflight.json
           if-no-files-found: ignore
           retention-days: 14
