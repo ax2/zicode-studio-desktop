@@ -3,6 +3,7 @@ import { t } from "../../shared/i18n";
 import { CharacterReferences } from "./CharacterReferences";
 import { CharacterRevisions } from "./CharacterRevisions";
 import { GenerationRecipes, type ConfirmationStatus, type Uncertainty } from "./GenerationRecipes";
+import type { OpenArchivedOutput } from "./ComfyOutputReview";
 import { NovelDraftPanel } from "./NovelDraftPanel";
 import {
   type CharacterAsset,
@@ -36,6 +37,7 @@ export function CharacterPanel({
   assets,
   disabled,
   onChanged,
+  onOpenArchived,
 }: {
   invoke: Invoke;
   workspaceId: string;
@@ -44,6 +46,7 @@ export function CharacterPanel({
   assets: CharacterAsset[];
   disabled: boolean;
   onChanged: () => void;
+  onOpenArchived?: OpenArchivedOutput;
 }) {
   const [open, setOpen] = useState(false);
   const [uncertain, setUncertain] = useState(() => new Map<string, ConfirmationStatus>());
@@ -116,6 +119,7 @@ export function CharacterPanel({
           novelScope={sceneId}
           confirmationState={{ uncertain, markUncertain }}
           onChanged={onChanged}
+          onOpenArchived={onOpenArchived}
         />
       )}
     </section>
@@ -131,6 +135,7 @@ function CharacterLibrary({
   novelScope,
   confirmationState,
   onChanged,
+  onOpenArchived,
 }: {
   assets: CharacterAsset[];
   disabled: boolean;
@@ -140,6 +145,7 @@ function CharacterLibrary({
   novelScope?: string;
   confirmationState: Uncertainty;
   onChanged: () => void;
+  onOpenArchived?: OpenArchivedOutput;
 }) {
   const read = useCallback(
     async (after?: string) =>
@@ -282,6 +288,7 @@ function CharacterLibrary({
             }}
           />
           <GenerationRecipes
+            onOpenArchived={onOpenArchived}
             confirmationState={confirmationState}
             id={selected.id}
             disabled={disabled}

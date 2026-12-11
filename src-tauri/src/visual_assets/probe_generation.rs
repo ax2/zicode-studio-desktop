@@ -87,6 +87,25 @@ pub(super) fn run(
             let bytes = source.download()?;
             Ok(json!({"archived":source.archive(db,library,expected,&bytes,digest,checkpoint)?}))
         })()),
+        (Some("comfy-open-archive"), [expected, id, filename]) => Some((|| {
+            let owner = super::preview::Owner {
+                window: "visual-assets-probe".into(),
+                workspace: "isolated-catalog".into(),
+                route: "archive".into(),
+            };
+            let mut previews = super::preview::Previews::default();
+            let (archived, ticket) = generation_outputs::open_archived(
+                db,
+                library,
+                text(expected)?,
+                Uuid::parse_str(text(id)?)?,
+                text(filename)?,
+                owner.clone(),
+                &mut previews,
+            )?;
+            let thumbnail = previews.read(db, library, &owner, &ticket.handle)?;
+            Ok(json!({"archived":archived,"base64":thumbnail}))
+        })()),
         _ => None,
     }
 }
