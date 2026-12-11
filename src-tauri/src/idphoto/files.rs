@@ -1,35 +1,13 @@
 //! Read only ordinary image files through handles rooted in the registered workspace.
-use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
+pub(super) use crate::workspace_files::child;
+use crate::workspace_files::reject_link;
+use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, Metadata, OpenOptions, OpenOptionsExt};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path};
 
 // Includes the largest supported 300 dpi sheet (A4, under 35 MB of raw RGBA).
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
-
-fn reject_link(metadata: &Metadata) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        use cap_std::fs::MetadataExt;
-        if metadata.file_attributes()
-            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-            != 0
-        {
-            return Err(ErrorKind::InvalidData.into());
-        }
-    }
-    if metadata.file_type().is_symlink() {
-        return Err(ErrorKind::InvalidData.into());
-    }
-    Ok(())
-}
-
-pub(super) fn child(parent: &Dir, name: &str) -> io::Result<Dir> {
-    reject_link(&parent.symlink_metadata(name)?)?;
-    let dir = parent.open_dir_nofollow(name)?;
-    reject_link(&dir.dir_metadata()?)?;
-    Ok(dir)
-}
 
 pub(super) fn verify_regular(metadata: &Metadata) -> io::Result<()> {
     reject_link(metadata)?;

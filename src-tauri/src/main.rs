@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod workspace_mode;
+mod workspace_files;
 mod app_paths;
 mod visual_assets;
 use visual_assets::visual_assets_control;

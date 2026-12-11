@@ -41,6 +41,8 @@ mod clipboard_routes;
 mod habit_routes;
 mod http_access;
 #[cfg(test)]
+mod imagetools_output_tests;
+#[cfg(test)]
 mod inspect_011_host_tests;
 #[cfg(test)]
 mod inspect_pi_tests;
@@ -2083,17 +2085,13 @@ async fn read_imagetools_file(
     State(state): State<Arc<HostState>>,
     Query(query): Query<ImageToolsFileQuery>,
 ) -> Result<Response, (StatusCode, Json<Value>)> {
-    if !query.file.starts_with("image-")
-        || !["png", "jpg", "webp"]
-            .iter()
-            .any(|ext| query.file.ends_with(&format!(".{ext}")))
-    {
-        return Err(plugin_api_error(
+    let mime = crate::image_tools::output::result_mime(&query.file).ok_or_else(|| {
+        plugin_api_error(
             StatusCode::BAD_REQUEST,
             "invalid_file_name",
             "invalid image file name",
-        ));
-    }
+        )
+    })?;
     let workspace_root = state
         .data
         .workspace_root_path(&query.workspace_id)
@@ -2104,24 +2102,13 @@ async fn read_imagetools_file(
                 &format!("{error:?}"),
             )
         })?;
-    let path = workspace_root
-        .join(".zicode")
-        .join("imagetools")
-        .join(&query.file);
-    let bytes = std::fs::read(&path).map_err(|_| {
+    let bytes = crate::image_tools::output::read(&workspace_root, &query.file).map_err(|_| {
         plugin_api_error(
             StatusCode::NOT_FOUND,
             "file_not_found",
             "image file not found",
         )
     })?;
-    let mime = if query.file.ends_with(".png") {
-        "image/png"
-    } else if query.file.ends_with(".webp") {
-        "image/webp"
-    } else {
-        "image/jpeg"
-    };
     Response::builder()
         .status(StatusCode::OK)
         .header(axum::http::header::CONTENT_TYPE, mime)
