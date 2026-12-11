@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "com.zicode.devtools.table-merge-file",
+  "packageVersion": "0.1.0",
+  "signatureVerified": false,
+  "directoryIndexSha256": "b07279a2d8c10034f33bedd25033dca737450cbf7e4190acdf9da1ce6a525917",
+  "files": [
+    {
+      "path": "catalog.json",
+      "size": 2079,
+      "sha256": "495b03f26180556d257a872d60bfad936acd7d3a5fb517b820bc51d38b1ee4d8"
+    },
+    {
+      "path": "fixtures.json",
+      "size": 12740,
+      "sha256": "c039df663bd20387a75f79d16cf44d912f264f10f00b65f5e9dd94ded41d265b"
+    },
+    {
+      "path": "LICENSE",
+      "size": 1097,
+      "sha256": "9c2c89b705d4867136b15febaedc94a0ab4cfc32e98ad05f11abe8d837310732"
+    },
+    {
+      "path": "NOTICE",
+      "size": 60,
+      "sha256": "61447d25da2004f7ce29bdb2dece9bbfd924f11424a5c46dfb0c916af63c6022"
+    },
+    {
+      "path": "plugin.json",
+      "size": 24232,
+      "sha256": "5ae70292660add7a8c47fbebacd2de82b0f80e703819787d73ea7aec0f0e2317"
+    },
+    {
+      "path": "provenance.json",
+      "size": 403,
+      "sha256": "f56d435a7292f9c6c0457064effaeda990d0d0bc9e56c1c58ff5cde2106479d3"
+    },
+    {
+      "path": "README.md",
+      "size": 3470,
+      "sha256": "c831d08d397371418c262a33991c335dfa669bd891294d98ff64676dec3206e7"
+    },
+    {
+      "path": "runtime/tools.wasm",
+      "size": 355205,
+      "sha256": "55f1cae161693917de9246c173809be2260d1d11d7eeab572a283a115d02981d"
+    }
+  ],
+  "fileCount": 8,
+  "totalBytes": 399286,
+  "directoryIndexEncoding": {
+    "hash": "SHA-256",
+    "encoding": "UTF-8",
+    "content": "files array in listed order",
+    "objectKeyOrder": [
+      "path",
+      "size",
+      "sha256"
+    ],
+    "ensureAscii": false,
+    "separators": [
+      ",",
+      ":"
+    ],
+    "trailingNewline": false
+  }
+}

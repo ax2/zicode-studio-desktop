@@ -233,3 +233,9 @@ Windows 全新稀疏检出启用 CRLF 转换后，20 份外部收据与 160 个�
 这两个候选分别通过隔离 Windows Studio 的真实工具中心、Host 和 Worker，保存结果已逐字节回读。上节 20 包同装回执仍涵盖原批次。
 
 逐件回读两批共 22 个候选、176 个文件（8,161,889 字节），以及 39 个按插件身份区分的能力。18 个源 ID 在 10 月 30 日冻结表中为未映射，本次为各自的部分范围提供实测入口。提供方两个固定目录的 154 个 ID 一致，`pdf-text` 仍是 0.0.0 / planned。来源见 [11 月 25 日目录](https://github.com/ax2/zi-devtools/blob/ebc79dc3ab9fa08c7240767b6e4289cb14f78dd7/docs/tools.json)和 [11 月 26 日目录](https://github.com/ax2/zi-devtools/blob/80544a5caf88ef3ec2ff70b1ce526ec07f43a742/docs/tools.json)。
+
+## 两表合并文件包
+
+「两表合并（文件）」需要包含 [#1236](https://github.com/ax2/zicode-studio-desktop/pull/1236) 的 Windows Studio，目标版本为 v0.8.20。使用上方「只取一个包」的方法，从包含下列目录的 Studio 源码提交取得 [Table Merge Files 0.1.0 候选 01](../../tests/fixtures/devtools-windows-file-tools/table-merge-file-0.1.0-candidate-01) 和同名的 [外部逐文件回执](../../tests/fixtures/devtools-windows-file-tools/table-merge-file-0.1.0-candidate-01-verification.json)。`$dir` 使用该包的仓库相对路径，`$receipt` 为 `$dir` 加 `-verification.json`，`$commit` 使用实际包含这一目录的公开提交。来源为 [ZiDevTools #61](https://github.com/ax2/zi-devtools/pull/61)，八个文件共 399,286 字节，目录索引 SHA-256 为 `b07279a2d8c10034f33bedd25033dca737450cbf7e4190acdf9da1ce6a525917`。
+
+核对目录后，在插件管理中选择「安装本地插件」，打开含 `plugin.json` 的目录。该候选未签名，只声明 `resource.read`，启用后也需对左表和右表分别确认共享。工具中心可搜索左连接、内连接、按行追加和按行号拼列的表格文件操作。每侧上限为 64 KiB，CSV 和列式 JSON 结果分别由 Studio 确认保存。原 8 KiB 草稿工具继续可用。此目录独立于 ZiDevTools 的 MSI 和便携程序，Windows 安装及重开验收见 [#1226](https://github.com/ax2/zicode-studio-desktop/issues/1226)。

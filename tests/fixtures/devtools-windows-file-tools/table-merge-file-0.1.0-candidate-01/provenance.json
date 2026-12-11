@@ -1,0 +1,10 @@
+{
+  "sourceRevision": "7a040f0e1b5b54ba589eae3abc248f32096aff1b",
+  "dirty": false,
+  "signature": "unsigned",
+  "builtAt": "2026-12-10T18:13:54.815501+00:00",
+  "wasmTarget": "wasm32-wasip1",
+  "wasmProfile": "plugin",
+  "moduleSha256": "55f1cae161693917de9246c173809be2260d1d11d7eeab572a283a115d02981d",
+  "workerSha256": "db5b7fd9ae68fb166745743e7a18321b370573a93dcfebace3fb7ac8b3e77c2f"
+}

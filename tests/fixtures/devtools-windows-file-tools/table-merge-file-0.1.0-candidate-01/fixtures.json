@@ -1,0 +1,455 @@
+{
+  "generator": "scripts/verify_table_merge_file_plugin.py",
+  "cases": [
+    {
+      "case": "large-left-duplicates",
+      "mode": "left",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "json",
+        "leftKey": "id",
+        "rightKey": "id"
+      },
+      "elapsedMs": 963.4,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 49325,
+          "sha256": "467ba10c520fb8815a5d4b1786cbee89e7287f1aa0fa0c7fa67e215b125bc17f"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 53034,
+          "sha256": "4baead851ac82af11236330d235b0f4cf46fd761cf7ecdf53fbf8dc81b3f691c"
+        }
+      ],
+      "outputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 67278,
+          "sha256": "4e90ddd16bbf1d30c5e8ac25b9b33f740c450865dc1f05b81aad008c187ee28d"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 70272,
+          "sha256": "e0e9787a45189c7ca72923fde8783d665a19b6221cbefec1e1b5491322aa528c"
+        }
+      ],
+      "error": null,
+      "failureStage": null
+    },
+    {
+      "case": "large-inner-duplicates",
+      "mode": "inner",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "json",
+        "leftKey": "id",
+        "rightKey": "id"
+      },
+      "elapsedMs": 672.9,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 49325,
+          "sha256": "467ba10c520fb8815a5d4b1786cbee89e7287f1aa0fa0c7fa67e215b125bc17f"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 53034,
+          "sha256": "4baead851ac82af11236330d235b0f4cf46fd761cf7ecdf53fbf8dc81b3f691c"
+        }
+      ],
+      "outputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 33829,
+          "sha256": "0b1c67cae2094266af97f8748697d6c5f43fac4edae4c9a5bf750b1cc4d9e05d"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 34501,
+          "sha256": "fb6613e3993ed88967f75f97b1aa3a080449c1f5a88bff220205c704e4410522"
+        }
+      ],
+      "error": null,
+      "failureStage": null
+    },
+    {
+      "case": "large-columns-mixed",
+      "mode": "columns",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "json",
+        "leftKey": "id",
+        "rightKey": "id"
+      },
+      "elapsedMs": 647.1,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 49325,
+          "sha256": "467ba10c520fb8815a5d4b1786cbee89e7287f1aa0fa0c7fa67e215b125bc17f"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 53034,
+          "sha256": "4baead851ac82af11236330d235b0f4cf46fd761cf7ecdf53fbf8dc81b3f691c"
+        }
+      ],
+      "outputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 101193,
+          "sha256": "6ccaedb8ade03c7d164b23b70631ae5857395c92b31b72a6fc9478d8da921efd"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 103145,
+          "sha256": "f1e90edb25c9f8a0cdc7cfb92209b33703d5cbb2f6f9e36ccba1e8ff3c134fd5"
+        }
+      ],
+      "error": null,
+      "failureStage": null
+    },
+    {
+      "case": "large-append-mixed",
+      "mode": "append",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "tsv"
+      },
+      "elapsedMs": 657.8,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 49325,
+          "sha256": "467ba10c520fb8815a5d4b1786cbee89e7287f1aa0fa0c7fa67e215b125bc17f"
+        },
+        {
+          "mime": "text/tab-separated-values",
+          "bytes": 49517,
+          "sha256": "8b371bde027fb44d927655160fa415854811412f94202fa10f3175372a4e878d"
+        }
+      ],
+      "outputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 98833,
+          "sha256": "eb2dd024851b28110a07e3f9b2994f4aed95ef8d53e09abe5b55adf5a0d60100"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 101163,
+          "sha256": "e12a1e5faf5c422ce51da0229c2f390724d90938eb8dcd938e55dd6411ecebc7"
+        }
+      ],
+      "error": null,
+      "failureStage": null
+    },
+    {
+      "case": "both-inputs-at-byte-cap",
+      "mode": "append",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "tsv"
+      },
+      "elapsedMs": 656.9,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 65536,
+          "sha256": "3c81ed34cde8774d1d7eb082aa28d7d6dd3c126af1ab8f72b4baa940f32f395e"
+        },
+        {
+          "mime": "text/tab-separated-values",
+          "bytes": 65536,
+          "sha256": "a4b42dfeec1ea73c28032f40fa37ae57ac0fa9ad8cb4145b52a339998059b5ea"
+        }
+      ],
+      "outputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 131063,
+          "sha256": "a68aff8190d724c807209db80a2e5bb7956f0d6a2b1147cc5ea2dbab1abf1d9c"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 131101,
+          "sha256": "2663dad00f31af0f7bf803fd0d9552e2a36ee2e371deb75356d8372a7c073ab8"
+        }
+      ],
+      "error": null,
+      "failureStage": null
+    },
+    {
+      "case": "file-size-cap-plus-one",
+      "mode": "left",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "json",
+        "leftKey": "id",
+        "rightKey": "id"
+      },
+      "elapsedMs": 50.9,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 65537,
+          "sha256": "a2107422dc458dacd0d6074dfa56cdd1fcb4363ea2a2584b9839a432e65589a2"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 53034,
+          "sha256": "4baead851ac82af11236330d235b0f4cf46fd761cf7ecdf53fbf8dc81b3f691c"
+        }
+      ],
+      "outputs": [],
+      "error": {
+        "code": "resource_input_too_large"
+      },
+      "failureStage": "worker"
+    },
+    {
+      "case": "invalid-right-utf8",
+      "mode": "inner",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "json",
+        "leftKey": "id",
+        "rightKey": "id"
+      },
+      "elapsedMs": 643.6,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 49325,
+          "sha256": "467ba10c520fb8815a5d4b1786cbee89e7287f1aa0fa0c7fa67e215b125bc17f"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 1,
+          "sha256": "a8100ae6aa1940d0b663bb31cd466142ebbdbd5187131b92d93818987832eb89"
+        }
+      ],
+      "outputs": [],
+      "error": {
+        "code": "INVALID_RIGHT_TABLE",
+        "message": "右表必须是所选格式的有效 UTF-8 表格。"
+      },
+      "failureStage": "guest"
+    },
+    {
+      "case": "must-confirm-two-snapshots",
+      "mode": "inner",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "json",
+        "leftKey": "id",
+        "rightKey": "id"
+      },
+      "elapsedMs": 51.0,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 49325,
+          "sha256": "467ba10c520fb8815a5d4b1786cbee89e7287f1aa0fa0c7fa67e215b125bc17f"
+        }
+      ],
+      "outputs": [],
+      "error": {
+        "code": "resource_profile_unsupported"
+      },
+      "failureStage": "worker"
+    },
+    {
+      "case": "missing-exact-key",
+      "mode": "inner",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "json",
+        "leftKey": "id",
+        "rightKey": "missing"
+      },
+      "elapsedMs": 652.7,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 49325,
+          "sha256": "467ba10c520fb8815a5d4b1786cbee89e7287f1aa0fa0c7fa67e215b125bc17f"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 53034,
+          "sha256": "4baead851ac82af11236330d235b0f4cf46fd761cf7ecdf53fbf8dc81b3f691c"
+        }
+      ],
+      "outputs": [],
+      "error": {
+        "code": "INVALID_JOIN_KEY",
+        "message": "找不到指定的关联列。请核对左表和右表的列名。"
+      },
+      "failureStage": "guest"
+    },
+    {
+      "case": "mixed-empty-join-keeps-columns",
+      "mode": "inner",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "json",
+        "leftKey": "id",
+        "rightKey": "id"
+      },
+      "elapsedMs": 650.5,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 16,
+          "sha256": "6fb18f7c08daa21e088a5410299a8787bbc92cb5536ca22443de187dbc7b8dc0"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 59,
+          "sha256": "36cc849f8900907a7d6547f009dd170aa1e1b100074fcace34beae18c00000a5"
+        }
+      ],
+      "outputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 37,
+          "sha256": "5a11e897fac1113d4f53c307fe9ed951cf178a333077687ca84664a22d315721"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 70,
+          "sha256": "645ed29757b7c7cbcd2c18725fb77ed8b84d87d573573d94005d6cc4feb7dc21"
+        }
+      ],
+      "error": null,
+      "failureStage": null
+    },
+    {
+      "case": "too-many-expanded-result-bytes",
+      "mode": "left",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "csv"
+      },
+      "elapsedMs": 683.9,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 15753,
+          "sha256": "49eb342303b9bd4d1c2d39720a72942f266991e6953f64c08091689470a03d29"
+        },
+        {
+          "mime": "text/csv",
+          "bytes": 15753,
+          "sha256": "49eb342303b9bd4d1c2d39720a72942f266991e6953f64c08091689470a03d29"
+        }
+      ],
+      "outputs": [],
+      "error": {
+        "code": "TABLE_MERGE_FAILED",
+        "message": "无法按所选方式合并。请核对列名或行数，并检查重复键和结果规模。"
+      },
+      "failureStage": "guest"
+    },
+    {
+      "case": "many-rows-2500-both-files",
+      "mode": "left",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "csv"
+      },
+      "elapsedMs": 712.5,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 47509,
+          "sha256": "b8aea30e8d2bbd7c0846f723ddf41aef1425416f932e46b522bafb32ac5274e9"
+        },
+        {
+          "mime": "text/csv",
+          "bytes": 26399,
+          "sha256": "3c57bf5a99ecf1758fb3b9479570d7a9543dacc0a71fb330463b40aa564f08f7"
+        }
+      ],
+      "outputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 73922,
+          "sha256": "62919aca3d3d6c490264430dcc8847764edb3b4e7e45c7a8f33f0fc5e38cd3ee"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 98952,
+          "sha256": "ed67af3addef8c0a93f738c1f73b08a2ed1d5081564627fa6dc3eb9b9980c724"
+        }
+      ],
+      "error": null,
+      "failureStage": null
+    },
+    {
+      "case": "many-rows-5000-both-files",
+      "mode": "left",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "csv"
+      },
+      "elapsedMs": 739.4,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 40009,
+          "sha256": "63fce52930da0db75ffa8bf89adcd314fe3eedef7b7e2e7a12d81c42f6dad04e"
+        },
+        {
+          "mime": "text/csv",
+          "bytes": 53899,
+          "sha256": "43a75da73710d20c7503aa2b93683730c9999c397ad056deb87c068f7e5516c0"
+        }
+      ],
+      "outputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 50032,
+          "sha256": "1e9d36ccc532d60d66e77a943386cc505db97750a48db5788aac5f0f33da8757"
+        },
+        {
+          "mime": "application/json",
+          "bytes": 120062,
+          "sha256": "e5015e55543a3d5392c2cba24968905c831a0f6d86e8ddb5216a9e780aa95514"
+        }
+      ],
+      "error": null,
+      "failureStage": null
+    },
+    {
+      "case": "dense-rows-compute-budget",
+      "mode": "left",
+      "options": {
+        "leftFormat": "csv",
+        "rightFormat": "csv"
+      },
+      "elapsedMs": 732.9,
+      "inputs": [
+        {
+          "mime": "text/csv",
+          "bytes": 56009,
+          "sha256": "276adad52b14cbba23b04ae1c53990207d1afa470da34e87def2dec6dfa3b870"
+        },
+        {
+          "mime": "text/csv",
+          "bytes": 56009,
+          "sha256": "c294f506bb9d652b25e96ce8d5a3bbd6db5890e0e106f10bd06c876dcbefd808"
+        }
+      ],
+      "outputs": [],
+      "error": {
+        "code": "WASI fuel exhausted"
+      },
+      "failureStage": "worker"
+    }
+  ]
+}
