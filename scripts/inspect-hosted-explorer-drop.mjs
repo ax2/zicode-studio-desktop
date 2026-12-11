@@ -5,7 +5,8 @@ import { basename, join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [repo, debugValue, hostValue, profile, signals, selectedFile] = process.argv.slice(2);
+const [repo, debugValue, hostValue, profile, signals, selectedFile, mode] = process.argv.slice(2);
+const trayOnly = mode === "shortcut-only";
 const { localOrigin, selectInstalledShell } = await import(pathToFileURL(join(repo, "scripts/verify-windows-installed-shell.mjs")));
 const host = localOrigin(hostValue);
 const debug = localOrigin(debugValue);
@@ -162,119 +163,134 @@ try {
       return document.activeElement === button;
     }, "search result and independent source badge", title);
   }
-  const fixture = await stat(selectedFile);
-  assert.ok(fixture.isFile());
-  const name = basename(selectedFile);
-  await search(title);
-  await focusFormat();
-  await until(title => {
-    const favorite = [...document.querySelectorAll(".manual-tool-directory article button")]
-      .find(el => el.getAttribute("aria-label") === "Favorite: " + title);
-    if (!favorite || !favorite.getClientRects().length || favorite.disabled) return false;
-    if (favorite.ariaPressed !== "true") favorite.click();
-    return true;
-  }, "normal JSON tool favorite", title);
-  await until(title => [...document.querySelectorAll(".manual-tool-directory article button")]
-    .some(el => el.getAttribute("aria-label") === "Favorite: " + title && el.ariaPressed === "true"),
-    "favorite confirmed", title);
-  resourceRequests.length = 0;
-  const route = await evaluate(() => location.pathname);
-  const point = await until((title,name) => {
-    const card = [...document.querySelectorAll(".manual-tool-directory article")].find(el =>
-      el.querySelector("h2")?.textContent.trim() === title);
-    if (!card?.getClientRects().length || card.parentElement.ariaBusy !== "false") return false;
-    card.scrollIntoView({ block:"nearest", inline:"nearest" });
-    const box=card.getBoundingClientRect();
-    const x=Math.round((Math.max(0,box.left)+Math.min(innerWidth,box.right))/2);
-    const y=Math.round((Math.max(0,box.top)+Math.min(innerHeight,box.bottom))/2);
-    if (!card.contains(document.elementFromPoint(x,y))) return false;
-    const evidence = { events:[], reads:[], file:null, cancelClick:null };
-    window.__studioDropEvidence = evidence;
-    const record = (blob,method) => {
-      if (blob === evidence.file || (blob instanceof File && blob.name === name)) evidence.reads.push(method);
-    };
-    for (const method of ["arrayBuffer","bytes","text","stream"]) {
-      const original = Blob.prototype[method];
-      if (typeof original !== "function") continue;
-      Blob.prototype[method] = function(...args) { record(this,"Blob."+method); return original.apply(this,args); };
+  const expectedAccessId = await evaluate(async (pluginId) => {
+    const { PluginCapabilityGateway } = await import("/native/plugins/plugin-capability-gateway.js");
+    const gateway = new PluginCapabilityGateway({ fetchImpl: window.__zicodeHostFetch });
+    const owner = window.__picotNative.target;
+    const page = await gateway.searchTools(owner.sceneId, { pluginId });
+    const choices = page.items.filter(item => item.enabled && item.pluginId === pluginId &&
+      item.capabilityId === "devtools.json-file.format");
+    if (choices.length !== 1 || typeof choices[0].accessId !== "string" || !choices[0].accessId) {
+      throw Error("The live catalog did not identify exactly one enabled JSON File formatter");
     }
-    for (const method of ["readAsArrayBuffer","readAsBinaryString","readAsDataURL","readAsText"]) {
-      const original = FileReader.prototype[method];
-      if (typeof original !== "function") continue;
-      FileReader.prototype[method] = function(...args) { record(args[0],"FileReader."+method); return original.apply(this,args); };
-    }
-    for (const type of ["dragenter","dragover","drop"]) {
-      document.addEventListener(type, event => {
-        if (!card.contains(event.target)) return;
-        const files = Array.from(event.dataTransfer?.files ?? []);
-        evidence.events.push({
-          type, trusted:event.isTrusted, types:Array.from(event.dataTransfer?.types ?? []),
-          files:files.map(file => ({name:file.name,size:file.size,actualFile:file instanceof File})),
-        });
-        if (type === "drop") evidence.file = files[0] ?? null;
+    return choices[0].accessId;
+  }, id);
+  if (!trayOnly) {
+    const fixture = await stat(selectedFile);
+    assert.ok(fixture.isFile());
+    const name = basename(selectedFile);
+    await search(title);
+    await focusFormat();
+    await until(title => {
+      const favorite = [...document.querySelectorAll(".manual-tool-directory article button")]
+        .find(el => el.getAttribute("aria-label") === "Favorite: " + title);
+      if (!favorite || !favorite.getClientRects().length || favorite.disabled) return false;
+      if (favorite.ariaPressed !== "true") favorite.click();
+      return true;
+    }, "normal JSON tool favorite", title);
+    await until(title => [...document.querySelectorAll(".manual-tool-directory article button")]
+      .some(el => el.getAttribute("aria-label") === "Favorite: " + title && el.ariaPressed === "true"),
+      "favorite confirmed", title);
+    resourceRequests.length = 0;
+    const route = await evaluate(() => location.pathname);
+    const point = await until((title,name) => {
+      const card = [...document.querySelectorAll(".manual-tool-directory article")].find(el =>
+        el.querySelector("h2")?.textContent.trim() === title);
+      if (!card?.getClientRects().length || card.parentElement.ariaBusy !== "false") return false;
+      card.scrollIntoView({ block:"nearest", inline:"nearest" });
+      const box=card.getBoundingClientRect();
+      const x=Math.round((Math.max(0,box.left)+Math.min(innerWidth,box.right))/2);
+      const y=Math.round((Math.max(0,box.top)+Math.min(innerHeight,box.bottom))/2);
+      if (!card.contains(document.elementFromPoint(x,y))) return false;
+      const evidence = { events:[], reads:[], file:null, cancelClick:null };
+      window.__studioDropEvidence = evidence;
+      const record = (blob,method) => {
+        if (blob === evidence.file || (blob instanceof File && blob.name === name)) evidence.reads.push(method);
+      };
+      for (const method of ["arrayBuffer","bytes","text","stream"]) {
+        const original = Blob.prototype[method];
+        if (typeof original !== "function") continue;
+        Blob.prototype[method] = function(...args) { record(this,"Blob."+method); return original.apply(this,args); };
+      }
+      for (const method of ["readAsArrayBuffer","readAsBinaryString","readAsDataURL","readAsText"]) {
+        const original = FileReader.prototype[method];
+        if (typeof original !== "function") continue;
+        FileReader.prototype[method] = function(...args) { record(args[0],"FileReader."+method); return original.apply(this,args); };
+      }
+      for (const type of ["dragenter","dragover","drop"]) {
+        document.addEventListener(type, event => {
+          if (!card.contains(event.target)) return;
+          const files = Array.from(event.dataTransfer?.files ?? []);
+          evidence.events.push({
+            type, trusted:event.isTrusted, types:Array.from(event.dataTransfer?.types ?? []),
+            files:files.map(file => ({name:file.name,size:file.size,actualFile:file instanceof File})),
+          });
+          if (type === "drop") evidence.file = files[0] ?? null;
+        }, {capture:true});
+      }
+      document.addEventListener("click", event => {
+        const button = event.target.closest?.(".plugin-resource-selection button");
+        if (button?.classList.contains("ui-button--secondary")) evidence.cancelClick = event.isTrusted;
       }, {capture:true});
-    }
-    document.addEventListener("click", event => {
-      const button = event.target.closest?.(".plugin-resource-selection button");
-      if (button?.classList.contains("ui-button--secondary")) evidence.cancelClick = event.isTrusted;
-    }, {capture:true});
-    return {x,y,dpr:devicePixelRatio,width:innerWidth,height:innerHeight};
-  }, "hit-tested JSON formatting card", title,name);
-  result.dragPhase = "wait-for-physical-explorer-drag";
-  await writeFile(join(signals,"studio-drop-target.json"), JSON.stringify(point), {flag:"wx"});
-  const seen = await until(() => window.__studioDropEvidence.events.find(event => event.type === "drop"),
-    "real Explorer drag to the native WebView2 tool target");
-  result.observedDragEvents = await evaluate(() => window.__studioDropEvidence.events);
-  assert.ok(seen.trusted, "WebView2 did not report a trusted drop");
-  assert.ok(result.observedDragEvents.some(event => event.type === "dragenter" && event.trusted),
-    "trusted Explorer dragenter was not observed");
-  assert.deepEqual(seen.files, [{name,size:fixture.size,actualFile:true}]);
-  const pointer = await request("Runtime.evaluate", {
-    expression:"window.__studioDropEvidence.file",returnByValue:false,
-  });
-  assert.ok(pointer.result?.objectId, "No actual File object at drop");
-  const info = await request("DOM.getFileInfo", {objectId:pointer.result.objectId});
-  await request("Runtime.releaseObject", {objectId:pointer.result.objectId});
-  assert.equal(normalize(info.path).toLowerCase(),normalize(selectedFile).toLowerCase());
-  result.webView2ResolvedOriginalFile = true;
-  result.dragPhase = "confirmation";
-  const labels = await evaluate(async () => {
-    const {t} = await import("/i18n.js");
-    return {confirm:t("Confirm file sharing"),cancel:t("Cancel file sharing"),canceled:t("File sharing canceled.")};
-  });
-  const preview = await until((name,labels,title) => {
-    const active = document.querySelector(".tool-open-tab[data-active=true] button[data-open-tool-id]");
-    const panel = [...document.querySelectorAll(".manual-tool-directory .plugin-resource-selection")]
-      .find(el => el.getClientRects().length && el.textContent.includes(name));
-    if (!panel || active?.textContent.trim() !== title) return false;
-    const confirm = [...panel.querySelectorAll("button")].find(el => el.textContent.trim() === labels.confirm);
-    const cancel = [...panel.querySelectorAll("button")].find(el => el.textContent.trim() === labels.cancel);
-    if (!confirm || confirm.disabled || !cancel || cancel.disabled) return false;
-    cancel.scrollIntoView({block:"nearest"});
-    const box=cancel.getBoundingClientRect();
-    const x=Math.round(box.x + box.width/2), y=Math.round(box.y + box.height/2);
-    return cancel.contains(document.elementFromPoint(x,y)) ? {x,y} : false;
-  }, "ordinary per-file confirmation visible and cancel hit-tested",name,labels,title);
-  assert.deepEqual(await evaluate(() => window.__studioDropEvidence.reads),[]);
-  assert.deepEqual(resourceRequests,[]);
-  result.pendingBeforeConfirmation = true;
-  result.dragPhase = "cancel";
-  await request("Input.dispatchMouseEvent", {type:"mouseMoved",...preview,button:"none",buttons:0});
-  await request("Input.dispatchMouseEvent", {type:"mousePressed",...preview,button:"left",buttons:1,clickCount:1});
-  await request("Input.dispatchMouseEvent", {type:"mouseReleased",...preview,button:"left",buttons:0,clickCount:1});
-  await until((name,labels) => {
-    const panel = [...document.querySelectorAll(".manual-tool-directory .plugin-resource-selection")]
-      .find(el => el.getClientRects().length);
-    const button = [...(panel?.querySelectorAll("button") ?? [])].find(el => el.textContent.trim() === labels.confirm);
-    return window.__studioDropEvidence.cancelClick === true && button?.disabled &&
-      [...panel.querySelectorAll("[role=status]")].some(status => status.textContent.includes(labels.canceled)) &&
-      !panel.textContent.includes(name);
-  }, "trusted cancellation cleared the real offered file",name,labels);
-  assert.deepEqual(await evaluate(() => window.__studioDropEvidence.reads),[]);
-  assert.deepEqual(resourceRequests,[]);
-  assert.equal(await evaluate(() => location.pathname),route);
-  result.trustedCancelClearedPreview = true;
-  result.noByteReadOrResourceRequest = true;
+      return {x,y,dpr:devicePixelRatio,width:innerWidth,height:innerHeight};
+    }, "hit-tested JSON formatting card", title,name);
+    result.dragPhase = "wait-for-physical-explorer-drag";
+    await writeFile(join(signals,"studio-drop-target.json"), JSON.stringify(point), {flag:"wx"});
+    const seen = await until(() => window.__studioDropEvidence.events.find(event => event.type === "drop"),
+      "real Explorer drag to the native WebView2 tool target");
+    result.observedDragEvents = await evaluate(() => window.__studioDropEvidence.events);
+    assert.ok(seen.trusted, "WebView2 did not report a trusted drop");
+    assert.ok(result.observedDragEvents.some(event => event.type === "dragenter" && event.trusted),
+      "trusted Explorer dragenter was not observed");
+    assert.deepEqual(seen.files, [{name,size:fixture.size,actualFile:true}]);
+    const pointer = await request("Runtime.evaluate", {
+      expression:"window.__studioDropEvidence.file",returnByValue:false,
+    });
+    assert.ok(pointer.result?.objectId, "No actual File object at drop");
+    const info = await request("DOM.getFileInfo", {objectId:pointer.result.objectId});
+    await request("Runtime.releaseObject", {objectId:pointer.result.objectId});
+    assert.equal(normalize(info.path).toLowerCase(),normalize(selectedFile).toLowerCase());
+    result.webView2ResolvedOriginalFile = true;
+    result.dragPhase = "confirmation";
+    const labels = await evaluate(async () => {
+      const {t} = await import("/i18n.js");
+      return {confirm:t("Confirm file sharing"),cancel:t("Cancel file sharing"),canceled:t("File sharing canceled.")};
+    });
+    const preview = await until((name,labels,title) => {
+      const active = document.querySelector(".tool-open-tab[data-active=true] button[data-open-tool-id]");
+      const panel = [...document.querySelectorAll(".manual-tool-directory .plugin-resource-selection")]
+        .find(el => el.getClientRects().length && el.textContent.includes(name));
+      if (!panel || active?.textContent.trim() !== title) return false;
+      const confirm = [...panel.querySelectorAll("button")].find(el => el.textContent.trim() === labels.confirm);
+      const cancel = [...panel.querySelectorAll("button")].find(el => el.textContent.trim() === labels.cancel);
+      if (!confirm || confirm.disabled || !cancel || cancel.disabled) return false;
+      cancel.scrollIntoView({block:"nearest"});
+      const box=cancel.getBoundingClientRect();
+      const x=Math.round(box.x + box.width/2), y=Math.round(box.y + box.height/2);
+      return cancel.contains(document.elementFromPoint(x,y)) ? {x,y} : false;
+    }, "ordinary per-file confirmation visible and cancel hit-tested",name,labels,title);
+    assert.deepEqual(await evaluate(() => window.__studioDropEvidence.reads),[]);
+    assert.deepEqual(resourceRequests,[]);
+    result.pendingBeforeConfirmation = true;
+    result.dragPhase = "cancel";
+    await request("Input.dispatchMouseEvent", {type:"mouseMoved",...preview,button:"none",buttons:0});
+    await request("Input.dispatchMouseEvent", {type:"mousePressed",...preview,button:"left",buttons:1,clickCount:1});
+    await request("Input.dispatchMouseEvent", {type:"mouseReleased",...preview,button:"left",buttons:0,clickCount:1});
+    await until((name,labels) => {
+      const panel = [...document.querySelectorAll(".manual-tool-directory .plugin-resource-selection")]
+        .find(el => el.getClientRects().length);
+      const button = [...(panel?.querySelectorAll("button") ?? [])].find(el => el.textContent.trim() === labels.confirm);
+      return window.__studioDropEvidence.cancelClick === true && button?.disabled &&
+        [...panel.querySelectorAll("[role=status]")].some(status => status.textContent.includes(labels.canceled)) &&
+        !panel.textContent.includes(name);
+    }, "trusted cancellation cleared the real offered file",name,labels);
+    assert.deepEqual(await evaluate(() => window.__studioDropEvidence.reads),[]);
+    assert.deepEqual(resourceRequests,[]);
+    assert.equal(await evaluate(() => location.pathname),route);
+    result.trustedCancelClearedPreview = true;
+    result.noByteReadOrResourceRequest = true;
+  }
+  resourceRequests.length = 0;
   await evaluate(() => {
     window.__studioObservedShortcut = [];
     window.addEventListener("zicode:open-quick-tool", event => {
@@ -292,9 +308,9 @@ try {
     return list[0];
   }, "physical Windows tray shortcut opened the original tool", title);
   assert.equal(typeof shortcut, "string");
-  assert.ok(shortcut.startsWith("tool:"));
+  assert.equal(shortcut, expectedAccessId);
   assert.deepEqual(resourceRequests, []);
-  result.nativeTrayShortcut = { launchedFrom: "Mail", selectedTool: title, noResourceCalls: true };
+  result.nativeTrayShortcut = { launchedFrom: "Mail", selectedTool: title, expectedAccessId, receivedAccessId: shortcut, noResourceCalls: true };
   console.log(JSON.stringify(result));
 } catch(error) {
   console.error(JSON.stringify({partial:result,error:error.message}));

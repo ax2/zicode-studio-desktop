@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$ReceiveReport,[Parameter(Mandatory)][string]$Receipt)
+param([Parameter(Mandatory)][string]$ReceiveReport,[Parameter(Mandatory)][string]$Receipt,[switch]$TrayOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
@@ -24,7 +24,7 @@ if ($raw.runId -ne 48709048696 -or $verified.runId -ne $raw.runId -or $raw.sourc
   throw 'The exact attested v0.8.19 Windows candidate is required'
 }
 if (Get-Process -Name zicode-studio-desktop -ErrorAction SilentlyContinue) { throw 'The hosted session already has a Studio process' }
-$proof=[ordered]@{status='failed';stage='tray-desktop'; sourceCommit=$source; candidateRunId=$raw.runId; installerSha256=$sha;
+$proof=[ordered]@{status='failed';stage='tray-desktop'; sourceCommit=$source; candidateRunId=$raw.runId; installerSha256=$sha; shortcutOnly=[bool]$TrayOnly;
   exactCandidateLaunch=$false; explorerDrop=$null; nativeTray=$null; ownedProcessesStopped=$false; isolatedProfileRemoved=$false; error=$null}
 $receiptFile=[IO.File]::Open([IO.Path]::GetFullPath($Receipt),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
 $root=$run=$client=$fixture=$folder=$nodeProcess=$stderr=$null
@@ -70,24 +70,28 @@ try {
   })
   if($windows.Count -ne 1){throw 'Expected one visible real Studio main window'}
   $window=$windows[0]
-  $width=[StudioExplorerDrag1088]::GetSystemMetrics(0)
-  $height=[StudioExplorerDrag1088]::GetSystemMetrics(1)
-  if($width -lt 900 -or $height -lt 650 -or ![StudioExplorerDrag1088]::Move($window,0,0,($width-318),($height-65))){
-    throw "The disposable screen cannot show a physical Studio/Explorer drag ($width x $height)"
-  }
-
-  $proof.stage='identify-explorer-fixture'
-  $fixtureFolder=[IO.Directory]::CreateDirectory((Join-Path $root 'drop-fixtures')).FullName
   $signals=[IO.Directory]::CreateDirectory((Join-Path $root 'signals')).FullName
-  $fixturePath=Join-Path $fixtureFolder 'hosted-explorer $& drag {name}.json'
-  [IO.File]::WriteAllText($fixturePath,'{"drag":"real Windows Explorer","n":40}')
-  $fixture=Get-Item -LiteralPath $fixturePath
-  $proof.sourceSha256=(Get-FileHash -LiteralPath $fixture.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-  $folder=Open-OwnedFixtureExplorer $fixture $tray.owner
-  if(![StudioExplorerDrag1088]::Move($folder.window,($width-365),55,365,($height-115))){
-    throw 'Could not keep the owned Explorer folder beside the main window'
-  }
+  $selectedPath='not-used-in-shortcut-only'
+  if(!$TrayOnly){
+    $width=[StudioExplorerDrag1088]::GetSystemMetrics(0)
+    $height=[StudioExplorerDrag1088]::GetSystemMetrics(1)
+    if($width -lt 900 -or $height -lt 650 -or ![StudioExplorerDrag1088]::Move($window,0,0,($width-318),($height-65))){
+      throw "The disposable screen cannot show a physical Studio/Explorer drag ($width x $height)"
+    }
 
+    $proof.stage='identify-explorer-fixture'
+    $fixtureFolder=[IO.Directory]::CreateDirectory((Join-Path $root 'drop-fixtures')).FullName
+    $fixturePath=Join-Path $fixtureFolder 'hosted-explorer $& drag {name}.json'
+    [IO.File]::WriteAllText($fixturePath,'{"drag":"real Windows Explorer","n":40}')
+    $fixture=Get-Item -LiteralPath $fixturePath
+    $proof.sourceSha256=(Get-FileHash -LiteralPath $fixture.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $folder=Open-OwnedFixtureExplorer $fixture $tray.owner
+    if(![StudioExplorerDrag1088]::Move($folder.window,($width-365),55,365,($height-115))){
+      throw 'Could not keep the owned Explorer folder beside the main window'
+    }
+    $selectedPath=$fixture.FullName
+  }
+  $scope=if($TrayOnly){'shortcut-only'}else{'explorer-and-shortcut'}
   $proof.stage='wait-for-normal-tool-target'
   $node=(Get-Command node -CommandType Application | Select-Object -First 1).Source
   $start=[Diagnostics.ProcessStartInfo]::new($node)
@@ -101,7 +105,7 @@ try {
   }
   $repo=Split-Path -Parent $PSScriptRoot
   foreach($argument in @("$PSScriptRoot/inspect-hosted-explorer-drop.mjs",$repo,$endpoints.Debugger.AbsoluteUri,
-    $endpoints.Host.AbsoluteUri,$profile,$signals,$fixture.FullName)){
+    $endpoints.Host.AbsoluteUri,$profile,$signals,$selectedPath,$scope)){
     $start.ArgumentList.Add($argument)
   }
   $nodeProcess=[Diagnostics.Process]::Start($start)
@@ -120,16 +124,17 @@ try {
     throw "Probe did not report $Signal"
   }
 
-  $point=Wait-ProbeSignal 'studio-drop-target.json'
-  $proof.stage='physical-explorer-drag'
-  $sourcePoint=Find-ExplorerSourcePoint $folder $fixture
-  $target=[StudioExplorerDrag1088]::Target($window,$point.x,$point.y,$point.dpr,$point.width,$point.height)
-  if(![StudioExplorerDrag1088]::Drag($folder.window,$sourcePoint,$window,$target)){
-    throw 'Physical drag stopped before input because the exact Explorer or Studio window was obscured'
+  if(!$TrayOnly){
+    $point=Wait-ProbeSignal 'studio-drop-target.json'
+    $proof.stage='physical-explorer-drag'
+    $sourcePoint=Find-ExplorerSourcePoint $folder $fixture
+    $target=[StudioExplorerDrag1088]::Target($window,$point.x,$point.y,$point.dpr,$point.width,$point.height)
+    if(![StudioExplorerDrag1088]::Drag($folder.window,$sourcePoint,$window,$target)){
+      throw 'Physical drag stopped before input because the exact Explorer or Studio window was obscured'
+    }
+    $proof.explorerDrop=@{source='Explorer folder view';physicalPointer=$true;fileBytes=$fixture.Length;
+      explorerOwner=$tray.owner;studioOwner=$run.Id}
   }
-  $proof.explorerDrop=@{source='Explorer folder view';physicalPointer=$true;fileBytes=$fixture.Length;
-    explorerOwner=$tray.owner;studioOwner=$run.Id}
-
   $proof.stage='physical-quick-tools-submenu'
   $ready=Wait-ProbeSignal 'studio-tray-ready.json'
   $proof.dragObservation=$ready.dropProof
@@ -139,13 +144,19 @@ try {
   if(!$nodeProcess.WaitForExit(30000)){throw 'Owned foreground WebView probe did not finish'}
   if($nodeProcess.ExitCode){throw $stderr.GetAwaiter().GetResult().Trim()}
   $proof.probe=$stdout.GetAwaiter().GetResult()|ConvertFrom-Json -AsHashtable
-  if(!$proof.probe.webView2ResolvedOriginalFile -or !$proof.probe.pendingBeforeConfirmation -or
-    !$proof.probe.trustedCancelClearedPreview -or !$proof.probe.noByteReadOrResourceRequest -or
-    !$proof.probe.nativeTrayShortcut.noResourceCalls -or
-    (Get-FileHash -LiteralPath $fixture.FullName -Algorithm SHA256).Hash -ine $proof.sourceSha256){
-    throw 'The real drop, original file, cancellation, or shortcut did not match'
+  if(!$proof.probe.nativeTrayShortcut.noResourceCalls -or
+     !$proof.probe.nativeTrayShortcut.expectedAccessId -or
+     $proof.probe.nativeTrayShortcut.expectedAccessId -cne $proof.probe.nativeTrayShortcut.receivedAccessId){
+    throw 'The real tray shortcut did not preserve the exact registered JSON tool identity'
   }
-  $proof.sourceUnchanged=$true
+  if(!$TrayOnly) {
+    if(!$proof.probe.webView2ResolvedOriginalFile -or !$proof.probe.pendingBeforeConfirmation -or
+      !$proof.probe.trustedCancelClearedPreview -or !$proof.probe.noByteReadOrResourceRequest -or
+      (Get-FileHash -LiteralPath $fixture.FullName -Algorithm SHA256).Hash -ine $proof.sourceSha256){
+      throw 'The real drop, original file or cancellation did not match'
+    }
+    $proof.sourceUnchanged=$true
+  }
   $proof.status='passed'
 } catch {
   $proof.error=$_.Exception.Message

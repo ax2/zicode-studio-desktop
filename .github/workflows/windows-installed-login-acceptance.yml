@@ -21,6 +21,7 @@ on:
           - desktop-capability
           - update-ui-preflight
           - explorer-tools
+          - explorer-shortcut
           - update-ui-handoff
 
 permissions:
@@ -66,15 +67,16 @@ jobs:
             Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Encoding utf8NoBOM
 
       - name: Verify ordinary Explorer drag and tray tool on the hosted desktop
-        if: inputs.acceptance == 'explorer-tools'
+        if: inputs.acceptance == 'explorer-tools' || inputs.acceptance == 'explorer-shortcut'
         shell: pwsh
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          ./scripts/verify-hosted-explorer-tools.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Receipt (Join-Path $env:RUNNER_TEMP 'hosted-explorer-tools-proof.json')
+          $onlyShortcut = '${{ inputs.acceptance }}' -ceq 'explorer-shortcut'
+          ./scripts/verify-hosted-explorer-tools.ps1 -TrayOnly:$onlyShortcut -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Receipt (Join-Path $env:RUNNER_TEMP 'hosted-explorer-tools-proof.json')
 
       - name: Retain the Explorer and tray receipt
-        if: always() && inputs.acceptance == 'explorer-tools'
+        if: always() && (inputs.acceptance == 'explorer-tools' || inputs.acceptance == 'explorer-shortcut')
         uses: actions/upload-artifact@v7
         with:
           name: hosted-explorer-tools-receipt
