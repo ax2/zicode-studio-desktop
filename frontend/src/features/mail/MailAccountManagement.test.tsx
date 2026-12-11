@@ -8,9 +8,9 @@ const first = "shared@example.test (Gmail)";
 const second = "peer@example.test (Gmail)";
 const alibaba = "shared@example.test (Alibaba Mail)";
 
-function fixture() {
+function fixture(firstAddress = "shared@example.test") {
   let accounts: MailAccount[] = [
-    { id: "gmail-a", address: "shared@example.test", provider: "gmail" },
+    { id: "gmail-a", address: firstAddress, provider: "gmail" },
     { id: "gmail-b", address: "peer@example.test", provider: "gmail", isDefault: true },
     { id: "ali-a", address: "shared@example.test", provider: "alibaba" },
   ];
@@ -76,6 +76,12 @@ function accountRow(name: string) {
   return within(row);
 }
 
+function openOptions(row: ReturnType<typeof within>, label: "Account preferences" | "Disconnect or remove account") {
+  const summary = row.getByText(label, { selector: "summary" });
+  if (!summary.closest("details")?.open) fireEvent.click(summary);
+  return summary;
+}
+
 async function manage() {
   await screen.findByRole("combobox", { name: "Mail account" });
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
@@ -94,6 +100,7 @@ it("edits the correct row, persists a different default and opens it on restart"
   expect(await screen.findByRole("button", { name: /gmail-b message/ })).toBeTruthy();
   await manage();
   const peer = accountRow(second);
+  openOptions(peer, "Account preferences");
   expect(peer.getByText("Default sender")).toBeTruthy();
   expect(peer.getByRole<HTMLButtonElement>("button", { name: "Set as default" }).disabled).toBe(true);
   const shared = accountRow(first);
@@ -101,6 +108,7 @@ it("edits the correct row, persists a different default and opens it on restart"
   expect(await accountRow(alibaba).findByText("Client password saved")).toBeTruthy();
   expect(shared.getByText("1 unsent draft(s)")).toBeTruthy();
 
+  openOptions(shared, "Account preferences");
   fireEvent.click(shared.getByRole("button", { name: "Edit display name" }));
   fireEvent.change(shared.getByLabelText("Account display name"), { target: { value: "  Work mail  " } });
   fireEvent.click(shared.getByRole("button", { name: "Save display name" }));
@@ -128,15 +136,18 @@ it.each(["Remove account", "Disconnect and clear cache"])("waits for native conf
   render(<Mail {...mail.props} />);
   await manage();
   const gmail = accountRow(first);
-  if (action === "Disconnect and clear cache") {
-    fireEvent.click(gmail.getByRole("button", { name: "Disconnect account" }));
-  }
+  const options = openOptions(gmail, "Disconnect or remove account");
   const button = gmail.getByRole("button", { name: action });
+  button.focus();
   fireEvent.click(button);
   fireEvent.click(button);
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(mail.provider.mock.calls.some(([request]) => request.kind === "disconnect")).toBe(false);
   await act(async () => decide(false));
+  expect(document.activeElement).toBe(button);
+  expect(options.closest("details")?.open).toBe(true);
+  expect(mail.connected.has("gmail-a")).toBe(true);
+  expect(gmail.getByText("1 unsent draft(s)")).toBeTruthy();
   expect(mail.provider.mock.calls.some(([request]) => request.kind === "disconnect")).toBe(false);
   expect(mail.invoke.mock.calls.some(([request]) => request.kind === "removeAccount")).toBe(false);
   expect(mail.cache.has("gmail-a")).toBe(true);
@@ -149,7 +160,7 @@ it("disconnects either provider with the chosen cache policy and keeps drafts an
   render(<Mail {...mail.props} />);
   await manage();
   const gmail = accountRow(first);
-  fireEvent.click(gmail.getByRole("button", { name: "Disconnect account" }));
+  const options = openOptions(gmail, "Disconnect or remove account");
   await act(async () => { fireEvent.click(gmail.getByRole("button", { name: "Disconnect and clear cache" })); });
   expect(mail.provider.mock.calls.some(([request]) => request.kind === "disconnect")).toBe(false);
   fireEvent.click(gmail.getByRole("button", { name: "Disconnect and keep cache" }));
@@ -157,16 +168,19 @@ it("disconnects either provider with the chosen cache policy and keeps drafts an
   expect(mail.provider).toHaveBeenCalledWith({ kind: "disconnect", accountId: "gmail-a", clearCache: false });
   expect(mail.cache.has("gmail-a")).toBe(true);
   expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining(first));
+  expect(options.closest("details")?.open).toBe(false);
+  expect(gmail.getByText("Open the mailbox to access any cached messages and unsent drafts on this device.")).toBeTruthy();
+  expect(gmail.getByRole("button", { name: "Restore mail authorization" })).toBeTruthy();
 
   const ali = accountRow(alibaba);
-  fireEvent.click(ali.getByRole("button", { name: "Disconnect account" }));
+  openOptions(ali, "Disconnect or remove account");
   fireEvent.click(ali.getByRole("button", { name: "Disconnect and clear cache" }));
   await ali.findByText("Mail authorization required");
   expect(mail.provider).toHaveBeenCalledWith({ kind: "forgetPassword", accountId: "ali-a", clearCache: true });
   expect([...mail.cache.keys()]).toEqual(["gmail-a", "gmail-b"]);
   expect([...mail.drafts.keys()]).toEqual(["gmail-a", "gmail-b", "ali-a"]);
   expect(await accountRow(second).findByText("Reading and sending authorized")).toBeTruthy();
-  fireEvent.click(ali.getByRole("button", { name: "Manage authorization" }));
+  fireEvent.click(ali.getByRole("button", { name: "Restore mail authorization" }));
   const password = await screen.findByLabelText("Client password");
   await waitFor(() => expect(document.activeElement?.hasAttribute("data-mail-authorization")).toBe(true));
   await waitFor(() => expect((password as HTMLInputElement).disabled).toBe(false));
@@ -185,6 +199,7 @@ it("keeps drafts and the account when removal cannot clear credentials, and allo
   render(<Mail {...mail.props} />);
   await manage();
   const peer = accountRow(second);
+  openOptions(peer, "Disconnect or remove account");
   mail.drafts.set("gmail-b", [{ id: "same-draft", revision: 1, body: "", recipient: "", subject: "Other window" }]);
   fireEvent.click(peer.getByRole("button", { name: "Remove account" }));
   await peer.findByText("This account has unsent drafts. Review them before removing the account.");
@@ -211,6 +226,7 @@ it("keeps drafts and the account when removal cannot clear credentials, and allo
   await waitFor(() => expect(screen.queryByRole("button", { name: `Open mailbox ${second}` })).toBeNull());
   expect(mail.provider).toHaveBeenCalledWith({ kind: "clearClient", accountId: "gmail-b" });
   expect(mail.invoke).toHaveBeenCalledWith({ kind: "removeAccount", account: "gmail-b", confirmDrafts: true });
+  expect(await screen.findByRole("heading", { name: "Mail account management" })).toBe(document.activeElement);
   expect([...mail.drafts.keys()]).toEqual(["gmail-a", "ali-a"]);
   expect([...mail.cache.keys()]).toEqual(["gmail-a", "ali-a"]);
   fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
@@ -237,15 +253,16 @@ it("ignores an old status read after disconnect and a late mutation after the wo
   await manage();
   const gmail = accountRow(first);
   expect(gmail.getByText("Checking saved mail authorization…")).toBeTruthy();
-  fireEvent.click(gmail.getByRole("button", { name: "Disconnect account" }));
+  const options = openOptions(gmail, "Disconnect or remove account");
   fireEvent.click(gmail.getByRole("button", { name: "Disconnect and keep cache" }));
   await gmail.findByText("Mail authorization required");
   await act(async () => finishStatus({ connected: true, read: true, send: true }));
   expect(gmail.queryByText("Reading and sending authorized")).toBeNull();
   expect(await accountRow(second).findByText("Reading and sending authorized")).toBeTruthy();
+  expect(options.closest("details")?.open).toBe(false);
 
   const ali = accountRow(alibaba);
-  fireEvent.click(ali.getByRole("button", { name: "Disconnect account" }));
+  openOptions(ali, "Disconnect or remove account");
   await act(async () => { fireEvent.click(ali.getByRole("button", { name: "Disconnect and clear cache" })); });
   expect(mail.provider).toHaveBeenCalledWith({ kind: "forgetPassword", accountId: "ali-a", clearCache: true });
   view.rerender(<Mail {...next.props} />);
@@ -253,4 +270,60 @@ it("ignores an old status read after disconnect and a late mutation after the wo
   await act(async () => finishDisconnect({ directoryGeneration: 10 }));
   expect(await accountRow(alibaba).findByText("Client password saved")).toBeTruthy();
   expect(screen.queryByText("Account disconnected on this device.")).toBeNull();
+});
+
+it("opens the same Gmail mailbox offline and retains its saved draft and cached message", async () => {
+  const mail = fixture();
+  mail.connected.delete("gmail-a");
+  render(<Mail {...mail.props} />);
+  await manage();
+  const row = accountRow(first);
+  const open = row.getByRole("button", { name: `Open mailbox ${first}` });
+  expect(row.getByText("1 unsent draft(s)")).toBeTruthy();
+  expect(await row.findByRole("button", { name: "Restore mail authorization" })).toBeTruthy();
+  fireEvent.click(open);
+  expect(await screen.findByRole("button", { name: /gmail-a message/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "gmail-a draft" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "gmail-b draft" })).toBeNull();
+  expect(mail.provider.mock.calls.some(([request]) => ["list", "sync", "connect", "send"].includes(String(request.kind)))).toBe(false);
+});
+
+it("opens the rename field with focus and Escape puts focus back without editing the account", async () => {
+  const mail = fixture();
+  render(<Mail {...mail.props} />);
+  await manage();
+  const row = accountRow(first);
+  const summary = row.getByText("Account preferences", { selector: "summary" });
+  const danger = row.getByText("Disconnect or remove account", { selector: "summary" });
+  expect(summary.closest("details")?.open).toBe(false);
+  expect(danger.closest("details")?.open).toBe(false);
+  openOptions(row, "Account preferences");
+  const edit = row.getByRole("button", { name: "Edit display name" });
+  edit.focus();
+  fireEvent.click(edit);
+  const input = await row.findByLabelText("Account display name");
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: "Discard this label" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(document.activeElement).toBe(edit);
+  expect(row.queryByLabelText("Account display name")).toBeNull();
+  expect(mail.invoke.mock.calls.some(([request]) => request.kind === "updateAccount")).toBe(false);
+});
+
+it("renders the complete long email address and recovery copy in Chinese for the correct account", async () => {
+  setLocale("zh-CN");
+  const address = `${"a".repeat(63)}@${"b".repeat(63)}.example.test`;
+  const mail = fixture(address);
+  mail.connected.delete("gmail-a");
+  render(<Mail {...mail.props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "账号管理" }));
+  const identity = await screen.findByText(address, { selector: ".mail-account-address" });
+  const row = identity.closest("li");
+  if (!row) throw Error("Missing Gmail account row");
+  const scoped = within(row);
+  expect(identity.getAttribute("translate")).toBe("no");
+  expect(identity.textContent).toBe(address);
+  expect(scoped.getByRole("button", { name: new RegExp(address.replace(/[.]/g, "\\.")) })).toBeTruthy();
+  expect(await scoped.findByRole("button", { name: "恢复邮箱授权" })).toBeTruthy();
+  expect(scoped.getByText("打开邮箱可查看本机已有的缓存邮件和未发送草稿。")).toBeTruthy();
 });
