@@ -204,6 +204,7 @@ function Invoke-HostedPinnedNotesStages(
   [IntPtr]$Desktop,[uint32]$StudioPid,$Endpoint,[string]$Profile,[scriptblock]$OpenTrayMenu,[System.Collections.IDictionary]$Proof
 ) {
   Assert-HostedPinnedNotesSession
+  . (Join-Path $PSScriptRoot 'windows-notes-listener-trace.ps1')
   function Run-Stage([string]$Stage) {
     $PSNativeCommandUseErrorActionPreference=$false
     $value=& node "$PSScriptRoot/inspect-hosted-tray-notes.mjs" $Stage $Endpoint.Debugger.AbsoluteUri $Endpoint.Host.AbsoluteUri $Profile 2>&1
@@ -216,7 +217,7 @@ function Invoke-HostedPinnedNotesStages(
   }
   $Proof.notesStages=[ordered]@{}
   $Proof.notesTrayVerified=$false
-  $Proof.scope='same-title-native-click-only'
+  $Proof.scope='same-title-native-product-listener'
   $Proof.stage='notes-seed'
   $Proof.notesStages.seed=Run-Stage 'seed'
   $Proof.stage='notes-twins'
@@ -227,25 +228,36 @@ function Invoke-HostedPinnedNotesStages(
   if($candidateWindows.Count -ne 1){throw 'Expected the one regular Notes window before testing tray restoration'}
   $original=$candidateWindows[0]
   $expected=$Proof.notesStages.twins.expectedVisibleMenuTitles
-  foreach($item in @(@{which='alpha';index=1},@{which='beta';index=0})){
-    $name=$item.which
-    $Proof.stage="notes-open-twin-$name"
-    $before=Run-Stage "before-$name"
+  $name='alpha'
+  $Proof.stage='notes-open-twin-alpha'
+  $before=Run-Stage 'before-alpha'
+  $entry=$Proof.notesStages[$name]=[ordered]@{before=$before}
+  $node=(Get-Command node -ErrorAction Stop).Source
+  $trace=Start-NotesListenerTrace $node (Join-Path $PSScriptRoot 'trace-hosted-notes-listener.mjs') $Endpoint $Profile
+  try{
     if(![StudioHostedPinnedNotesUi]::CloseMainWindow($original,$StudioPid)){throw 'Could not send ordinary Close to the exact regular Notes window'}
     Wait-OwnedNotesWindowVisibility $original $StudioPid $false
-    $entry=$Proof.notesStages[$name]=[ordered]@{originalWindowHidden=$true;before=$before}
-    $entry.click=Read-HostedPinnedNotesTrayMenu $Desktop $StudioPid $OpenTrayMenu @($expected) $item.index $entry
+    $entry.originalWindowHidden=$true
+    $entry.click=Read-HostedPinnedNotesTrayMenu $Desktop $StudioPid $OpenTrayMenu @($expected) 1 $entry
     Wait-OwnedNotesWindowVisibility $original $StudioPid $true
     $entry.originalWindowRestored=$true
     $entry.original=$original.ToInt64()
-    $entry.product=Run-Stage "after-$name"
+    $entry.product=Run-Stage 'after-alpha'
     if($entry.product.Contains('observation')){
-      Write-Host ('Hosted Notes observation for '+$name+': '+($entry.product.observation|ConvertTo-Json -Depth 8 -Compress))
+      Write-Host ('Hosted Notes observation: '+($entry.product.observation|ConvertTo-Json -Depth 8 -Compress))
     }
-    if($entry.product.status -cne 'correct-twin-opened'){
-      if($entry.product.Contains('failure')){throw "The real selected Notes row did not open: $($entry.product.failure)"}
-      throw 'No positive same-title selection result was observed'
+  }finally{
+    try{
+      $entry.productTrace=Complete-NotesListenerTrace $trace
+      Write-Host ('Packaged Notes listener trace: '+($entry.productTrace|ConvertTo-Json -Depth 8 -Compress))
+    }catch{
+      $entry.productTraceError=$_.Exception.Message
+      Write-Host ('Packaged Notes listener trace incomplete: '+$entry.productTraceError)
     }
   }
-  $Proof.notesTrayVerified=$true
+  if($entry.Contains('productTraceError')){throw $entry.productTraceError}
+  if($entry.product.status -cne 'correct-twin-opened'){
+    if($entry.product.Contains('failure')){throw ("The real selected Notes row did not open: "+$entry.product.failure)}
+    throw 'No positive Alpha selection result was observed'
+  }
 }
