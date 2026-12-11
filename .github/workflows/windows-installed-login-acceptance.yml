@@ -21,6 +21,7 @@ on:
           - desktop-capability
           - update-ui-preflight
           - update-ui-handoff
+          - notes-tray
 
 permissions:
   actions: read
@@ -105,6 +106,29 @@ jobs:
           name: windows-installed-update-handoff-receipt
           path: ${{ runner.temp }}/installed-update-handoff-proof.json
           if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Check the actual Windows tray pinned Notes of the existing candidate
+        if: inputs.acceptance == 'notes-tray'
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          NO_PROXY: 'localhost,127.0.0.1,::1'
+          HTTP_PROXY: ''
+          HTTPS_PROXY: ''
+          ALL_PROXY: ''
+          NODE_USE_ENV_PROXY: '0'
+        run: |
+          ./scripts/verify-hosted-pinned-notes-tray.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
+            -Receipt (Join-Path $env:RUNNER_TEMP 'hosted-pinned-notes-tray-proof.json')
+
+      - name: Retain the pinned Notes native tray receipt
+        if: always() && inputs.acceptance == 'notes-tray'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-pinned-notes-tray-receipt
+          path: ${{ runner.temp }}/hosted-pinned-notes-tray-proof.json
+          if-no-files-found: warn
           retention-days: 14
 
       - name: Inspect the disposable Windows desktop capability

@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { lstat, readFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { inspectInstalledShell, localOrigin } from "./verify-windows-installed-shell.mjs";
+
+const ordered = [
+  ["last", "QA Tray tail", "QA tray body tail", 0],
+  ["next", "QA Tray promoted", "QA tray body promoted", 0],
+  ["one", "QA Tray filler one", "QA tray body one", 0],
+  ["two", "QA Tray filler two", "QA tray body two", 0],
+  ["three", "QA Tray filler three", "QA tray body three", 0],
+  ["alpha", "QA Tray Twin", "QA tray original alpha only 中文", 0],
+  ["beta", "QA Tray Twin", "QA tray original beta only 中文", 1],
+];
+const anchor = ["anchor", "QA Tray starting point", "QA tray anchor, never pinned", 0];
+const limit = 5;
+
+const [phase, debugUrl, hostUrl, profile] = process.argv.slice(2);
+if (phase === "self-test") {
+  assert.equal(new Set(ordered.map(row => row[0])).size, ordered.length);
+  assert.equal(ordered.length, 7);
+  assert.equal(ordered[5][1], ordered[6][1]);
+  assert.notEqual(ordered[5][2], ordered[6][2]);
+  assert.notEqual(ordered[5][3], ordered[6][3]);
+  assert.deepEqual(ordered.toReversed().slice(0, limit).map(row => row[0]), ["beta", "alpha", "three", "two", "one"]);
+  assert.deepEqual(ordered.toReversed().filter(row => row[0] !== "two").slice(0, limit).map(row => row[0]),
+    ["beta", "alpha", "three", "one", "next"]);
+  console.log(JSON.stringify({ status: "fixture-checked", pins: ordered.length, trayLimit: limit, nativeRuntime: false }));
+} else {
+  assert.ok(["seed", "one", "over-five", "remove", "before-alpha", "before-beta", "after-alpha", "after-beta"].includes(phase));
+  assert.ok(isAbsolute(profile) && basename(profile) === "profile" && basename(dirname(profile)).startsWith("studio-notes-restart-"),
+    "Expected the dedicated disposable candidate profile");
+  const debug = localOrigin(debugUrl);
+  const host = localOrigin(hostUrl);
+  async function readRegular(path) {
+    const file = await lstat(path);
+    assert.ok(file.isFile() && !file.isSymbolicLink(), "Expected an ordinary isolated profile file");
+    return readFile(path, "utf8");
+  }
+  assert.deepEqual(JSON.parse(await readRegular(join(profile, "profile.json"))),
+    { schemaVersion: 1, kind: "zicode-isolated-desktop" });
+  const debuggerPort = (await readRegular(join(profile, "data", "webview", "EBWebView", "DevToolsActivePort"))).split(/\r?\n/)[0];
+  assert.equal(debuggerPort, debug.port);
+  const observed = await inspectInstalledShell(debug.href, host.href, probe, phase, ordered, anchor, limit);
+  console.log(JSON.stringify(observed));
+}
+
+async function probe(phase, ordered, anchor, limit) {
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const visible = element => Boolean(element?.getClientRects().length && !element.closest("[hidden],.hidden,.plugin-surface-hidden"));
+  async function waitFor(read, stage) {
+    for (let attempt = 0; attempt < 85; attempt++) {
+      const value = read();
+      if (value) return value;
+      await sleep(75);
+    }
+    throw Error(stage);
+  }
+  const require = (predicate, message) => { if (!predicate) throw Error(message); };
+  const view = () => document.body.dataset.activePlugin === "com.zicode.notes";
+
+  const target = await waitFor(() => window.__picotNative?.target?.workspaceId && window.__picotNative.target,
+    "The normal candidate workspace did not become ready");
+  const currentWindow = window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
+  const { workspaceId, sceneId } = target;
+  try {
+    require(await window.__TAURI_INTERNALS__.invoke("desktop_entry_mode") === "regular", "Expected the normal desktop entry");
+    require(target.runtimeMode === "tools", "This fixture requires the ordinary Notes entry backed by the no-model tools runtime");
+    const { NotesGateway } = await import(new URL("/native/plugins/notes-gateway.js", location.origin).href);
+    const gateway = new NotesGateway({ timeoutMs: 7500 });
+
+    if (phase === "seed") {
+      require(!window.__qaHostedTrayNotes, "This isolated workspace already has a tray fixture");
+      const data = { workspaceId, sceneId, label: currentWindow.label, notes: {}, nativeUpdates: [] };
+      const originalFetch = window.fetch;
+      const expectedIpc = window.__TAURI_INTERNALS__.convertFileSrc("set_desktop_pinned_notes", "ipc");
+      window.fetch = function (input, options) {
+        const pending = originalFetch.call(window, input, options);
+        if (input !== expectedIpc) return pending;
+        try {
+          const { snapshot } = JSON.parse(options.body);
+          if (snapshot.workspaceId === workspaceId && snapshot.sceneId === sceneId) {
+            const update = { items: snapshot.items, accepted: null };
+            data.nativeUpdates.push(update);
+            void pending.then(response => { update.accepted = response.headers.get("Tauri-Response") === "ok"; },
+              () => { update.accepted = false; });
+          }
+        } catch {}
+        return pending;
+      };
+      const books = [];
+      for (const label of ["QA Notes notebook alpha", "QA Notes notebook beta"]) {
+        const { notebook } = await gateway.createNotebook(sceneId, workspaceId, { title: label });
+        books.push(notebook.id);
+      }
+      for (const [key, title, body, book] of [...ordered, anchor]) {
+        const { note } = await gateway.create(sceneId, workspaceId, books[book], { title, content: body });
+        data.notes[key] = { id: note.id, notebookId: books[book], title, body };
+      }
+      window.__qaHostedTrayNotes = data;
+    }
+    const state = window.__qaHostedTrayNotes;
+    require(state?.workspaceId === workspaceId && state?.sceneId === sceneId && state?.label === currentWindow.label,
+      "Candidate Notes workspace or shell changed");
+
+    const quickRows = () => [...document.querySelectorAll('.notes-shortcut-row[data-pinned="true"]')];
+    function shortcut(key) {
+      const note = state.notes[key];
+      return { notebookId: note.notebookId, id: note.id, title: note.title };
+    }
+    async function showEditor(key, switchNote) {
+      const note = state.notes[key];
+      if (switchNote) {
+        window.dispatchEvent(new CustomEvent("zicode:open-note", { detail: {
+          workspaceId, sceneId, notebookId: note.notebookId, noteId: note.id,
+        } }));
+      }
+      await waitFor(() => view() && visible(document.querySelector(".notes-title-input")) &&
+        document.querySelector(".notes-title-input").value === note.title, "The intended Notes editor was not displayed");
+      if (!visible(document.querySelector(".notes-content-input"))) document.querySelector(".notes-edit-tab")?.click();
+      await waitFor(() => visible(document.querySelector(".notes-content-input")) &&
+        document.querySelector(".notes-content-input").value === note.body, "Displayed editor body did not match the intended notebook");
+      const details = document.querySelector(".notes-shortcut-list")?.closest("details");
+      if (details && !details.open) details.querySelector("summary")?.click();
+    }
+    async function setPin(key, pin) {
+      await showEditor(key, true);
+      const action = () => document.querySelector(".notes-tree-note.active .notes-pin-btn");
+      await waitFor(() => action()?.getAttribute("aria-pressed") === String(!pin),
+        "The precise active notebook pin did not expose its starting state");
+      action().click();
+      await waitFor(() => action()?.getAttribute("aria-pressed") === String(pin),
+        "The intended notebook pin did not reach its new state");
+    }
+    async function result(keys, { newUpdate = false, before = 0 } = {}) {
+      const expected = keys.map(shortcut);
+      await waitFor(() => quickRows().length === expected.length, "The actual pinned list did not settle to the expected total");
+      const visibleTitles = quickRows().map(row => row.querySelector(".notes-nav-item-label")?.textContent);
+      require(JSON.stringify(visibleTitles) === JSON.stringify(expected.map(note => note.title)),
+        "The real Notes view does not contain the expected order");
+      const trayItems = expected.slice(0, limit);
+      const equal = update => JSON.stringify(update.items.map(note => [note.notebookId, note.id, note.title])) ===
+        JSON.stringify(trayItems.map(note => [note.notebookId, note.id, note.title]));
+      let nativeUpdateObserved = state.nativeUpdates.slice(before).some(update => equal(update) && update.accepted);
+      if (newUpdate && !nativeUpdateObserved) {
+        nativeUpdateObserved = await waitFor(() => state.nativeUpdates.slice(before).some(update =>
+          equal(update) && update.accepted), "The normal Notes action did not publish the exact tray summary to the Windows Host");
+      }
+      return { status: "notes-ui-checked", phase, entryMode: "regular", runtimeMode: target.runtimeMode, label: state.label,
+        pinnedTotal: expected.length, expectedVisibleMenuTitles: trayItems.map(note => note.title), nativeUpdateObserved };
+    }
+    if (phase === "seed") {
+      await showEditor("anchor", true);
+      return result([]);
+    }
+    if (["one", "over-five", "remove"].includes(phase)) {
+      const before = state.nativeUpdates.length;
+      if (phase === "one") await setPin("last", true);
+      if (phase === "over-five") for (const [key] of ordered.slice(1)) await setPin(key, true);
+      if (phase === "remove") await setPin("two", false);
+      const keys = phase === "one" ? ["last"] :
+        ordered.toReversed().map(row => row[0]).filter(key => phase !== "remove" || key !== "two");
+      return result(keys, { newUpdate: true, before });
+    }
+    if (phase.startsWith("before-")) {
+      await showEditor("anchor", true);
+      return { status: "anchor-ready", phase, label: state.label };
+    }
+    const chosen = phase === "after-alpha" ? "alpha" : "beta";
+    await showEditor(chosen, false);
+    for (const key of ["alpha", "beta"]) {
+      const note = state.notes[key];
+      const response = await gateway.get(sceneId, workspaceId, note.notebookId, note.id);
+      require(response.note.title === note.title && response.note.content === note.body, "A synthetic original note changed");
+    }
+    return { status: "correct-twin-opened", phase, label: state.label, matchedNotebook: chosen,
+      originalNotesUnchanged: true };
+  } catch (error) {
+    return { error: error.message || String(error) };
+  }
+}
