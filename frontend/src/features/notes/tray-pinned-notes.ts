@@ -34,7 +34,7 @@ export function createTrayPinnedNotes({
       const key = referenceKey({ notebookId, id });
       if (seen.has(key)) continue;
       seen.add(key);
-      const text = title.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() || t("Untitled");
+      const text = title.replace(/\p{Cc}/gu, " ").trim() || t("Untitled");
       items.push({ notebookId, id, title: [...text].slice(0, 96).join("").trimEnd() });
     }
     const snapshot = { ...expected, items };

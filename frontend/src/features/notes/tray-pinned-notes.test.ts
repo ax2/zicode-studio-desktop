@@ -7,17 +7,20 @@ import { createTrayPinnedNotes } from "./tray-pinned-notes";
 
 const scope = { workspaceId: "local-workspace", sceneId: "programming" };
 const notes: Note[] = Array.from({ length: 7 }, (_, index) => ({
-  notebookId: "book-" + index,
-  id: index < 2 ? "same-id" : "note-" + index,
-  title: index === 0 ? "Same title" : index === 1 ? "Same title" : "A".repeat(170),
+  notebookId: `book-${index}`,
+  id: index < 2 ? "same-id" : `note-${index}`,
+  title: index < 2 ? "Same title" : index === 2 ? "\u0000Control\u0001C0\u0085C1\u009f" : "A".repeat(170),
   content: "Synthetic private body",
   tags: [],
   createdAt: "2026-12-11T08:00:00Z",
   updatedAt: "2026-12-11T08:00:00Z",
 }));
 const refs = notes.map(({ notebookId, id }) => ({ notebookId, id }));
-const find = (notebookId: string, id: string) =>
-  notes.find(note => note.notebookId === notebookId && note.id === id)!;
+const find = (notebookId: string, id: string) => {
+  const note = notes.find(note => note.notebookId === notebookId && note.id === id);
+  if (!note) throw new Error(`Missing fixture note ${notebookId}/${id}`);
+  return note;
+};
 
 it("reconstructs the latest five title-only tray rows after a hidden start, and removes unpinned rows", async () => {
   setLocale("en");
@@ -30,7 +33,7 @@ it("reconstructs the latest five title-only tray rows after a hidden start, and 
   expect(read).toHaveBeenCalledWith(JSON.stringify([scope.sceneId, scope.workspaceId]));
   expect(get).toHaveBeenCalledTimes(5);
   expect(send.mock.lastCall?.[0]).toEqual({ ...scope, items: notes.slice(0, 5).map(note => ({
-    notebookId: note.notebookId, id: note.id, title: note.title.slice(0, 96),
+    notebookId: note.notebookId, id: note.id, title: note.id === "note-2" ? "Control C0 C1" : note.title.slice(0, 96),
   })) });
   expect(JSON.stringify(send.mock.calls)).not.toContain("Synthetic private body");
   tray.update(scope, notes);
