@@ -78,15 +78,15 @@ async fn image_tools_return_only_regular_generated_results_without_changing_old_
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(&old),
     );
-    let response = post(
-        "/v2/plugins/enablement",
-        json!({
-            "pluginId": "com.zicode.imagetools", "sceneId": "programming", "enabled": true,
-        }),
-    )
-    .send()
-    .await
-    .unwrap();
+    let set_enabled = |enabled| {
+        post(
+            "/v2/plugins/enablement",
+            json!({
+                "pluginId": "com.zicode.imagetools", "sceneId": "programming", "enabled": enabled,
+            }),
+        )
+    };
+    let response = set_enabled(true).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
     for (format, extension, mime, image_format) in [
@@ -126,6 +126,49 @@ async fn image_tools_return_only_regular_generated_results_without_changing_old_
         assert_eq!(image::guess_format(&bytes).unwrap(), image_format);
         assert_eq!(fs::read(output.join(LEGACY)).unwrap(), old);
     }
+
+    let concat = json!({
+        "sceneId": "programming", "workspaceId": "image-fixture",
+        "images": [data_url, data_url], "columns": 2, "gap": 1,
+    });
+    let response = post("/v2/imagetools/concat", concat.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let result = response.json::<Value>().await.unwrap();
+    assert_eq!(result["width"], 9);
+    assert_eq!(result["height"], 3);
+    let response = get(result["url"].as_str().unwrap()).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "image/png");
+    let bytes = response.bytes().await.unwrap();
+    let sheet = image::load_from_memory(&bytes).unwrap().to_rgba8();
+    assert_eq!(sheet.dimensions(), (9, 3));
+    assert_eq!(sheet.get_pixel(0, 0).0, [80, 30, 10, 255]);
+    assert_eq!(sheet.get_pixel(4, 0).0, [255, 255, 255, 255]);
+    assert_eq!(sheet.get_pixel(5, 0).0, [80, 30, 10, 255]);
+
+    let count = fs::read_dir(&output).unwrap().count();
+    let response = set_enabled(false).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    for (path, input) in [
+        ("/v2/imagetools/concat", concat),
+        (
+            "/v2/imagetools/process",
+            json!({
+                "sceneId": "programming", "workspaceId": "image-fixture", "image": data_url,
+            }),
+        ),
+    ] {
+        let response = post(path, input).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["error"]["code"],
+            "plugin_not_enabled"
+        );
+    }
+    assert_eq!(fs::read_dir(&output).unwrap().count(), count);
 
     let response = read(LEGACY).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
