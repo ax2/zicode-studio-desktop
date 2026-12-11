@@ -730,3 +730,76 @@ it.each([
     confirm.mockRestore();
   }
 });
+
+it("shows a pending push outside the disclosure on failure, reopening, and returning to the same site", async () => {
+  setLocale("en");
+  const first: Site = { root: "C:/fixture/first", paths: ["a.md"], framework: "astro", homepagePicks: false,
+    changedPaths: ["a.md"], pendingPush: false, gitAvailable: true };
+  const other: Site = { ...first, root: "C:/fixture/other", paths: ["b.md"], changedPaths: [] };
+  const pending = { ...first, changedPaths: [], pendingPush: true };
+  let current = first;
+  let pushes = 0;
+  const invoke = vi.fn(async request => {
+    switch (request.action) {
+      case "list": return current;
+      case "choose":
+        current = current.root === first.root ? other : pending;
+        return current;
+      case "preview": return { paths: ["a.md"], deletions: [] };
+      case "push":
+        if (++pushes === 1) {
+          current = pending;
+          throw new Error("blog_git_push_pending");
+        }
+        current = { ...pending, pendingPush: false };
+        return current;
+      default: throw new Error(`Unexpected action ${request.action}`);
+    }
+  }) as Invoke;
+  const firstView = render(<Blog invoke={invoke} />);
+  const sync = await firstView.findByText("Sync articles to GitHub");
+  fireEvent.click(sync);
+  fireEvent.click(firstView.getByRole("checkbox", { name: "a.md" }));
+  fireEvent.click(firstView.getByRole("button", { name: "Review files to sync" }));
+  fireEvent.click(await firstView.findByRole("button", { name: "Commit and push selected changes" }));
+  expect(await firstView.findByText("GitHub did not confirm the push. Check the connection and retry.")).toBeTruthy();
+  expect(firstView.getByRole("region", { name: "Sync articles to GitHub" }).closest("details")).toBeNull();
+  expect(firstView.getByText("Local commit saved · waiting to push")).toBeTruthy();
+  firstView.unmount();
+
+  const reopened = render(<Blog invoke={invoke} />);
+  expect(await reopened.findByText("Retry sends the existing commit.")).toBeTruthy();
+  fireEvent.click(reopened.getByRole("button", { name: "Choose blog folder" }));
+  expect(await reopened.findByRole("button", { name: "b.md" })).toBeTruthy();
+  expect(reopened.queryByRole("button", { name: "Retry push" })).toBeNull();
+  fireEvent.click(reopened.getByRole("button", { name: "Choose blog folder" }));
+  fireEvent.click(await reopened.findByRole("button", { name: "Retry push" }));
+  expect(await reopened.findByText("Changes pushed")).toBeTruthy();
+  expect(reopened.queryByText("Local commit saved · waiting to push")).toBeNull();
+  expect(vi.mocked(invoke).mock.calls.map(([request]) => request).filter(request => request.action === "push")).toEqual([
+    { action: "push", site: first.root, owners: ["a.md"], paths: ["a.md"], deletions: [] },
+    { action: "push", site: first.root, owners: [], paths: [], deletions: [] },
+  ]);
+  expect(vi.mocked(invoke).mock.calls.every(([{ action }]) => !/publish|deploy/i.test(action))).toBe(true);
+});
+
+it.each([
+  ["blog_git_upstream", "The current branch has no matching GitHub upstream."],
+  ["blog_git_push_diverged", "The local and GitHub branches differ."],
+  ["blog_git_remote_unavailable", "Could not reach the GitHub remote."],
+])("keeps local editing available after %s", async (code, description) => {
+  setLocale("en");
+  const site: Site = { root: "C:/fixture/first", paths: ["a.md"], framework: "astro", homepagePicks: false,
+    changedPaths: [], pendingPush: true, gitAvailable: true };
+  const invoke = vi.fn(async request => {
+    if (request.action === "list") return site;
+    if (request.action === "push") throw new Error(code);
+    throw new Error(`Unexpected action ${request.action}`);
+  }) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  fireEvent.click(await view.findByRole("button", { name: "Retry push" }));
+  await waitFor(() => expect(view.getByRole("status").textContent).toContain(description));
+  expect(view.getByText("Local commit saved · waiting to push")).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: "New article" }));
+  expect(await view.findByLabelText("Title")).toBeTruthy();
+});
