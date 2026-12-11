@@ -20,6 +20,7 @@ on:
           - update-handoff
           - desktop-capability
           - update-ui-preflight
+          - explorer-tools
           - update-ui-handoff
 
 permissions:
@@ -63,6 +64,24 @@ jobs:
           $cacheDirectory = Join-Path $env:RUNNER_TEMP 'installed-login-candidate'
           ./scripts/receive-windows-candidate.ps1 -ApprovalPath $approval -CacheDirectory $cacheDirectory -Version $env:CANDIDATE_VERSION |
             Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Encoding utf8NoBOM
+
+      - name: Verify ordinary Explorer drag and tray tool on the hosted desktop
+        if: inputs.acceptance == 'explorer-tools'
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./scripts/verify-hosted-explorer-tools.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Receipt (Join-Path $env:RUNNER_TEMP 'hosted-explorer-tools-proof.json')
+
+      - name: Retain the Explorer and tray receipt
+        if: always() && inputs.acceptance == 'explorer-tools'
+        uses: actions/upload-artifact@v7
+        with:
+          name: hosted-explorer-tools-receipt
+          path: ${{ runner.temp }}/hosted-explorer-tools-proof.json
+          if-no-files-found: ignore
+          retention-days: 14
+
 
       - name: Verify installed settings and existing-instance recovery
         if: inputs.acceptance == 'login'
