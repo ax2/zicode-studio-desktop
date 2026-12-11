@@ -291,11 +291,15 @@ pub fn forget_window(app: &AppHandle, label: &str) {
     #[cfg(windows)]
     pinned_notes::forget(app, label);
     if let Some(tray) = app.try_state::<DesktopTray>() {
-        if let Ok(mut focused) = tray.focused_window.lock() {
-            if focused.as_deref() == Some(label) {
-                *focused = None;
-                let _ = tray.project_tools.set_enabled(false);
+        let removed = tray.focused_window.lock().ok().is_some_and(|mut focused| {
+            if focused.as_deref() != Some(label) {
+                return false;
             }
+            *focused = None;
+            true
+        });
+        if removed {
+            let _ = tray.project_tools.set_enabled(false);
         }
     }
 }

@@ -43,6 +43,12 @@ struct MenuProjection {
     windows: BTreeMap<String, PinnedNotes>,
     shown: Option<(String, PinnedNotes)>,
     generation: u64,
+    applying: bool,
+}
+
+struct MenuUpdate {
+    target: Option<(String, PinnedNotes)>,
+    generation: u64,
 }
 
 struct PinnedNotesMenu {
@@ -94,10 +100,50 @@ fn workspace(url: &tauri::Url) -> Option<&str> {
     }
 }
 
+fn require_scope(window: &WebviewWindow, id: &str) -> Result<(), String> {
+    let url = crate::require_workspace_window(window)?;
+    let registered = window
+        .try_state::<crate::WindowWorkspaceState>()
+        .ok_or("Pinned Notes tray workspace is unavailable")?;
+    let owns_workspace = registered
+        .0
+        .lock()
+        .map_err(|_| "Pinned Notes tray workspace is unavailable")?
+        .get(window.label())
+        .is_some_and(|workspace| workspace == id);
+    if owns_workspace && workspace(&url) == Some(id) {
+        Ok(())
+    } else {
+        Err("Pinned Notes tray workspace changed".into())
+    }
+}
+
 impl MenuProjection {
     fn current(&self) -> Option<(String, PinnedNotes)> {
         let label = self.focused.as_ref()?;
         Some((label.clone(), self.windows.get(label)?.clone()))
+    }
+
+    fn begin_refresh(&mut self) -> Option<MenuUpdate> {
+        if self.applying {
+            return None;
+        }
+        let target = self.current();
+        if target == self.shown {
+            return None;
+        }
+        self.shown = None;
+        self.applying = true;
+        self.generation = self.generation.wrapping_add(1);
+        Some(MenuUpdate {
+            target,
+            generation: self.generation,
+        })
+    }
+
+    fn finish_refresh(&mut self, update: MenuUpdate, applied: bool) {
+        self.shown = if applied { update.target } else { None };
+        self.applying = false;
     }
 
     fn action(&self, id: &str) -> Option<(&str, Target)> {
@@ -120,19 +166,13 @@ impl MenuProjection {
 }
 
 impl PinnedNotesMenu {
-    fn refresh(&self, app: &AppHandle, state: &mut MenuProjection) -> tauri::Result<()> {
-        let next = state.current();
-        if next == state.shown {
-            return Ok(());
-        }
-        state.shown = None;
-        state.generation = state.generation.wrapping_add(1);
+    fn apply(&self, app: &AppHandle, update: &MenuUpdate) -> tauri::Result<()> {
         let mut entries = Vec::new();
-        if let Some((_, snapshot)) = &next {
+        if let Some((_, snapshot)) = &update.target {
             for (index, note) in snapshot.items.iter().enumerate() {
                 entries.push(MenuItem::with_id(
                     app,
-                    format!("{PREFIX}{}.{index}", state.generation),
+                    format!("{PREFIX}{}.{index}", update.generation),
                     note.title.replace('&', "&&"),
                     true,
                     None::<&str>,
@@ -149,7 +189,6 @@ impl PinnedNotesMenu {
                 self.menu.append(&entry)?;
             }
         }
-        state.shown = next;
         Ok(())
     }
 }
@@ -184,16 +223,12 @@ pub(crate) fn set_desktop_pinned_notes(
     window: WebviewWindow,
     snapshot: PinnedNotes,
 ) -> Result<(), String> {
-    let url = crate::require_workspace_window(&window)?;
-    crate::resource_export_picker::context(&window, &snapshot.workspace_id)?;
-    if workspace(&url) != Some(snapshot.workspace_id.as_str()) {
-        return Err("Pinned Notes tray workspace changed".into());
-    }
+    require_scope(&window, &snapshot.workspace_id)?;
     validate(&snapshot)?;
     let app = window.app_handle().clone();
     app.clone()
         .run_on_main_thread(move || {
-            if crate::resource_export_picker::context(&window, &snapshot.workspace_id).is_err() {
+            if require_scope(&window, &snapshot.workspace_id).is_err() {
                 return;
             }
             refresh_current(&app, |state| {
@@ -235,13 +270,35 @@ fn update(app: &AppHandle, change: impl FnOnce(&mut MenuProjection) + Send + 'st
 }
 
 fn refresh_current(app: &AppHandle, change: impl FnOnce(&mut MenuProjection)) {
-    if let Some(menu) = app.try_state::<PinnedNotesMenu>() {
-        if let Ok(mut state) = menu.state.lock() {
-            change(&mut state);
-            if let Err(error) = menu.refresh(app, &mut state) {
-                log::warn!("[desktop-tray] could not refresh pinned Notes: {error}");
+    let Some(menu) = app.try_state::<PinnedNotesMenu>() else {
+        return;
+    };
+    let Some(mut update) = menu.state.lock().ok().and_then(|mut state| {
+        change(&mut state);
+        state.begin_refresh()
+    }) else {
+        return;
+    };
+
+    // Windows menu APIs can dispatch a window callback. Never hold the
+    // projection lock across them. Reentrant changes are applied afterwards.
+    loop {
+        let result = menu.apply(app, &update);
+        let next = menu.state.lock().ok().and_then(|mut state| {
+            state.finish_refresh(update, result.is_ok());
+            if result.is_ok() {
+                state.begin_refresh()
+            } else {
+                None
             }
+        });
+        if let Err(error) = result {
+            log::warn!("[desktop-tray] could not refresh pinned Notes: {error}");
         }
+        let Some(replacement) = next else {
+            break;
+        };
+        update = replacement;
     }
 }
 
@@ -249,11 +306,20 @@ pub(super) fn handle_menu(app: &AppHandle, id: &str) -> bool {
     if !id.starts_with(PREFIX) {
         return false;
     }
-    let actionable = app.try_state::<PinnedNotesMenu>().and_then(|menu| {
-        let state = menu.state.lock().ok()?;
-        let (label, target) = state.action(id)?;
-        Some((label.to_owned(), target))
-    });
+    let Some(menu) = app.try_state::<PinnedNotesMenu>() else {
+        return true;
+    };
+    let actionable = {
+        let Ok(state) = menu.state.lock() else {
+            return true;
+        };
+        if state.applying {
+            return true;
+        }
+        state
+            .action(id)
+            .map(|(label, target)| (label.to_owned(), target))
+    };
     let Some((label, target)) = actionable else {
         unavailable(app);
         return true;
@@ -262,12 +328,7 @@ pub(super) fn handle_menu(app: &AppHandle, id: &str) -> bool {
         unavailable(app);
         return true;
     };
-    if crate::require_workspace_window(&window)
-        .ok()
-        .and_then(|url| workspace(&url).map(str::to_owned))
-        .as_deref()
-        != Some(target.workspace_id.as_str())
-    {
+    if require_scope(&window, &target.workspace_id).is_err() {
         unavailable(app);
         return true;
     }
@@ -338,5 +399,40 @@ mod tests {
             .items
             .extend(snapshot.items.clone().into_iter().cycle().take(4));
         assert!(validate(&invalid).is_err());
+    }
+
+    #[test]
+    fn focus_during_a_native_update_is_applied_afterwards() {
+        let make = |workspace: &str, notebook: &str| PinnedNotes {
+            workspace_id: workspace.into(),
+            scene_id: "programming".into(),
+            items: vec![PinnedNote {
+                notebook_id: notebook.into(),
+                id: "note".into(),
+                title: "Pinned".into(),
+            }],
+        };
+        let mut state = MenuProjection {
+            focused: Some("window-a".into()),
+            windows: BTreeMap::from([
+                ("window-a".into(), make("a", "first")),
+                ("window-b".into(), make("b", "second")),
+            ]),
+            ..Default::default()
+        };
+        let first = state.begin_refresh().unwrap();
+        let stale = format!("{PREFIX}{}.0", first.generation);
+        state.focused = Some("window-b".into());
+        assert!(state.begin_refresh().is_none());
+        assert!(state.action(&stale).is_none());
+        state.finish_refresh(first, true);
+        let second = state.begin_refresh().unwrap();
+        let latest = format!("{PREFIX}{}.0", second.generation);
+        state.finish_refresh(second, true);
+        assert!(state.begin_refresh().is_none());
+        assert!(state.action(&stale).is_none());
+        let (window, target) = state.action(&latest).unwrap();
+        assert_eq!(window, "window-b");
+        assert_eq!(target.notebook_id, "second");
     }
 }
