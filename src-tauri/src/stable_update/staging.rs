@@ -247,10 +247,14 @@ pub(super) async fn prepare(
         }
         fetch(pending.stream()?).await?;
     }
+    let identity = file_identity(&pending.file).map_err(|_| "Staged installer identity changed")?;
+    if identity != pending.identity {
+        return Err("Staged installer identity changed".into());
+    }
     pending.discard_on_drop = false;
     Ok(Package {
         path,
-        identity: file_identity(&pending.file).map_err(|_| "Staged installer identity changed")?,
+        identity,
         _directory_handles: directory_handles,
     })
 }
