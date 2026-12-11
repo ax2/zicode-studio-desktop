@@ -76,9 +76,14 @@ async function checkNormalUpdates(expectedVersion, expectedFolder, action, targe
         close.click();
       } else if (action === "install") check.click();
     } else if (action === "check-instance-refusal") {
-      await wait(() => !check.disabled && buttonText() === "Install and exit" &&
-        updateStatus()?.startsWith("Close other Studio instances and try again."), "actionable recoverable installer refusal");
-      result.explicitRetryStillAvailable = true;
+      // The production helper may take up to 45 seconds to acknowledge a request.
+      for (let attempt = 0; check.disabled && attempt < 150; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 320));
+      }
+      result.observedButton = buttonText();
+      result.observedUpdateStatus = updateStatus();
+      result.explicitRetryStillAvailable = !check.disabled && buttonText() === "Install and exit" &&
+        updateStatus()?.startsWith("Close other Studio instances and try again.");
     } else if (action === "check-result") {
       const status = await wait(() => [...document.querySelectorAll('[role="status"]')].map((node) => node.textContent.trim())
         .find((value) => (value.startsWith("Installed version ") || value.startsWith("已安装版本")) && requestedVersion.test(value)), "ordinary update result feedback");

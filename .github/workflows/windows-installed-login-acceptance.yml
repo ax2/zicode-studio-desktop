@@ -21,6 +21,22 @@ on:
           - desktop-capability
           - update-ui-preflight
           - update-ui-handoff
+          - update-ui-replay
+      trial:
+        description: Which ordinary update path to execute with the retained approved test EXE
+        type: choice
+        default: both
+        options:
+          - both
+          - manual
+          - tray
+          - refusal
+      test_exe_run:
+        description: Run ID of the retained version-only test EXE for the replay mode
+        type: string
+      test_exe_sha:
+        description: Independently reviewed SHA-256 of the retained version-only test EXE
+        type: string
 
 permissions:
   actions: read
@@ -32,7 +48,7 @@ jobs:
     name: ${{ inputs.acceptance == 'update-handoff' && 'Verify installed Windows update helper' || 'Check normal installed login settings' }}
     if: github.repository == 'ax2/zicode-studio-desktop'
     runs-on: windows-2022
-    timeout-minutes: ${{ inputs.acceptance == 'update-ui-handoff' && 100 || 15 }}
+    timeout-minutes: ${{ inputs.acceptance == 'update-ui-handoff' && 100 || (inputs.acceptance == 'update-ui-replay' && 30 || 15) }}
     env:
       CANDIDATE_APPROVAL: ${{ inputs.windows_candidate }}
       CANDIDATE_VERSION: ${{ inputs.version }}
@@ -125,17 +141,17 @@ jobs:
           retention-days: 14
 
       - name: Verify existing candidate Settings and tray on the hosted desktop
-        if: inputs.acceptance == 'update-ui-preflight' || inputs.acceptance == 'update-ui-handoff'
+        if: inputs.acceptance == 'update-ui-preflight' || inputs.acceptance == 'update-ui-handoff' || inputs.acceptance == 'update-ui-replay'
         shell: pwsh
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          $keep = '${{ inputs.acceptance }}' -ceq 'update-ui-handoff'
+          $keep = '${{ inputs.acceptance }}' -cin @('update-ui-handoff','update-ui-replay')
           ./scripts/verify-hosted-update-desktop-preflight.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
             -Receipt (Join-Path $env:RUNNER_TEMP 'installed-update-ui-preflight.json') -KeepPayload:$keep
 
       - name: Retain hosted updater preflight receipt
-        if: always() && (inputs.acceptance == 'update-ui-preflight' || inputs.acceptance == 'update-ui-handoff')
+        if: always() && (inputs.acceptance == 'update-ui-preflight' || inputs.acceptance == 'update-ui-handoff' || inputs.acceptance == 'update-ui-replay')
         uses: actions/upload-artifact@v7
         with:
           name: windows-installed-update-ui-preflight-receipt
@@ -188,6 +204,45 @@ jobs:
           & "$env:RUNNER_TEMP/studio-update-qa-scripts/build-hosted-update-client.ps1" -Source $env:GITHUB_WORKSPACE `
             -Payload $preflight.buildPayload -Target "$env:GITHUB_WORKSPACE/target" -Receipt "$env:RUNNER_TEMP/installed-update-test-build.json"
 
+      - name: Retain the version-only test EXE before exercising the runtime
+        if: inputs.acceptance == 'update-ui-handoff'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installed-version-only-test-exe
+          path: |
+            target/release/zicode-studio-desktop.exe
+            ${{ runner.temp }}/installed-update-test-build.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Verify the explicitly approved test EXE replay source
+        if: inputs.acceptance == 'update-ui-replay'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_EXE_RUN: ${{ inputs.test_exe_run }}
+          TEST_EXE_SHA: ${{ inputs.test_exe_sha }}
+        run: |
+          if ($env:TEST_EXE_RUN -cnotmatch '^\d{5,18}$' -or $env:TEST_EXE_SHA -cnotmatch '^[a-f0-9]{64}$') {
+            throw 'An exact run ID and independently reviewed executable SHA-256 are required'
+          }
+          $run = gh api "repos/ax2/zicode-studio-desktop/actions/runs/$env:TEST_EXE_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.path -cne '.github/workflows/windows-installed-login-acceptance.yml' -or
+              $run.repository.full_name -cne 'ax2/zicode-studio-desktop' -or $run.head_branch -cne 'test/1302-hosted-desktop-capability' -or
+              $run.event -cne 'workflow_dispatch') { throw 'The test executable run did not originate in the authorized QA workflow' }
+          $artifacts = gh api "repos/ax2/zicode-studio-desktop/actions/runs/$env:TEST_EXE_RUN/artifacts" | ConvertFrom-Json
+          $exeArtifact = @($artifacts.artifacts | Where-Object { $_.name -ceq 'windows-installed-version-only-test-exe' -and !$_.expired })
+          if ($LASTEXITCODE -or $exeArtifact.Count -ne 1) { throw 'The retained version-only test EXE did not match an authenticated artifact' }
+
+      - name: Retrieve the retained isolated test EXE
+        if: inputs.acceptance == 'update-ui-replay'
+        uses: actions/download-artifact@v7
+        with:
+          name: windows-installed-version-only-test-exe
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.test_exe_run }}
+          path: ${{ runner.temp }}/retained-update-test-exe
+
       - name: Run normal installed update and tray acceptance
         if: inputs.acceptance == 'update-ui-handoff'
         shell: pwsh
@@ -195,10 +250,28 @@ jobs:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           & "$env:RUNNER_TEMP/studio-update-qa-scripts/verify-hosted-installed-update-ui.ps1" -BuildReceipt "$env:RUNNER_TEMP/installed-update-test-build.json" `
-            -PreflightReceipt "$env:RUNNER_TEMP/installed-update-ui-preflight.json" -Receipt "$env:RUNNER_TEMP/installed-update-ui-proof.json"
+            -PreflightReceipt "$env:RUNNER_TEMP/installed-update-ui-preflight.json" -Receipt "$env:RUNNER_TEMP/installed-update-ui-proof.json" `
+            -Scenario '${{ inputs.trial }}'
+
+      - name: Run ordinary update acceptance with the retained approved test client
+        if: inputs.acceptance == 'update-ui-replay'
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TEST_EXE_SHA: ${{ inputs.test_exe_sha }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'retained-update-test-exe'
+          $programs = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter 'zicode-studio-desktop.exe')
+          $receipts = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter 'installed-update-test-build.json')
+          if ($programs.Count -ne 1 -or $receipts.Count -ne 1 -or (Get-FileHash -LiteralPath $programs[0].FullName -Algorithm SHA256).Hash -ine $env:TEST_EXE_SHA) {
+            throw 'The retained test EXE differs from the requested approved bytes'
+          }
+          ./scripts/verify-hosted-installed-update-ui.ps1 -BuildReceipt $receipts[0].FullName -TestExecutable $programs[0].FullName `
+            -PreflightReceipt "$env:RUNNER_TEMP/installed-update-ui-preflight.json" -Receipt "$env:RUNNER_TEMP/installed-update-ui-proof.json" `
+            -Scenario '${{ inputs.trial }}'
 
       - name: Retain EXE-only provenance and installed update UI results
-        if: always() && inputs.acceptance == 'update-ui-handoff'
+        if: always() && (inputs.acceptance == 'update-ui-handoff' || inputs.acceptance == 'update-ui-replay')
         uses: actions/upload-artifact@v7
         with:
           name: windows-installed-update-ui-receipt

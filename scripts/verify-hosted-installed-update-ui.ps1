@@ -1,6 +1,7 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$BuildReceipt,[Parameter(Mandatory)][string]$PreflightReceipt,[Parameter(Mandatory)][string]$Receipt)
+param([Parameter(Mandatory)][string]$BuildReceipt,[Parameter(Mandatory)][string]$PreflightReceipt,[Parameter(Mandatory)][string]$Receipt,
+  [ValidateSet('both','manual','tray','refusal')][string]$Scenario='both',[string]$TestExecutable)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
@@ -16,7 +17,7 @@ $targetSha='e2bee02621ee00940d2ff626474dfb7bcfade1fd83f8f6d9890993581ab2696e'
 $uninstallKey='Software\Microsoft\Windows\CurrentVersion\Uninstall\ZiCode Studio Desktop'
 $registration="HKCU:\$uninstallKey"
 $report=[ordered]@{status='failed';stage='validate exact inputs';sourceCommit=$commit;testSourceVersion=$baseline;targetVersion=$target;
-  exactFrozenSource=$false;ordinaryRegistration=$false;trials=[ordered]@{};error=$null}
+  exactFrozenSource=$false;ordinaryRegistration=$false;requestedScenario=$Scenario;trials=[ordered]@{};error=$null}
 $output=[IO.File]::Open([IO.Path]::GetFullPath($Receipt),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
 $root=$client=$primary=$inputDesktop=$null
 $testProcesses=[Collections.Generic.List[object]]::new()
@@ -44,10 +45,10 @@ function Invoke-Settings($Endpoints,[string]$Version,[string]$Updates,[string]$A
   & node "$PSScriptRoot/inspect-hosted-update-ui.mjs" $Endpoints.Debugger.AbsoluteUri $Endpoints.Host.AbsoluteUri $Version $Updates $Action $target |
     ConvertFrom-Json -AsHashtable
 }
-function Read-Preserved($Trial,[string]$Note,[string]$Attachment,[string]$Settings) {
+function Read-Preserved($Trial,[string]$Note,[string]$Attachment,[string]$ProfileMarker) {
   $Trial.originalNote=(Sha256 $Note) -ceq $Trial.originalNoteSha256
   $Trial.originalAttachment=(Sha256 $Attachment) -ceq $Trial.originalAttachmentSha256
-  $Trial.originalSettings=(Sha256 $Settings) -ceq $Trial.originalSettingsSha256
+  $Trial.originalProfileMarker=(Sha256 $ProfileMarker) -ceq $Trial.originalProfileMarkerSha256
 }
 
 try {
@@ -75,7 +76,8 @@ try {
       (($payloadDirectory.Attributes -bor $payloadDirectory.Parent.Attributes) -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'Expected the exact frozen client, verified payload, and hosted desktop preflight'
   }
-  $testExe=Validate-Bytes $built.executable $built.executableBytes $built.executableSha256
+  $testExe=if($TestExecutable){Validate-Bytes $TestExecutable $built.executableBytes $built.executableSha256}
+    else{Validate-Bytes $built.executable $built.executableBytes $built.executableSha256}
   if ((Get-Item -LiteralPath $testExe).VersionInfo.ProductVersion -notin $baseline,"$baseline.0") { throw 'Version-only test EXE has an unexpected Windows identity' }
   foreach($asset in $built.candidateAssets.GetEnumerator()) {
     if ((Sha256 (Join-Path $payload $asset.Key)) -cne $asset.Value) { throw 'Candidate runtime resources changed since compilation' }
@@ -106,7 +108,8 @@ try {
   $client=New-NotesLoopbackClient
   $null=Register-CimIndicationEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier $trace
 
-  foreach($kind in 'manual','tray') {
+  $trialKinds=if($Scenario -ceq 'both'){@('manual','tray')}else{@($Scenario)}
+  foreach($kind in $trialKinds) {
     $trial=[ordered]@{status='failed';intendedExit=$kind}
     $trialStarted=[DateTime]::UtcNow.ToFileTimeUtc()
     $report.trials[$kind]=$trial
@@ -140,12 +143,12 @@ try {
     $fixture=[IO.Directory]::CreateDirectory((Join-Path $profile 'data/notes/update-1302')).FullName
     $note=Join-Path $fixture 'synthetic.md'
     $attachment=Join-Path $fixture 'synthetic.bin'
-    $settings=Join-Path $profile 'profile.json'
+    $profileMarker=Join-Path $profile 'profile.json'
     [IO.File]::WriteAllText($note,"# Synthetic $kind update note`n资料保留")
     [IO.File]::WriteAllBytes($attachment,[byte[]](0..255))
     $trial.originalNoteSha256=Sha256 $note
     $trial.originalAttachmentSha256=Sha256 $attachment
-    $trial.originalSettingsSha256=Sha256 $settings
+    $trial.originalProfileMarkerSha256=Sha256 $profileMarker
 
     $report.stage="$kind download in ordinary Software updates"
     $trial.productionDownload=Invoke-Settings $endpoints $baseline $updates 'start-download'
@@ -158,6 +161,26 @@ try {
     $trial.signature=[string](Get-AuthenticodeSignature -LiteralPath $verifiedSetup.FullName).Status
     if ($trial.signature -notin @('Valid','NotSigned')) { throw 'Windows did not accept the staged installer' }
     $trial.verifiedState=Invoke-Settings $endpoints $baseline $updates 'expect-verified'
+
+    if ($kind -ceq 'refusal') {
+      $report.stage='independent refused installation while a second owned instance is running'
+      $busyRoot=[IO.Directory]::CreateDirectory((Join-Path $trialRoot 'second-owned')).FullName
+      $busy=[StudioNotesCandidateProcess]::Start($installedExe,(Join-Path $busyRoot 'profile'),$installed,'Default',(Get-NotesCandidateEnvironment $busyRoot))
+      $testProcesses.Add($busy)
+      $null=Wait-NotesCandidateEndpoints $busy @{Executable=$installedExe} $inputDesktop (Join-Path $busyRoot 'profile') $client ([ordered]@{})
+      $trial.refusedAttempt=Invoke-Settings $endpoints $baseline $updates 'install'
+      try { $trial.refusedActionable=Invoke-Settings $endpoints $baseline $updates 'check-instance-refusal' }
+      catch { $trial.refusalObservationError=$_.Exception.Message }
+      $trial.bothInstancesStillRunning=(Is-Live $primary) -and (Is-Live $busy)
+      $trial.installerStarts=@(Get-Starts $verifiedSetup.Name $trialStarted)
+      $trial.verifiedInstallerPreserved=(Sha256 $verifiedSetup.FullName) -ceq $targetSha
+      if (!$trial.Contains('refusedActionable') -or !$trial.refusedActionable.explicitRetryStillAvailable -or
+          !$trial.bothInstancesStillRunning -or $trial.installerStarts.Count -or !$trial.verifiedInstallerPreserved) {
+        throw 'The independent second-instance resistance or its retry feedback was not fully established'
+      }
+      $trial.status='passed'
+      continue
+    }
 
     if ($kind -ceq 'manual') {
       $report.stage='manual: reveal managed directory'
@@ -179,16 +202,6 @@ try {
       $trial.sameWindowRestored=[bool](Wait-Observed 15 'the original window restores from its tray icon' {
         (Is-Live $primary) -and [StudioNotesCandidateProcess]::Restored($installedWindow)
       })
-      $report.stage='manual: an owned second instance must give recoverable refusal'
-      $busyRoot=[IO.Directory]::CreateDirectory((Join-Path $trialRoot 'second-owned')).FullName
-      $busy=[StudioNotesCandidateProcess]::Start($installedExe,(Join-Path $busyRoot 'profile'),$installed,'Default',(Get-NotesCandidateEnvironment $busyRoot))
-      $testProcesses.Add($busy)
-      $null=Wait-NotesCandidateEndpoints $busy @{Executable=$installedExe} $inputDesktop (Join-Path $busyRoot 'profile') $client ([ordered]@{})
-      $trial.refusedAttempt=Invoke-Settings $endpoints $baseline $updates 'install'
-      $trial.refusedActionable=Invoke-Settings $endpoints $baseline $updates 'check-instance-refusal'
-      if (!(Is-Live $primary) -or !(Is-Live $busy) -or @(Get-Starts $verifiedSetup.Name $trialStarted).Count -or
-          (Sha256 $verifiedSetup.FullName) -cne $targetSha) { throw 'An occupied installation started or discarded the verified installer' }
-      if ($busy.Stop($inputDesktop) -ne 0) { throw 'The exact owned second Studio process did not stop' }
       $report.stage='manual: Install and exit'
       $trial.installAction=Invoke-Settings $endpoints $baseline $updates 'install'
     } else {
@@ -209,7 +222,8 @@ try {
     $report.stage="$kind installer result and original data"
     $trial.oldProcessExited=[bool](Wait-Observed 37 'only the original owned Studio exit' { !(Is-Live $primary) })
     $trial.installedVersion=Wait-Observed 220 'the real updated installation' {
-      if ((Get-Item -LiteralPath $installedExe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion -in $target,"$target.0") { $target }
+      $currentImage=Get-Item -LiteralPath $installedExe -ErrorAction SilentlyContinue
+      if ($currentImage -and $currentImage.VersionInfo.ProductVersion -in $target,"$target.0") { $target }
     }
     $trial.updateResultFile= & {
       $path=Join-Path $updates 'result.json'
@@ -218,9 +232,9 @@ try {
     $trial.installerStarts=@(Wait-Observed 8 'the Windows process-start record for that exact installer' { @(Get-Starts $verifiedSetup.Name $trialStarted) })
     $trial.updatedRegistry=(Get-ItemProperty -LiteralPath $registration).DisplayVersion -in $target,"$target.0"
     $trial.updatedExecutable=(Get-Item -LiteralPath $installedExe).VersionInfo.ProductVersion -in $target,"$target.0"
-    Read-Preserved $trial $note $attachment $settings
+    Read-Preserved $trial $note $attachment $profileMarker
     if (($trial.updateResultFile -and ($trial.updateResultFile.status -cne 'installed' -or $trial.updateResultFile.version -cne $target)) -or $trial.installerStarts.Count -ne 1 -or
-        !$trial.updatedRegistry -or !$trial.updatedExecutable -or !$trial.originalNote -or !$trial.originalAttachment -or !$trial.originalSettings) {
+        !$trial.updatedRegistry -or !$trial.updatedExecutable -or !$trial.originalNote -or !$trial.originalAttachment -or !$trial.originalProfileMarker) {
       throw 'The real installer, successful result, installed version, or preserved original data differs'
     }
     if ($kind -ceq 'manual') {
@@ -252,7 +266,7 @@ try {
     }
     $trial.status='passed'
     # The next baseline needs a fresh real registration. Only uninstall the app the fixture registered.
-    if ($kind -ceq 'manual') {
+    if ($kind -ceq 'manual' -and $Scenario -ceq 'both') {
       $uninstaller=Get-Item -LiteralPath (Join-Path $installed 'uninstall.exe')
       if ($uninstaller.Attributes -band [IO.FileAttributes]::ReparsePoint -or
           (Get-ItemProperty -LiteralPath $registration).InstallLocation.Trim('"') -ine $installed) { throw 'The disposable Windows registration changed before cleanup' }
