@@ -50,7 +50,7 @@ async function typeSlash(input: HTMLTextAreaElement, value: string) {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function pressKey(input: HTMLTextAreaElement, key: string) {
+function pressKey(input: HTMLElement, key: string) {
   input.dispatchEvent(
     new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
   );
@@ -120,6 +120,20 @@ describe("composer React shell", () => {
     const elements = mountComposer();
     const input = elements?.input as HTMLTextAreaElement;
     await typeSlash(input, "hello");
+    const more = document.querySelector<HTMLButtonElement>(".composer-more-toggle");
+    const panel = document.getElementById("composer-more-actions");
+    expect(panel?.hidden).toBe(true);
+    more?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(panel?.hidden).toBe(false);
+    expect(document.activeElement?.id).toBe("command-btn");
+    pressKey(document.activeElement as HTMLButtonElement, "Escape");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(panel?.hidden).toBe(true);
+    expect(document.activeElement).toBe(more);
+    expect(input.value).toBe("hello");
+    more?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const clear = document.querySelector(
       ".input-clear-btn",
     ) as HTMLButtonElement;
@@ -134,7 +148,7 @@ describe("composer React shell", () => {
     expect(setupComposer()).toBeNull();
   });
 
-  it("submits on Enter and respects IME composition", () => {
+  it("submits on Enter and respects IME composition", async () => {
     const root = document.createElement("div");
     root.id = "composer-root";
     document.body.append(root);
@@ -156,9 +170,16 @@ describe("composer React shell", () => {
     expect(onSubmit).not.toHaveBeenCalledWith(expect.objectContaining({ altKey: true }));
 
     onSubmit.mockClear();
-    input?.dispatchEvent(new CompositionEvent("compositionstart"));
+    input?.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    expect(onSubmit).not.toHaveBeenCalledWith(expect.objectContaining({ altKey: true }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    input?.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onSubmit).toHaveBeenCalledOnce();
+    composer?.dispose();
   });
 
   it("renders queued messages from the feed", async () => {
