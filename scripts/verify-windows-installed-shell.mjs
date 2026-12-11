@@ -105,7 +105,10 @@ function evaluateShell(endpoint, origin, probe, args) {
         if (message.id !== 1) return;
         const observed = message.result?.result?.value;
         if (!observed || message.error || message.result?.exceptionDetails || observed.error) {
-          reject(new Error(observed?.error ?? "Installed Studio shell evaluation failed"));
+          const exception = message.result?.exceptionDetails;
+          const detail = observed?.error ?? message.error?.message ?? exception?.exception?.description ?? exception?.text;
+          reject(new Error(detail ? String(detail).split(/\r?\n/)[0].slice(0, 280) :
+            "Installed Studio shell evaluation returned no result for the verified Host origin"));
         } else resolve(observed);
       } catch {
         reject(new Error("Invalid installed Studio debugger response"));

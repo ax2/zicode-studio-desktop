@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { lstat, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { inspectInstalledShell, localOrigin } from "./verify-windows-installed-shell.mjs";
 
 const ordered = [
@@ -25,7 +26,15 @@ if (phase === "self-test") {
   assert.deepEqual(ordered.toReversed().slice(0, limit).map(row => row[0]), ["beta", "alpha", "three", "two", "one"]);
   assert.deepEqual(ordered.toReversed().filter(row => row[0] !== "two").slice(0, limit).map(row => row[0]),
     ["beta", "alpha", "three", "one", "next"]);
-  console.log(JSON.stringify({ status: "fixture-checked", pins: ordered.length, trayLimit: limit, nativeRuntime: false }));
+  let evaluations = 0;
+  await waitForNotesShell(null, null, async () => {
+    evaluations++;
+    if (evaluations === 1) throw Error("Synthetic startup execution context replacement");
+    return { hostBootstrapped: evaluations >= 3, nativeInvoke: true, nativeWindow: true };
+  }, async () => {});
+  assert.equal(evaluations, 3);
+  console.log(JSON.stringify({ status: "fixture-checked", pins: ordered.length, trayLimit: limit,
+    startupRetryChecked: true, nativeRuntime: false }));
 } else {
   assert.ok(["seed", "one", "over-five", "remove", "before-alpha", "before-beta", "after-alpha", "after-beta"].includes(phase));
   assert.ok(isAbsolute(profile) && basename(profile) === "profile" && basename(dirname(profile)).startsWith("studio-notes-restart-"),
@@ -41,8 +50,32 @@ if (phase === "self-test") {
     { schemaVersion: 1, kind: "zicode-isolated-desktop" });
   const debuggerPort = (await readRegular(join(profile, "data", "webview", "EBWebView", "DevToolsActivePort"))).split(/\r?\n/)[0];
   assert.equal(debuggerPort, debug.port);
+  if (phase === "seed") await waitForNotesShell(debug.href, host.href);
   const observed = await inspectInstalledShell(debug.href, host.href, probe, phase, ordered, anchor, limit);
   console.log(JSON.stringify(observed));
+}
+
+async function waitForNotesShell(debugUrl, hostUrl, inspect = inspectInstalledShell, pause = delay) {
+  // The native process can listen before the user-facing workspace finishes
+  // bootstrapping. Wait for the normal page first, without creating fixtures.
+  const deadline = Date.now() + 30_000;
+  let lastReadiness;
+  let lastError;
+  do {
+    try {
+      lastReadiness = await inspect(debugUrl, hostUrl, () => ({
+        documentState: document.readyState,
+        hostBootstrapped: Boolean(window.__picotNative?.target?.workspaceId && window.__picotNative.target.sceneId),
+        nativeInvoke: typeof window.__TAURI_INTERNALS__?.invoke === "function",
+        nativeWindow: typeof window.__TAURI__?.webviewWindow?.getCurrentWebviewWindow === "function",
+      }));
+      if (lastReadiness.hostBootstrapped && lastReadiness.nativeInvoke && lastReadiness.nativeWindow) return;
+    } catch (error) {
+      lastError = error.message;
+    }
+    await pause(300);
+  } while (Date.now() < deadline);
+  throw Error("The owned workspace did not finish bootstrapping: " + JSON.stringify(lastReadiness ?? { lastError }));
 }
 
 async function probe(phase, ordered, anchor, limit) {
@@ -59,11 +92,13 @@ async function probe(phase, ordered, anchor, limit) {
   const require = (predicate, message) => { if (!predicate) throw Error(message); };
   const view = () => document.body.dataset.activePlugin === "com.zicode.notes";
 
-  const target = await waitFor(() => window.__picotNative?.target?.workspaceId && window.__picotNative.target,
-    "The normal candidate workspace did not become ready");
-  const currentWindow = window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
-  const { workspaceId, sceneId } = target;
   try {
+    const target = await waitFor(() => {
+      const active = window.__picotNative?.target;
+      return active?.workspaceId && active.sceneId ? active : null;
+    }, "The normal candidate workspace did not become ready");
+    const currentWindow = window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
+    const { workspaceId, sceneId } = target;
     require(await window.__TAURI_INTERNALS__.invoke("desktop_entry_mode") === "regular", "Expected the normal desktop entry");
     require(target.runtimeMode === "tools", "This fixture requires the ordinary Notes entry backed by the no-model tools runtime");
     const { NotesGateway } = await import(new URL("/native/plugins/notes-gateway.js", location.origin).href);

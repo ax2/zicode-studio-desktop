@@ -173,8 +173,13 @@ function Invoke-HostedPinnedNotesStages(
 ) {
   Assert-HostedPinnedNotesSession
   function Run-Stage([string]$Stage) {
-    $value=& node "$PSScriptRoot/inspect-hosted-tray-notes.mjs" $Stage $Endpoint.Debugger.AbsoluteUri $Endpoint.Host.AbsoluteUri $Profile
-    if($LASTEXITCODE -or !$value){throw "The owned Notes candidate failed stage $Stage"}
+    $PSNativeCommandUseErrorActionPreference=$false
+    $value=& node "$PSScriptRoot/inspect-hosted-tray-notes.mjs" $Stage $Endpoint.Debugger.AbsoluteUri $Endpoint.Host.AbsoluteUri $Profile 2>&1
+    if($LASTEXITCODE -or !$value){
+      $lines=@($value|ForEach-Object{[string]$_}|Where-Object{$_ -match '^Error:'}|Select-Object -First 1)
+      $detail=if($lines.Count){$lines[0]}else{"Node exit code $LASTEXITCODE"}
+      throw "The owned Notes candidate failed stage ${Stage}: $detail"
+    }
     return $value|ConvertFrom-Json -AsHashtable
   }
   $Proof.notesStages=[ordered]@{}
