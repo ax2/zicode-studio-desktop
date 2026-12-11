@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$ReceiveReport,[Parameter(Mandatory)][string]$Receipt)
+param([Parameter(Mandatory)][string]$ReceiveReport,[Parameter(Mandatory)][string]$Receipt,[switch]$KeepPayload)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
@@ -56,11 +56,16 @@ try {
   $proof.exactCandidateLaunch=$true
   try { $proof.notificationIcon=Find-HostedStudioTrayIcon $tray }
   catch { $proof.notificationIconError=$_.Exception.Message }
+  if (!$proof.notificationIcon) {
+    try { $proof.trayAccessibility=@(Get-HostedTrayAccessibilityEvidence $tray) }
+    catch { $proof.trayAccessibilityError=$_.Exception.Message }
+  }
   try {
     $proof.settings=(& node "$PSScriptRoot/inspect-hosted-update-ui.mjs" $endpoints.Debugger.AbsoluteUri $endpoints.Host.AbsoluteUri $version (Join-Path $profile 'data/desktop-updates') | ConvertFrom-Json -AsHashtable)
   } catch { $proof.settingsError=$_.Exception.Message }
   if (!$proof.settings -or $proof.settings.status -cne 'passed') { throw 'Ordinary Software updates UI did not pass preflight' }
   if (!$proof.notificationIcon) { throw 'Studio notification icon was not found by its exact accessible name' }
+  if ($KeepPayload) { $proof.buildPayload=$payload }
   $proof.status='passed'
 } catch {
   $proof.error=$_.Exception.Message
@@ -72,7 +77,7 @@ try {
   } else { $proof.ownedProcessesStopped=$true }
   if ($client) { $client.Dispose() }
   if ($desktop -ne [IntPtr]::Zero) { [void][Issue64Gui]::CloseDesktop($desktop) }
-  if ($root -and $proof.ownedProcessesStopped) {
+  if ($root -and $proof.ownedProcessesStopped -and (!$KeepPayload -or $proof.status -cne 'passed')) {
     try { Remove-NotesCandidateFiles $root } catch { $proof.cleanupError=$_.Exception.Message }
   }
   try {

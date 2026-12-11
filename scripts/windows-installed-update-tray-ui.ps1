@@ -45,7 +45,7 @@ function Get-OwnedAccessibleItems([IntPtr]$Window,[uint32]$Owner,[string[]]$Name
 }
 
 function Find-HostedStudioTrayIcon($Tray,[switch]$IncludeElement) {
-  $names=@('ZiCode Studio Desktop · Runs after windows close','ZiCode Studio Desktop · 关闭窗口后继续运行')
+  $names=@('ZiCode Studio Desktop · Runs after windows close','ZiCode Studio Desktop · 关闭窗口后继续运行','ZiCode Studio Desktop')
   $overflowOpened=$false
   $deadline=[DateTime]::UtcNow.AddSeconds(15)
   do {
@@ -66,7 +66,7 @@ function Find-HostedStudioTrayIcon($Tray,[switch]$IncludeElement) {
       }
       if ($matches.Count -gt 1) { throw 'More than one matching Studio tray icon in the overflow' }
     } elseif (!$overflowOpened) {
-      $chevron=@(Get-OwnedAccessibleItems $Tray.hwnd $Tray.owner @('Show hidden icons') | Where-Object {
+      $chevron=@(Get-OwnedAccessibleItems $Tray.hwnd $Tray.owner @('Show hidden icons','Notification Chevron') | Where-Object {
         $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button
       })
       if ($chevron.Count -eq 1) {
@@ -76,6 +76,25 @@ function Find-HostedStudioTrayIcon($Tray,[switch]$IncludeElement) {
     }
     Start-Sleep -Milliseconds 230
   } while ([DateTime]::UtcNow -lt $deadline)
+}
+
+function Get-HostedTrayAccessibilityEvidence($Tray) {
+  foreach ($class in 'Shell_TrayWnd','NotifyIconOverflowWindow') {
+    $handle=[StudioUpdateTrayQa]::FindWindow($class,$null)
+    if ($handle -eq [IntPtr]::Zero -or [StudioUpdateTrayQa]::Owner($handle) -ne $Tray.owner) {
+      @{name=$class;exists=$false}
+      continue
+    }
+    $element=[Windows.Automation.AutomationElement]::FromHandle($handle)
+    $entries=@($element.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))
+    $known=@(foreach($entry in $entries) {
+      $current=$entry.Current
+      if ($current.Name -match 'ZiCode|Notif|hidden|icons' -or $current.AutomationId -eq '1502') {
+        @{name=$current.Name;id=$current.AutomationId;type=$current.ControlType.ProgrammaticName;offscreen=$current.IsOffscreen}
+      }
+    })
+    @{name=$class;exists=$true;visible=[StudioUpdateTrayQa]::IsWindowVisible($handle);accessibleCount=$entries.Count;notificationControls=$known}
+  }
 }
 
 function Invoke-HostedPointer($Element,[uint32]$Owner,[bool]$Right) {

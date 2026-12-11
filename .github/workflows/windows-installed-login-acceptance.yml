@@ -20,6 +20,7 @@ on:
           - update-handoff
           - desktop-capability
           - update-ui-preflight
+          - update-ui-handoff
 
 permissions:
   actions: read
@@ -31,7 +32,7 @@ jobs:
     name: ${{ inputs.acceptance == 'update-handoff' && 'Verify installed Windows update helper' || 'Check normal installed login settings' }}
     if: github.repository == 'ax2/zicode-studio-desktop'
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.acceptance == 'update-ui-handoff' && 100 || 15 }}
     env:
       CANDIDATE_APPROVAL: ${{ inputs.windows_candidate }}
       CANDIDATE_VERSION: ${{ inputs.version }}
@@ -124,19 +125,85 @@ jobs:
           retention-days: 14
 
       - name: Verify existing candidate Settings and tray on the hosted desktop
-        if: inputs.acceptance == 'update-ui-preflight'
+        if: inputs.acceptance == 'update-ui-preflight' || inputs.acceptance == 'update-ui-handoff'
         shell: pwsh
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
+          $keep = '${{ inputs.acceptance }}' -ceq 'update-ui-handoff'
           ./scripts/verify-hosted-update-desktop-preflight.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
-            -Receipt (Join-Path $env:RUNNER_TEMP 'installed-update-ui-preflight.json')
+            -Receipt (Join-Path $env:RUNNER_TEMP 'installed-update-ui-preflight.json') -KeepPayload:$keep
 
       - name: Retain hosted updater preflight receipt
-        if: always() && inputs.acceptance == 'update-ui-preflight'
+        if: always() && (inputs.acceptance == 'update-ui-preflight' || inputs.acceptance == 'update-ui-handoff')
         uses: actions/upload-artifact@v7
         with:
           name: windows-installed-update-ui-preflight-receipt
           path: ${{ runner.temp }}/installed-update-ui-preflight.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Isolate test helpers and restore the exact frozen checkout
+        if: inputs.acceptance == 'update-ui-handoff'
+        shell: pwsh
+        run: |
+          $catalog = Invoke-RestMethod -Uri 'https://api.github.com/repos/ax2/zicode-studio-desktop/releases/latest' -MaximumRedirection 0
+          if ($catalog.tag_name -cne 'v0.8.18' -or $catalog.id -ne 477635553 -or $catalog.draft -or $catalog.prerelease) {
+            throw 'The newest public stable update is not the preapproved v0.8.18 target'
+          }
+          $helperRoot = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'studio-update-qa-scripts')
+          $helpers = @('build-hosted-update-client.ps1','verify-hosted-installed-update-ui.ps1','inspect-hosted-update-ui.mjs',
+            'verify-windows-installed-shell.mjs','windows-installed-update-tray-ui.ps1','verify-windows-installed-update-handoff.ps1',
+            'windows-notes-restart-platform.ps1','windows-notes-candidate-process.cs','verify-windows-installer-runtime.ps1',
+            'verify-windows-installed-startup.ps1')
+          foreach ($helper in $helpers) { Copy-Item -LiteralPath "scripts/$helper" -Destination $helperRoot }
+          git checkout --detach 25bbc4b10d62f22c3f2eeacf6d5768860cdbc6aa
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((git rev-parse HEAD) -cne '25bbc4b10d62f22c3f2eeacf6d5768860cdbc6aa') { throw 'Unexpected production source' }
+          git sparse-checkout set --no-cone '/*' '!/.cargo/config.toml'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Setup Rust for the EXE-only test build
+        if: inputs.acceptance == 'update-ui-handoff'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore the ordinary Windows Rust cache
+        if: inputs.acceptance == 'update-ui-handoff'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> ../target"
+          shared-key: developer-platform-windows-2022-platform
+          save-if: false
+
+      - name: Build one version-only test EXE from the frozen Windows source and resources
+        if: inputs.acceptance == 'update-ui-handoff'
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          CARGO_HTTP_MULTIPLEXING: 'false'
+          CARGO_NET_RETRY: '10'
+          PI_TARGET_PLATFORM: windows-x64
+        run: |
+          $preflight = Get-Content -LiteralPath "$env:RUNNER_TEMP/installed-update-ui-preflight.json" -Raw | ConvertFrom-Json
+          & "$env:RUNNER_TEMP/studio-update-qa-scripts/build-hosted-update-client.ps1" -Source $env:GITHUB_WORKSPACE `
+            -Payload $preflight.buildPayload -Target "$env:GITHUB_WORKSPACE/target" -Receipt "$env:RUNNER_TEMP/installed-update-test-build.json"
+
+      - name: Run normal installed update and tray acceptance
+        if: inputs.acceptance == 'update-ui-handoff'
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          & "$env:RUNNER_TEMP/studio-update-qa-scripts/verify-hosted-installed-update-ui.ps1" -BuildReceipt "$env:RUNNER_TEMP/installed-update-test-build.json" `
+            -PreflightReceipt "$env:RUNNER_TEMP/installed-update-ui-preflight.json" -Receipt "$env:RUNNER_TEMP/installed-update-ui-proof.json"
+
+      - name: Retain EXE-only provenance and installed update UI results
+        if: always() && inputs.acceptance == 'update-ui-handoff'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installed-update-ui-receipt
+          path: |
+            ${{ runner.temp }}/installed-update-test-build.json
+            ${{ runner.temp }}/installed-update-ui-proof.json
           if-no-files-found: ignore
           retention-days: 14

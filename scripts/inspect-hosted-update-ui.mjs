@@ -17,25 +17,29 @@ async function checkNormalUpdates(expectedVersion, expectedFolder, action, targe
     (await import("/i18n.js")).setLocale("en");
     const entry = document.querySelector('button[data-plugin-id="core.settings"]');
     if (!visible(entry) || entry.disabled) throw new Error("Settings entry is unavailable");
-    entry.click();
-    const navigation = await wait(() => document.querySelector(".settings-nav"), "Settings navigation");
-    if (!visible(navigation)) document.querySelector("#sidebar-toggle")?.click();
-    const tab = await wait(() => [...navigation.querySelectorAll("button")].find((button) => visible(button) && button.textContent.trim() === "Software updates"), "Software updates tab");
+    if (document.body.dataset.activePlugin !== "core.settings") entry.click();
+    await wait(() => document.body.dataset.activePlugin === "core.settings", "normal Settings activity selected");
+    const findTab = () => [...document.querySelectorAll('button[data-settings-tab="updates"]')].find(visible);
+    await wait(() => document.querySelector('button[data-settings-tab="updates"]'), "mounted Settings navigation");
+    if (!findTab()) {
+      const toggle = document.querySelector("#sidebar-toggle");
+      if (visible(toggle) && !toggle.disabled) toggle.click();
+    }
+    const tab = await wait(findTab, "visible ordinary Software updates tab");
     tab.click();
-    const section = await wait(() => {
-      const node = document.querySelector("#setting-updater-section");
-      return visible(node) && node;
-    }, "normal Software updates section");
+    const section = await wait(() => [...document.querySelectorAll("#setting-updater-section")].find(visible), "normal Software updates section");
     const version = await wait(() => {
       const value = section.querySelector("#setting-app-version-value")?.textContent.trim().replace(/^v/, "");
       return value === expectedVersion && value;
     }, "expected Desktop version");
-    const folder = await wait(() => section.querySelector(".settings-update-directory")?.textContent.trim(), "actual configured folder");
-    if (equalsPath(folder) !== equalsPath(expectedFolder)) throw new Error("The managed update directory belongs to a different profile");
+    if (action !== "check-result") {
+      const folder = await wait(() => section.querySelector(".settings-update-directory")?.textContent.trim(), "actual configured folder");
+      if (equalsPath(folder) !== equalsPath(expectedFolder)) throw new Error("The managed update directory belongs to a different profile");
+    }
     const check = section.querySelector("#btn-check-updates");
     const mode = section.querySelector("#desktop-update-mode");
     if (!visible(check) || !visible(mode)) throw new Error("Update check or mode is unavailable");
-    const result = { status: "passed", sourceVersion: version, normalSettingsRoute: true, managedFolderMatches: true, action };
+    const result = { status: "passed", sourceVersion: version, normalSettingsRoute: true, managedFolderMatches: action !== "check-result", action };
     const updateStatus = () => section.querySelector("#setting-update-status")?.textContent.trim();
     const buttonText = () => check.textContent.trim();
     const requestedVersion = new RegExp(`(?:^|\\s)v?${target.replaceAll(".", "\\.")}(?:$|\\s)`);
@@ -71,9 +75,13 @@ async function checkNormalUpdates(expectedVersion, expectedFolder, action, targe
         if (!visible(close) || close.disabled) throw new Error("The ordinary window close control is unavailable");
         close.click();
       } else if (action === "install") check.click();
+    } else if (action === "check-instance-refusal") {
+      await wait(() => !check.disabled && buttonText() === "Install and exit" &&
+        updateStatus()?.startsWith("Close other Studio instances and try again."), "actionable recoverable installer refusal");
+      result.explicitRetryStillAvailable = true;
     } else if (action === "check-result") {
       const status = await wait(() => [...document.querySelectorAll('[role="status"]')].map((node) => node.textContent.trim())
-        .find((value) => value.includes("installed") && requestedVersion.test(value)), "ordinary update result feedback");
+        .find((value) => (value.startsWith("Installed version ") || value.startsWith("已安装版本")) && requestedVersion.test(value)), "ordinary update result feedback");
       result.installedVersionFeedback = status;
     }
     return result;
@@ -83,7 +91,7 @@ async function checkNormalUpdates(expectedVersion, expectedFolder, action, targe
 }
 
 const [debug, host, version, directory, action = "preflight", target = "0.8.18"] = process.argv.slice(2);
-const actions = ["preflight", "open-folder", "start-download", "expect-verified", "close-window", "set-install-on-quit", "install", "check-result"];
+const actions = ["preflight", "open-folder", "start-download", "expect-verified", "close-window", "set-install-on-quit", "install", "check-result", "check-instance-refusal"];
 if (!/^0\.8\.(?:17|18|19)$/.test(version) || !directory || !actions.includes(action) || !/^0\.8\.(?:18|19)$/.test(target)) {
   throw new Error("Expected the approved isolated update source and named action");
 }
