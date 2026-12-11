@@ -1,5 +1,7 @@
 //! 图片工具箱：缩放、格式/质量转换、翻转、旋转、多图拼接。
 
+pub(crate) mod output;
+
 use base64::Engine;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageBuffer, ImageFormat, Rgba, RgbaImage};
@@ -155,11 +157,9 @@ fn save_output(
     quality: Option<u8>,
     ext: &str,
 ) -> Result<ImageToolResult, String> {
-    let output_dir = workspace_root.join(".zicode").join("imagetools");
-    std::fs::create_dir_all(&output_dir)
+    let output_dir = output::Directory::open(workspace_root, true)
         .map_err(|error| format!("Cannot create image output directory: {error}"))?;
     let file_name = format!("image-{}.{ext}", Uuid::new_v4().simple());
-    let output_path = output_dir.join(&file_name);
     let mut bytes: Vec<u8> = Vec::new();
     if format == ImageFormat::Jpeg {
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
@@ -172,10 +172,9 @@ fn save_output(
         img.write_to(&mut std::io::Cursor::new(&mut bytes), format)
             .map_err(|error| format!("Cannot encode image: {error}"))?;
     }
-    std::fs::write(&output_path, &bytes).map_err(|error| format!("Cannot save image: {error}"))?;
-    let bytes = std::fs::metadata(&output_path)
-        .map(|meta| meta.len())
-        .unwrap_or(0) as usize;
+    output_dir
+        .write_new(&file_name, &bytes)
+        .map_err(|error| format!("Cannot save image: {error}"))?;
     let url = format!("/v2/imagetools/file?workspaceId={workspace_id}&file={file_name}");
     Ok(ImageToolResult {
         ok: true,
@@ -184,7 +183,7 @@ fn save_output(
         width: img.width(),
         height: img.height(),
         format: ext.to_string(),
-        bytes,
+        bytes: bytes.len(),
     })
 }
 
