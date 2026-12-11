@@ -145,6 +145,10 @@ pub fn forwarded_intent(args: &[String]) -> Result<Option<EntryIntent>, String> 
     }
     match entry_args.as_slice() {
         [] => Ok(None),
+        #[cfg(windows)]
+        [crate::desktop_login_start::LOGIN_FLAG] if !crate::desktop_profile::is_isolated() => {
+            Ok(None)
+        }
         [flag, action] if *flag == "--notes-widget" => {
             Ok(Some(EntryIntent::NotesWidget(WidgetAction::parse(action)?)))
         }

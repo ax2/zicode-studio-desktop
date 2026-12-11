@@ -100,14 +100,11 @@ fn executable_path(app: &AppHandle) -> Result<String, String> {
 #[cfg(windows)]
 mod platform {
     use super::{executable_path, AppHandle, ENTRY_NAME, WORKER_ARGUMENT};
+    use crate::windows_startup::{approval_allows_start, APPROVED_KEY, RUN_KEY};
     use std::path::Path;
     use winreg::enums::RegType::REG_BINARY;
     use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
     use winreg::{RegKey, RegValue};
-
-    const RUN_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
-    const APPROVED_KEY: &str =
-        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 
     fn read_run_key() -> Result<Option<RegKey>, String> {
         match RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(RUN_KEY, KEY_READ) {
@@ -157,7 +154,7 @@ mod platform {
             .open_subkey_with_flags(APPROVED_KEY, KEY_READ)
             .ok()
             .and_then(|key| key.get_raw_value(ENTRY_NAME).ok());
-        Ok(approved.is_none_or(|value| value.bytes.first() == Some(&2)))
+        Ok(approval_allows_start(approved.as_ref()))
     }
 
     pub(super) fn ours() -> Result<bool, String> {

@@ -250,6 +250,11 @@ description = "Allow reading this device's automation login-start setting."
 commands.allow = ["background_automation_login_start_enabled"]
 
 [[permission]]
+identifier = "allow-desktop-login-start"
+description = "Allow managing the current user's Windows login launch for the installed desktop app."
+commands.allow = ["desktop_login_start"]
+
+[[permission]]
 identifier = "allow-set-background-automation-login-start"
 description = "Allow changing this device's automation login-start setting."
 commands.allow = ["set_background_automation_login_start"]
@@ -469,6 +474,7 @@ permissions = [
   "allow-start-background-automation-worker",
   "allow-stop-background-automation-worker",
   "allow-background-automation-login-start-enabled",
+  "allow-desktop-login-start",
   "allow-set-background-automation-login-start",
   "allow-prepare-background-automation-worker-for-update",
   "allow-finish-background-automation-worker-update",

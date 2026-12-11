@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
+import { SettingsToggle } from "./SettingsToggle";
 
 type Action = "status" | "install" | "remove";
-type Invoke = (command: string, params: { action: Action }) => Promise<unknown>;
+type LoginAction = "status" | "enable" | "disable";
+type LoginState = "off" | "on" | "unavailable" | "windowsDisabled" | "conflict";
+type Invoke = (command: string, params: { action: Action | LoginAction }) => Promise<unknown>;
 interface MenuStatus {
   supported: boolean;
   installed?: number;
@@ -13,6 +16,102 @@ interface MenuStatus {
 
 function nativeInvoke(): Invoke | undefined {
   return (globalThis as { __TAURI__?: { core?: { invoke?: Invoke } } }).__TAURI__?.core?.invoke;
+}
+
+function StudioLoginStart({ invoke }: { invoke: Invoke }) {
+  const [status, setStatus] = useState<LoginState>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const pending = useRef(false);
+  const request = useCallback(
+    async (action: LoginAction) => {
+      if (pending.current) return;
+      pending.current = true;
+      setBusy(true);
+      setFailed(false);
+      try {
+        const result = await invoke("desktop_login_start", { action });
+        if (
+          result !== "off" &&
+          result !== "on" &&
+          result !== "unavailable" &&
+          result !== "windowsDisabled" &&
+          result !== "conflict"
+        ) {
+          throw new Error("Unknown login start state");
+        }
+        setStatus(result);
+      } catch {
+        setStatus(undefined);
+        setFailed(true);
+      } finally {
+        pending.current = false;
+        setBusy(false);
+      }
+    },
+    [invoke],
+  );
+  useEffect(() => {
+    const refresh = () => {
+      void request("status");
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [request]);
+
+  if (status === "unavailable" || (!status && !failed)) return null;
+  const title = t("Open Studio when I sign in to Windows");
+  const toggleId = "desktop-login-start-toggle";
+  const enabled = status === "on";
+  const canToggle = status === "on" || status === "off";
+  return (
+    <div>
+      <div className="desktop-integration-actions">
+        <label htmlFor={toggleId}>{title}</label>
+        <SettingsToggle
+          id={toggleId}
+          ariaLabel={title}
+          enabled={enabled}
+          disabled={busy || !canToggle}
+          onChange={() => void request(enabled ? "disable" : "enable")}
+        />
+      </div>
+      {status === "windowsDisabled" && (
+        <>
+          <p aria-live="polite">
+            {t(
+              "Windows disabled this startup entry. To enable it, open Windows Settings → Apps → Startup.",
+            )}
+          </p>
+          <button
+            className="ui-button ui-button--secondary ui-button--sm"
+            type="button"
+            disabled={busy}
+            onClick={() => void request("disable")}
+          >
+            {t("Remove Studio startup entry")}
+          </button>
+        </>
+      )}
+      {status === "conflict" && (
+        <p aria-live="polite">{t("This startup entry is already used by another command.")}</p>
+      )}
+      {failed && (
+        <>
+          <p aria-live="polite">{t("Could not read or change the Studio startup entry.")}</p>
+          <button
+            className="ui-button ui-button--secondary ui-button--sm"
+            type="button"
+            disabled={busy}
+            onClick={() => void request("status")}
+          >
+            {t("Check startup status")}
+          </button>
+        </>
+      )}
+    </div>
+  );
 }
 
 export function DesktopIntegrationSettings({ invoke = nativeInvoke() }: { invoke?: Invoke }) {
@@ -74,6 +173,7 @@ export function DesktopIntegrationSettings({ invoke = nativeInvoke() }: { invoke
   return (
     <div className="settings-section" id="desktop-integration-settings">
       <div className="settings-section-title">{t("Desktop integration")}</div>
+      <StudioLoginStart invoke={invoke} />
       <p>
         {t(
           "Open files in the tool center or folders in Studio from Explorer. Windows 11 may show this under Show more options.",
