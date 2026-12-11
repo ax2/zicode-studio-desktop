@@ -117,7 +117,7 @@ struct Pair {
 }
 
 struct Binding {
-    keys: Keys,
+    keys: Box<Keys>,
     local: Endpoint,
     pair: Option<Pair>,
 }
@@ -309,7 +309,7 @@ impl Store {
             }
             _ if recovery_request => return Err(STALE.into()),
             Identity::Ready(keys) => keys,
-            Identity::FirstRun => self.create_sync_identity()?,
+            Identity::FirstRun => Box::new(self.create_sync_identity()?),
         };
         let Binding { keys, local, pair } = self.sync_binding(profile, keys)?;
         let response = match request {
