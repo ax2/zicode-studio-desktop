@@ -587,6 +587,17 @@ export function createNotesStore(options: NotesStoreOptions) {
       const current = () =>
         scope.isCurrent() && request === widgetShortcutSequence && selection === noteSelectionSequence;
 
+      if (location) {
+        const pinned = await shortcuts.isPinned(location);
+        if (!current()) return;
+        if (!pinned) {
+          notify(t("This pinned note is no longer available."));
+          return;
+        }
+        await get().openNote(location.notebookId, location.id);
+        return;
+      }
+
       await get().load();
       if (!current() || get().error) return;
       if (kind === "new") return get().newNote();
@@ -594,13 +605,9 @@ export function createNotesStore(options: NotesStoreOptions) {
       await get().refreshShortcuts(true);
       if (!current()) return;
       const state = get();
-      const notes = kind === "pinned" ? state.pinnedNotes : state.recentNotes;
-      const shortcut = location
-        ? notes.find(note => note.id === location.id && note.notebookId === location.notebookId)
-        : notes[0];
+      const shortcut = (kind === "pinned" ? state.pinnedNotes : state.recentNotes)[0];
       if (!shortcut) {
-        notify(t(location ? "This pinned note is no longer available." :
-          kind === "pinned" ? "No pinned notes yet." : "No recent notes yet."));
+        notify(t(kind === "pinned" ? "No pinned notes yet." : "No recent notes yet."));
         return;
       }
       await state.openNote(shortcut.notebookId, shortcut.id);
