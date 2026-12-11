@@ -187,6 +187,7 @@ export function MailInboxLayout({ directory, messages, reader, layout = "columns
   layout?: MailReadingLayout;
 }) {
   const [reading, setReading] = useState(false);
+  const surface = useRef<HTMLDivElement>(null);
   const origin = useRef<HTMLButtonElement>(null);
   const readerPane = useRef<HTMLElement>(null);
   const listPane = useRef<HTMLElement>(null);
@@ -213,8 +214,43 @@ export function MailInboxLayout({ directory, messages, reader, layout = "columns
     }
   }, [hasReader, reading]);
 
+  useLayoutEffect(() => {
+    const element = surface.current;
+    const back = compactBack.current;
+    if (!reading || !hasReader || !element || !back || typeof ResizeObserver === "undefined") return;
+    const doc = element.ownerDocument;
+    let compact = back.getClientRects().length > 0;
+    let previousFocus = element.contains(doc.activeElement) ? doc.activeElement : null;
+    const rememberFocus = (event: FocusEvent) => {
+      if (!(event.target instanceof Element) || event.target === doc.body) return;
+      previousFocus = element.contains(event.target) ? event.target : null;
+    };
+    const releaseOutsidePointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && !element.contains(event.target)) previousFocus = null;
+    };
+    const observer = new ResizeObserver(() => {
+      if (!element.getClientRects().length) return;
+      const nextCompact = back.getClientRects().length > 0;
+      if (compact === nextCompact) return;
+      compact = nextCompact;
+      // CSS can hide the focused message or Back button before the resize callback.
+      const focused = doc.activeElement === doc.body ? previousFocus : doc.activeElement;
+      if (focused && element.contains(focused) && !focused.getClientRects().length) {
+        readerPane.current?.focus({ preventScroll: true });
+      }
+    });
+    doc.addEventListener("focusin", rememberFocus);
+    doc.addEventListener("pointerdown", releaseOutsidePointer);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      doc.removeEventListener("focusin", rememberFocus);
+      doc.removeEventListener("pointerdown", releaseOutsidePointer);
+    };
+  }, [hasReader, reading]);
+
   return (
-    <div className="mail-inbox-layout" data-reading-layout={layout} data-external-directory={target !== undefined ? "" : undefined} data-reading={reading && hasReader ? "" : undefined}>
+    <div ref={surface} className="mail-inbox-layout" data-reading-layout={layout} data-external-directory={target !== undefined ? "" : undefined} data-reading={reading && hasReader ? "" : undefined}>
       {target === undefined ? directory : target && createPortal(directory, target)}
       <section className="mail-inbox-messages" aria-label={t("Message list")} ref={listPane} tabIndex={-1}>
         {messages(button => {
