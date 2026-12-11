@@ -143,7 +143,17 @@ test("the v0.8.18 exception preserves history while later numbered releases enfo
   }
 });
 
-const frozenReview = JSON.parse(readFileSync(new URL("../docs/releases/v0.8.19.notes-review.json", import.meta.url), "utf8"));
+const frozenReview = {
+  version: "v0.8.19",
+  sourceCommit: "25bbc4b10d62f22c3f2eeacf6d5768860cdbc6aa",
+  addKnown: { 1328: "Pinned notes may be absent after changing the Host port." },
+  completeKnown: {
+    1302: [
+      { before: "Update handoff is awaiting acceptance.", after: "Update handoff acceptance passed." },
+      { before: "The installation was not checked.", after: "The installer was started once." },
+    ],
+  },
+};
 const frozenPlan = { ...projectedPlan, known: [1302], knownNotes: { 1302: "Frozen pending acceptance." } };
 const frozenNotes = frozenReview.completeKnown[1302].map(edit => edit.before).join("\n\n");
 const accepted = Array.from({ length: 10 }, (_, index) => item(index + 1));
@@ -169,6 +179,20 @@ test("reconciles a counted same-candidate completion and adds the later fix as a
     ? { ...row, state: "closed", state_reason: "completed" } : row);
   assert.equal(render(frozenNotes, frozenPlan, fixedLater, frozenReview.version, frozenContext), result);
   assert.deepEqual(frozenPlan.known, [1302]);
+});
+
+test("keeps the frozen prose when only an Issue needs reconciliation", () => {
+  const review = { ...frozenReview, addKnown: {}, completeKnown: { 1281: [] } };
+  const plan = { ...projectedPlan, known: [1281], knownNotes: { 1281: "Previously awaiting review." } };
+  const rows = [...accepted, item(1281), releaseTracking];
+  const text = "The mail account controls use the same layout.";
+  const context = { publish: true, frozenSource: review.sourceCommit, review };
+  assert.throws(() => render(text, plan, rows, review.version, { publish: true }), /Review stale known issue: 1281/);
+  const result = render(text, plan, rows, review.version, context);
+  const [done, known] = result.split("## 已知问题");
+  assert.ok(result.startsWith(text));
+  assert.match(done, /^- \[#1281\]/m);
+  assert.doesNotMatch(known, /\[#1281\]/);
 });
 
 test("review cannot bypass open Issue, completion, version or ten-delivery gates", () => {
