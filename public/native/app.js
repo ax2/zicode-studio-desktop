@@ -38,7 +38,7 @@ import { applyTheme, getCurrentTheme } from "../themes.js";
 import { setupMessagesInsets } from "../ui/layout-insets.js";
 import { MOBILE_SHELL_QUERY, setupSidebarToggle } from "../ui/sidebar-toggle.js";
 import { buildCommandCatalog, resolveComposerInput } from "./composer/slash-commands.js";
-import { createComposerSubmitFeedback } from "./composer/submit-feedback.js";
+import { composerSessionKey, createComposerSubmitFeedback, dispatchComposerRequest } from "./composer/submit-feedback.js";
 import { ExtensionUiHost } from "./extensions/extension-ui-host.js";
 import { createChatDraftHandoff } from "./features/chat-draft-handoff.js";
 import { setupDesktopTrayLocale } from "./features/desktop-tray-locale.js";
@@ -2419,13 +2419,15 @@ function prefillComposer(prompt) {
   });
 }
 
-async function sendComposerInput({ altKey, retried = false } = {}) {
+async function sendComposerInput({ altKey }, isCurrent) {
   const value = input.value;
   await imageAttachments.whenIdle();
+  if (!isCurrent()) return;
   const images = imageAttachments.getImages();
   if (!value.trim() && images.length === 0) return;
   if (remoteAuth.clientType === "remote" && !mobileSendLater?.isConnected()) {
     const queued = await mobileSendLater?.queueCurrent();
+    if (!isCurrent()) return;
     if (queued?.status !== "queued") {
       throw new Error(
         t("Could not save this draft for reconnect. Keep this page open and try again."),
@@ -2458,41 +2460,29 @@ async function sendComposerInput({ altKey, retried = false } = {}) {
     intent.command.message = `${t("Relevant memory")}:\n${memoryText}\n\n${intent.command.message}`;
   }
   await enforceProjectBudget(value);
-  lastRetryableRequest = { value, images: [...images], altKey: Boolean(altKey) };
+  if (!isCurrent()) return;
+  lastRetryableRequest = { value, images: [...images], altKey: Boolean(altKey), session: composerSessionKey(target) };
   input.value = "";
   input.scrollTop = 0;
   imageAttachments.clear();
   try {
-    await runtime.request(intent.command, target, { idempotencyKey: randomId() });
-    await mobileDrafts?.clearAfterSubmit();
-    mobileSendLater?.sent();
+    const accepted = await dispatchComposerRequest({
+      target,
+      command: intent.command,
+      isCurrent,
+      request: (command, destination) => runtime.request(command, destination, { idempotencyKey: randomId() }),
+      refresh: ({ workspaceId, sessionId }) => loadBootstrapTarget({ name: "session", workspaceId, sessionId }),
+      adopt: (next) => adoptTarget(next, { updateRoute: false }),
+    });
+    if (!accepted) return;
+    await mobileDrafts?.clearAfterSubmit(isCurrent);
+    if (isCurrent()) mobileSendLater?.sent();
   } catch (error) {
-    const staleInstance =
-      !retried &&
-      (error?.code === "unknown_instance" ||
-        String(error?.message || error).includes("UnknownInstance"));
-    if (staleInstance) {
-      try {
-        // The bound runtime instance died (e.g. the host restarted while this
-        // client was connected). Re-resolve the session's live instance and
-        // retry the send once instead of failing with UnknownInstance.
-        const nextTarget = await loadBootstrapTarget({
-          name: "session",
-          workspaceId: target.workspaceId,
-          sessionId: target.sessionId,
-        });
-        await adoptTarget(nextTarget, { updateRoute: false });
-        await runtime.request(intent.command, target, { idempotencyKey: randomId() });
-        await mobileDrafts?.clearAfterSubmit();
-        mobileSendLater?.sent();
-        return;
-      } catch {
-        // Fall through to the normal error path below.
-      }
+    if (isCurrent() && !input.value && imageAttachments.getImages().length === 0) {
+      input.value = value;
+      imageAttachments.setImages(images);
+      mobileDrafts?.sync();
     }
-    input.value = value;
-    imageAttachments.setImages(images);
-    mobileDrafts?.sync();
     throw error;
   }
 }
@@ -3088,7 +3078,7 @@ messagesElement.addEventListener("openinboxsettings", () => {
 });
 
 messagesElement.addEventListener("retrylastrequest", () => {
-  if (!lastRetryableRequest || store.lifecycle === "working") {
+  if (lastRetryableRequest?.session !== composerSessionKey(target) || store.lifecycle === "working") {
     notifications.notify({
       type: "warning",
       title: t("Request cannot be retried yet"),
