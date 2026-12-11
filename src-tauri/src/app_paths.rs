@@ -1,3 +1,5 @@
+mod legacy_config;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -114,10 +116,8 @@ pub fn migrate_metadata_into_system_root() -> Result<(), String> {
     migrate_legacy_metadata(&source, &destination)
 }
 
-/// One-time migration of Pi's legacy global agent directory (`~/.pi/agent`)
-/// into `~/.zicode/agent` so all system/model configuration lives under
-/// `~/.zicode`. Only copies when the target does not exist yet; the legacy
-/// directory is preserved.
+/// One-time migration of the previous global Pi configuration.
+/// Existing files and the old configuration are preserved.
 pub fn migrate_legacy_pi_agent() -> Result<(), String> {
     if crate::desktop_profile::is_isolated() {
         return Ok(());
@@ -125,88 +125,20 @@ pub fn migrate_legacy_pi_agent() -> Result<(), String> {
     let Some(home) = dirs::home_dir() else {
         return Err("Cannot resolve the user home directory".to_string());
     };
-    let source = home.join(".pi").join("agent");
-    let destination = pi_global_agent_dir()?;
-    if destination.is_dir() || !source.is_dir() {
-        return Ok(());
-    }
-    fs::create_dir_all(&destination)
-        .map_err(|error| format!("Cannot create {}: {error}", destination.display()))?;
-    for entry in fs::read_dir(&source)
-        .map_err(|error| format!("Cannot read {}: {error}", source.display()))?
-    {
-        let entry = entry.map_err(|error| format!("Cannot read Pi agent entry: {error}"))?;
-        let target = destination.join(entry.file_name());
-        if target.exists() {
-            continue;
-        }
-        if entry
-            .file_type()
-            .map_err(|error| format!("Cannot inspect Pi agent entry: {error}"))?
-            .is_dir()
-        {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), &target).map_err(|error| {
-                format!(
-                    "Cannot migrate {} to {}: {error}",
-                    entry.path().display(),
-                    target.display()
-                )
-            })?;
-        }
-    }
-    Ok(())
+    legacy_config::migrate(&home.join(".pi").join("agent"), &pi_global_agent_dir()?)
 }
 
-/// One-time migration of per-scene Pi agent directories (settings.json,
-/// models.json, installed extensions) from the previous app data root into
-/// `~/.zicode/scenes/`. The legacy tree is preserved.
+/// Preserve per-scene settings, models and extensions from the old data root.
 pub fn migrate_legacy_scene_agents() -> Result<(), String> {
-    let source = data_root()?.join("scenes");
-    let destination = system_root()?.join("scenes");
-    if !source.is_dir() || destination.exists() {
-        return Ok(());
-    }
-    copy_dir(&source, &destination)
+    legacy_config::migrate(&data_root()?.join("scenes"), &system_root()?.join("scenes"))
 }
 
-/// One-time migration of the credential index (`credentials/index.json`)
-/// from the previous app data root into `~/.zicode/credentials/`.
+/// Preserve the credential index from the old data root.
 pub fn migrate_legacy_credentials_index() -> Result<(), String> {
-    let source = data_root()?.join("credentials");
-    let destination = system_root()?.join("credentials");
-    if !source.is_dir() || destination.exists() {
-        return Ok(());
-    }
-    copy_dir(&source, &destination)
-}
-
-fn copy_dir(source: &Path, destination: &Path) -> Result<(), String> {
-    fs::create_dir_all(destination)
-        .map_err(|error| format!("Cannot create {}: {error}", destination.display()))?;
-    for entry in fs::read_dir(source)
-        .map_err(|error| format!("Cannot read {}: {error}", source.display()))?
-    {
-        let entry = entry.map_err(|error| format!("Cannot read source entry: {error}"))?;
-        let target = destination.join(entry.file_name());
-        if entry
-            .file_type()
-            .map_err(|error| format!("Cannot inspect source entry: {error}"))?
-            .is_dir()
-        {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), &target).map_err(|error| {
-                format!(
-                    "Cannot copy {} to {}: {error}",
-                    entry.path().display(),
-                    target.display()
-                )
-            })?;
-        }
-    }
-    Ok(())
+    legacy_config::migrate(
+        &data_root()?.join("credentials"),
+        &system_root()?.join("credentials"),
+    )
 }
 
 /// Remove only empty directory trees. Any file or link may be user data,
