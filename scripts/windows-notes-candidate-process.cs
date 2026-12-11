@@ -53,7 +53,22 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
     public uint Id { get { return child.pid; } }
     public IntPtr Handle { get { return child.process; } }
 
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr window);
+
+    public static bool Restored(IntPtr window) {
+        return Issue64Gui.Visible(window) && !IsIconic(window);
+    }
+
     public static StudioNotesCandidateProcess Start(string executable, string profile, string directory, string desktop, string[] environment) {
+        return StartOwned(executable, "--isolated-profile \"" + profile + "\"", directory, desktop, environment);
+    }
+
+    public static StudioNotesCandidateProcess StartInstalled(string executable, bool fromLogin, string directory, string desktop, string[] environment) {
+        return StartOwned(executable, fromLogin ? "--zicode-studio-login" : "", directory, desktop, environment);
+    }
+
+    private static StudioNotesCandidateProcess StartOwned(string executable, string arguments, string directory, string desktop, string[] environment) {
         var run = new StudioNotesCandidateProcess();
         var nativeEnvironment = Marshal.StringToHGlobalUni(String.Join("\0", environment) + "\0\0");
         try {
@@ -66,7 +81,8 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
             startup.cb = Marshal.SizeOf(startup);
             startup.desktop = "WinSta0\\" + desktop;
             const uint flags = 0x4 | 0x400 | 0x08000000; // Suspended, Unicode environment, no console.
-            var command = new StringBuilder("\"" + executable + "\" --isolated-profile \"" + profile + "\"");
+            var command = new StringBuilder("\"" + executable + "\"");
+            if (arguments.Length != 0) command.Append(" ").Append(arguments);
             if (!CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, flags, nativeEnvironment,
                 directory, ref startup, out run.child)) throw new Win32Exception();
             if (!AssignProcessToJobObject(run.job, run.child.process)) {

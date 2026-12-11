@@ -1,0 +1,69 @@
+name: Windows installed login acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows_candidate:
+        description: Exact approved attested Windows candidate identity JSON
+        required: true
+        type: string
+      version:
+        description: Expected version in the candidate
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  attestations: read
+  contents: read
+
+jobs:
+  installed-login:
+    name: Check normal installed login settings
+    if: github.repository == 'ax2/zicode-studio-desktop'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      CANDIDATE_APPROVAL: ${{ inputs.windows_candidate }}
+      CANDIDATE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Receive the exact approved existing candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CANDIDATE_VERSION -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Expected an exact Windows candidate version' }
+          $approval = Join-Path $env:RUNNER_TEMP 'installed-login-approval.json'
+          $env:CANDIDATE_APPROVAL | Set-Content -LiteralPath $approval -Encoding utf8NoBOM
+          $cacheDirectory = Join-Path $env:RUNNER_TEMP 'installed-login-candidate'
+          ./scripts/receive-windows-candidate.ps1 -ApprovalPath $approval -CacheDirectory $cacheDirectory -Version $env:CANDIDATE_VERSION |
+            Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Encoding utf8NoBOM
+
+      - name: Verify installed settings and existing-instance recovery
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $approved = $env:CANDIDATE_APPROVAL | ConvertFrom-Json
+          ./scripts/verify-windows-login-start.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
+            -CandidateRunId $approved.runId -SourceCommit $approved.sourceCommit -Receipt (Join-Path $env:RUNNER_TEMP 'installed-login-proof.json')
+
+      - name: Retain the login smoke receipt
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installed-login-receipt
+          path: ${{ runner.temp }}/installed-login-proof.json
+          if-no-files-found: ignore
+          retention-days: 14

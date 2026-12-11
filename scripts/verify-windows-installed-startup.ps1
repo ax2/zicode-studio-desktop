@@ -51,8 +51,8 @@ function Get-InstalledFrontendProof([string]$PublicDirectory, [uri]$Origin, [Net
   return $hashes
 }
 
-function Find-InstalledWebViewDebugger([string]$ProfileDirectory) {
-  $webview = [IO.Path]::GetFullPath((Join-Path $ProfileDirectory 'data/webview'))
+function Find-InstalledWebViewDebugger([string]$ProfileDirectory, [string]$WebViewPath = 'data/webview') {
+  $webview = [IO.Path]::GetFullPath((Join-Path $ProfileDirectory $WebViewPath))
   $portFile = Join-Path $webview 'EBWebView/DevToolsActivePort'
   if (!(Test-Path -LiteralPath $portFile -PathType Leaf)) { return }
   if ((Get-Item -LiteralPath $portFile).Attributes -band [IO.FileAttributes]::ReparsePoint) {
