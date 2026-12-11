@@ -46,10 +46,13 @@ export default {
   "Refresh shortcuts": "刷新快捷入口",
   "Recovering older shortcuts…": "正在恢复旧快捷入口…",
   "Recover older shortcuts": "恢复旧快捷入口",
-  "Manage note shortcuts": "管理笔记快捷入口",
-  "Confirm clearing these shortcuts": "确认清空这些快捷入口",
+  "Refresh or clear shortcuts": "刷新或清空快捷入口",
+  "No note shortcuts yet.": "暂无快捷笔记。",
+  "Unpin all notes": "取消全部置顶",
+  "Clear the recent list? Your notes stay in their notebooks.": "清空最近打开的记录？原笔记仍保留在笔记本中。",
+  "Remove all pins? Your notes stay in their notebooks.": "取消全部置顶？原笔记仍保留在笔记本中。",
+  "Clear recent list": "清空最近列表",
   "Clear recent note shortcuts": "清空最近笔记快捷入口",
-  "Clear pinned note shortcuts": "清空置顶笔记快捷入口",
   "The web page is saved. Your current view was kept; open the captured note from the list.":
     "网页已保存，当前页面已保留，请从笔记列表打开采集结果。",
   "The earlier web capture failed. Retry with the intended page.":

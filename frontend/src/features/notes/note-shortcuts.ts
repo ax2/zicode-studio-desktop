@@ -80,6 +80,13 @@ export function createNoteShortcuts({
       pinnedReferences: record.pinned,
     });
   }
+  function summaries(notes: ReadonlyMap<string, NoteSummary>, refs: NoteReference[]) {
+    return [...new Map(refs.flatMap(reference => {
+      const note = notes.get(referenceKey(reference));
+      return note ? [[referenceKey(note), note] as const] : [];
+    })).values()];
+  }
+
   async function resolve(force = false) {
     const scope = owner;
     if (!scope.isCurrent()) return;
@@ -91,11 +98,15 @@ export function createNoteShortcuts({
         [...snapshot.recent, ...snapshot.pinned].map((note) => [referenceKey(note), note]),
       ).values(),
     ];
+    // Keep already rendered rows for still-valid references while refreshing.
+    // Clearing the rail here would unmount the focused shortcut on every open.
+    const { recentNotes, pinnedNotes } = get();
+    const existing = new Map([...recentNotes, ...pinnedNotes].map(note => [referenceKey(note), note]));
     set({
       shortcutsLoading: refs.length > 0,
       shortcutsError: null,
-      recentNotes: [],
-      pinnedNotes: [],
+      recentNotes: summaries(existing, snapshot.recent),
+      pinnedNotes: summaries(existing, snapshot.pinned),
     });
     const found = new Map<string, NoteSummary>();
     let failed = false;
@@ -149,14 +160,9 @@ export function createNoteShortcuts({
     if (!current()) return;
     await Promise.all(relocations.map(action => change(action, scope, false, false)));
     if (!current()) return;
-    const summaries = (refs: NoteReference[]) =>
-      [...new Map(refs
-        .map((note) => found.get(referenceKey(note)))
-        .filter((note): note is NoteSummary => Boolean(note))
-        .map(note => [referenceKey(note), note])).values()];
     set({
-      recentNotes: summaries(snapshot.recent),
-      pinnedNotes: summaries(snapshot.pinned),
+      recentNotes: summaries(found, snapshot.recent),
+      pinnedNotes: summaries(found, snapshot.pinned),
       shortcutsLoading: false,
       shortcutsError: failed
         ? t("Some note shortcuts could not be loaded. Their references are kept; refresh to retry.")

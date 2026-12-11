@@ -7,7 +7,7 @@ import { noteHtmlToMarkdown } from "./note-html-paste";
 import { colorMarkdownSelection } from "./note-markdown-color";
 import { applyNoteMarkdownEdit, insertNoteMarkdownBlock } from "./note-markdown-edit";
 import { NoteRelationshipStatus } from "./NoteRelationshipStatus";
-import { NoteShortcutStatus } from "./NoteShortcutStatus";
+import { NoteQuickAccess } from "./NoteQuickAccess";
 import { NoteSourceDetails } from "./NoteSourceDetails";
 import { NoteTreeItem } from "./NoteTreeItem";
 import { HighlightedText, Icon, PinButton } from "./NotesControls";
@@ -257,7 +257,9 @@ export function NotesNav({ store }: { store: NotesStore }) {
         )
       ) : null}
       <NotebookSection store={store} />
-      <QuickAccessSection store={store} />
+      <NavSection title={t("Quick access")} store={store} rememberAs="quick-access">
+        <NoteQuickAccess store={store} />
+      </NavSection>
       <TagsSection store={store} />
       <DataManagementSection store={store} />
     </div>
@@ -268,16 +270,23 @@ function NavSection({
   title,
   store,
   defaultExpanded = false,
+  rememberAs,
   children,
 }: {
   title: string;
   store: NotesStore;
   defaultExpanded?: boolean;
+  rememberAs?: string;
   children: React.ReactNode;
 }) {
-  const expanded = store(
-    (state) => state.expandedNavSections.get(title) ?? defaultExpanded ?? false,
-  );
+  const preferenceKey = store(state => rememberAs ? "zicode-notes-nav:" + state.shortcutsScope + ":" + rememberAs : undefined);
+  const key = preferenceKey ?? title;
+  const sessionPreference = store(state => state.expandedNavSections.get(key));
+  let expanded = sessionPreference ?? defaultExpanded;
+  if (preferenceKey && sessionPreference === undefined) {
+    try { expanded = localStorage.getItem(preferenceKey) === "open"; }
+    catch { /* Sidebar navigation still works without local preferences. */ }
+  }
   const toggle = store((state) => state.toggleNavSection);
   return (
     <details className="notes-nav-section" open={expanded}>
@@ -286,7 +295,11 @@ function NavSection({
         className="notes-nav-section-title"
         onClick={(event) => {
           event.preventDefault();
-          toggle(title, expanded);
+          toggle(key, expanded);
+          if (preferenceKey) {
+            try { localStorage.setItem(preferenceKey, expanded ? "closed" : "open"); }
+            catch { /* Keep the current setting in this session. */ }
+          }
         }}
       >
         {title}
@@ -736,63 +749,6 @@ function EmojiPicker({
         </div>
       ) : null}
     </>
-  );
-}
-
-function QuickAccessSection({ store }: { store: NotesStore }) {
-  const shortcutsScope = store((state) => state.shortcutsScope);
-  const sourceOnly = store((state) => state.sourceOnly);
-  const applyFilter = store((state) => state.applyFilter);
-  const recentNotes = store((state) => state.recentNotes);
-  const pinnedNotes = store((state) => state.pinnedNotes);
-  const pinnedIds = new Set(store((state) => state.pinnedReferences).map(referenceKey));
-  const recentNotPinned = recentNotes.filter((note) => !pinnedIds.has(referenceKey(note)));
-  return (
-    <NavSection title={t("Quick access")} store={store}>
-      <NoteShortcutStatus key={shortcutsScope} store={store} />
-      {pinnedNotes.map((note) => (
-        <button
-          key={referenceKey(note)}
-          type="button"
-          className="notes-nav-button"
-          onClick={() => void store.getState().selectNote(note)}
-        >
-          <span className="notes-nav-item-icon">
-            {note.icon || DEFAULT_NOTE_ICON}
-          </span>
-          <span className="notes-nav-item-label" translate="no">{note.title}</span>
-          <span className="notes-nav-pin-mark" aria-hidden="true">
-            📌
-          </span>
-        </button>
-      ))}
-      {recentNotPinned.length > 0 ? (
-        <>
-          {recentNotPinned.map((note) => (
-            <button
-              key={referenceKey(note)}
-              type="button"
-              className="notes-nav-button"
-              onClick={() => void store.getState().selectNote(note)}
-            >
-              <span className="notes-nav-item-icon">
-                {note.icon || DEFAULT_NOTE_ICON}
-              </span>
-              <span className="notes-nav-item-label" translate="no">{note.title}</span>
-            </button>
-          ))}
-          <div className="notes-nav-quick-separator" />
-        </>
-      ) : null}
-      <button
-        type="button"
-        className={`notes-nav-button${sourceOnly ? " active" : ""}`}
-        aria-pressed={sourceOnly}
-        onClick={() => void applyFilter({ sourceOnly: true })}
-      >
-        {t("Web clips")}
-      </button>
-    </NavSection>
   );
 }
 
