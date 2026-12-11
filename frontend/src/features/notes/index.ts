@@ -53,20 +53,19 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     else unlistenSyncChanges = unlisten;
   }).catch((error) => console.warn("Could not listen for Notes sync changes", error));
   let navRoot: Root | null = null;
+  let navMount: HTMLElement | null = null;
   let contentRoot: Root | null = null;
   let contentMount: HTMLElement | null = null;
 
   function mountNavRoot(container: HTMLElement, element: ReactNode) {
-    if (navRoot) {
-      navRoot.unmount();
-      navRoot = null;
+    if (!navMount) {
+      navMount = document.createElement("div");
+      navMount.dataset.notesRoot = "nav";
+      navRoot = createRoot(navMount);
     }
-    container.querySelector('[data-notes-root="nav"]')?.remove();
-    const wrapper = document.createElement("div");
-    wrapper.dataset.notesRoot = "nav";
-    container.append(wrapper);
-    navRoot = createRoot(wrapper);
-    navRoot.render(element);
+    // The shell can detach the sidebar when closing its mobile history entry.
+    if (navMount.parentElement !== container) container.append(navMount);
+    navRoot?.render(element);
   }
 
   function mountContentRoot(container: HTMLElement, element: ReactNode) {
@@ -210,6 +209,8 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
       store.getState().destroy();
       navRoot?.unmount();
       navRoot = null;
+      navMount?.remove();
+      navMount = null;
       contentRoot?.unmount();
       contentRoot = null;
       contentMount = null;
