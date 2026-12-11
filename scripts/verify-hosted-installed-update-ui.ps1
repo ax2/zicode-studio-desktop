@@ -62,12 +62,17 @@ try {
   }
   $built=Get-Content -LiteralPath $BuildReceipt -Raw | ConvertFrom-Json -AsHashtable
   $preflight=Get-Content -LiteralPath $PreflightReceipt -Raw | ConvertFrom-Json -AsHashtable
-  $payload=(Resolve-Path -LiteralPath $preflight.buildPayload).ProviderPath
+  $payloadDirectory=Get-Item -LiteralPath $preflight.buildPayload
+  $payload=$payloadDirectory.FullName
+  $fixtureTemp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')
   if ($preflight.status -cne 'passed' -or $preflight.sourceCommit -cne $commit -or $preflight.candidateRunId -ne 48709048696 -or
       $preflight.exeSha256 -cne '6090c876ce88ef77e675e4a0d2b46c08d053903252c22edfcf0624b8cb1e3ad5' -or
-      !$preflight.notificationIcon -or $built.sourceCommit -cne $commit -or $built.status -cne 'test-exe-built' -or
+      !$preflight.notificationIcon -or !$preflight.notificationMenu.rightClickOpenedOwnedTrayMenu -or
+      $built.sourceCommit -cne $commit -or $built.status -cne 'test-exe-built' -or
       $built.testVersion -cne $baseline -or $built.nsisBuilt -ne $false -or $built.executableSha256 -cnotmatch '^[0-9a-f]{64}$' -or
-      !$payload.StartsWith([IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) {
+      !$payloadDirectory.PSIsContainer -or $payloadDirectory.Name -cne 'payload' -or $payloadDirectory.Parent.Name -cnotlike 'studio-notes-restart-*' -or
+      $payloadDirectory.Parent.Parent.FullName.TrimEnd('\','/') -ine $fixtureTemp -or
+      (($payloadDirectory.Attributes -bor $payloadDirectory.Parent.Attributes) -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'Expected the exact frozen client, verified payload, and hosted desktop preflight'
   }
   $testExe=Validate-Bytes $built.executable $built.executableBytes $built.executableSha256

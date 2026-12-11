@@ -13,12 +13,15 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Win
 }
 
 $sourceRoot=(Resolve-Path -LiteralPath $Source).ProviderPath
-$payloadRoot=(Resolve-Path -LiteralPath $Payload).ProviderPath
-$runnerTemp=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+$payloadDirectory=Get-Item -LiteralPath $Payload
+$payloadRoot=$payloadDirectory.FullName
+$fixtureTemp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')
 $workspace=[IO.Path]::GetFullPath($env:GITHUB_WORKSPACE).TrimEnd('\')+'\'
 $targetRoot=[IO.Path]::GetFullPath($Target)
 if (!$sourceRoot.StartsWith($workspace,[StringComparison]::OrdinalIgnoreCase) -and $sourceRoot -ine $workspace.TrimEnd('\')) { throw 'Expected the frozen checkout inside the GitHub job' }
-if (!$payloadRoot.StartsWith($runnerTemp,[StringComparison]::OrdinalIgnoreCase) -or $targetRoot -ine (Join-Path $workspace 'target')) {
+if (!$payloadDirectory.PSIsContainer -or $payloadDirectory.Name -cne 'payload' -or $payloadDirectory.Parent.Name -cnotlike 'studio-notes-restart-*' -or
+    $payloadDirectory.Parent.Parent.FullName.TrimEnd('\','/') -ine $fixtureTemp -or
+    ($payloadDirectory.Parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $targetRoot -ine (Join-Path $workspace 'target')) {
   throw 'Expected the owned hosted extraction and workspace-local Cargo cache'
 }
 $commit='25bbc4b10d62f22c3f2eeacf6d5768860cdbc6aa'
