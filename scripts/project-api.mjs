@@ -38,7 +38,7 @@ const issueQuery = `query RepositoryIssues($owner:String!,$name:String!,$cursor:
     issues(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
       totalCount pageInfo{hasNextPage endCursor}
       nodes{
-        node_id:id number title html_url:url state milestone{title}
+        node_id:id number title html_url:url state state_reason:stateReason milestone{title}
         parent{id number url repository{nameWithOwner}}
         labels(first:100){${labelFields}}
       }
@@ -101,22 +101,23 @@ export async function readRepositoryIssues(graphql, repository) {
   return { issues, parents };
 }
 
-const releaseQuery = `query RepositoryReleases($owner:String!,$name:String!,$cursor:String){
+const releaseQuery = includeNotes => `query RepositoryReleases($owner:String!,$name:String!,$cursor:String){
   repository(owner:$owner,name:$name){
     releases(first:100,after:$cursor){
-      pageInfo{hasNextPage endCursor} nodes{tag_name:tagName draft:isDraft published_at:publishedAt}
+      pageInfo{hasNextPage endCursor} nodes{tag_name:tagName draft:isDraft published_at:publishedAt${includeNotes ? " body:description" : ""}}
     }
   }
 }`;
 
-export async function readRepositoryReleases(graphql, repository) {
+export async function readRepositoryReleases(graphql, repository, { includeNotes = false } = {}) {
   const [owner, name] = repository.split("/");
   const releases = [];
   let cursor = null;
   do {
-    const page = (await graphql(releaseQuery, { owner, name, cursor }))?.repository?.releases;
+    const page = (await graphql(releaseQuery(includeNotes), { owner, name, cursor }))?.repository?.releases;
     if (!Array.isArray(page?.nodes) || page.nodes.some(release =>
-      typeof release?.tag_name !== "string" || typeof release.draft !== "boolean" || !Object.hasOwn(release, "published_at")
+      typeof release?.tag_name !== "string" || typeof release.draft !== "boolean" || !Object.hasOwn(release, "published_at") ||
+      (includeNotes && release.body !== null && typeof release.body !== "string")
     )) {
       throw new Error("Incomplete GitHub repository release response");
     }
