@@ -14,7 +14,7 @@ import { createResourceExport } from "./plugin-resource-export.js";
 import { readPluginViewResource, resourceViewTarget } from "./plugin-view-resource.js";
 import { resourceCallRecoveryMessage } from "./resource-call-recovery-message.js";
 import { createResourceInputModes } from "./plugin-resource-input-modes.js";
-import { jsonFileWorkflow, mountJsonFileWorkflow } from "./json-file-workflow.js";
+import { jsonFileWorkflow, mountResourceToolWorkflow } from "./resource-tool-workflow.js";
 import { createImageMetadataResult } from "./image-metadata-result.js";
 import { createMarkdownResultDetails } from "./markdown-result-details.js";
 import { loadImageReportNoteMaterial } from "./image-report-note-material.js";
@@ -50,9 +50,9 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
   const compare = isDirectoryCompare(tool.pluginId, tool.capabilityId);
   const directoryAnalysis = diskInspector || duplicates || compare;
   const result = directoryAnalysis ? node("div", null, compare ? "directory-compare-result" : duplicates ? "duplicate-files-result" : "disk-inspector-result") : node("pre", null, "tool-result");
-  const parameters = node("div"), controls = node("div", null, "ui-toolbar"), outputs = node("div");
+  const parameters = node("div", null, "tool-resource-parameters"), controls = node("div", null, "ui-toolbar"), outputs = node("div");
   const run = button(jsonWorkflow?.action ?? "Execute tool", () => void execute()), cancel = button("Cancel tool", () => void stop());
-  if (jsonWorkflow) run.className = "ui-button ui-button--primary";
+  run.className = "ui-button ui-button--primary";
   const check = button("Stop and recover call", () => void checkStatus()); check.hidden = true;
   run.disabled = true; cancel.disabled = true; controls.append(run, cancel, check); container.append(parameters, controls, status, result, outputs);
   const required = ["loadTool", "prepareResource", "appendResource", "commitResource", "revokeResource", "invokeResource", "cancelResource", "readResource"];
@@ -178,7 +178,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
   const reportExport = directoryAnalysis && gateway.exports ? createResourceExport({
     api: gateway.exports, getTarget, isCurrent: () => valid() && directoryReport !== null,
   }) : null;
-  const preview = createResourcePreview({ container: outputs, plugin: { capabilities: [{ id: tool.capabilityId, title: tool.title }] }, executionProfile: detail.capability.executionProfile, isCurrent: valid, read,
+  const preview = createResourcePreview({ container: outputs, plugin: { capabilities: [{ id: tool.capabilityId, title: tool.title }] }, executionProfile: detail.capability.executionProfile, isCurrent: valid, read, showContext: false,
     onSave: save ? (...args) => save.open(...args) : undefined, onTransfer: transfer ? (...args) => transfer.open(...args) : undefined,
     ...(jsonWorkflow ? { saveLabel: "Save a copy…" } : {}),
     onClear: () => {
@@ -200,13 +200,14 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
     else preview.show(items, owner);
   } });
   const selectionContainer = node("div"); container.prepend(selectionContainer);
+  const sources = [selectionContainer];
   const acceptedTypes = detail.capability.resourceInputMimeTypes;
   if (!directoryAnalysis && Array.isArray(acceptedTypes) && acceptedTypes.length) {
     const types = node("p");
     types.textContent = detail.capability.executionProfile === "resource.wasi.file-digest.v1" && tool.capabilityId === "devtools.files.hash"
       ? t("Any file type") : t("Accepted file types: {types}").replace("{types}", acceptedTypes.join(", "));
     if (jsonWorkflow) selectionContainer.append(types);
-    else selectionContainer.before(types);
+    else sources.unshift(types);
   }
   const maxResources = detail.capability.resourceInputMax;
   const markdownDraftMode = detail.capability.executionProfile === "resource.wasi.markdown.v1" &&
@@ -223,9 +224,10 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
     detail.capability.executionProfile === "resource.wasi.json-file-compare.v1") ||
     (tool.pluginId === "com.zicode.devtools.json-file" &&
       detail.capability.executionProfile === "resource.wasi.json-file-transform.v1");
-  const crop = tool.pluginId === "com.zicode.devtools.image-crop" && tool.capabilityId === "devtools.image.crop" &&
-    detail.capability.executionProfile === "resource.wasi.image.crop.v1"
-    ? createImageCropSelection({ container: container.insertBefore(node("div"), parameters),
+  const cropInput = tool.pluginId === "com.zicode.devtools.image-crop" && tool.capabilityId === "devtools.image.crop" &&
+    detail.capability.executionProfile === "resource.wasi.image.crop.v1" ? node("div") : null;
+  const crop = cropInput
+    ? createImageCropSelection({ container: cropInput,
       read: (resource, offset, length, current) => read({ capabilityId: tool.capabilityId }, resource, offset, length, current),
       isCurrent: resource => valid() && reference === resource,
       onApply: area => form?.setValues(area),
@@ -250,7 +252,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
     ...selectionOptions, directoryUsage: true,
     onExplorerPreparing(value) { directoryPreparing = value; refreshReviewControls(); },
   }) : selectInputs(selectionOptions);
-  if (jsonWorkflow) mountJsonFileWorkflow({ container, source: selectionContainer, parameters, controls, status, result, outputs });
+  mountResourceToolWorkflow({ container, sources, parameters, controls, status, result, outputs, cropInput, jsonOperation: Boolean(jsonWorkflow) });
   if (!directoryAnalysis && directoryAvailable) {
     const mode = node("div", null, "ui-toolbar");
     const files = button("Files", () => switchMode("files"));
@@ -309,7 +311,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
     clearTimeout(timer); releaseStreamReport(); result.textContent = ""; metadataResult?.clear(); manifestReview?.clear(); preview.clear();
     cancel.disabled = false; refreshReviewControls(); status.textContent = t("Running…");
     const current = () => valid() && reference === access;
-    const stopProgress = streamProgress(container,
+    const stopProgress = streamProgress(outputs,
       () => nativeStream.progress(target.workspaceId, chosen.owner, chosen.grantId), chosen, current);
     let reply;
     try {
@@ -400,7 +402,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
         : compare ? "Folder comparison finished."
         : duplicates ? "Duplicate file check finished."
         : diskInspector ? "Directory usage analysis finished."
-        : "Tool finished. Review the result and save any output files explicitly.");
+        : "Tool completed");
       try { if (response.result?.ok !== false) await onSuccess(response); } catch { if (valid()) status.textContent = t("Tool completed, but history could not be saved."); }
       const verify = async () => {
         if (!valid() || running || reference !== access) return;

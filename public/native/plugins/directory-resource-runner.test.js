@@ -716,7 +716,10 @@ describe("directory-owned resource execution", () => {
     const execute = f.button("Format JSON file");
     expect(document.querySelector('[aria-label="Source file"]').contains(input)).toBe(true);
     expect(document.querySelector('[aria-label="JSON file operation"]').contains(execute)).toBe(true);
-    expect(document.querySelector('[aria-label="Result and save"]').querySelector("button")).toBeNull();
+    const output = document.querySelector('[aria-label="Result and save"]');
+    expect(output.previousElementSibling.contains(input)).toBe(true);
+    expect(output.querySelector(".tool-detail-empty").textContent).toBe("Run the tool to see the result.");
+    expect(output.querySelector("button")).toBeNull();
     expect(execute.disabled).toBe(true);
 
     pick();
@@ -782,6 +785,8 @@ describe("directory-owned resource execution", () => {
     await vi.waitFor(() => expect(f.button("Preview Formatted JSON")).toBeTruthy());
     const output = document.querySelector('[aria-label="Result and save"]');
     expect(output.textContent).not.toContain("sourceByteCounts");
+    expect(output.textContent).not.toContain("Studio · Output files");
+    expect(output.contains(f.button("Save a copy…"))).toBe(true);
     expect(f.gateway.readResource).not.toHaveBeenCalled();
     expect(f.gateway.prepareResourceSave).not.toHaveBeenCalled();
     f.button("Preview Formatted JSON").click();
@@ -991,7 +996,7 @@ describe("directory-owned resource execution", () => {
     f.gateway.invokeResource.mockImplementation(async (...args) => ({ ...await original(...args), result: { ok: false, error: { code: "INVALID_INPUT" } } }));
     f.button("Execute tool").click(); await vi.waitFor(() => expect(document.querySelector(".tool-result").textContent).toContain("INVALID_INPUT"));
     expect(document.body.textContent).toContain("Tool reported an error. Inputs are kept and no result was saved.");
-    expect(document.body.textContent).not.toContain("Tool finished. Review the result and save any output files explicitly.");
+    expect(document.querySelector(".tool-resource-output [role=status]").textContent).not.toContain("Tool completed");
     expect(f.button("Execute tool").disabled).toBe(false);
     expect(f.onSuccess).not.toHaveBeenCalled();
   });
