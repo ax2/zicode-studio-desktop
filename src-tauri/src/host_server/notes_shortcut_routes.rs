@@ -130,10 +130,17 @@ impl Request {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Reply {
+    shortcuts: Shortcuts,
+    legacy_accepted: bool,
+}
+
 async fn handle(
     State(state): State<Arc<HostState>>,
-    Json(request): Json<Request>,
-) -> Result<Json<Shortcuts>, ApiError> {
+    Json(mut request): Json<Request>,
+) -> Result<Json<Reply>, ApiError> {
     if !request.valid() {
         return Err(plugin_api_error(
             StatusCode::BAD_REQUEST,
@@ -141,8 +148,16 @@ async fn handle(
             "Invalid note shortcuts",
         ));
     }
-    let write = request.legacy.is_some() || !matches!(request.action, Action::Read);
-    ensure_notes_authorized(&state, &request.scene_id, write)?;
+    let edit = !matches!(request.action, Action::Read);
+    ensure_notes_authorized(&state, &request.scene_id, edit)?;
+    let legacy_accepted = request
+        .legacy
+        .as_ref()
+        .is_some_and(|legacy| !legacy.recent.is_empty() || !legacy.pinned.is_empty())
+        && (edit || ensure_notes_authorized(&state, &request.scene_id, true).is_ok());
+    if !legacy_accepted {
+        request.legacy = None;
+    }
     state
         .data
         .workspace_root_path(&request.workspace_id)
@@ -162,7 +177,10 @@ async fn handle(
         .await
         .map_err(|_| unavailable())?
         .map_err(|_| unavailable())?;
-    Ok(Json(shortcuts))
+    Ok(Json(Reply {
+        shortcuts,
+        legacy_accepted,
+    }))
 }
 
 fn unavailable() -> ApiError {
@@ -182,6 +200,11 @@ fn update(
         "CREATE TABLE IF NOT EXISTS shortcut_scopes (
             scene TEXT NOT NULL, workspace TEXT NOT NULL, record TEXT NOT NULL,
             PRIMARY KEY (scene, workspace)
+        );
+        CREATE TABLE IF NOT EXISTS pinned_legacy_exclusions (
+            scene TEXT NOT NULL, workspace TEXT NOT NULL,
+            notebook TEXT NOT NULL, note TEXT NOT NULL,
+            PRIMARY KEY (scene, workspace, notebook, note)
         )",
     )?;
     // Turn a read/import or an edit into one atomic change across windows.
@@ -211,11 +234,58 @@ fn update(
             changed = true;
         }
         if !stored.pinned_migrated && !legacy.pinned.is_empty() {
-            stored.shortcuts.pinned.extend(legacy.pinned);
+            let mut excluded = transaction.prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM pinned_legacy_exclusions
+                 WHERE scene = ?1 AND workspace = ?2 AND notebook = ?3 AND note = ?4)",
+            )?;
+            for note in legacy.pinned {
+                let was_unpinned: bool = excluded.query_row(
+                    params![
+                        request.scene_id,
+                        request.workspace_id,
+                        note.notebook_id,
+                        note.id
+                    ],
+                    |row| row.get(0),
+                )?;
+                if !was_unpinned {
+                    stored.shortcuts.pinned.push(note);
+                }
+            }
             deduplicate(&mut stored.shortcuts.pinned, PINNED_LIMIT);
+            transaction.execute(
+                "DELETE FROM pinned_legacy_exclusions WHERE scene = ?1 AND workspace = ?2",
+                key,
+            )?;
             stored.pinned_migrated = true;
             changed = true;
         }
+    }
+    match &request.action {
+        Action::Toggle {
+            note,
+            pinned: false,
+        } if !stored.pinned_migrated => {
+            // An unpin before the old origin becomes accessible suppresses
+            // only that reference, including its notebook identity.
+            transaction.execute(
+                "INSERT OR IGNORE INTO pinned_legacy_exclusions (scene, workspace, notebook, note)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    request.scene_id,
+                    request.workspace_id,
+                    note.notebook_id,
+                    note.id
+                ],
+            )?;
+        }
+        Action::Clear { list: List::Pinned } if !stored.pinned_migrated => {
+            transaction.execute(
+                "DELETE FROM pinned_legacy_exclusions WHERE scene = ?1 AND workspace = ?2",
+                key,
+            )?;
+        }
+        _ => {}
     }
     changed |= stored.apply(request.action);
     if changed {
@@ -274,8 +344,6 @@ impl Stored {
                     self.shortcuts.pinned.insert(0, note);
                     deduplicate(&mut self.shortcuts.pinned, PINNED_LIMIT);
                 } else {
-                    // An old source should never undo an explicit unpin.
-                    self.pinned_migrated = true;
                     self.shortcuts.pinned.retain(|reference| reference != &note);
                 }
             }

@@ -26,9 +26,15 @@ export function createDesktopShortcutRepository(
     const [sceneId, workspaceId] = pair as [string, string];
     // The old copy stays intact. A failed read or Host write is eligible for
     // retry; the Host handles idempotency even across separate windows.
-    const previous = migrated.has(scope) ? undefined : await legacy.read(scope).catch(() => undefined);
-    const result = parseNoteShortcuts(await request(sceneId, workspaceId, action, previous));
-    if (previous) migrated.add(scope);
+    const source = migrated.has(scope) ? undefined : await legacy.read(scope).catch(() => undefined);
+    const previous = source && (source.recent.length || source.pinned.length) ? source : undefined;
+    const reply = await request(sceneId, workspaceId, action, previous) as {
+      shortcuts?: unknown;
+      legacyAccepted?: unknown;
+    } | null;
+    if (typeof reply?.legacyAccepted !== "boolean") throw new Error("Invalid shortcut storage response");
+    const result = parseNoteShortcuts(reply.shortcuts);
+    if (source && (!previous || reply.legacyAccepted)) migrated.add(scope);
     return result;
   }
   return { read: (scope) => run(scope, { kind: "read" }), change: run };

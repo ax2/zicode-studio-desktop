@@ -22,6 +22,11 @@ async fn request(
     status: StatusCode,
     authorized: bool,
 ) -> Value {
+    let has_legacy = ["recent", "pinned"].into_iter().any(|list| {
+        body["legacy"][list]
+            .as_array()
+            .is_some_and(|values| !values.is_empty())
+    });
     let mut request = client.post(format!("{}{PATH}", host.origin())).json(&body);
     if authorized {
         request = request.header("x-zicode-desktop-token", host.desktop_token());
@@ -30,6 +35,10 @@ async fn request(
     let actual = response.status();
     let reply: Value = response.json().await.unwrap();
     assert_eq!(actual, status, "{reply}");
+    if status == StatusCode::OK {
+        assert_eq!(reply["legacyAccepted"], json!(has_legacy));
+        return reply["shortcuts"].clone();
+    }
     reply
 }
 
@@ -78,6 +87,13 @@ async fn notes_shortcut_routes_share_atomic_scope_across_two_host_ports() {
         request(&client, &one, read.clone(), StatusCode::OK, true).await,
         empty
     );
+
+    let mut empty_legacy = read.clone();
+    empty_legacy["legacy"] = empty.clone();
+    assert_eq!(
+        request(&client, &one, empty_legacy, StatusCode::OK, true).await,
+        empty
+    );
     let initial = request(&client, &one, legacy.clone(), StatusCode::OK, true).await;
     assert_eq!(initial["pinned"], json!([original]));
     assert_eq!(initial["recent"], json!([original]));
@@ -112,6 +128,30 @@ async fn notes_shortcut_routes_share_atomic_scope_across_two_host_ports() {
         .await,
         empty
     );
+    // After suppressing A on a new origin, migrate a different notebook's
+    // legacy reference to the same note ID without resurrecting A.
+    for pinned in [true, false] {
+        request(
+            &client,
+            &two,
+            payload(
+                SECOND,
+                json!({ "kind": "toggle", "note": original, "pinned": pinned }),
+            ),
+            StatusCode::OK,
+            true,
+        )
+        .await;
+    }
+    let mut other_legacy = payload(SECOND, json!({ "kind": "read" }));
+    other_legacy["legacy"] = json!({ "version": 1, "recent": [], "pinned": [original, copy] });
+    let recovered = request(&client, &one, other_legacy.clone(), StatusCode::OK, true).await;
+    assert_eq!(recovered["pinned"], json!([copy]));
+    assert_eq!(
+        request(&client, &two, other_legacy, StatusCode::OK, true).await,
+        recovered
+    );
+
     let unknown = request(
         &client,
         &two,
