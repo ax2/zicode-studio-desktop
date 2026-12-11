@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { MailReadingLayout } from "./MailInboxLayout";
 import { t } from "../../shared/i18n";
 import {AlibabaInbox, type AlibabaActivity} from "./AlibabaInbox";
 import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
@@ -15,6 +16,12 @@ export type Invoke=<T>(request:Record<string,unknown>)=>Promise<T>;
 type AttachmentRefresh = { account: string; id: string; revision: number; receiptError?: string };
 type GmailAuthorization = GmailAccess & { revision: number; loss?: GmailGrantLoss };
 type AlibabaAuthorization = { configured?: boolean; revision: number; readRejected: boolean; connection?: MailConnection };
+type MailPane = "inbox" | "search" | "drafts";
+const readingLayoutKey = "studio.mail.readingLayout";
+function readReadingLayout(): MailReadingLayout {
+  try { return localStorage.getItem(readingLayoutKey) === "rows" ? "rows" : "columns"; }
+  catch { return "columns"; }
+}
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
   mail_attachment_read: "Could not read the selected file. Check its location and permissions.",
@@ -34,13 +41,17 @@ function localMailError(reason: unknown) {
   return t(code ? localMailErrors[code] : "Could not access local mail data.");
 }
 
-export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
-  invoke:Invoke;transport?:Invoke;gmailTransport?:Invoke;preferencesTransport?:Invoke;
+export function Mail({invoke,transport,gmailTransport,preferencesTransport,navigationTarget}:{
+  invoke:Invoke;transport?:Invoke;gmailTransport?:Invoke;preferencesTransport?:Invoke;navigationTarget?:HTMLElement;
 }) {
   const [accounts,setAccounts]=useState<MailAccount[]>([]), [account,setAccount]=useState("");
   // Opening a reply can switch the draft account while the same search stays open.
   const [searchVersion, setSearchVersion] = useState(0);
   const [view, setView] = useState<"mail" | "accounts" | "settings">("mail");
+  const [pane, setPane] = useState<MailPane>("inbox");
+  const [readingLayout, setReadingLayout] = useState(readReadingLayout);
+  const searchPane = useRef<HTMLDivElement>(null);
+  const focusPane = useRef<MailPane | null>(null);
   const preferences = useMailPreferences(preferencesTransport);
   const [drafts,setDrafts]=useState<Draft[]>([]), [edit,setEdit]=useState<Draft>(blank);
   const [dirty,setDirty]=useState(false),[busy,setBusy]=useState(true),[error,setError]=useState("");
@@ -126,6 +137,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
   function openReply(draft:Draft){
     setDrafts(old=>[draft,...old.filter(item=>item.id!==draft.id)]);
     setEdit(draft);setDirty(false);
+    setPane("drafts");
     focusReply.current=draft.id;
   }
   async function replyFromCache(id:string, create:()=>Promise<Draft>, isCurrent:()=>boolean){
@@ -148,6 +160,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
     setBusy(true);
     setError("");
     setView("mail");
+    setPane("inbox");
     setAccounts([]);
     setAccount("");
     setDrafts([]);
@@ -233,6 +246,26 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
       button.isConnected && !button.matches(":disabled") ? button : addAttachmentButton.current;
     if (next && doc.activeElement !== next) next.focus();
   }, [account, edit.id, attachmentRefresh, busy, mailBusy]);
+  useLayoutEffect(() => {
+    if (view !== "mail" || focusPane.current !== pane) return;
+    focusPane.current = null;
+    if (pane === "search") searchPane.current?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
+    if (pane === "drafts") composeBody.current?.focus();
+  }, [pane, view]);
+
+  function togglePane(next: "search" | "drafts") {
+    const target = pane === next ? "inbox" : next;
+    focusPane.current = target;
+    setPane(target);
+  }
+
+  function changeReadingLayout(next: MailReadingLayout) {
+    setReadingLayout(next);
+    try { localStorage.setItem(readingLayoutKey, next); }
+    catch { /* The current mail view remains usable when storage is unavailable. */ }
+  }
+
+  const openInbox = useCallback(() => setPane("inbox"), []);
   const discard=async()=>!dirty||await window.confirm(t("Discard unsaved draft changes?"));
   async function switchAccount(id: string, change?: MailDirectoryChange) {
     const target = accounts.find(row => row.id === id);
@@ -243,6 +276,12 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
       const next = target.directory?.expanded === false ? { ...change, expanded: true } : change;
       await load(id, isCurrent, undefined, next);
       switched = isCurrent();
+      if (switched) {
+        openInbox();
+        navigationTarget?.ownerDocument.dispatchEvent(new CustomEvent("zicode:function-area-request", {
+          detail: { open: false },
+        }));
+      }
     });
     return switched;
   }
@@ -265,6 +304,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
   function openManagedMailbox(id: string, authorization = false) {
     const open = () => {
       closeAccountManagement();
+      openInbox();
       if (authorization) setFocusAuthorization(id);
     };
     if (id === account) {
@@ -405,10 +445,18 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
   const canDownloadFromCurrent = gmail
     ? observedReadAccess.get(account) === true
     : alibaba ? passwordOwner === account && !alibabaAuthorization?.readRejected : undefined;
-  return <section className="mail-local">
+  const inWorkspace = navigationTarget !== undefined;
+  const showInbox = !inWorkspace || pane === "inbox";
+  return <section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
     <header className="ui-toolbar mail-header">
       <h2>{t("Mail")}</h2>
       <div className="ui-toolbar mail-header-actions">
+        {inWorkspace && view === "mail" && account && <>
+          <button className="ui-button ui-button--primary" type="button" aria-pressed={pane === "drafts"}
+            onClick={() => togglePane("drafts")}>{t("Mail drafts")}</button>
+          <button className="ui-button ui-button--secondary" type="button" aria-pressed={pane === "search"}
+            onClick={() => togglePane("search")}>{t("Search")}</button>
+        </>}
         <button
           className="ui-button ui-button--secondary"
           type="button"
@@ -422,6 +470,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
           disabled={preferences.phase === "saving" || (view === "accounts" && busy)}
           onClick={() => setView(previous => previous === "settings" ? "mail" : "settings")}
         >{t(view === "settings" ? "Back to mail" : "Mail settings")}</button>}
+        {inWorkspace && view === "mail" && showInbox && (gmail || alibaba) &&
+          <MailLayoutControls layout={readingLayout} onChange={changeReadingLayout} />}
       </div>
     </header>
     {view === "accounts" && <MailAccountManagement
@@ -432,11 +482,15 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
       busy={accountSwitchBlocked} addingBlocked={busy || mailBusy} onOpen={openManagedMailbox} onAdd={addManagedAccount} onAction={manageAccount}
     />}
     {view === "settings" && <MailSettings preferences={preferences} />}
-    <div hidden={view !== "mail"} ref={mailBody}>
+    <div className="mail-workspace-body" hidden={view !== "mail"} ref={mailBody}>
+    <div className="mail-workspace-search" ref={searchPane} hidden={inWorkspace && pane !== "search"}>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy}/>}
+    </div>
+    <div className="mail-workspace-inbox" hidden={!showInbox}>
     <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}
+      navigationTarget={navigationTarget} navigationHidden={view !== "mail"}
       onSelect={switchAccount} onChange={(id, change) => changeDirectory(change, undefined, id)}
       connection={({ id, provider }) => {
         const grant = gmailAuthorizations.get(id), credential = alibabaAuthorizations.get(id);
@@ -445,13 +499,17 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
       }}>
     {!alibaba&&!gmail&&<p>{t("Local drafts only. No mailbox is connected.")}</p>}
     {!preferences.initializing&&gmail&&owner&&<GmailInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} address={owner.address} label={directory.current} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
+      readingLayout={readingLayout} onOpenFolder={openInbox}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked} {...preferences.inbox}/>}
     {!preferences.initializing&&alibaba&&<AlibabaInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
+      readingLayout={readingLayout} onOpenFolder={openInbox}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       onConfigured={reportAlibabaCredential} readRejected={alibabaAuthorization?.readRejected} onReadRejection={reportAlibabaReadRejection}
       onReply={openReply} draftBusy={draftBlocked} {...preferences.inbox}/>}
     </MailAccountTree>
+    </div>
+    <div className="mail-workspace-drafts" hidden={inWorkspace && pane !== "drafts"}>
     {account&&draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
       <p role="alert">{t("Could not load this account’s saved drafts.")}</p>
       <button className="ui-button" type="button" onClick={()=>void run(isCurrent=>load(account,isCurrent))}>{t("Reload drafts")}</button>
@@ -484,18 +542,45 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport}:{
       await invoke({kind:"delete",account,id:edit.id,revision:edit.revision});setDrafts(old=>old.filter(item=>item.id!==edit.id));setEdit(blank());setDirty(false);
     })}}>{t("Delete draft")}</button>}</fieldset>}
     </div>
+    </div>
     {error&&<p role="alert">{error}</p>}</section>;
 }
+function MailLayoutControls({ layout, onChange }: {
+  layout: MailReadingLayout;
+  onChange: (next: MailReadingLayout) => void;
+}) {
+  return <fieldset className="ui-toolbar mail-layout-controls" aria-label={t("Mail reading layout")}>
+    <button className="ui-icon-button" type="button" aria-label={t("Side-by-side mail panes")}
+      title={t("Side-by-side mail panes")} aria-pressed={layout === "columns"} onClick={() => onChange("columns")}>
+      <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <rect x="2.5" y="3.5" width="15" height="13" rx="1.5" /><path d="M8 4v12" />
+      </svg>
+    </button>
+    <button className="ui-icon-button" type="button" aria-label={t("Stacked mail panes")}
+      title={t("Stacked mail panes")} aria-pressed={layout === "rows"} onClick={() => onChange("rows")}>
+      <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <rect x="2.5" y="3.5" width="15" height="13" rx="1.5" /><path d="M3 9h14" />
+      </svg>
+    </button>
+  </fieldset>;
+}
+
 export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke) {
   let root:Root|null=null;
   let mount:HTMLElement|null=null;
+  let navigationTarget:HTMLElement|undefined;
   return {
+    renderNavigation(el:HTMLElement){
+      navigationTarget ??= document.createElement("div");
+      navigationTarget.className = "mail-workspace-navigation";
+      if (navigationTarget.parentElement !== el) el.append(navigationTarget);
+    },
     renderContent(el:HTMLElement){
       if(!mount){mount=document.createElement("div");mount.className="plugin-app-mount";root=createRoot(mount)}
       if(mount.parentNode!==el)el.append(mount);
-      root?.render(<Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke}/>);
+      root?.render(<Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget}/>);
     },
-    deactivate(){},destroy(){root?.unmount();root=null;mount?.remove();mount=null},
+    deactivate(){},destroy(){root?.unmount();root=null;mount?.remove();mount=null;navigationTarget?.remove();navigationTarget=undefined},
     handlesCommand(id:string){return id==="mail.open"},executeCommand(){},async refresh(){},async setTarget(){}
   };
 }

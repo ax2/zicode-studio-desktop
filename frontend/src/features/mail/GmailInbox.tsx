@@ -1,7 +1,7 @@
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
-import { loadedUnreadCount, MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
+import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import { MailDraftActions, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -65,13 +65,15 @@ export function gmailError(e: unknown): string {
     default:return t("Mail operation failed. Check the account and try again.");
   }
 }
-export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded}:{
+export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder}:{
   id:string;address:string;label:string;setLabel:(label:string)=>void;invoke:Invoke;onGrant:(access: GmailAccess, authorized?: boolean) => void;
   onGrantLost:(loss:GmailGrantLoss)=>void;onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;autoDownloadMessageBody?:boolean;
   pageSize?: number; showMessageSnippet?: boolean;
   collapsedBranches?: readonly string[]; onCollapsedChange?: (collapsed: readonly string[]) => void;
   onDirectoryCleared?: (generation?: number | null) => void;
   embedded?: boolean;
+  readingLayout?: MailReadingLayout;
+  onOpenFolder?: () => void;
 }) {
   const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
   const [clientId, setClientId] = useState("");
@@ -541,19 +543,20 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           setNotice(t(r.revoked?"Gmail disconnected.":"Disconnected on this device. Review Google account permissions to confirm revocation."))
         })}/>
     </fieldset>;
-  return <section aria-label={embedded ? undefined : t("Gmail inbox")}>
+  return <section className={embedded ? "mail-embedded-inbox" : undefined} aria-label={embedded ? undefined : t("Gmail inbox")}>
     {!embedded && authorization}
     {busy==="connect"&&<div role="status"><p>{t("Complete authorization in your browser. No email will be sent.")}</p><button className="ui-button" type="button" ref={cancelOperation} onClick={()=>void cancel()}>{t("Cancel sign-in")}</button></div>}
     {busy === "refresh" && <div role="status">
       <button className="ui-button" type="button" ref={cancelOperation} onClick={() => void cancel()}>{t("Cancel Gmail refresh")}</button>
     </div>}
-    <fieldset disabled={Boolean(busy)}><legend>{t("Inbox")}</legend>
+    <fieldset className="mail-inbox-frame" disabled={Boolean(busy)}><legend>{t("Inbox")}</legend>
       <MailInboxLayout
-        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="gmail" label={t("Gmail label")} directories={labels} current={label} onSelect={id => load(false, null, id)} keepCurrent={Boolean(page) || cachedLabelsFailed} disabled={Boolean(busy)} unreadCount={loadedUnreadCount(page?.items)}>
-          <button className="ui-button" type="button" disabled={!grant.read} onClick={refreshLabels}>{t("Refresh Gmail labels")}</button>
+        layout={readingLayout}
+        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="gmail" label={t("Gmail label")} directories={labels} current={label} onSelect={id => { onOpenFolder?.(); load(false, null, id); }} keepCurrent={Boolean(page) || cachedLabelsFailed} disabled={Boolean(busy)} unreadCount={loadedUnreadCount(page?.items)}>
+          <button className="ui-button" type="button" disabled={!grant.read} data-keep-function-area-open onClick={refreshLabels}>{t("Refresh Gmail labels")}</button>
           {cachedLabelsFailed && <>
             <p role="status">{t("Could not read saved Gmail labels.")}</p>
-            <button className="ui-button" type="button" onClick={retryCachedLabels}>{t("Retry saved Gmail labels")}</button>
+            <button className="ui-button" type="button" data-keep-function-area-open onClick={retryCachedLabels}>{t("Retry saved Gmail labels")}</button>
           </>}
         </MailboxDirectory>}
         messages={openReader => <>

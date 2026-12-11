@@ -7,22 +7,35 @@ export function setupLazyBuiltinContent({
   loadingText = "Loading…",
   failureText = "Plugin view could not be loaded",
   commandId,
+  hasNavigation = false,
 }) {
   let application;
   let loading;
   let activeContainer;
+  let navigationContainer;
   let generation = 0;
   let destroyed = false;
 
-  function deactivate() {
+  function clearContentRequest() {
     generation += 1;
     activeContainer = undefined;
     application?.deactivate?.();
   }
 
+  function deactivate() {
+    clearContentRequest();
+    navigationContainer = undefined;
+  }
+
+  function renderNavigation(container) {
+    if (destroyed) return;
+    navigationContainer = container;
+    application?.renderNavigation?.(container);
+  }
+
   function renderContent(container) {
     if (destroyed) return;
-    deactivate();
+    clearContentRequest();
     activeContainer = container;
     const request = generation;
     const isCurrent = () => !destroyed && request === generation;
@@ -45,6 +58,7 @@ export function setupLazyBuiltinContent({
       .then((module) => {
         if (!isCurrent()) return;
         application ??= setup(module);
+        if (navigationContainer) application.renderNavigation?.(navigationContainer);
         status.remove();
         application.renderContent(container);
       })
@@ -66,6 +80,7 @@ export function setupLazyBuiltinContent({
 
   return {
     renderContent,
+    ...(hasNavigation && { renderNavigation }),
     deactivate,
     handlesCommand(id) {
       return commandId !== undefined && id === commandId;
@@ -81,6 +96,7 @@ export function setupLazyBuiltinContent({
       destroyed = true;
       generation += 1;
       activeContainer = undefined;
+      navigationContainer = undefined;
       application?.destroy?.();
       application = undefined;
     },

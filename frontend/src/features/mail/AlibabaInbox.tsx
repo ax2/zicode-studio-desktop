@@ -1,7 +1,7 @@
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
-import { type DirectoryEntry, loadedUnreadCount, MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
+import { type DirectoryEntry, loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import type { MailConnection } from "./MailAccountManagement";
 import {MailDisconnect} from "./MailDisconnect";
 import { MailDraftActions, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
@@ -76,7 +76,7 @@ export function mailError(error:unknown) {
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
 }
-export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded}:{
+export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder}:{
   id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
   onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean,connection?:MailConnection)=>void;onBusy:(activity:AlibabaActivity)=>void;
   readRejected?:boolean;onReadRejection?:(rejected:boolean)=>void;autoDownloadMessageBody?:boolean;
@@ -84,6 +84,8 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   collapsedBranches?: readonly string[]; onCollapsedChange?: (collapsed: readonly string[]) => void;
   onDirectoryCleared?: (generation?: number | null) => void;
   embedded?: boolean;
+  readingLayout?: MailReadingLayout;
+  onOpenFolder?: () => void;
 }) {
   const [folders,setFolders]=useState<Folder[]>([]);
   const [savedFoldersState, setSavedFoldersState] = useState<"failed" | "empty" | null>(null);
@@ -409,15 +411,16 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           })}/>
       </form>
     </fieldset>;
-  return <section aria-label={embedded ? undefined : t("Alibaba Mail inbox")}>
+  return <section className={embedded ? "mail-embedded-inbox" : undefined} aria-label={embedded ? undefined : t("Alibaba Mail inbox")}>
     {!embedded && authorization}
-    <fieldset disabled={busy}><legend>{t("Inbox")}</legend>
+    <fieldset className="mail-inbox-frame" disabled={busy}><legend>{t("Inbox")}</legend>
       <MailInboxLayout
-        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => load(false, null, id)} keepCurrent disabled={busy} unreadCount={loadedUnreadCount(page?.messages)}>
-          <button className="ui-button" type="button" disabled={!canReadFromServer} onClick={refreshFolders}>{t("Refresh folder list")}</button>
+        layout={readingLayout}
+        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => { onOpenFolder?.(); load(false, null, id); }} keepCurrent disabled={busy} unreadCount={loadedUnreadCount(page?.messages)}>
+          <button className="ui-button" type="button" disabled={!canReadFromServer} data-keep-function-area-open onClick={refreshFolders}>{t("Refresh folder list")}</button>
           {savedFoldersState === "failed" && <>
             <p role="status">{t("Could not read saved IMAP folders.")}</p>
-            <button className="ui-button" type="button" onClick={retrySavedFolders}>{t("Retry saved IMAP folders")}</button>
+            <button className="ui-button" type="button" data-keep-function-area-open onClick={retrySavedFolders}>{t("Retry saved IMAP folders")}</button>
           </>}
           {savedFoldersState === "empty" && <p role="status">{t("No additional IMAP folders are saved on this device.")}</p>}
         </MailboxDirectory>}
