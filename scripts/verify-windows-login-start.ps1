@@ -73,6 +73,8 @@ $desktop = [IntPtr]::Zero
 $primary = $null
 $secondary = $null
 $client = $null
+$process = $null
+$debug = $null
 $installationOwned = $false
 $scriptPath = Join-Path $PSScriptRoot 'verify-windows-login-start.mjs'
 try {
@@ -95,6 +97,7 @@ try {
       (Get-Process zicode-studio-desktop -ErrorAction SilentlyContinue)) { throw 'Expected a fresh disposable Studio account' }
   Check-AbsentRegistration
   . "$PSScriptRoot/windows-notes-restart-platform.ps1"
+  . "$PSScriptRoot/windows-installed-login-webview.ps1"
   $desktop = [Issue64Gui]::CreateDesktop($desktopName, [IntPtr]::Zero, [IntPtr]::Zero, 0, 0x1ff, [IntPtr]::Zero)
   if ($desktop -eq [IntPtr]::Zero) { throw 'Could not create the private test desktop' }
 
@@ -128,30 +131,42 @@ try {
   foreach ($name in 'USERPROFILE','APPDATA','LOCALAPPDATA') {
     $normalEnvironment += "$name=$([Environment]::GetEnvironmentVariable($name))"
   }
+  if (Test-Path -LiteralPath $normalData) { throw 'The installed login profile already existed before Studio started' }
   $primary = [StudioNotesCandidateProcess]::StartInstalled($exe, $false, $installed, $desktopName, $normalEnvironment)
   $client = New-NotesLoopbackClient
   $process = [Diagnostics.Process]::GetProcessById($primary.Id)
-  try {
-    if ([Issue64Gui]::Image($primary.Handle) -ine $exe) { throw 'Started a different Studio image' }
-    $deadline = [DateTime]::UtcNow.AddSeconds(65)
-    do {
-      if ($process.HasExited) { throw 'Normal Studio process exited before its main window was ready' }
-      $origin = Find-InstalledStartupHost $process $client
-      $debug = Find-InstalledWebViewDebugger $normalData 'webview'
-      if ($origin -and $debug) {
-        $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $debug.Port)
-        if (!$listeners.Count -or ($listeners | Where-Object { !$primary.OwnsProcess([uint32]$_.OwningProcess) })) {
-          throw 'The loopback debugger does not belong to the owned installed application'
-        }
-        break
-      }
-      Start-Sleep -Milliseconds 250
-    } while ([DateTime]::UtcNow -lt $deadline)
-  } finally { $process.Dispose() }
+  if ([Issue64Gui]::Image($primary.Handle) -ine $exe -or !$primary.OwnsProcess([uint32]$process.Id)) {
+    throw 'Started a different or unowned installed Studio process'
+  }
+  $appStartedUtc = $process.StartTime.ToUniversalTime()
+  $deadline = [DateTime]::UtcNow.AddSeconds(65)
+  do {
+    if ($process.HasExited) { throw 'Normal Studio process exited before its main window was ready' }
+    $origin = Find-InstalledStartupHost $process $client
+    if ($origin) {
+      $debug = Find-StudioLoginDebugger $normalData $appStartedUtc
+      if ($debug) { break }
+    }
+    Start-Sleep -Milliseconds 250
+  } while ([DateTime]::UtcNow -lt $deadline)
   if (!$origin -or !$debug) { throw 'The normal installed Host and its owned WebView were not ready' }
+  $report.debugger = [ordered]@{
+    processId = $debug.processId
+    jobMember = $primary.OwnsProcess($debug.processId)
+    freshProfileVerified = $true
+    exited = $false
+  }
 
   function Invoke-Phase([string]$Phase) {
-    $observed = bun $scriptPath $Phase $debug.AbsoluteUri $origin.AbsoluteUri | ConvertFrom-Json -AsHashtable
+    if ($process.HasExited -or (Find-InstalledStartupHost $process $client) -ne $origin) {
+      throw 'The tested installed process no longer owns the verified Host endpoint'
+    }
+    $current = Find-StudioLoginDebugger $normalData $appStartedUtc
+    if (!$current -or $current.processId -ne $debug.processId -or
+        $current.startedUtc -ne $debug.startedUtc -or $current.endpoint -ne $debug.endpoint) {
+      throw 'The installed WebView debugger changed before the Settings probe'
+    }
+    $observed = bun $scriptPath $Phase $debug.endpoint.AbsoluteUri $origin.AbsoluteUri | ConvertFrom-Json -AsHashtable
     if ($observed['phase'] -cne $Phase) { throw 'Installed Settings probe returned unrelated evidence' }
   }
   Invoke-Phase 'enable'
@@ -195,6 +210,7 @@ try {
 } finally {
   try {
     if ($client) { $client.Dispose() }
+    if ($process) { $process.Dispose() }
     foreach ($child in @($secondary, $primary)) {
       if (!$child) { continue }
       try { if ($child.Stop($desktop) -ne 0) { throw 'Owned Studio processes did not stop' } }
@@ -214,6 +230,20 @@ try {
       if ((Test-Path -LiteralPath "HKCU:\$uninstallKey") -or (Test-Path -LiteralPath $exe)) {
         throw 'Uninstall did not clear the owned runner registration and application'
       }
+    }
+    if ($debug) {
+      # The WebView2 browser process may live outside our Job. Observe its own
+      # exit after the owned app stops; no independent process is terminated.
+      $deadline = [DateTime]::UtcNow.AddSeconds(15)
+      do {
+        $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($debug.processId)"
+        if (!$owner -or ($owner.CreationDate -and ([DateTime]$owner.CreationDate).ToUniversalTime() -ne $debug.startedUtc)) {
+          $report.debugger.exited = $true
+          break
+        }
+        Start-Sleep -Milliseconds 250
+      } while ([DateTime]::UtcNow -lt $deadline)
+      if (!$report.debugger.exited) { throw 'The verified WebView did not exit after Studio stopped' }
     }
   } catch {
     $report.status = 'failed'
