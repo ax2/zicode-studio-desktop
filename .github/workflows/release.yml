@@ -86,7 +86,7 @@ jobs:
 
       - name: Preserve fixed matrix tool
         shell: bash
-        run: cp scripts/release-build-matrix.mjs scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs "$RUNNER_TEMP/"
+        run: cp scripts/release-build-matrix.mjs scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs scripts/release-issue-policy.mjs "$RUNNER_TEMP/"
 
       - name: Preserve pinned Windows release observer
         if: ${{ (inputs.platform || 'windows') != 'macos-intel' }}
@@ -95,7 +95,7 @@ jobs:
         run: |
           cp scripts/observe-windows-release-tests.mjs scripts/windows-release-baseline.mjs \
             scripts/windows-release-test-plan.mjs scripts/windows-release-version-metadata.mjs \
-            scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs \
+            scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs scripts/release-issue-policy.mjs \
             scripts/strict-json-keys.mjs scripts/release-repository.json "$RUNNER_TEMP/"
 
       - name: Checkout release tag
@@ -229,7 +229,7 @@ jobs:
             scripts/windows-release-test-commands.mjs scripts/observe-windows-release-tests.mjs \
             scripts/windows-release-baseline.mjs scripts/windows-release-test-plan.mjs \
             scripts/windows-release-version-metadata.mjs scripts/strict-json-keys.mjs \
-            scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs \
+            scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs scripts/release-issue-policy.mjs \
             scripts/release-repository.json \
             "$RUNNER_TEMP/studio-release-verifier/"
 

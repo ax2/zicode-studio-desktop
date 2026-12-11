@@ -1,6 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { deliveryExclusion, ISSUE_MINIMUM, publishedCompletionIssues } from "./release-issue-policy.mjs";
+
+const repository = "ax2/zicode-studio-desktop";
 
 function isLaterMilestone(milestone, tag) {
   const numberedVersion = /^v(\d+\.\d+\.\d+)(?:-[\w.-]+)?$/;
@@ -27,7 +30,7 @@ export function assertBaseNotes(notes) {
   }
 }
 
-export function render(notes, plan, issues, tag) {
+export function render(notes, plan, issues, tag, { publish = false, releases = [] } = {}) {
   assertBaseNotes(notes);
   if (!Array.isArray(plan.milestones) || !plan.milestones.length || !Array.isArray(plan.known)
       || !Array.isArray(plan.extraCompleted) || !plan.exclude || Array.isArray(plan.exclude))
@@ -36,8 +39,19 @@ export function render(notes, plan, issues, tag) {
   const done = i => i?.state === "closed" && i.state_reason === "completed";
   for (const id of plan.extraCompleted) if (!done(byId.get(id))) throw Error("Not completed: "+id);
   for (const [id,reason] of Object.entries(plan.exclude)) if (!byId.has(Number(id)) || !reason.trim()) throw Error("Invalid exclusion: "+id);
+  if (publish) assertPublicationMilestone(tag, issues);
+  const checkDeliveries = isLaterMilestone(tag, "v0.8.18");
+  const original = releases.find(release => release.tag_name === tag && !release.draft && release.published_at);
+  const previous = releases.filter(release => release.tag_name !== tag &&
+    (!original || release.published_at <= original.published_at));
+  const published = publishedCompletionIssues(previous, repository);
   const completed = [...byId.values()].filter(i => done(i) && !Object.hasOwn(plan.exclude,i.number)
-    && (plan.milestones.includes(i.milestone?.title) || plan.extraCompleted.includes(i.number)));
+    && (plan.milestones.includes(i.milestone?.title) || plan.extraCompleted.includes(i.number))
+    && (!checkDeliveries || !deliveryExclusion(i, published)));
+  if (publish && checkDeliveries && completed.length < ISSUE_MINIMUM) {
+    const ids = completed.map(issue => issue.number).sort((a, b) => a - b).map(id => `#${id}`);
+    throw Error(`Cannot publish ${tag}: ${completed.length} of ${ISSUE_MINIMUM} completed deliveries, ${ISSUE_MINIMUM - completed.length} missing. Counted: ${ids.join(", ") || "none"}.`);
+  }
   const known = new Set([...plan.known,...[...byId.values()].filter(i=>i.state==="open" && i.milestone?.title==="v0.0.0").map(i=>i.number)]);
   for (const id of Object.keys(plan.knownNotes ?? {})) if (!known.has(Number(id))) throw Error("Unlisted known issue: "+id);
   const knownRows = [...known].map(id => {
@@ -59,6 +73,19 @@ export function render(notes, plan, issues, tag) {
   return (body ? body+"\n\n" : "")+"## 已完成 Issue\n\n"+(lines(completed)||"本次无。")+"\n\n## 已知问题\n\n"+(lines(knownRows)||"本次未登记已知问题。")+"\n";
 }
 
+function readGitHubRows(endpoint, projection) {
+  // Keep large issue bodies and attachments out of the release process and its error output.
+  try {
+    const result = execFileSync("gh", ["api", "--paginate",
+      `repos/${repository}/${endpoint}`, "--jq", projection],
+      { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    return result.trimEnd().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  } catch (error) {
+    const detail = error.stderr?.toString().trim().slice(0, 300) || error.code || "invalid response";
+    throw Error(`Cannot read GitHub release inputs for ${endpoint}: ${detail}`);
+  }
+}
+
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [tag, source, output, mode, ...extra] = process.argv.slice(2);
   if (!/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag) || !source || !output ||
@@ -67,8 +94,10 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   }
   const plan=JSON.parse(readFileSync("docs/releases/"+tag+".issues.json","utf8"));
   if(!plan.milestones.includes(tag))throw Error("Release milestone missing");
-  const pages=JSON.parse(execFileSync("gh",["api","--paginate","--slurp","repos/ax2/zicode-studio-desktop/issues?state=all&per_page=100"],{encoding:"utf8",maxBuffer:32*1024*1024}));
-  const issues = pages.flat();
-  if (mode === "--publish") assertPublicationMilestone(tag, issues);
-  writeFileSync(output, render(readFileSync(source, "utf8"), plan, issues, tag));
+  const issues = readGitHubRows("issues?state=all&per_page=100",
+    ".[] | select(.pull_request == null) | {number, title, state, state_reason, milestone: {title: .milestone.title}, labels: [.labels[] | {name}]} | @json");
+  const releases = isLaterMilestone(tag, "v0.8.18")
+    ? readGitHubRows("releases?per_page=100", ".[] | select(.draft == false) | {tag_name, published_at, body} | @json")
+    : [];
+  writeFileSync(output, render(readFileSync(source, "utf8"), plan, issues, tag, { publish: mode === "--publish", releases }));
 }

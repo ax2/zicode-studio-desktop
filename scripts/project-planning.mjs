@@ -1,3 +1,5 @@
+import { deliveryExclusion, ISSUE_MINIMUM, publishedCompletionIssues } from "./release-issue-policy.mjs";
+
 export function summarizePlanningFields(issues, items, repository) {
   const required = ["Status", "优先级", "模块", "阶段", "负责会话"];
   const missingFields = [];
@@ -26,7 +28,6 @@ export function summarizeOpenMilestones(milestones, issues) {
   return [...byTitle.values()];
 }
 
-const ISSUE_MINIMUM = 11;
 const IN_FLIGHT_TRANSITION = "v0.8.18";
 
 export function publicationTransition(milestones, releases) {
@@ -34,25 +35,6 @@ export function publicationTransition(milestones, releases) {
   const published = releases.some(release =>
     release.tag_name === IN_FLIGHT_TRANSITION && !release.draft && release.published_at);
   return milestone && !published ? milestone : null;
-}
-
-function publishedCompletionIssues(releases, repository) {
-  const numbers = new Set();
-  const hostPrefix = "https://github.com/" + repository.toLowerCase() + "/issues/";
-  for (const release of releases) {
-    if (release.draft || !release.published_at || typeof release.body !== "string") continue;
-    let completed = false;
-    for (const line of release.body.split(/\r?\n/)) {
-      if (/^##[ \t]+/.test(line)) {
-        completed = /^##[ \t]+(?:已完成 Issue|完成的 Issue)(?:[ \t]+#+)?[ \t]*$/.test(line);
-        continue;
-      }
-      if (!completed) continue;
-      const link = /^- \[#([1-9]\d*)\]\((https:\/\/github\.com\/[^()\s]+)\)(?:[ \t]+|$)/.exec(line);
-      if (link && link[2].toLowerCase() === hostPrefix + link[1]) numbers.add(Number(link[1]));
-    }
-  }
-  return numbers;
 }
 
 export function summarizeReleaseCapacity(milestones, issues, releases, reserve, projectItems, repository) {
@@ -80,13 +62,10 @@ export function summarizeReleaseCapacity(milestones, issues, releases, reserve, 
     if (!row || issue.pull_request || !Number.isSafeInteger(issue.number) ||
         issue.number <= 0 || seen.has(issue.number)) continue;
     seen.add(issue.number);
-    const labels = issue.labels.map(label => label.name.trim().toLowerCase());
+    const exclusion = deliveryExclusion(issue, alreadyPublished);
     const reason = issue.state_reason?.toLowerCase();
     const status = statuses.get(issue.number) ?? "未纳入项目";
-    if (labels.includes("type:release")) row.excluded.releaseTracking.push(issue.number);
-    else if (labels.includes("type:epic")) row.excluded.roadmaps.push(issue.number);
-    else if (labels.includes("duplicate") || reason === "duplicate") row.excluded.duplicates.push(issue.number);
-    else if (alreadyPublished.has(issue.number)) row.excluded.shipped.push(issue.number);
+    if (exclusion) row.excluded[exclusion].push(issue.number);
     else if (issue.state === "open") {
       row.open.push(issue.number);
       row.statuses.set(status, (row.statuses.get(status) ?? 0) + 1);
