@@ -15,6 +15,7 @@ use std::{
 };
 use uuid::Uuid;
 
+pub(super) mod session_view;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -26,7 +27,9 @@ const MAX_REVIEWS: usize = 64;
 type ApiError = (StatusCode, Json<Value>);
 
 pub(super) fn routes() -> Router<Arc<HostState>> {
-    Router::new().route(PATH, post(dispatch))
+    Router::new()
+        .route(PATH, post(dispatch))
+        .merge(session_view::routes())
 }
 
 #[derive(Deserialize)]
@@ -127,6 +130,14 @@ fn with_scope<T>(
     target: &RuntimeTarget,
     apply: impl FnOnce(Authorized) -> Result<T, ApiError>,
 ) -> Result<T, ApiError> {
+    with_scope_context(state, target, |authorized, _| apply(authorized))
+}
+
+fn with_scope_context<T>(
+    state: &HostState,
+    target: &RuntimeTarget,
+    apply: impl FnOnce(Authorized, &crate::plugin_registry::PluginRegistry) -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
     let denied = || error(StatusCode::FORBIDDEN, "finance_owner_scope_denied");
     if target.scene_id != "finance" {
         return Err(denied());
@@ -187,17 +198,20 @@ fn with_scope<T>(
         .filter(|name| !name.is_empty())
         .unwrap_or("Finance")
         .to_owned();
-    apply(Authorized {
-        scope: Scope {
-            profile_key: snapshot::hex_digest(profile.as_os_str().as_encoded_bytes()),
-            workspace_key: snapshot::hex_digest(workspace.as_os_str().as_encoded_bytes()),
-            workspace_id: target.workspace_id.clone(),
+    apply(
+        Authorized {
+            scope: Scope {
+                profile_key: snapshot::hex_digest(profile.as_os_str().as_encoded_bytes()),
+                workspace_key: snapshot::hex_digest(workspace.as_os_str().as_encoded_bytes()),
+                workspace_id: target.workspace_id.clone(),
+            },
+            profile,
+            workspace_label,
+            workspace_generation: lifecycle.generation,
+            permission_revision: registry.execution_revision("finance", FINANCE),
         },
-        profile,
-        workspace_label,
-        workspace_generation: lifecycle.generation,
-        permission_revision: registry.execution_revision("finance", FINANCE),
-    })
+        &registry,
+    )
 }
 
 fn saved(state: &HostState) -> Result<Saved, ApiError> {

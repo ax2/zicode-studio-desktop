@@ -35,7 +35,11 @@ function explain(error: unknown) {
   return t("Could not load or change the ledger ownership.");
 }
 
-export function FinanceLedgerOwnership({ scope, request }: { scope: string; request: LedgerOwnershipRequest }) {
+export function FinanceLedgerOwnership({ scope, request, onChanged }: {
+  scope: string;
+  request: LedgerOwnershipRequest;
+  onChanged?(): void;
+}) {
   const [status, setStatus] = useState<OwnershipStatus>();
   const [review, setReview] = useState<{ id: string; workspace: string; kind: Kind }>();
   const [busy, setBusy] = useState(true);
@@ -59,6 +63,7 @@ export function FinanceLedgerOwnership({ scope, request }: { scope: string; requ
         if (!reply.reviewId || !reply.workspace) throw new Error("finance_owner_unavailable");
         setReview({ id: reply.reviewId, workspace: reply.workspace, kind: command.kind });
       } else if (command.action === "confirm") {
+        onChanged?.();
         setReview(undefined);
         setStatus((await request(scope, { action: "status" })).status);
       } else if (command.action === "cancel") {

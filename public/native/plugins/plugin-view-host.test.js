@@ -80,6 +80,31 @@ it("starts the trusted main view at the top after leaving a scrolled manager", a
 });
 
 describe("PluginViewHost", () => {
+
+  it("rechecks the scoped read before returning data to an independently mounted View", async () => {
+    let approved = true;
+    let finish;
+    const readCapability = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+    const verify = vi.fn(async () => approved);
+    const { host, capabilityGateway } = setup();
+    host.renderContent(document.getElementById("content"), PLUGIN, "example.main", { verify, readCapability });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
+    const iframe = document.querySelector("iframe");
+    const postMessage = vi.spyOn(iframe.contentWindow, "postMessage");
+    sendFrom(iframe, { type: "request", requestId: "scoped-read", method: "invokeCapability",
+      params: { capabilityId: "example.echo", input: { accountId: "synthetic-id" } } });
+    await vi.waitFor(() => expect(readCapability).toHaveBeenCalledWith("example.echo", { accountId: "synthetic-id" }));
+    expect(capabilityGateway.invoke).not.toHaveBeenCalled();
+
+    approved = false;
+    finish({ privateResult: "synthetic-ledger" });
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: "scoped-read", errorCode: "plugin_request_failed",
+    }), "*"));
+    expect(JSON.stringify(postMessage.mock.calls)).not.toContain("synthetic-ledger");
+    host.destroy();
+  });
+
   it("delivers a declared tool location after the main View is ready and accepts only its acknowledgement", async () => {
     const notify = vi.fn();
     const onOpened = vi.fn();

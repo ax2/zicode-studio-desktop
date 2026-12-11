@@ -42,6 +42,11 @@ async fn read_plugin_view_source(
     };
     let authorize_view = |registry: &PluginRegistry| {
         super::idphoto_history::authorize_view(registry, &query.scene_id, &query.plugin_id)?;
+        super::finance_ledger_owner::session_view::authorize_view(
+            registry,
+            &query.scene_id,
+            &query.plugin_id,
+        )?;
         CapabilityBroker::authorize_watch_history_view(registry, &query.scene_id, &query.plugin_id)
             .map_err(|error| plugin_api_error(StatusCode::FORBIDDEN, error.code, &error.message))
     };
