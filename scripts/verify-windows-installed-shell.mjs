@@ -133,14 +133,24 @@ export async function inspectInstalledShell(debugUrl, hostUrl, probe, ...args) {
   if (debug.origin === host.origin)
     throw new Error("The Host and debugger must have distinct listeners");
   const url = new URL("json/list", debug);
-  for (let attempt = 0; attempt < 70; attempt++) {
-    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(2000) });
+  const deadline = Date.now() + 12_000;
+  let discoveryError;
+  do {
+    let response;
+    try {
+      response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(2000) });
+    } catch (error) {
+      discoveryError = error;
+      await delay(120);
+      continue;
+    }
     if (!response.ok) throw new Error("Installed Studio debugger discovery failed");
+    discoveryError = undefined;
     const candidate = selectInstalledShell(await response.json(), host, debug);
     if (candidate) return evaluateShell(candidate, host.origin, probe, args);
     await delay(120);
-  }
-  throw new Error("The installed Studio shell was not found");
+  } while (Date.now() < deadline);
+  throw new Error("The installed Studio shell was not found", { cause: discoveryError });
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
