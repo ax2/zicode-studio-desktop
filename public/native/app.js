@@ -45,6 +45,7 @@ import { setupDesktopTrayLocale } from "./features/desktop-tray-locale.js";
 import { setupMobileDraftRecovery } from "./features/mobile-draft-recovery.js";
 import { consumeMobileShareTarget } from "./features/mobile-share-target.js";
 import { createNotesChatHandoff } from "./features/notes-chat-handoff.js";
+import { setupTrayPinnedNotesListener } from "./features/tray-pinned-notes-listener.js";
 import { createPluginTaskDetailClient, createPluginTaskOverviewClient } from "./features/plugin-task-overview.js";
 import { installProjectWorkNavigation } from "./features/project-work-navigation.js";
 import {
@@ -956,7 +957,7 @@ const notesApp = setupNotesApp({
   getTarget: () => target,
   getProject: () => currentProjectInfo,
   notify: notifications.notify,
-  enablePinnedNotesTray: () => pinnedNotesTrayReady && target.runtimeMode !== "tools",
+  enablePinnedNotesTray: () => pinnedNotesTrayReady,
   invoke: globalThis.__TAURI__?.core?.invoke
     ? (command, params) => globalThis.__TAURI__.core.invoke(command, params)
     : undefined,
@@ -1578,18 +1579,18 @@ convNav.mount();
 try {
   const bootstrappedTarget = await withTransientRetry(() => loadBootstrapTarget(route));
   await adoptTarget(bootstrappedTarget, { updateRoute: false });
-  if (remoteAuth.clientType === "desktop" && navigator.platform.startsWith("Win") && target.runtimeMode !== "tools") {
-    const shell = globalThis.__TAURI__?.webviewWindow?.getCurrentWebviewWindow();
-    const disarm = await shell?.listen("studio-open-pinned-note", ({ payload }) => {
-      const current = () => payload?.workspaceId === target.workspaceId &&
-        payload?.sceneId === (target.sceneId ?? "programming") && target.runtimeMode !== "tools";
-      if (!current() || typeof payload.id !== "string" || typeof payload.notebookId !== "string") return;
-      void pluginShell.activate("com.zicode.notes", { focus: false }).then(() => {
-        if (current() && pluginShell.getActivePluginId() === "com.zicode.notes") {
-          return notesApp?.openWidgetShortcut("pinned", payload);
-        }
-      }).catch(showError);
-    }).catch(() => null);
+  if (remoteAuth.clientType === "desktop" && navigator.platform.startsWith("Win") && globalThis.__TAURI__?.core?.invoke) {
+    const disarm = await setupTrayPinnedNotesListener({
+      window: globalThis.__TAURI__.webviewWindow?.getCurrentWebviewWindow(),
+      readEntryMode: () => globalThis.__TAURI__.core.invoke("desktop_entry_mode"),
+      getTarget: () => target,
+      activateNotes: async () => {
+        await pluginShell.activate("com.zicode.notes", { focus: false });
+        return pluginShell.getActivePluginId() === "com.zicode.notes";
+      },
+      openPinnedNote: (payload) => notesApp?.openWidgetShortcut("pinned", payload),
+      onError: showError,
+    });
     if (disarm) {
       pinnedNotesTrayReady = true;
       window.addEventListener("pagehide", () => {
