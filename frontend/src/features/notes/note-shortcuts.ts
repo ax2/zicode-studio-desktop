@@ -290,6 +290,21 @@ export function createNoteShortcuts({
   };
   return {
     actions,
+    isPinned(note: NoteReference) {
+      const scope = owner;
+      const key = scopeKey(scope);
+      const target = referenceKey(note);
+      const lookup = queue.then(async () => {
+        if (!scope.isCurrent()) return false;
+        const stored = await repository.read(key);
+        if (!scope.isCurrent()) return false;
+        // Writes queued during the read already affect the live pin list.
+        const current = (pending.get(key) ?? []).reduce(applyShortcutChange, stored);
+        return current.pinned.some((reference) => referenceKey(reference) === target);
+      });
+      queue = lookup.then(() => {}, () => {});
+      return lookup;
+    },
     moved(scope: NotesOperationScope, note: NoteReference, targetNotebookId: string) {
       // A successful Host mutation still belongs to its original workspace after navigation.
       return change({ kind: "move", note, targetNotebookId }, scope, true);
