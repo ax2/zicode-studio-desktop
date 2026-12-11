@@ -2684,7 +2684,7 @@ describe("notes store", () => {
     expect(store.getState().saveState).toBe("saved");
   });
 
-  it("returns to the dirty state after a failed save instead of staying on saving", async () => {
+  it("keeps the draft dirty and identifies a failed save", async () => {
     const save = vi.fn(async () => {
       throw new Error("save failed");
     });
@@ -2693,7 +2693,7 @@ describe("notes store", () => {
     await store.getState().selectNote(SNAPSHOT.notes[0]);
     store.getState().setDraft({ title: "Renamed" });
     await store.getState().saveEditor();
-    expect(store.getState().saveState).toBe("dirty");
+    expect(store.getState().saveState).toBe("failed");
     expect(store.getState().dirty).toBe(true);
     expect(store.getState().error).toBeTruthy();
   });
@@ -2854,7 +2854,7 @@ describe("notes React components", () => {
     expect(store.getState().draftTags).toEqual(["plugin"]);
   });
 
-  it("collapses secondary actions into a More menu on narrow screens", async () => {
+  it("keeps less-used actions in More and attachment with the document tools", async () => {
     vi.stubGlobal(
       "matchMedia",
       vi.fn(() => ({
@@ -2877,6 +2877,7 @@ describe("notes React components", () => {
     expect(moreButton.getAttribute("title")).toBe(t("More actions"));
     expect(document.querySelector(".notes-more-menu")).toBeNull();
     expect(document.querySelector(".notes-editor-actions .notes-attach")).toBeNull();
+    expect(document.querySelector(".notes-document-tools .notes-attach")).toBeTruthy();
 
     moreButton.click();
     await waitFor(() =>
@@ -2887,10 +2888,10 @@ describe("notes React components", () => {
     ).toBe("menu");
     expect(
       document
-        .querySelector(".notes-more-menu .notes-attach")
+        .querySelector(".notes-more-menu .notes-download-note")
         ?.getAttribute("role"),
     ).toBe("menuitem");
-    expect(document.querySelector(".notes-more-menu .notes-attach")).toBeTruthy();
+    expect(document.querySelector(".notes-more-menu .notes-attach")).toBeNull();
     expect(document.querySelector(".notes-more-menu .notes-delete")).toBeNull();
 
     moreButton.click();
@@ -3277,6 +3278,7 @@ describe("notes React components", () => {
     await store.getState().load();
     await store.getState().selectNote(SNAPSHOT.notes[0]);
     const view = render(<NotesContent store={store} />);
+    fireEvent.click(await view.findByRole("button", { name: `${t("Expand outline")} (1)` }));
     expect(await view.findByRole("button", { name: "Plan" })).toBeTruthy();
     fireEvent.click(view.getByRole("button", { name: `${t("Collapse outline")} (1)` }));
     fireEvent.click(view.getByRole("button", { name: `${t("Edit")} (Ctrl+E)` }));
@@ -4257,4 +4259,32 @@ describe("sync refresh scope protection", () => {
     expect(store.getState().error?.message).toContain("Synthetic local read failure");
     expect(save).not.toHaveBeenCalled();
   });
+});
+
+it("keeps the editor node, selection, scroll and focus when the plugin shell renders the same content again", async () => {
+  const app = setupNotesApp({
+    gateway: gatewayStub(),
+    getTarget: () => ({ sceneId: "programming", workspaceId: "owned-1291" }),
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  try {
+    await act(async () => {
+      app?.renderContent(container);
+      await app?.openNote(NOTE.notebookId, NOTE.id);
+    });
+    fireEvent.click(container.querySelector(".notes-edit-tab") as HTMLButtonElement);
+    const textarea = container.querySelector<HTMLTextAreaElement>(".notes-content-input");
+    if (!textarea) throw Error("Missing note editor");
+    textarea.focus();
+    textarea.setSelectionRange(2, 6, "backward");
+    textarea.scrollTop = 28;
+    await act(async () => { app?.renderContent(container); });
+    expect(container.querySelector(".notes-content-input")).toBe(textarea);
+    expect(document.activeElement).toBe(textarea);
+    expect([textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection, textarea.scrollTop]).toEqual([2, 6, "backward", 28]);
+  } finally {
+    await act(async () => { app?.destroy(); });
+    container.remove();
+  }
 });

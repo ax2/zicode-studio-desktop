@@ -8,8 +8,46 @@ import { initCodeCopyDelegation, renderMarkdown } from "../../../../public/ui/ma
 import { getLocale, t } from "../../shared/i18n";
 import { markUnresolvedWikilinks, openNoteLink, wikilinkMarkdown } from "./note-links";
 import { NotePreviewOutline } from "./NotePreviewOutline";
-import { buildHeadingOutline, type OutlineEntry } from "./notesLogic";
+import { buildHeadingOutline, NOTE_PREVIEW_READING_LINE, type OutlineEntry } from "./notesLogic";
 import type { NotesStore } from "./notesStore";
+
+function keepReadingPosition(article: HTMLElement) {
+  const scrollHost = article.closest<HTMLElement>(".plugin-main-view");
+  if (!scrollHost || typeof ResizeObserver === "undefined") return;
+  let width = article.clientWidth;
+  let anchor: { block: Element; progress: number } | null = null;
+  const readingLine = () => scrollHost.getBoundingClientRect().top + NOTE_PREVIEW_READING_LINE;
+  const remember = () => {
+    if (article.clientWidth !== width) return;
+    const line = readingLine();
+    const articleBounds = article.getBoundingClientRect();
+    anchor = null;
+    if (line < articleBounds.top || line > articleBounds.bottom) return;
+    for (const block of article.children) {
+      const bounds = block.getBoundingClientRect();
+      if (bounds.bottom <= line || !bounds.height) continue;
+      anchor = { block, progress: (line - bounds.top) / bounds.height };
+      break;
+    }
+  };
+  const observer = new ResizeObserver(() => {
+    if (article.clientWidth === width) return;
+    width = article.clientWidth;
+    if (anchor && article.contains(anchor.block)) {
+      const bounds = anchor.block.getBoundingClientRect();
+      // Keep the visible point in the same paragraph as the line wrapping changes.
+      scrollHost.scrollTop += bounds.top + anchor.progress * bounds.height - readingLine();
+    }
+    remember();
+  });
+  remember();
+  observer.observe(article);
+  scrollHost.addEventListener("scroll", remember, { passive: true });
+  return () => {
+    observer.disconnect();
+    scrollHost.removeEventListener("scroll", remember);
+  };
+}
 
 export function NotePreview({
   articleRef,
@@ -49,8 +87,21 @@ export function NotePreview({
     markUnresolvedWikilinks(article, notes, notebookId, locale);
   }, [articleRef, content, locale, notebookId, notes, store]);
 
+  useLayoutEffect(() => {
+    const article = articleRef.current;
+    if (!article || !content) return;
+    return keepReadingPosition(article);
+  }, [articleRef, content]);
+
   return (
     <div className="notes-preview-wrap">
+      {outline.length > 0 && (
+        <NotePreviewOutline
+          entries={outline}
+          collapsed={outlineCollapsed}
+          onToggle={onToggleOutline}
+        />
+      )}
       {!content.trim() && <p className="notes-preview-empty">{t("Nothing to preview yet")}</p>}
       <article
         ref={articleRef}
@@ -74,13 +125,6 @@ export function NotePreview({
         onKeyUp={onSelection}
         onTouchEnd={onSelection}
       />
-      {outline.length > 0 && (
-        <NotePreviewOutline
-          entries={outline}
-          collapsed={outlineCollapsed}
-          onToggle={onToggleOutline}
-        />
-      )}
     </div>
   );
 }
