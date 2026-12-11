@@ -34,7 +34,7 @@ export function createAttachmentUpload({
   notify(message: string): void;
   localize(error: unknown): Error;
 }) {
-  return async function attachFile() {
+  return async function attachFile(source?: "image" | File) {
     const scope = capture();
     const note = get().selectedNote;
     if (
@@ -62,7 +62,10 @@ export function createAttachmentUpload({
     };
     set({ attachmentTarget: { notebookId: note.notebookId, id: note.id }, error: null });
     try {
-      const file = await chooseFile(".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.md,.csv,.json");
+      const images = ".png,.jpg,.jpeg,.gif,.webp";
+      const file = source instanceof File
+        ? source
+        : await chooseFile(source === "image" ? images : images + ",.pdf,.txt,.md,.csv,.json");
       if (!file || !canDispatch()) return;
       if (!file.size || file.size > 5 * 1024 * 1024)
         throw new Error(t("Attachments must contain 1 byte to 5 MiB"));

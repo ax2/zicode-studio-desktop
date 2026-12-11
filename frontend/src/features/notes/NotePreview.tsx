@@ -8,6 +8,7 @@ import { initCodeCopyDelegation, renderMarkdown } from "../../../../public/ui/ma
 import { getLocale, t } from "../../shared/i18n";
 import { markUnresolvedWikilinks, openNoteLink, wikilinkMarkdown } from "./note-links";
 import { NotePreviewOutline } from "./NotePreviewOutline";
+import { noteTextColors } from "./note-markdown-color";
 import { buildHeadingOutline, NOTE_PREVIEW_READING_LINE, type OutlineEntry } from "./notesLogic";
 import type { NotesStore } from "./notesStore";
 
@@ -76,7 +77,10 @@ export function NotePreview({
     if (!article) return;
     // Refreshing the list can resolve links without replacing the reader's DOM.
     if (content !== renderedContent.current) {
-      article.innerHTML = renderMarkdown(wikilinkMarkdown(content));
+      const source = wikilinkMarkdown(content);
+      const colors = noteTextColors(source);
+      article.innerHTML = renderMarkdown(source, colors.protect);
+      colors.restore(article);
       rewriteAttachmentUrls(article, store);
       initImageLightbox(article);
       attachmentViewer.initAttachmentViewer(article);

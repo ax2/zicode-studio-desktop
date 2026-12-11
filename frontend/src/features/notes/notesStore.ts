@@ -274,7 +274,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   moveSelectedNotes(targetNotebookId: string): Promise<void>;
   deleteSelectedNotes(): Promise<void>;
   setDragTarget(id: string | null): void;
-  attachFile(): Promise<void>;
+  attachFile(source?: "image" | File): Promise<void>;
   importMarkdown(): Promise<void>;
   exportBackup(): Promise<void>;
   exportAllBackup(): Promise<void>;

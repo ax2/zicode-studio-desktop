@@ -37,7 +37,8 @@ export function renderStreamingMarkdown(text) {
   }
 }
 
-export function renderMarkdown(text) {
+export function renderMarkdown(text, prepareInline = null) {
+  const inline = prepareInline ? (value) => renderInline(prepareInline(value)) : renderInline;
   if (!text) return "";
   if (typeof text !== "string") text = String(text);
 
@@ -46,10 +47,10 @@ export function renderMarkdown(text) {
 
   // Extract code blocks first to protect them
   const codeBlocks = [];
-  text = text.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+  text = text.replace(/^([ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?)(`{3,}|~{3,})([\w-]*)[ \t]*\n([\s\S]*?)^[ \t]*\2[\x60~]*[ \t]*(?=\n|$)/gm, (_, indent, _fence, lang, code) => {
     const idx = codeBlocks.length;
     codeBlocks.push({ lang, code: code.replace(/\n$/, "") });
-    return `%%CODEBLOCK_${idx}%%`;
+    return `${indent}%%CODEBLOCK_${idx}%%`;
   });
 
   // Split into lines and process block-level elements
@@ -62,7 +63,7 @@ export function renderMarkdown(text) {
 
   function flushBlockquote() {
     if (inBlockquote) {
-      html += `<blockquote>${blockquoteLines.map((l) => renderInline(l)).join("<br>")}</blockquote>`;
+      html += `<blockquote>${blockquoteLines.map((l) => inline(l)).join("<br>")}</blockquote>`;
       inBlockquote = false;
       blockquoteLines = [];
     }
@@ -82,13 +83,14 @@ export function renderMarkdown(text) {
 
   // Check if a line looks like a table row
   function isTableRow(line) {
-    return line.trim().startsWith("|") && line.trim().endsWith("|");
+    return /(^|[^\\])\|/.test(line);
   }
 
   function splitTableCells(line) {
     const cells = [""];
     let escaped = false;
-    for (const char of line.trim().slice(1, -1)) {
+    const row = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+    for (const char of row) {
       if (char === "|" && !escaped) cells.push("");
       else cells[cells.length - 1] += char;
       escaped = char === "\\" && !escaped;
@@ -117,7 +119,7 @@ export function renderMarkdown(text) {
     // our internal placeholder after extraction. Treat that as a block rather
     // than leaking the implementation token into rendered output.
     const codeMatch = line.match(/^\s*(?:(?:[-*+]|\d+\.)\s+)?%%CODEBLOCK_(\d+)%%\s*$/);
-    if (codeMatch) {
+    if (codeMatch && codeBlocks[Number(codeMatch[1])]) {
       flushList();
       flushBlockquote();
       const block = codeBlocks[parseInt(codeMatch[1], 10)];
@@ -129,7 +131,8 @@ export function renderMarkdown(text) {
     }
 
     // Table detection: look ahead for header + separator pattern
-    if (isTableRow(line) && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+    if (isTableRow(line) && i + 1 < lines.length && isTableSeparator(lines[i + 1]) &&
+        splitTableCells(line).length === splitTableCells(lines[i + 1]).length) {
       flushList();
       flushBlockquote();
 
@@ -141,7 +144,7 @@ export function renderMarkdown(text) {
       html += `<div class="table-wrapper" tabindex="0" role="region" aria-label="${t("Scrollable table")}"><table><thead><tr>`;
       headerRow.forEach((cell, idx) => {
         const align = alignments[idx] || "left";
-        html += `<th style="text-align:${align}">${renderMarkdownTableCell(cell.trim(), renderInline)}</th>`;
+        html += `<th style="text-align:${align}">${renderMarkdownTableCell(cell.trim(), inline)}</th>`;
       });
       html += "</tr></thead><tbody>";
 
@@ -154,7 +157,7 @@ export function renderMarkdown(text) {
         html += "<tr>";
         rowCells.forEach((cell, idx) => {
           const align = alignments[idx] || "left";
-          html += `<td style="text-align:${align}">${renderMarkdownTableCell(cell.trim(), renderInline)}</td>`;
+          html += `<td style="text-align:${align}">${renderMarkdownTableCell(cell.trim(), inline)}</td>`;
         });
         html += "</tr>";
         i++;
@@ -179,7 +182,7 @@ export function renderMarkdown(text) {
       flushList();
       flushBlockquote();
       const level = headingMatch[1].length;
-      html += `<h${level}>${renderInline(headingMatch[2])}</h${level}>`;
+      html += `<h${level}>${inline(headingMatch[2])}</h${level}>`;
       continue;
     }
 
@@ -212,7 +215,7 @@ export function renderMarkdown(text) {
         listType = "ul";
       }
       const checked = taskMatch[2] !== " ";
-      html += `<li class="task-list-item"><input type="checkbox" disabled ${checked ? "checked" : ""}> ${renderInline(taskMatch[3])}</li>`;
+      html += `<li class="task-list-item"><input type="checkbox" disabled ${checked ? "checked" : ""}> ${inline(taskMatch[3])}</li>`;
       continue;
     }
 
@@ -226,7 +229,7 @@ export function renderMarkdown(text) {
         inList = true;
         listType = "ul";
       }
-      html += `<li>${renderInline(ulMatch[2])}</li>`;
+      html += `<li>${inline(ulMatch[2])}</li>`;
       continue;
     }
 
@@ -240,7 +243,7 @@ export function renderMarkdown(text) {
         inList = true;
         listType = "ol";
       }
-      html += `<li>${renderInline(olMatch[2])}</li>`;
+      html += `<li>${inline(olMatch[2])}</li>`;
       continue;
     }
 
@@ -253,7 +256,7 @@ export function renderMarkdown(text) {
     }
 
     // Regular paragraph
-    html += `<p>${renderInline(line)}</p>`;
+    html += `<p>${inline(line)}</p>`;
   }
 
   // Close any open blocks
