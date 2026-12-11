@@ -7,7 +7,20 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 #[cfg(windows)]
+pub(crate) mod pinned_notes;
+#[cfg(windows)]
 mod windows_menu;
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub(crate) fn set_desktop_pinned_notes(
+    window: tauri::WebviewWindow,
+    snapshot: serde_json::Value,
+) -> Result<(), String> {
+    crate::require_workspace_window(&window)?;
+    let _ = snapshot;
+    Err("Pinned Notes tray is available only on Windows".into())
+}
 
 struct DesktopTray {
     icon: TrayIcon,
@@ -208,6 +221,8 @@ pub fn set_desktop_tray_locale(window: tauri::WebviewWindow, locale: String) -> 
         .set_tooltip(Some(labels[7]))
         .map_err(|error| error.to_string())?;
     crate::desktop_tool_shortcuts::set_locale(window.app_handle(), &locale)?;
+    #[cfg(windows)]
+    pinned_notes::set_locale(window.app_handle(), &locale).map_err(|error| error.to_string())?;
     tray.system_information
         .set_text(labels[8])
         .map_err(|error| error.to_string())?;
@@ -260,6 +275,8 @@ pub(crate) fn dismiss_window(window: &tauri::Window, api: &tauri::CloseRequestAp
 }
 
 pub fn remember_focus(app: &AppHandle, label: &str) {
+    #[cfg(windows)]
+    pinned_notes::focus(app, label);
     if let Some(tray) = app.try_state::<DesktopTray>() {
         if let Ok(mut focused) = tray.focused_window.lock() {
             *focused = Some(label.to_string());
@@ -271,12 +288,18 @@ pub fn remember_focus(app: &AppHandle, label: &str) {
 }
 
 pub fn forget_window(app: &AppHandle, label: &str) {
+    #[cfg(windows)]
+    pinned_notes::forget(app, label);
     if let Some(tray) = app.try_state::<DesktopTray>() {
-        if let Ok(mut focused) = tray.focused_window.lock() {
-            if focused.as_deref() == Some(label) {
-                *focused = None;
-                let _ = tray.project_tools.set_enabled(false);
+        let removed = tray.focused_window.lock().ok().is_some_and(|mut focused| {
+            if focused.as_deref() != Some(label) {
+                return false;
             }
+            *focused = None;
+            true
+        });
+        if removed {
+            let _ = tray.project_tools.set_enabled(false);
         }
     }
 }
@@ -382,6 +405,8 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
     #[cfg(not(windows))]
     favorite_tools.set_icon(menu_icon(FAVORITES_ICON, DEFAULT_MENU_ICON_SIZE))?;
     let recent_tools = menu_action(app, "studio.tools.recent", "最近使用的工具", RECENT_ICON)?;
+    #[cfg(windows)]
+    let pinned_notes_menu = pinned_notes::install(app)?;
     let show = menu_action(app, "studio.show", "显示 ZiCode Studio", STUDIO_ICON)?;
     let hide = MenuItem::with_id(
         app,
@@ -401,6 +426,8 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
         &tools,
         &favorite_tools,
         &recent_tools,
+        #[cfg(windows)]
+        &pinned_notes_menu,
         &utilities_end,
         &system_information,
         &show,
@@ -433,6 +460,10 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
+            #[cfg(windows)]
+            if pinned_notes::handle_menu(app, event.id.as_ref()) {
+                return;
+            }
             if crate::desktop_tool_shortcuts::handle_menu(app, event.id.as_ref()) {
                 return;
             }
