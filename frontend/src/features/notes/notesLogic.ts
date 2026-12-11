@@ -845,6 +845,8 @@ export function buildHeadingOutline(root: ParentNode): OutlineEntry[] {
   });
 }
 
+export const NOTE_PREVIEW_READING_LINE = 80;
+
 /**
  * Pick the outline entry whose heading is currently nearest the reading line
  * (default 80px from the viewport top). Falls back to the first entry when no
@@ -853,7 +855,7 @@ export function buildHeadingOutline(root: ParentNode): OutlineEntry[] {
 export function findActiveOutlineId(
   items: Array<{ id: string; top: number }>,
   viewportTop: number,
-  line = 80,
+  line = NOTE_PREVIEW_READING_LINE,
 ): string | null {
   if (items.length === 0) return null;
   let active: { id: string; top: number } | null = null;

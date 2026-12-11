@@ -193,7 +193,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   summarizing: boolean;
   newNotebookParentId: string | null;
   dirty: boolean;
-  saveState: "idle" | "dirty" | "saving" | "saved";
+  saveState: "idle" | "dirty" | "saving" | "saved" | "failed";
   editorConflict: Error | null;
   preview: boolean;
   query: string;
@@ -660,7 +660,8 @@ export function createNotesStore(options: NotesStoreOptions) {
     },
 
     markDirty() {
-      set({ dirty: true, saveDisabled: false, saveState: "dirty" });
+      const saveState = get().saveState === "failed" ? "failed" : "dirty";
+      set({ dirty: true, saveDisabled: false, saveState });
       get().scheduleAutosave();
     },
 

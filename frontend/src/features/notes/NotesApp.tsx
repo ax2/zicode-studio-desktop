@@ -1,9 +1,8 @@
-import { PageHeaderActions } from "../../shared/PageHeaderActions";
+import { NoteEditorToolbar, ToolbarButton } from "./NoteEditorToolbar";
 import { isTreeItemVisible } from "./tree-navigation";
 import { CaptureForm } from "./CaptureForm";
 import { NoteDraftRecovery } from "./NoteDraftRecovery";
 import { NotePreview } from "./NotePreview";
-import { NoteReferenceButton } from "./NoteReferenceButton";
 import { NoteRelationshipStatus } from "./NoteRelationshipStatus";
 import { NoteShortcutStatus } from "./NoteShortcutStatus";
 import { NoteSourceDetails } from "./NoteSourceDetails";
@@ -48,19 +47,6 @@ import {
   tagIcon,
 } from "./notesLogic";
 import type { NotesStore } from "./notesStore";
-
-function useIsNarrowViewport() {
-  const [isNarrow, setIsNarrow] = useState(false);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia("(max-width: 768px)");
-    const onChange = (event: MediaQueryListEvent) => setIsNarrow(event.matches);
-    setIsNarrow(query.matches);
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
-  }, []);
-  return isNarrow;
-}
 
 export function NotesNav({ store }: { store: NotesStore }) {
   const query = store((state) => state.query);
@@ -1417,7 +1403,6 @@ function NoteEditor({ store }: { store: NotesStore }) {
   const snapshotNotes = store((state) => state.snapshot.notes);
   const preview = store((state) => state.preview);
   const dirty = store((state) => state.dirty);
-  const saveDisabled = store((state) => state.saveDisabled);
   const saveState = store((state) => state.saveState);
   const focusTitleOnNextRender = store((state) => state.focusTitleOnNextRender);
   const editorConflict = store((state) => state.editorConflict);
@@ -1457,77 +1442,29 @@ function NoteEditor({ store }: { store: NotesStore }) {
   }, [noteKey]);
   const titleRef = useRef<HTMLInputElement | null>(null);
   const previewRef = useRef<HTMLElement | null>(null);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [outlineCollapsed, setOutlineCollapsed] = useState(false);
-  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [outlineCollapsed, setOutlineCollapsed] = useState(true);
   const [linkQuery, setLinkQuery] = useState("");
   const [linkOpen, setLinkOpen] = useState(false);
   const linkAnchor = useRef<{ noteKey: string; value: string; cursor: number } | null>(null);
   const [activeLinkIndex, setActiveLinkIndex] = useState(0);
-  const isNarrow = useIsNarrowViewport();
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
-  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const composingRef = useRef(false);
-
-  useEffect(() => {
-    if (!moreOpen) return;
-    moreMenuRef.current?.querySelector<HTMLElement>("button")?.focus();
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node;
-      const onMoreButton =
-        target instanceof Element && !!target.closest(".notes-more-btn");
-      if (!moreMenuRef.current?.contains(target) && !onMoreButton) {
-        setMoreOpen(false);
-      }
-    };
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMoreOpen(false);
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const menu = moreMenuRef.current;
-      if (!menu) return;
-      const focusables = Array.from(
-        menu.querySelectorAll<HTMLElement>("button:not([disabled])"),
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      if (event.shiftKey) {
-        if (active === first || !menu.contains(active)) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (active === last || !menu.contains(active)) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-      moreButtonRef.current?.focus();
-    };
-  }, [moreOpen]);
-
-  useEffect(() => {
-    if (!isNarrow) setMoreOpen(false);
-  }, [isNarrow]);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimer.current) clearTimeout(copyTimer.current);
-    };
-  }, []);
-
+  const readingMinutes = estimateReadingMinutes(draftContent);
+  const startComposition = () => {
+    composingRef.current = true;
+    store.getState().cancelAutosave();
+  };
+  const endComposition = () => {
+    composingRef.current = false;
+    const state = store.getState();
+    if (state.dirty) state.scheduleAutosave();
+  };
+  const editText = (patch: { title: string } | { content: string }) => {
+    setDraft(patch);
+    if (composingRef.current) store.getState().cancelAutosave();
+  };
   useEffect(() => {
     const flushAutosave = () => {
-      void store.getState().saveIfDirty();
+      if (!composingRef.current) void store.getState().saveIfDirty();
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") flushAutosave();
@@ -1731,224 +1668,12 @@ function NoteEditor({ store }: { store: NotesStore }) {
     );
   };
 
-  const renderSecondaryActions = (role?: string) => (
-    <>
-      <ToolbarButton
-        label={workflowBusy === "chat" ? t("Preparing Chat handoff…") : hasSelection ? t("Discuss selection") : t("Discuss in Chat")}
-        icon={ICONS.chat}
-        className="notes-use-in-chat"
-        variant="ui-button--secondary"
-        role={role}
-        hint={`Ctrl+Enter · ${t("Selected text or whole note")}`}
-        disabled={Boolean(workflowBusy) || !draftContent.trim()}
-        title={
-          !draftContent.trim() ? t("The input is empty or incomplete.") : undefined
-        }
-        onClick={() => {
-          setMoreOpen(false);
-          void store.getState().discussInChat(
-            note,
-            selection() || currentSelectionRef.current,
-          );
-        }}
-      />
-      <ToolbarButton
-        label={attachmentBusy ? t("Adding attachment…") : t("Attach")}
-        disabled={attachmentBusy}
-        icon={ICONS.attach}
-        className="notes-attach"
-        variant="ui-button--ghost"
-        role={role}
-        onClick={() => {
-          setMoreOpen(false);
-          void store.getState().attachFile();
-        }}
-      />
-      <ToolbarButton
-        label={t("Download Markdown")}
-        icon={ICONS.download}
-        className="notes-download-note"
-        variant="ui-button--ghost"
-        hint="Ctrl+Shift+D"
-        role={role}
-        disabled={!draftContent.trim()}
-        onClick={() => {
-          setMoreOpen(false);
-          void store.getState().downloadNote();
-        }}
-      />
-      <ToolbarButton
-        label={copiedMarkdown ? t("Copied") : t("Copy Markdown")}
-        icon={ICONS.copy}
-        className="notes-copy-note"
-        variant="ui-button--ghost"
-        hint="Ctrl+Shift+C"
-        role={role}
-        disabled={!draftContent.trim()}
-        onClick={() => {
-          setMoreOpen(false);
-          void store.getState().copyNote();
-          setCopiedMarkdown(true);
-          if (copyTimer.current) clearTimeout(copyTimer.current);
-          copyTimer.current = setTimeout(() => setCopiedMarkdown(false), 2000);
-        }}
-      />
-      <NoteReferenceButton key={`${note.notebookId}/${note.id}`} note={note} title={draftTitle} role={role}
-        onError={(error) => store.setState({ error })} />
-      <ToolbarButton
-        label={t("Duplicate note")}
-        icon={ICONS.duplicate}
-        className="notes-duplicate-note"
-        variant="ui-button--ghost"
-        hint="Ctrl+D"
-        role={role}
-        disabled={!draftContent.trim()}
-        onClick={() => {
-          setMoreOpen(false);
-          void store.getState().duplicateNote();
-        }}
-      />
-    </>
-  );
-
   return (
     <>
       {editorLocked && <p className="ui-muted" role="status">{t("Finishing the note operation. Editing will resume shortly.")}</p>}
     <section className="notes-editor" inert={editorLocked} aria-busy={editorLocked}>
-      <PageHeaderActions owner="com.zicode.notes" locked={editorLocked}>
-      <div className="notes-editor-toolbar">
-        {/* biome-ignore lint/a11y/useSemanticElements: ARIA group pattern preserved from the vanilla note tabs */}
-        <div className="notes-editor-tabs" role="group" aria-label={t("Note view")}>
-          <ToolbarButton
-            label={t("Edit")}
-            icon={ICONS.edit}
-            className="notes-edit-tab"
-            variant={preview ? "ui-button--ghost" : "ui-button--secondary"}
-            ariaPressed={!preview}
-            hint="Ctrl+E"
-            onClick={() => setPreview(false)}
-          />
-          <ToolbarButton
-            label={t("Preview")}
-            icon={ICONS.preview}
-            className="notes-preview-tab"
-            variant={preview ? "ui-button--secondary" : "ui-button--ghost"}
-            ariaPressed={preview}
-            hint="Ctrl+E"
-            onClick={() => setPreview(true)}
-          />
-        </div>
-        {/* biome-ignore lint/a11y/useSemanticElements: ARIA group pattern preserved from the vanilla note actions */}
-        <div className="notes-editor-actions" role="group" aria-label={t("Note actions")}>
-          {isNarrow ? (
-            <>
-              <ToolbarButton
-                label={t("Save")}
-                icon={ICONS.save}
-                className="notes-save"
-                variant="ui-button--primary"
-                disabled={saveDisabled || !dirty}
-                busy={saveState === "saving"}
-                hint="Ctrl+S"
-                onClick={() => void store.getState().saveEditor()}
-              />
-              <span className="notes-save-state" data-save-state={saveState} aria-live="polite">
-                {saveState === "saving"
-                  ? t("Saving…")
-                  : saveState === "saved"
-                    ? t("Saved")
-                    : saveState === "dirty"
-                      ? t("Unsaved changes")
-                      : ""}
-              </span>
-              <button
-                ref={moreButtonRef}
-                type="button"
-                className="ui-button ui-button--ghost notes-more-btn"
-                aria-label={t("More actions")}
-                title={t("More actions")}
-                aria-haspopup="menu"
-                aria-expanded={moreOpen}
-                aria-controls="notes-more-menu"
-                onClick={() => setMoreOpen((open) => !open)}
-              >
-                <Icon svg={ICONS.more} />
-                <span className="notes-btn-label">{t("More")}</span>
-              </button>
-            </>
-          ) : (
-            <>
-              {renderSecondaryActions()}
-              <ToolbarButton
-                label={t("Save")}
-                icon={ICONS.save}
-                className="notes-save"
-                variant="ui-button--primary"
-                disabled={saveDisabled || !dirty}
-                busy={saveState === "saving"}
-                hint="Ctrl+S"
-                onClick={() => void store.getState().saveEditor()}
-              />
-              <span className="notes-save-state" data-save-state={saveState} aria-live="polite">
-                {saveState === "saving"
-                  ? t("Saving…")
-                  : saveState === "saved"
-                    ? t("Saved")
-                    : saveState === "dirty"
-                      ? t("Unsaved changes")
-                      : ""}
-              </span>
-            </>
-          )}
-        </div>
-      </div>
-      </PageHeaderActions>
-      {isNarrow && moreOpen ? (
-        // biome-ignore lint/a11y/useSemanticElements: popover group of action buttons; role=group is the closest generic landmark
-        <div
-          id="notes-more-menu"
-          className="notes-more-menu"
-          role="menu"
-          aria-label={t("More actions")}
-          ref={moreMenuRef}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-            const items = Array.from(
-              moreMenuRef.current?.querySelectorAll<HTMLButtonElement>(
-                "button:not([disabled])",
-              ) ?? [],
-            );
-            if (items.length === 0) return;
-            event.preventDefault();
-            const current = items.indexOf(
-              document.activeElement as HTMLButtonElement,
-            );
-            const next =
-              event.key === "ArrowDown"
-                ? (current + 1) % items.length
-                : (current - 1 + items.length) % items.length;
-            items[next]?.focus();
-          }}
-        >
-          {renderSecondaryActions("menuitem")}
-        </div>
-      ) : null}
-      {editorConflict && dirty ? (
-        <div className="notes-error-banner" role="alert">
-          <span className="notes-error-inline">
-            {editorConflict.message}
-            <button
-              type="button"
-              className="ui-button ui-button--ghost ui-button--sm"
-              disabled={editorLocked}
-              onClick={() => void store.getState().reloadConflictedNote()}
-            >
-              {t("Reload saved version")}
-            </button>
-          </span>
-        </div>
-      ) : null}
-      {error && <div className="notes-error-banner" role="alert">{error.message}</div>}
+      <NoteEditorToolbar store={store} note={note} />
+      {error && saveState !== "failed" && <div className="notes-error-banner" role="alert">{error.message}</div>}
       <div className="notes-title-row">
         <div className="notes-icon-box">
           <EmojiPicker
@@ -1978,15 +1703,11 @@ function NoteEditor({ store }: { store: NotesStore }) {
           autoCapitalize="sentences"
           maxLength={200}
           spellCheck
-          onChange={(event) => setDraft({ title: event.target.value })}
-          onCompositionStart={() => {
-            composingRef.current = true;
-          }}
-          onCompositionEnd={() => {
-            composingRef.current = false;
-          }}
+          onChange={(event) => editText({ title: event.target.value })}
+          onCompositionStart={startComposition}
+          onCompositionEnd={endComposition}
           onKeyDown={(event) => {
-            if (isImeComposing(event, composingRef.current)) return;
+            if (isImeComposing(event.nativeEvent, composingRef.current)) return;
             if (event.key === "Enter" && !preview) {
               contentRef.current?.focus();
             } else if (event.key === "Escape") {
@@ -1997,22 +1718,146 @@ function NoteEditor({ store }: { store: NotesStore }) {
         />
         <PinButton store={store} note={note} />
       </div>
-      <p className="notes-editor-stats">
-        <span title={t("Character count")}>
-          {draftContent.length} {t("characters")}
-        </span>
-        {estimateReadingMinutes(draftContent) > 0 ? (
-          <span title={t("Reading time")}>
-            {" · "}≈ {estimateReadingMinutes(draftContent)} {t("min read")}
-          </span>
-        ) : null}
-      </p>
       <TagEditor
         store={store}
         tags={draftTags}
         onChange={(tags) => setDraft({ tags })}
       />
       <NoteSourceDetails source={note.source} openSource={openSource} />
+      <div className="notes-document-toolbar">
+        <div className="notes-document-tools">
+          <ToolbarButton
+            label={attachmentBusy ? t("Adding attachment…") : t("Attach")}
+            disabled={attachmentBusy}
+            icon={ICONS.attach}
+            className="notes-attach"
+            variant="ui-button--ghost"
+            onClick={() => {
+              void store.getState().attachFile();
+            }}
+          />
+          <ToolbarButton
+            label={workflowBusy === "chat" ? t("Preparing Chat handoff…") : hasSelection ? t("Discuss selection") : t("Discuss in Chat")}
+            icon={ICONS.chat}
+            className="notes-use-in-chat"
+            variant="ui-button--secondary"
+            hint={`Ctrl+Enter · ${t("Selected text or whole note")}`}
+            disabled={Boolean(workflowBusy) || !draftContent.trim()}
+            title={
+              !draftContent.trim() ? t("The input is empty or incomplete.") : undefined
+            }
+            onClick={() => {
+              void store.getState().discussInChat(
+                note,
+                selection() || currentSelectionRef.current,
+              );
+            }}
+          />
+        </div>
+        {!preview && (
+        <div className="notes-format-bar" role="toolbar" aria-label={t("Markdown formatting")}>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Bold (Ctrl+B)")}
+              aria-label={t("Bold (Ctrl+B)")}
+              onClick={() => wrapSelection("**")}
+            >
+              <strong>B</strong>
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Italic (Ctrl+I)")}
+              aria-label={t("Italic (Ctrl+I)")}
+              onClick={() => wrapSelection("*")}
+            >
+              <em>I</em>
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Heading")}
+              aria-label={t("Heading")}
+              onClick={() => insertPrefix("## ")}
+            >
+              H
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Inline code")}
+              aria-label={t("Inline code")}
+              onClick={() => wrapSelection("`")}
+            >
+              {"<>"}
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Code block (Ctrl+Shift+K)")}
+              aria-label={t("Code block (Ctrl+Shift+K)")}
+              onClick={wrapCodeBlock}
+            >
+              {"{ }"}
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Quote")}
+              aria-label={t("Quote")}
+              onClick={() => insertPrefix("> ")}
+            >
+              ❝
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Bullet list")}
+              aria-label={t("Bullet list")}
+              onClick={() => insertPrefix("- ")}
+            >
+              ••
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Task list")}
+              aria-label={t("Task list")}
+              onClick={() => insertPrefix("- [ ] ")}
+            >
+              ☑
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Table")}
+              aria-label={t("Table")}
+              onClick={insertTable}
+            >
+              ▦
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Link")}
+              aria-label={t("Link")}
+              onClick={insertLinkMarkdown}
+            >
+              🔗
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Convert CSV selection to table")}
+              aria-label={t("Convert CSV selection to table")}
+              onClick={csvToTable}
+            >
+              ⇶
+            </button>
+        </div>
+        )}
+      </div>
       {preview ? (
         <NotePreview
           key={noteKey}
@@ -2028,107 +1873,6 @@ function NoteEditor({ store }: { store: NotesStore }) {
         />
       ) : (
         <>
-        <div className="notes-format-bar" role="toolbar" aria-label={t("Markdown formatting")}>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Bold (Ctrl+B)")}
-            aria-label={t("Bold (Ctrl+B)")}
-            onClick={() => wrapSelection("**")}
-          >
-            <strong>B</strong>
-          </button>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Italic (Ctrl+I)")}
-            aria-label={t("Italic (Ctrl+I)")}
-            onClick={() => wrapSelection("*")}
-          >
-            <em>I</em>
-          </button>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Heading")}
-            aria-label={t("Heading")}
-            onClick={() => insertPrefix("## ")}
-          >
-            H
-          </button>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Inline code")}
-            aria-label={t("Inline code")}
-            onClick={() => wrapSelection("`")}
-          >
-            {"<>"}
-          </button>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Code block (Ctrl+Shift+K)")}
-            aria-label={t("Code block (Ctrl+Shift+K)")}
-            onClick={wrapCodeBlock}
-          >
-            {"{ }"}
-          </button>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Quote")}
-            aria-label={t("Quote")}
-            onClick={() => insertPrefix("> ")}
-          >
-            ❝
-          </button>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Bullet list")}
-            aria-label={t("Bullet list")}
-            onClick={() => insertPrefix("- ")}
-          >
-            ••
-          </button>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Task list")}
-            aria-label={t("Task list")}
-            onClick={() => insertPrefix("- [ ] ")}
-          >
-            ☑
-          </button>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Table")}
-            aria-label={t("Table")}
-            onClick={insertTable}
-          >
-            ▦
-          </button>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Link")}
-            aria-label={t("Link")}
-            onClick={insertLinkMarkdown}
-          >
-            🔗
-          </button>
-          <button
-            type="button"
-            className="notes-format-btn"
-            title={t("Convert CSV selection to table")}
-            aria-label={t("Convert CSV selection to table")}
-            onClick={csvToTable}
-          >
-            ⇶
-          </button>
-        </div>
         <textarea
           ref={attachContent}
           className="notes-content-input"
@@ -2141,8 +1885,8 @@ function NoteEditor({ store }: { store: NotesStore }) {
           wrap="soft"
           onChange={(event) => {
             const textarea = event.target as HTMLTextAreaElement;
-            setDraft({ content: textarea.value });
-            detectLink(textarea);
+            editText({ content: textarea.value });
+            if (!composingRef.current) detectLink(textarea);
           }}
           onSelect={(event) => syncEditorSelection(event.currentTarget)}
           onKeyUp={(event) => syncEditorSelection(event.currentTarget)}
@@ -2154,14 +1898,10 @@ function NoteEditor({ store }: { store: NotesStore }) {
               if (linkAnchor.current === blurredAnchor) dismissLink();
             }, 120);
           }}
-          onCompositionStart={() => {
-            composingRef.current = true;
-          }}
-          onCompositionEnd={() => {
-            composingRef.current = false;
-          }}
+          onCompositionStart={() => { startComposition(); dismissLink(); }}
+          onCompositionEnd={(event) => { endComposition(); detectLink(event.currentTarget); }}
           onKeyDown={(event) => {
-            if (isImeComposing(event, composingRef.current)) return;
+            if (isImeComposing(event.nativeEvent, composingRef.current)) return;
             const suggestionAtCaret = linkOpen && linkAtCaret(event.currentTarget);
             if (linkOpen && !suggestionAtCaret) dismissLink();
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
@@ -2326,13 +2066,29 @@ function NoteEditor({ store }: { store: NotesStore }) {
         ) : null}
         </>
       )}
-      {note.updatedAt ? (
-        <footer className="notes-editor-footer">
-          <p className="notes-edited-at">
-            {t("Last edited")}: {formatRelativeTime(note.updatedAt)}
-          </p>
-        </footer>
+      {editorConflict && dirty ? (
+        <div className="notes-error-banner" role="alert">
+          <span className="notes-error-inline">
+            {editorConflict.message}
+            <button
+              type="button"
+              className="ui-button ui-button--ghost ui-button--sm"
+              disabled={editorLocked}
+              onClick={() => void store.getState().reloadConflictedNote()}
+            >
+              {t("Reload saved version")}
+            </button>
+          </span>
+        </div>
       ) : null}
+      {saveState === "failed" && error && <div className="notes-error-banner" role="alert">{error.message}</div>}
+      <footer className="notes-editor-footer">
+        <p className="notes-editor-stats">
+          <span title={t("Character count")}>{draftContent.length} {t("characters")}</span>
+          {readingMinutes > 0 && <span title={t("Reading time")}>{" · "}≈ {readingMinutes} {t("min read")}</span>}
+        </p>
+        {note.updatedAt && <p className="notes-edited-at">{t("Last edited")}: {formatRelativeTime(note.updatedAt)}</p>}
+      </footer>
       <NoteRelationshipStatus store={store} />
       {backlinks.length > 0 ? (
         <nav className="notes-backlinks" aria-label={t("Backlinks")}>
@@ -2382,48 +2138,5 @@ function NoteEditor({ store }: { store: NotesStore }) {
       ) : null}
     </section>
     </>
-  );
-}
-
-function ToolbarButton({
-  label,
-  icon,
-  className,
-  variant,
-  disabled,
-  ariaPressed,
-  busy,
-  hint,
-  role,
-  title,
-  onClick,
-}: {
-  label: string;
-  icon: string;
-  className: string;
-  variant: string;
-  disabled?: boolean;
-  ariaPressed?: boolean;
-  busy?: boolean;
-  hint?: string;
-  role?: string;
-  title?: string;
-  onClick(): void;
-}) {
-  return (
-    <button
-      type="button"
-      role={role}
-      className={`ui-button ${variant} ${className}`.trim()}
-      disabled={disabled}
-      aria-pressed={ariaPressed}
-      aria-busy={busy}
-      aria-label={hint ? `${label} (${hint})` : label}
-      title={title ?? (hint ? `${label} (${hint})` : label)}
-      onClick={onClick}
-    >
-      <Icon svg={icon} />
-      <span className="notes-btn-label">{label}</span>
-    </button>
   );
 }
