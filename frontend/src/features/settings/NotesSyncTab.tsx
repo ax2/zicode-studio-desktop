@@ -43,20 +43,27 @@ export function NotesSyncTab({ getWorkspaceId, getSceneId, invoke }: {
   const [showRecovery, setShowRecovery] = useState(false), [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const scope = useRef<string | undefined>(undefined), generation = useRef(0);
+  const confirmingRefresh = useRef(false);
   const resetSecrets = useCallback(() => { setPassword(""); setRecovery(""); setShowRecovery(false); }, []);
   const fail = useCallback((value: unknown) => setError(t(errors[String(value).replace(/^Error: /, "")] ?? "Could not read or save cloud sync settings.")), []);
   const accept = useCallback((value: Status) => { setStatus(value); setConnection(value.connection); resetSecrets(); }, [resetSecrets]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async function loadSettings(): Promise<void> {
     const workspaceId = getWorkspaceId?.(), request = ++generation.current;
     resetSecrets(); setStatus(null); setConnection({ endpoint: "", username: "", vaultId: "" }); setError(""); scope.current = workspaceId;
-    if (!native || !workspaceId) { fail("notes_sync_workspace_unavailable"); return; }
+    if (!native || !workspaceId) { setBusy(false); fail("notes_sync_workspace_unavailable"); return; }
     setBusy(true);
     try {
       const value = await native("notes_sync_settings", { request: { kind: "status", workspaceId } }) as Status;
       if (generation.current === request && workspaceId === getWorkspaceId?.()) accept(value);
-    } catch (error) { if (generation.current === request) fail(error); }
-    finally { if (generation.current === request) setBusy(false); }
+    } catch (error) {
+      if (generation.current === request && workspaceId === getWorkspaceId?.()) fail(error);
+    } finally {
+      if (generation.current === request) {
+        if (workspaceId !== getWorkspaceId?.()) await loadSettings();
+        else setBusy(false);
+      }
+    }
   }, [getWorkspaceId, native, resetSecrets, fail, accept]);
   useEffect(() => { void load(); return () => { generation.current++; }; }, [load]);
 
@@ -80,6 +87,31 @@ export function NotesSyncTab({ getWorkspaceId, getSceneId, invoke }: {
 
   const disabled = busy || !status || status.credentialStorage === "disabled";
   const dirty = status && (password || recovery || (["endpoint", "username", "vaultId"] as const).some(key => connection[key] !== status.connection[key]));
+  async function refreshSettings() {
+    if (busy || confirmingRefresh.current) return;
+    const workspaceId = scope.current;
+    if (!dirty || workspaceId !== getWorkspaceId?.()) {
+      await load();
+      return;
+    }
+
+    const request = generation.current;
+    confirmingRefresh.current = true;
+    try {
+      const discard = await window.confirm(
+        t("Refresh cloud sync settings? Unsaved settings and any newly generated recovery code will be discarded."),
+      );
+      if (request !== generation.current) return;
+      if (discard || workspaceId !== getWorkspaceId?.()) await load();
+    } catch {
+      if (request === generation.current && workspaceId === getWorkspaceId?.()) {
+        setError(t("Could not confirm the refresh. Your unsaved settings are kept."));
+      }
+    } finally {
+      confirmingRefresh.current = false;
+    }
+  }
+
   return <section className="settings-section" aria-label={t("Notes cloud sync")}>
     <h2 className="settings-section-title">{t("Notes cloud sync")}</h2>
     <p className="ui-muted">{t(status?.syncAvailable ? "Saving settings never starts sync. Use Sync now to review the destination and sync saved notes." : "Saving these settings does not connect to WebDAV or upload notes. The sync task is not connected yet.")}</p>
@@ -105,7 +137,7 @@ export function NotesSyncTab({ getWorkspaceId, getSceneId, invoke }: {
         <button type="submit" className="ui-button ui-button--primary">{t("Save cloud sync settings")}</button>
       </fieldset>
     </form>
-    <button type="button" className="ui-button ui-button--secondary" disabled={busy} onClick={() => void load()}>{t("Refresh")}</button>
+    <button type="button" className="ui-button ui-button--secondary" disabled={busy} onClick={() => void refreshSettings()}>{t("Refresh")}</button>
     {status?.revision && scope.current && native && <NotesSyncHistory key={status.revision} workspace={scope.current}
       current={status.connection} invoke={native} disabled={disabled || Boolean(dirty)}
       restore={revision => void action("restore", revision)} />}
