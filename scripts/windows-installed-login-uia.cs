@@ -48,23 +48,34 @@ public static class StudioInstalledLoginUia
         return result;
     }
 
-    private static AutomationElement StudioWindow(IntPtr window, uint owner)
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    private static void RequireWindowOwner(IntPtr window, uint owner)
     {
         if (GetWindowThreadProcessId(window, out var actualOwner) == 0 || owner != actualOwner)
             throw new InvalidOperationException("The installed login window no longer belongs to the owned process");
+    }
+
+    private static AutomationElement StudioWindow(IntPtr window, uint owner)
+    {
+        RequireWindowOwner(window, owner);
         var root = AutomationElement.FromHandle(window);
         if (root == null || root.Current.ProcessId != owner || root.Current.NativeWindowHandle != window.ToInt64())
             throw new InvalidOperationException("UI Automation returned a different native window");
         return root;
     }
 
-    public static string Run(string desktopName, IntPtr window, uint owner, bool enable)
+    public static string Run(string desktopName, IntPtr window, uint owner, string action)
     {
         if (window == IntPtr.Zero || owner == 0)
             throw new ArgumentException("An owned window and process are required");
+        if (action != "enable" && action != "disable" && action != "close")
+            throw new ArgumentException("Unknown private window acceptance action", nameof(action));
         var desktop = OpenDesktop(desktopName, 0, false, 0x1ff);
         if (desktop == IntPtr.Zero)
             throw new InvalidOperationException("Could not open the named private desktop: " + Marshal.GetLastWin32Error());
+        bool completed = false;
         try
         {
             var found = false;
@@ -74,12 +85,18 @@ public static class StudioInstalledLoginUia
                 return !found;
             }, IntPtr.Zero);
             if (!found) throw new InvalidOperationException("The native window is not on the named private desktop");
-            return RunOnDesktop(desktop, window, owner, enable);
+            var result = RunOnDesktop(desktop, window, owner, action);
+            completed = true;
+            return result;
         }
-        finally { CloseDesktop(desktop); }
+        finally
+        {
+            if (!CloseDesktop(desktop) && completed)
+                throw new InvalidOperationException("Could not release the private desktop handle: " + Marshal.GetLastWin32Error());
+        }
     }
 
-    private static string RunOnDesktop(IntPtr desktop, IntPtr window, uint owner, bool enable)
+    private static string RunOnDesktop(IntPtr desktop, IntPtr window, uint owner, string action)
     {
         string result = null;
         Exception error = null;
@@ -89,6 +106,15 @@ public static class StudioInstalledLoginUia
             try
             {
                 if (!SetThreadDesktop(desktop)) throw new InvalidOperationException("Cannot attach to the private desktop: " + Marshal.GetLastWin32Error());
+                if (action == "close")
+                {
+                    RequireWindowOwner(window, owner);
+                    if (!PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero))
+                        throw new InvalidOperationException("Could not send the private window its normal close request");
+                    result = "close-request";
+                    return;
+                }
+                bool enable = action == "enable";
                 bool settingsOpened = false;
                 bool toggleInvoked = false;
                 var before = enable ? ToggleState.Off : ToggleState.On;
@@ -109,8 +135,9 @@ public static class StudioInstalledLoginUia
                                     if (settings.Current.IsOffscreen)
                                         throw new InvalidOperationException("The normal Settings navigation is offscreen");
                                     if (clock.ElapsedMilliseconds >= 26000) break;
-                                    ((InvokePattern)settings.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+                                    var openSettings = (InvokePattern)settings.GetCurrentPattern(InvokePattern.Pattern);
                                     settingsOpened = true;
+                                    openSettings.Invoke();
                                 }
                             }
                         }
@@ -129,8 +156,8 @@ public static class StudioInstalledLoginUia
                                         throw new InvalidOperationException("The installed login switch remained offscreen");
                                 }
                                 if (clock.ElapsedMilliseconds >= 26000) break;
-                                toggle.Toggle();
                                 toggleInvoked = true;
+                                toggle.Toggle();
                             }
                             else if (toggle.Current.ToggleState == after)
                             {

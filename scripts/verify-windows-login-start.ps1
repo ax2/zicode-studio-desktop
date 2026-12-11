@@ -52,6 +52,16 @@ function Wait-Window([IntPtr]$Window, [bool]$Restored) {
   throw "The original native window did not reach restored=$Restored"
 }
 
+function Invoke-LoginCleanupStep([string]$Name, [scriptblock]$Operation, [Collections.Generic.List[string]]$Errors) {
+  try {
+    & $Operation | Out-Null
+    return $true
+  } catch {
+    $Errors.Add("${Name}: $($_.Exception.Message)")
+    return $false
+  }
+}
+
 function Check-AbsentRegistration {
   if ($null -ne (Read-Value $userKey $runKey $entry) -or
       $null -ne (Read-Value $machineKey $runKey $entry) -or
@@ -161,7 +171,7 @@ try {
   }
   $report.uiAutomation = [ordered]@{ ownedWindow=$true; enabled=$null; disabled=$null }
 
-  function Invoke-LoginSettings([bool]$Enabled) {
+  function Invoke-LoginWindow([ValidateSet('enable','close','disable')][string]$Action) {
     if ($process.HasExited -or (Find-InstalledStartupHost $process $client) -ne $origin -or
         [Issue64Gui]::Windows($desktop, $primary.Id) -notcontains $original -or
         ![StudioNotesCandidateProcess]::Restored($original)) {
@@ -173,10 +183,9 @@ try {
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    $action = if ($Enabled) { 'enable' } else { 'disable' }
     foreach ($argument in '-NoProfile', '-NonInteractive', '-File', "$PSScriptRoot/windows-installed-login-uia.ps1",
         '-DesktopName', $desktopName, '-WindowHandle', $original.ToInt64().ToString(),
-        '-TargetPid', $primary.Id.ToString(), '-Action', $action) {
+        '-TargetPid', $primary.Id.ToString(), '-Action', $Action) {
       $start.ArgumentList.Add($argument)
     }
     $probe = [Diagnostics.Process]::Start($start)
@@ -186,14 +195,19 @@ try {
       if (!$probe.WaitForExit(40000)) { throw 'The owned Settings UI Automation probe timed out' }
       if ($probe.ExitCode) { throw "Settings UI Automation failed: $($stderr.GetAwaiter().GetResult().Trim())" }
       $result = $stdout.GetAwaiter().GetResult().Trim()
-      if ($result -cnotin 'settings-navigation/toggle','toggle') { throw 'Unexpected Settings UI Automation response' }
+      $expected = if ($Action -ceq 'close') { @('close-request') } else { @('settings-navigation/toggle','toggle') }
+      if ($result -cnotin $expected) { throw 'Unexpected private window probe response' }
       return $result
     } finally {
-      if (!$probe.HasExited) { $probe.Kill(); [void]$probe.WaitForExit(3000) }
-      $probe.Dispose()
+      try {
+        if (!$probe.HasExited) {
+          $probe.Kill()
+          if (!$probe.WaitForExit(3000)) { throw 'The owned private window probe did not exit' }
+        }
+      } finally { $probe.Dispose() }
     }
   }
-  $report.uiAutomation.enabled = Invoke-LoginSettings $true
+  $report.uiAutomation.enabled = Invoke-LoginWindow 'enable'
   $report.defaultOff = $true
   $command = Read-Value $userKey $runKey $entry
   if ($command -cne $expectedCommand -or $null -ne (Read-Value $machineKey $runKey $entry) -or
@@ -202,10 +216,7 @@ try {
   $report.exactCommand = $true
 
   $report.stage = 'existing-instance'
-  if ([Issue64Gui]::Windows($desktop, $primary.Id) -notcontains $original -or
-      ![Issue64Gui]::PostMessage($original, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
-    throw 'Could not send the normal Windows close request to the owned Studio window'
-  }
+  $report.uiAutomation.close = Invoke-LoginWindow 'close'
   Wait-Window $original $false
   if ((Read-Value $userKey $runKey $entry) -cne $expectedCommand) { throw 'Startup command changed before execution' }
   # The exact reported command was checked above. Start only that installed exe
@@ -222,7 +233,7 @@ try {
   $report.existingInstanceRestored = $true
 
   $report.stage = 'remove-entry'
-  $report.uiAutomation.disabled = Invoke-LoginSettings $false
+  $report.uiAutomation.disabled = Invoke-LoginWindow 'disable'
   Check-AbsentRegistration
   $report.removedNewEntry = $true
   $report.stage = 'cleanup'
@@ -230,47 +241,69 @@ try {
 } catch {
   $report.error = $_.Exception.Message
 } finally {
+  $cleanupErrors = [Collections.Generic.List[string]]::new()
   try {
-    if ($client) { $client.Dispose() }
-    if ($process) { $process.Dispose() }
+    [void](Invoke-LoginCleanupStep 'Release probes' {
+      try { if ($client) { $client.Dispose() } } finally { if ($process) { $process.Dispose() } }
+    } $cleanupErrors)
+
+    $report.ownedProcessesStopped = $true
     foreach ($child in @($secondary, $primary)) {
       if (!$child) { continue }
-      try { if ($child.Stop($desktop) -ne 0) { throw 'Owned Studio processes did not stop' } }
-      finally { $child.Dispose() }
+      $stopped = Invoke-LoginCleanupStep "Stop owned process $($child.Id)" {
+        try {
+          if ($child.Stop($desktop) -ne 0) { throw 'Owned Studio processes did not stop' }
+        } finally { $child.Dispose() }
+      } $cleanupErrors
+      if (!$stopped) { $report.ownedProcessesStopped = $false }
     }
-    $report.ownedProcessesStopped = $true
-    if ($desktop -ne [IntPtr]::Zero -and ![Issue64Gui]::CloseDesktop($desktop)) { throw 'The private desktop did not close' }
-    if ($installationOwned) {
-      $actual = Read-Value $userKey $runKey $entry
-      if ($null -ne $actual) {
-        if ($actual -cne $expectedCommand) { throw 'A different command appeared in the runner startup entry' }
-        $key = $userKey.OpenSubKey($runKey, $true)
-        try { $key.DeleteValue($entry, $false) } finally { $key.Dispose() }
-      }
-      Check-AbsentRegistration
-      Run-Setup $uninstaller "/S _?=$installed"
-      if ((Test-Path -LiteralPath "HKCU:\$uninstallKey") -or (Test-Path -LiteralPath $exe)) {
-        throw 'Uninstall did not clear the owned runner registration and application'
-      }
-    }
+    [void](Invoke-LoginCleanupStep 'Close owned desktop' {
+      if ($desktop -ne [IntPtr]::Zero -and ![Issue64Gui]::CloseDesktop($desktop)) { throw 'The private desktop did not close' }
+    } $cleanupErrors)
+
     if ($webview) {
-      # The WebView2 browser process may live outside our Job. Observe its own
-      # exit after the owned app stops; no independent process is terminated.
-      $deadline = [DateTime]::UtcNow.AddSeconds(15)
-      do {
-        $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($webview.processId)"
-        if (!$owner -or ($owner.CreationDate -and ([DateTime]$owner.CreationDate).ToUniversalTime() -ne $webview.startedUtc)) {
-          $report.webview.exited = $true
-          break
+      [void](Invoke-LoginCleanupStep 'Observe verified WebView shutdown' {
+        # The WebView2 browser process may live outside our Job. Observe its own
+        # exit after the owned app stops; no independent process is terminated.
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+          $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($webview.processId)"
+          if (!$owner -or ($owner.CreationDate -and ([DateTime]$owner.CreationDate).ToUniversalTime() -ne $webview.startedUtc)) {
+            $report.webview.exited = $true
+            break
+          }
+          Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (!$report.webview.exited) { throw 'The verified WebView did not exit after Studio stopped' }
+      } $cleanupErrors)
+    }
+
+    if ($installationOwned) {
+      [void](Invoke-LoginCleanupStep 'Clear owned installation and registration' {
+        $key = $userKey.OpenSubKey($runKey, $true)
+        if ($key) {
+          try {
+            $actual = $key.GetValue($entry, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($null -ne $actual) {
+              if ($actual -cne $expectedCommand) { throw 'A different command appeared in the runner startup entry' }
+              $key.DeleteValue($entry, $false)
+            }
+          } finally { $key.Dispose() }
         }
-        Start-Sleep -Milliseconds 250
-      } while ([DateTime]::UtcNow -lt $deadline)
-      if (!$report.webview.exited) { throw 'The verified WebView did not exit after Studio stopped' }
+        Check-AbsentRegistration
+        Run-Setup $uninstaller "/S _?=$installed"
+        if ((Test-Path -LiteralPath "HKCU:\$uninstallKey") -or (Test-Path -LiteralPath $exe)) {
+          throw 'Uninstall did not clear the owned runner registration and application'
+        }
+      } $cleanupErrors)
     }
   } catch {
-    $report.status = 'failed'
-    $report.cleanupError = $_.Exception.Message
+    $cleanupErrors.Add($_.Exception.Message)
   } finally {
+    if ($cleanupErrors.Count) {
+      $report.status = 'failed'
+      $report.cleanupError = $cleanupErrors -join [Environment]::NewLine
+    }
     $bytes = [Text.Encoding]::UTF8.GetBytes(($report | ConvertTo-Json -Depth 6) + [Environment]::NewLine)
     try { $summary.Write($bytes, 0, $bytes.Length) } finally { $summary.Dispose() }
   }
