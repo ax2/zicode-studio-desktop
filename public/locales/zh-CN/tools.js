@@ -147,6 +147,7 @@ export default {
   "Declared permissions": "声明的权限",
   "Not granted": "未授权",
   "Latest execution": "本次执行",
+  "Run the tool to see the result.": "运行工具后会在这里显示结果。",
   "Tool completed": "工具执行成功",
   "Tool result": "工具结果",
   "Tool could not complete. Check its inputs and try again.": "工具未能完成，请检查输入后重试。",

@@ -26,7 +26,7 @@ impl Store {
             .map_err(database_error)
     }
 
-    pub(super) fn sync_binding(&self, profile: Uuid, keys: Keys) -> Result<Binding, String> {
+    pub(super) fn sync_binding(&self, profile: Uuid, keys: Box<Keys>) -> Result<Binding, String> {
         let profile_id = profile.to_string();
         self.0
             .execute(

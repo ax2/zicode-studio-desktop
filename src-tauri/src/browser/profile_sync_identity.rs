@@ -17,7 +17,7 @@ pub(super) enum Cause {
 }
 
 pub(super) enum Identity {
-    Ready(Keys),
+    Ready(Box<Keys>),
     FirstRun,
     RequiresRecovery(Cause, Option<ProtectedIdentity>),
 }
@@ -49,7 +49,7 @@ impl Store {
             .map_err(database_error)?;
         if let Some((signing, exchange)) = protected {
             return Ok(match Keys::unprotect(&signing, &exchange) {
-                Ok(keys) => Identity::Ready(keys),
+                Ok(keys) => Identity::Ready(Box::new(keys)),
                 Err(_) => {
                     Identity::RequiresRecovery(Cause::KeyUnreadable, Some((signing, exchange)))
                 }
