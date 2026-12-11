@@ -57,6 +57,14 @@
   background: var(--accent-subtle);
   border-color: var(--border);
   color: var(--accent-text);
+  font-weight: 650;
+}
+
+.settings-nav-item:focus-visible,
+.settings-general-disclosure > summary:focus-visible,
+.settings-general-group .settings-toggle:focus-visible {
+  outline: var(--space-0-5) solid var(--accent-text);
+  outline-offset: var(--space-0-5);
 }
 
 .settings-nav-back {
@@ -604,4 +612,84 @@
 
 #workspace-backup-status {
   overflow-wrap: anywhere;
+}
+
+.settings-general {
+  min-width: 0;
+}
+
+.settings-general > .settings-general-group {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.settings-general > .settings-general-group + .settings-general-group {
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding-top: var(--space-3);
+}
+
+.settings-general-group .settings-section-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-lg);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.settings-general-group > .settings-row {
+  gap: var(--space-2) var(--space-3);
+}
+
+.settings-general-group > .settings-row > .settings-label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.settings-general-group > .settings-row:has(> .app-select) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--sidebar-width));
+}
+
+.settings-general-group > .settings-row > .app-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.settings-general-disclosure > summary {
+  box-sizing: border-box;
+  min-height: var(--control-height-md);
+  padding-block: var(--space-1);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.settings-general-disclosure > summary .settings-section-title {
+  display: inline;
+  margin: 0;
+  padding-inline-start: var(--space-1);
+}
+
+.settings-general-disclosure[open] > summary {
+  margin-bottom: var(--space-2);
+}
+
+.settings-general-group > .settings-help {
+  overflow-wrap: anywhere;
+}
+
+.settings-general-group > .settings-help:empty {
+  margin: 0;
+}
+
+@media (max-width: 620px) {
+  .settings-general-group > .settings-row:has(> .app-select) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-general-group > .settings-row:has(> .settings-value-btn) {
+    flex-wrap: wrap;
+  }
 }
