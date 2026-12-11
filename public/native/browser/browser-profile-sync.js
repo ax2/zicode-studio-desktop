@@ -3,6 +3,7 @@ import { searchProviders } from "./browser-address.js";
 import { createBookmarkSyncTree } from "./browser-bookmark-sync-tree.js";
 
 const labels = { userAgent: "User-Agent", searchEngine: "Search engine", verticalTabs: "Tab layout" };
+const staleReviewMessage = "Browser sync changed; review the operation again";
 const approvals = {
   pair: "Approve pairing",
   send: "Approve and create transfer",
@@ -121,7 +122,13 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     return { input, text, code };
   }
 
-  async function reviewOperation(kind, args) {
+  function requireFreshBookmarkSelection(chooser, cause) {
+    preview.replaceChildren();
+    nextFocus = chooser;
+    throw new Error("Bookmarks changed. Open the bookmark chooser again.", { cause });
+  }
+
+  async function reviewOperation(kind, args, bookmarkChooser) {
     // Keep the sender choices visible until the Host returns a valid preview.
     const bookmarkSend = kind === "previewBookmarkSend";
     if (!bookmarkSend) await discard();
@@ -132,9 +139,8 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     try {
       result = await call(kind, args);
     } catch (cause) {
-      if (bookmarkSend && current() && (cause?.message ?? cause) === "Browser sync changed; review the operation again") {
-        preview.replaceChildren();
-        throw new Error("Bookmarks changed. Open the bookmark chooser again.", { cause });
+      if (bookmarkSend && current() && (cause?.message ?? cause) === staleReviewMessage) {
+        requireFreshBookmarkSelection(bookmarkChooser, cause);
       }
       throw cause;
     }
@@ -153,26 +159,43 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     information.append(document.createTextNode(" "), profile);
     const selected = node("p", "Selected profile");
     selected.append(document.createTextNode(` · ${target.selectedOptions[0].textContent}`));
-    const approve = button(approvals[details.kind], () => void run(async () => {
-      const approved = await call("approve", {
-        reviewId, fingerprint: peerFingerprint, confirmed: peer.input.checked,
-        ...(bookmarkSelection && { bookmarkIds: bookmarkSelection.selection() }),
-      });
-      await discard();
-      if (approved.kind === "send") {
-        preview.append(textField("Encrypted transfer code", approved.transfer, true)[0]);
-      } else {
-        await refresh();
-        if (approved.kind === "receive") {
-          await onRestore(result.profileId);
-          status.textContent = t("Browser sync settings applied");
-        } else if (approved.kind === "receiveBookmarks") {
-          status.textContent = t("Browser bookmarks added");
-        } else {
-          status.textContent = t(approved.kind === "pair" ? "Browser sync device paired" : "Browser sync device revoked");
+    const approve = button(approvals[details.kind], () => {
+      if (!current() || review !== result || approve.disabled) return;
+      void run(async () => {
+        // The Host can consume the review before replying. Do not cancel it on close while approval is pending.
+        review = null;
+        let approved;
+        try {
+          approved = await call("approve", {
+            reviewId, fingerprint: peerFingerprint, confirmed: peer.input.checked,
+            ...(bookmarkSelection && { bookmarkIds: bookmarkSelection.selection() }),
+          });
+        } catch (cause) {
+          if (current()) {
+            if (bookmarkSend && (cause?.message ?? cause) === staleReviewMessage) {
+              requireFreshBookmarkSelection(bookmarkChooser, cause);
+            }
+            review = result;
+          }
+          throw cause;
         }
-      }
-    }), true);
+        if (!current()) return;
+        preview.replaceChildren();
+        if (approved.kind === "send") {
+          preview.append(textField("Encrypted transfer code", approved.transfer, true)[0]);
+        } else {
+          await refresh();
+          if (approved.kind === "receive") {
+            await onRestore(result.profileId);
+            status.textContent = t("Browser sync settings applied");
+          } else if (approved.kind === "receiveBookmarks") {
+            status.textContent = t("Browser bookmarks added");
+          } else {
+            status.textContent = t(approved.kind === "pair" ? "Browser sync device paired" : "Browser sync device revoked");
+          }
+        }
+      });
+    }, true);
     const cancel = button("Cancel", () => void run(discard));
     const updateApproval = () => {
       approve.disabled = !peer.input.checked || Boolean(bookmarkSelection && !bookmarkSelection.selection().length);
@@ -201,7 +224,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     nextFocus = peer.input;
   }
 
-  async function showBookmarkCatalog() {
+  async function showBookmarkCatalog(chooser) {
     await discard();
     const { revision: expectedRevision, tree } = await call("bookmarkCatalog");
     const choose = createBookmarkSyncTree(tree, { selectable: true, onSelection: selected => {
@@ -209,7 +232,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     } });
     const reviewBookmarks = button("Review bookmarks to send", () => void run(() => reviewOperation("previewBookmarkSend", {
       expectedRevision, bookmarkIds: choose.selection(),
-    })));
+    }, chooser)));
     reviewBookmarks.disabled = true;
     preview.append(node("p", "Web addresses are shared without query parameters or fragments."), choose.element,
       button("Cancel", () => void run(discard)), reviewBookmarks);
@@ -300,7 +323,8 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     const revoke = button("Review revocation", () => void run(() => reviewOperation("previewRevoke")));
     content.append(peer, paired, scope, send);
     if (state.bookmarkReady) {
-      content.append(button("Choose bookmarks to send", () => void run(showBookmarkCatalog)));
+      const chooseBookmarks = button("Choose bookmarks to send", () => void run(() => showBookmarkCatalog(chooseBookmarks)));
+      content.append(chooseBookmarks);
     } else if (state.bookmarkScope) {
       content.append(node("p", "Pair this browser profile in the window whose bookmarks you want to transfer"));
     }

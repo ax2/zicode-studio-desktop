@@ -255,6 +255,74 @@ it("requires a fresh catalog after a stale selection and clears preview on profi
   expect(requests.some(request => request.kind === "approve")).toBe(false);
 });
 
+
+it("requires a fresh selection and device confirmation after a bookmark approval expires", async () => {
+  const outdated = bookmark("outdated", "Previously selected bookmark", 0);
+  const updated = bookmark("updated", "Newly selected bookmark", 0);
+  const confirmed = "I verified this complete fingerprint with the other device.";
+  let catalogVersion = 7;
+  const { screen, requests } = await openSync(({ kind, profileId, expectedRevision, reviewId }) => {
+    if (kind === "state") return senderState();
+    if (kind === "bookmarkCatalog") {
+      return { revision: catalogVersion, tree: { folders: [], bookmarks: [catalogVersion === 7 ? outdated : updated] } };
+    }
+    if (kind === "previewBookmarkSend") {
+      return { ...senderPreview(profileId, [expectedRevision === 7 ? outdated : updated]), reviewId: `review-${expectedRevision}` };
+    }
+    if (kind === "approve" && reviewId === "review-7") {
+      catalogVersion = 8;
+      return Promise.reject("Browser sync changed; review the operation again");
+    }
+    if (kind === "approve" && reviewId === "review-8") return { kind: "send", transfer: "fresh-encrypted-code" };
+    return null;
+  });
+  const choose = await screen.findByRole("button", { name: "Choose bookmarks to send" });
+  choose.click();
+  (await screen.findByRole("checkbox", { name: /Previously selected bookmark/ })).click();
+  screen.getByRole("button", { name: "Review bookmarks to send" }).click();
+
+  const outdatedApproval = await screen.findByRole("button", { name: "Approve bookmark transfer" });
+  expect(outdatedApproval.disabled).toBe(true);
+  expect(screen.getAllByText(fingerprint).length).toBeGreaterThan(0);
+  screen.getByRole("checkbox", { name: confirmed }).click();
+  outdatedApproval.click();
+  outdatedApproval.click();
+
+  const reopen = "Bookmarks changed. Open the bookmark chooser again.";
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(reopen));
+  expect(document.activeElement).toBe(choose);
+  expect(screen.queryByRole("button", { name: "Approve bookmark transfer" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: confirmed })).toBeNull();
+  expect(screen.queryByText(outdated.title)).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Encrypted transfer code" })).toBeNull();
+  fireEvent.click(outdatedApproval);
+  expect(screen.getByRole("alert").textContent).toBe(reopen);
+  expect(requests.filter(request => request.kind === "approve").map(({ reviewId }) => reviewId)).toEqual(["review-7"]);
+
+  choose.click();
+  const freshBookmark = await screen.findByRole("checkbox", { name: /Newly selected bookmark/ });
+  expect(freshBookmark.checked).toBe(false);
+  freshBookmark.click();
+  screen.getByRole("button", { name: "Review bookmarks to send" }).click();
+  const freshApproval = await screen.findByRole("button", { name: "Approve bookmark transfer" });
+  const freshConfirmation = screen.getByRole("checkbox", { name: confirmed });
+  expect(freshConfirmation.checked).toBe(false);
+  expect(freshApproval.disabled).toBe(true);
+  fireEvent.click(outdatedApproval);
+  expect(requests.filter(request => request.kind === "approve")).toHaveLength(1);
+  freshConfirmation.click();
+  freshApproval.click();
+  expect((await screen.findByRole("textbox", { name: "Encrypted transfer code" })).value).toBe("fresh-encrypted-code");
+  expect(requests.filter(request => request.kind === "approve")).toEqual(["review-7", "review-8"].map(reviewId => ({
+    kind: "approve", profileId: source, reviewId, fingerprint, confirmed: true,
+  })));
+  expect(requests.filter(request => request.kind === "previewBookmarkSend")).toEqual([
+    { kind: "previewBookmarkSend", profileId: source, expectedRevision: 7, bookmarkIds: ["outdated"] },
+    { kind: "previewBookmarkSend", profileId: source, expectedRevision: 8, bookmarkIds: ["updated"] },
+  ]);
+  expect(requests.filter(request => request.kind === "cancel")).toHaveLength(0);
+});
+
 it("blocks the normal sync route in private browser windows", async () => {
   const { requests } = await openSync(() => null, true);
   expect(requests).toEqual([]);
