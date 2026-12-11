@@ -36,6 +36,10 @@ export class NotesGateway {
     return this.#request(url);
   }
 
+  shortcuts(sceneId, workspaceId, action, legacy) {
+    return this.#post("/v2/notes/shortcuts", { sceneId, workspaceId, action, legacy });
+  }
+
   knowledge(sceneId, workspaceId) {
     const url = this.#url("/v2/notes/knowledge");
     url.searchParams.set("sceneId", sceneId);

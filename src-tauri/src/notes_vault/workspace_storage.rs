@@ -7,6 +7,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 impl NotesVault {
+    pub(crate) fn shortcut_database(&self) -> PathBuf {
+        self.root.join("shortcuts.sqlite3")
+    }
+
     pub fn new(plugin_root: PathBuf) -> Result<Self, String> {
         let root = plugin_root
             .parent()

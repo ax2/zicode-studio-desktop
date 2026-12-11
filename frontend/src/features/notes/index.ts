@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { isImeComposing } from "../../shared/ime";
 import { createRoot, type Root } from "react-dom/client";
 import { createDesktopNoteDraftRepository } from "./desktop-draft-repository";
+import { createDesktopShortcutRepository } from "./desktop-shortcut-repository";
 import { NotesContent, NotesNav } from "./NotesApp";
 import { createShortcutRepository } from "./shortcut-repository";
 import { createTrayPinnedNotes } from "./tray-pinned-notes";
@@ -42,7 +43,10 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
       ? createDesktopNoteDraftRepository(options.invoke)
       : undefined
   );
-  const shortcutRepository = options.shortcutRepository ?? createShortcutRepository();
+  const nativeShortcuts = options.invoke && options.gateway.shortcuts?.bind(options.gateway);
+  const shortcutRepository = options.shortcutRepository ?? (nativeShortcuts
+    ? createDesktopShortcutRepository(nativeShortcuts)
+    : createShortcutRepository());
   const store = createNotesStore({ ...options, draftRepository, shortcutRepository });
   const { invoke } = options;
   const trayScope = () => {

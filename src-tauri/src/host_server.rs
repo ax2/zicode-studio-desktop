@@ -58,6 +58,7 @@ mod model_tools_http;
 mod notebook_routes;
 mod notes_backup_routes;
 mod notes_query_routes;
+mod notes_shortcut_routes;
 mod notes_trash_routes;
 mod notes_create;
 mod notes_entry_routes;
@@ -975,6 +976,7 @@ impl HostServer {
                 post(plugin_tool_catalog::load),
             )
             .merge(notes_query_routes::routes())
+            .merge(notes_shortcut_routes::routes())
             .merge(notebook_routes::routes())
             .merge(notes_entry_routes::routes())
             .merge(notes_trash_routes::routes())
