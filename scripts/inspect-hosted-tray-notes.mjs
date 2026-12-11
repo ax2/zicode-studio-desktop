@@ -150,11 +150,16 @@ async function probe(phase, ordered, anchor, limit) {
           workspaceId, sceneId, notebookId: note.notebookId, noteId: note.id,
         } }));
       }
-      await waitFor(() => view() && visible(document.querySelector(".notes-title-input")) &&
-        document.querySelector(".notes-title-input").value === note.title, "The intended Notes editor was not displayed");
-      if (!visible(document.querySelector(".notes-content-input"))) document.querySelector(".notes-edit-tab")?.click();
-      await waitFor(() => visible(document.querySelector(".notes-content-input")) &&
-        document.querySelector(".notes-content-input").value === note.body, "Displayed editor body did not match the intended notebook");
+      await waitFor(() => {
+        const title = document.querySelector(".notes-title-input");
+        const editor = document.querySelector(".notes-content-input");
+        const preview = document.querySelector(".notes-preview.markdown-body");
+        // Selecting another note returns to Preview. A shared title alone
+        // cannot identify the new note while the previous editor is mounted.
+        return view() && visible(title) && title.value === note.title &&
+          ((visible(editor) && editor.value === note.body) ||
+           (visible(preview) && preview.textContent.trim() === note.body));
+      }, "Displayed Notes title and body did not match the intended notebook: " + key);
       const details = document.querySelector(".notes-shortcut-list")?.closest("details");
       if (details && !details.open) details.querySelector("summary")?.click();
     }
