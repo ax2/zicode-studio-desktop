@@ -4,7 +4,7 @@ import { isTextOutput } from "./plugin-output-formats.js";
 import { textPreviewLimit } from "./plugin-text-preview-policy.js";
 import { createMarkdownOutputPreview } from "./markdown-output-preview.js";
 
-export function createResourcePreview({ container, read, isCurrent, plugin, executionProfile, onTransfer, onSave, saveLabel = "Preview save", onClear = () => {} }) {
+export function createResourcePreview({ container, read, isCurrent, plugin, executionProfile, onTransfer, onSave, saveLabel = "Preview save", showContext = true, onClear = () => {} }) {
   const panel = document.createElement("section");
   panel.className = "plugin-resource-preview";
   panel.setAttribute("aria-label", t("Studio output preview"));
@@ -41,11 +41,14 @@ export function createResourcePreview({ container, read, isCurrent, plugin, exec
     if (!active || !isCurrent() || !resources?.length) return;
     owner = { ...scope };
     const token = revision;
-    const title = plugin.capabilities?.find((item) => item.id === owner.capabilityId)?.title ?? owner.capabilityId;
     panel.hidden = false;
     const summary = node("p", t("Preview locally. These results have not been saved."));
     const saved = new Set();
-    panel.append(node("strong", t("Studio · Output files")), node("p", title), summary);
+    if (showContext) {
+      const title = plugin.capabilities?.find((item) => item.id === owner.capabilityId)?.title ?? owner.capabilityId;
+      panel.append(node("strong", t("Studio · Output files")), node("p", title));
+    }
+    panel.append(summary);
     status = node("p"); status.setAttribute("role", "status");
     content = node("div", null, "plugin-resource-preview-content");
     const transferSlot = node("div");

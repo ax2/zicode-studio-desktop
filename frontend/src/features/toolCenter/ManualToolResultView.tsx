@@ -10,9 +10,9 @@ import { t } from "../../shared/i18n";
 import type { ReactNode, Ref } from "react";
 import type { ManualToolResult } from "./manual-tool-result";
 
-export function ManualToolResultView({ result, dataTransform = false, dataMerge = false, tablePreview, actions, failureNotice, sectionRef, onBackToInputs }: {
+export function ManualToolResultView({ result, dataTransform = false, dataMerge = false, tablePreview, actions, saveActions, failureNotice, sectionRef, onBackToInputs }: {
   result: ManualToolResult; dataTransform?: boolean; dataMerge?: boolean; tablePreview?: TransformPreview | MergePreview | null;
-  actions?: ReactNode; failureNotice?: string; sectionRef?: Ref<HTMLElement>; onBackToInputs?(): void;
+  actions?: ReactNode; saveActions?: ReactNode; failureNotice?: string; sectionRef?: Ref<HTMLElement>; onBackToInputs?(): void;
 }) {
   const image = useMemo(() => result.successful && !dataTransform && !dataMerge ? inlineToolImage(result.text) : null,
     [dataTransform, dataMerge, result.successful, result.text]);
@@ -24,19 +24,22 @@ export function ManualToolResultView({ result, dataTransform = false, dataMerge 
   }, [tablePreview, dataMerge, dataTransform, result.successful, result.text]);
   const failedRow = useMemo(() => dataTransform && !result.successful ? dataTransformRowFailure(result.raw) : null,
     [dataTransform, result.successful, result.raw]);
-  return <section className="tool-execution-result" ref={sectionRef} tabIndex={-1} aria-label={t("Latest execution")}>
-    <h3>{t("Latest execution")}</h3>
-    {onBackToInputs && <button type="button" className="ui-button ui-button--secondary" onClick={onBackToInputs}>{t("Back to inputs")}</button>}
+  return <section className="ui-panel tool-detail-pane tool-execution-result" ref={sectionRef} tabIndex={-1} aria-label={t("Latest execution")}>
+    <div className="tool-detail-pane-heading">
+      <h3>{t("Result")}</h3>
+      {onBackToInputs && <button type="button" className="ui-button ui-button--secondary" onClick={onBackToInputs}>{t("Back to inputs")}</button>}
+    </div>
     {result.successful ? <>
       <p role="status">{t("Tool completed")}</p>
       {result.asciiBanner && result.asciiBanner.unsupported > 0 && <p>
         {t("Unsupported characters: {count}").replace("{count}", String(result.asciiBanner.unsupported))}
       </p>}
-      {actions}
       {preview ? <DataTransformResult key={result.text} result={preview} text={result.text} />
         : result.symbols ? <SymbolSearchResult key={result.text} symbols={result.symbols} />
         : image ? <ToolResultImage key={result.text} image={image} text={result.text} />
         : <ToolResultText key={result.text} text={result.text} fixedColumns={Boolean(result.asciiBanner)} />}
+      {actions}
+      {saveActions}
     </> : <div role="alert">
       <p>{failureNotice ?? t("Tool could not complete. Check its inputs and try again.")}</p>
       {result.errorCode && <p>{t("Error code")}: {result.errorCode}</p>}

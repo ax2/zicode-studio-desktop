@@ -543,11 +543,17 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
       yamlToJson ? "Reading YAML file…" : springConfig ? "Reading configuration file…" : "Reading text file…"}
     disabled={editingLocked || !detail?.enabled} loading={fileLoading === side.target}
     onPick={file => { void importFile(file, side.target); }} />);
-  return <section className="ui-card tool-detail" aria-labelledby={`${detailId}-title`} aria-busy={running || resourceBusy || fileLoading !== null}>
+  const executionNotice = <>
+    {error && !call.notice && call.phase !== "cancelled" && <p role="alert">{t(error)}</p>}
+    {call.phase === "cancelled" && <p role="status">{t("Tool cancelled. No result was kept.")}</p>}
+    {call.notice && <p role="status" key={call.notice}>{t(call.notice)}</p>}
+  </>;
+  const hasInputForm = supported && !resourceTool;
+  return <section className="tool-detail" aria-labelledby={`${detailId}-title`} aria-busy={running || resourceBusy || fileLoading !== null}>
     <h2 id={`${detailId}-title`}>{toolDirectoryDisplay(tool).title}</h2>
     <ManualToolInformation tool={tool} detail={detail} busy={editingLocked || resourceBusy} onOpenApplication={detail && !resourceTool && !supported ? undefined : onOpenApplication} />
     {!detail && !error && <p role="status">{t("Loading tool details…")}</p>}
-    {error && !call.notice && call.phase !== "cancelled" && <p role="alert">{t(error)}</p>}
+    {!hasInputForm && executionNotice}
     {stale && onReload && <button type="button" className="ui-button ui-button--secondary"
       disabled={editingLocked || resourceBusy || reloading} onClick={() => {
         setReloading(true);
@@ -556,13 +562,14 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
         void onReload(seed).catch(reason => { if (alive.current) setError(manualToolError(reason)); })
           .finally(() => { if (alive.current) setReloading(false); });
       }}>{t(reloading ? "Reloading tool details…" : "Reload tool details")}</button>}
-    {call.phase === "cancelled" && <p role="status">{t("Tool cancelled. No result was kept.")}</p>}
-    {call.notice && <p role="status" key={call.notice}>{t(call.notice)}</p>}
+    {detail && !detail.enabled && <div role="status">
+      <p>{t("Plugin is disabled")}</p>
+      <p>{t("Enable this plugin in Plugin Manager before running its tools.")}</p>
+    </div>}
+    <div className={hasInputForm ? "tool-detail-workspace tool-detail-workspace--paired" : "tool-detail-workspace"}>
     {detail && <>
-      {!detail.enabled && <p role="status">{t("Plugin is disabled")}</p>}
-      {!detail.enabled && <p>{t("Enable this plugin in Plugin Manager before running its tools.")}</p>}
       {resourceTool ? <ResourceToolRunner tool={tool} detail={detail} api={api} getTarget={getResourceTarget} scope={scope}
-        accessStore={accessStore} onBusy={setResourceBusy} onRecentChange={onRecentChange} session={resourceSession} receiveNoteDraft={receiveNoteDraft} fileOffer={fileOffer} /> : supported ? <form ref={formRef} tabIndex={-1} aria-label={t("Tool inputs")} onSubmit={event => { event.preventDefault(); void execute(); }}>
+        accessStore={accessStore} onBusy={setResourceBusy} onRecentChange={onRecentChange} session={resourceSession} receiveNoteDraft={receiveNoteDraft} fileOffer={fileOffer} /> : supported ? <form className="ui-panel tool-detail-pane" ref={formRef} tabIndex={-1} aria-label={t("Tool inputs")} onSubmit={event => { event.preventDefault(); void execute(); }}>
         <h3>{t("Tool inputs")}</h3>
         {(singleFileTarget || documentFileButtons.length > 0 || tableMerge || ownsUndo) && <div className="ui-toolbar">
           {singleFileTarget && <FileImportButton key={transformIdentity}
@@ -621,6 +628,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
           </button>}
           {call.phase === "uncertain" && <button type="button" className="ui-button ui-button--secondary" onClick={() => { void call.checkStatus(); }}>{t("Check tool status")}</button>}
         </div>
+        {executionNotice}
         {running && <p className="tool-center-source">{t("Switching pages keeps this tool running. Return here to check or cancel it before closing the window.")}</p>}
       </form> : detail.enabled && <div className="tool-interface-entry">
         <p>{t(onOpenApplication ? "Use the tool interface to continue." : "This tool needs its application UI or additional Host support. The generic form cannot run it.")}</p>
@@ -628,7 +636,10 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
           disabled={running || actionBusy || resourceBusy} onClick={onOpenApplication}>{t("Open tool interface")}</button>}
       </div>}
     </>}
-    {result !== null && <ManualToolResultView result={result} dataTransform={dataTransform} dataMerge={tableMerge}
+    {result === null ? hasInputForm && <section className="ui-panel tool-detail-pane">
+      <h3>{t("Result")}</h3>
+      {!running && <p className="tool-detail-empty">{t("Run the tool to see the result.")}</p>}
+    </section> : <ManualToolResultView result={result} dataTransform={dataTransform} dataMerge={tableMerge}
       failureNotice={failureNotice}
       tablePreview={dataTransform ? transformed?.preview ?? null : merged?.preview}
       actions={downloadableResult && textDownload ? <>
@@ -658,11 +669,12 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
         {singleDraft.kind === "workbench" && workbenchApply && applyAllowed && singleDraft.next && onOpenWorkbenchDraft &&
           <WorkbenchDraftHandoff sourceId={tool.capabilityId} material={singleDraft.next} onOpen={onOpenWorkbenchDraft} />}
       </>}
+      saveActions={captured && supportsResultActions(api) && <ManualToolResultActions response={captured}
+        accessStore={accessStore} onRecentChange={onRecentChange}
+        scope={{ ...scope, pluginId: tool.pluginId, capabilityId: tool.capabilityId }} gateway={api}
+        onBusy={setActionBusy} />}
       sectionRef={resultRef} onBackToInputs={supported ? () => jumpTo(formRef.current) : undefined} />}
-    {captured && supportsResultActions(api) && <ManualToolResultActions response={captured}
-      accessStore={accessStore} onRecentChange={onRecentChange}
-      scope={{ ...scope, pluginId: tool.pluginId, capabilityId: tool.capabilityId }} gateway={api}
-      onBusy={setActionBusy} />}
+    </div>
     <ToolCallDiagnostics trace={call.trace} tool={tool} />
   </section>;
 }
