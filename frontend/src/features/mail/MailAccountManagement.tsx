@@ -1,5 +1,5 @@
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 import { MailAccountActions } from "./MailAccountActions";
@@ -63,11 +63,13 @@ export async function readConnection(invoke: Invoke, account: string, provider: 
   }
 }
 
-function AccountConnection({ account, provider, invoke, loss }: {
+function AccountConnection({ account, provider, invoke, loss, disabled, onAuthorize }: {
   account: string;
   provider: string;
   invoke?: Invoke;
   loss?: GrantLoss;
+  disabled: boolean;
+  onAuthorize: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ attempt: number; invoke: Invoke; connection: MailConnection } | null>(null);
@@ -88,13 +90,25 @@ function AccountConnection({ account, provider, invoke, loss }: {
     connection === "send" || connection === "password-saved")) {
     connection = loss === "sending" && connection === "read-send" ? "read" : "reconnect";
   }
+  const recovery = connection === "not-authorized" || connection === "reconnect";
+  const offline = recovery || connection === "disabled" || connection === "unavailable";
   return (
-    <div className="mail-account-status">
-      <span className="ui-badge">{t(mailConnectionCopy[connection])}</span>
-      {connection === "unavailable" && (
-        <button className="ui-button ui-button--sm" type="button" onClick={() => setAttempt(value => value + 1)}>
-          {t("Retry mail authorization check")}
-        </button>
+    <div className="mail-account-connection">
+      <div className="mail-account-status">
+        <span className="ui-badge">{t(mailConnectionCopy[connection])}</span>
+        {connection === "unavailable" && (
+          <button className="ui-button ui-button--secondary ui-button--sm" type="button" disabled={disabled}
+            onClick={() => setAttempt(value => value + 1)}>
+            {t("Retry mail authorization check")}
+          </button>
+        )}
+        {invoke && supported && <button className="ui-button ui-button--secondary ui-button--sm" type="button"
+          disabled={disabled} onClick={onAuthorize}>
+          {t(recovery ? "Restore mail authorization" : "Manage authorization")}
+        </button>}
+      </div>
+      {offline && (
+        <p>{t("Open the mailbox to access any cached messages and unsent drafts on this device.")}</p>
       )}
     </div>
   );
@@ -117,11 +131,12 @@ export function MailAccountManagement({ accounts, current, gmail, alibaba, gmail
   onAction: (account: MailAccount, action: AccountAction) => Promise<boolean>;
 }) {
   const title = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
   const [provider, setProvider] = useState<SupportedProvider>("gmail");
   const [address, setAddress] = useState("");
   return (
     <section className="mail-account-management" aria-labelledby={title}>
-      <h3 id={title}>{t("Mail account management")}</h3>
+      <h3 id={title} ref={heading} tabIndex={-1}>{t("Mail account management")}</h3>
       {accounts.length === 0 ? <p>{t("No local mail accounts.")}</p> : (
         <ul className="mail-account-list">
           {accounts.map(account => {
@@ -129,25 +144,18 @@ export function MailAccountManagement({ accounts, current, gmail, alibaba, gmail
             const providerTransport = account.provider === "gmail" ? gmail : account.provider === "alibaba" ? alibaba : undefined;
             return (
               <li className="ui-panel mail-account-entry" key={account.id}>
-                <div className="mail-account-identity">
-                  {account.displayName && <strong translate="no">{account.displayName}</strong>}
-                  <div className="mail-account-meta">
-                    <bdi translate="no">{account.address}</bdi>
-                    <span>{name}</span>
-                    {account.isDefault && <span className="ui-badge">{t("Default sender")}</span>}
+                <div className="mail-account-heading">
+                  <div className="mail-account-identity">
+                    <bdi className="mail-account-address" translate="no">{account.address}</bdi>
+                    <div className="mail-account-meta">
+                      <span>{name}</span>
+                      {account.displayName && <bdi translate="no">{account.displayName}</bdi>}
+                      {account.isDefault && <span className="ui-badge">{t("Default sender")}</span>}
+                      {!!account.draftCount && <span>{t("{count} unsent draft(s)").replace("{count}", String(account.draftCount))}</span>}
+                    </div>
                   </div>
-                  <AccountConnection
-                    key={connectionRevision(account.id)}
-                    account={account.id}
-                    provider={account.provider}
-                    invoke={providerTransport}
-                    loss={account.provider === "gmail" ? gmailLoss(account.id) : alibabaReadRejected(account.id) ? "connection" : undefined}
-                  />
-                  {!!account.draftCount && <span>{t("{count} unsent draft(s)").replace("{count}", String(account.draftCount))}</span>}
-                </div>
-                <div className="mail-account-actions">
                   <button
-                    className="ui-button ui-button--secondary"
+                    className="ui-button ui-button--primary"
                     type="button"
                     disabled={busy}
                     aria-current={account.id === current ? "true" : undefined}
@@ -156,11 +164,18 @@ export function MailAccountManagement({ accounts, current, gmail, alibaba, gmail
                   >
                     {t("Open mailbox")}
                   </button>
-                  {providerTransport && <button className="ui-button" type="button" disabled={busy} onClick={() => onOpen(account.id, true)}>
-                    {t("Manage authorization")}
-                  </button>}
                 </div>
-                <MailAccountActions account={account} provider={name} busy={addingBlocked} canDisconnect={!!providerTransport} onAction={onAction} />
+                <AccountConnection
+                  key={connectionRevision(account.id)}
+                  account={account.id}
+                  provider={account.provider}
+                  invoke={providerTransport}
+                  loss={account.provider === "gmail" ? gmailLoss(account.id) : alibabaReadRejected(account.id) ? "connection" : undefined}
+                  disabled={busy}
+                  onAuthorize={() => onOpen(account.id, true)}
+                />
+                <MailAccountActions account={account} provider={name} busy={addingBlocked} canDisconnect={!!providerTransport}
+                  onAction={onAction} onRemoved={() => heading.current?.focus()} />
                 {feedback?.id === account.id && <p role={feedback.error ? "alert" : "status"}>{feedback.message}</p>}
               </li>
             );

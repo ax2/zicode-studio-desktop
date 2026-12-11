@@ -27,10 +27,33 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-account-management, .mail-settings { margin-block-start: var(--space-4); }
 .mail-account-management > h3, .mail-settings > h3 { margin: 0; font-size: var(--font-size-lg); }
 .mail-account-list { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
-.mail-account-entry { display: grid; gap: var(--space-2); padding: var(--space-3); }
+.mail-account-entry { display: grid; gap: var(--space-3); min-inline-size: 0; padding: var(--space-3); }
+.mail-account-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-2); }
 .mail-account-identity { display: grid; gap: var(--space-1); min-inline-size: 0; }
-.mail-account-identity > span { color: var(--text-secondary); }
-.mail-account-meta, .mail-account-status, .mail-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.mail-account-address { font-weight: 600; overflow-wrap: anywhere; }
+.mail-account-meta, .mail-account-status, .mail-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; }
+.mail-account-meta, .mail-account-connection > p { color: var(--text-secondary); font-size: var(--font-size-sm); }
+.mail-account-meta > bdi { overflow-wrap: anywhere; }
+.mail-account-connection > p { margin: var(--space-1) 0 0; }
+.mail-account-options { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-2) var(--space-4); }
+.mail-account-options > details { min-inline-size: 0; }
+.mail-account-options > details[open] { flex: 1 1 100%; }
+.mail-account-options summary { cursor: pointer; color: var(--text-secondary); }
+.mail-account-options summary:focus-visible {
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: var(--space-0-5);
+}
+.mail-account-options .mail-account-actions { margin-block-start: var(--space-2); }
+.mail-local .mail-account-entry button {
+  margin: 0;
+  white-space: normal;
+  height: auto;
+  min-block-size: var(--control-height-md);
+}
+@container mail-workspace (max-width: 34rem) {
+  .mail-account-heading { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .mail-account-options { display: grid; }
+}
 .mail-account-entry > p { margin: 0; }
 .mail-local legend { padding-inline: var(--space-2); font-size: var(--font-size-lg); font-weight: 600; }
 .mail-local .mail-inbox-list button {
