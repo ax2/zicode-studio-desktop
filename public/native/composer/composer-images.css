@@ -7,6 +7,8 @@
   display: flex;
   gap: var(--space-2);
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 
 .image-previews.hidden {
@@ -56,7 +58,8 @@
   transition: opacity var(--duration) var(--ease);
 }
 
-.image-preview:hover .image-preview-remove {
+.image-preview:hover .image-preview-remove,
+.image-preview-remove:focus-visible {
   opacity: 1;
 }
 

@@ -6,7 +6,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
-  padding: 0 var(--space-1);
+  max-block-size: min(20dvh, 3 * var(--control-height-lg));
+  overflow-y: auto;
+  padding: 0 var(--space-2) var(--space-2);
 }
 
 .queued-messages.hidden {
@@ -18,9 +20,7 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  background: var(--bg-glass);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-block-start: 1px solid var(--border);
   font-size: var(--font-size-md);
   animation: msgIn 0.2s var(--ease);
 }
@@ -35,7 +35,7 @@
 
 .queued-msg-label {
   font-size: var(--font-size-sm);
-  color: var(--text-dim);
+  color: var(--text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   flex-shrink: 0;

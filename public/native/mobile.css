@@ -471,12 +471,11 @@
   }
 
   .composer-toolbar-left,
-  .composer-toolbar-right {
+  .composer-settings {
     gap: 0;
   }
 
   .input-icon-btn,
-  .input-mic-btn,
   #send-btn,
   #abort-btn {
     min-width: var(--space-10);
@@ -495,7 +494,7 @@
   .composer-toolbar .model-dropdown-btn,
   .composer-toolbar .thinking-tag {
     min-height: var(--space-10);
-    max-width: 104px;
+    max-width: 100%;
   }
 
   .model-dropdown-label {
@@ -705,13 +704,6 @@
     display: none;
   }
 
-  .composer-toolbar .thinking-tag {
-    max-width: var(--space-12);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .plugin-manager-card {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -720,22 +712,5 @@
   .plugin-manager-card-actions,
   .plugin-manager-permissions {
     grid-column: 1;
-  }
-}
-
-@media (max-width: 360px) {
-  .composer-toolbar {
-    flex-wrap: wrap;
-    row-gap: var(--space-1);
-  }
-
-  .composer-toolbar-left {
-    flex: 0 0 auto;
-  }
-
-  .composer-toolbar-right {
-    min-width: 0;
-    flex: 1 1 100%;
-    justify-content: flex-end;
   }
 }

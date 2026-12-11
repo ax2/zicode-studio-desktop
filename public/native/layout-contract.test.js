@@ -292,8 +292,9 @@ describe("desktop three-region layout contract", () => {
     expect(mobileCss).toContain(
       "var(--mobile-nav-height) + max(var(--space-2), env(safe-area-inset-bottom, 0px))",
     );
-    expect(mobileCss).toMatch(
-      /@media \(max-width: 360px\)[\s\S]*\.composer-toolbar\s*\{[\s\S]*flex-wrap:\s*wrap/,
+    expect(composerCss).toContain("container: composer / inline-size");
+    expect(composerCss).toMatch(
+      /@container composer \(max-width: 268px\)[\s\S]*?\.composer-toolbar\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto/,
     );
   });
 
