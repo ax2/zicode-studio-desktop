@@ -1,4 +1,13 @@
 export default {
+  "Text color": "文字颜色",
+  "Red text": "红色",
+  "Blue text": "蓝色",
+  "Green": "绿色",
+  "Purple": "紫色",
+  "Insert image": "插入图片",
+  "Strikethrough": "删除线",
+  "Some rich formatting or links could not be kept in Markdown.": "部分富文本格式或链接无法保留为 Markdown。",
+  "Wait for the current attachment before pasting an image.": "当前附件正在添加，请稍后再粘贴图片。",
   "No pinned notes yet.": "还没有置顶笔记。",
   "No recent notes yet.": "还没有最近打开的笔记。",
   "Destination notebook": "目标笔记本",
