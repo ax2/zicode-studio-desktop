@@ -13,6 +13,8 @@ use tauri::{Emitter, WebviewWindow};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+mod staging;
+
 const API: &str = "https://api.github.com/repos/ax2/zicode-studio-desktop/releases";
 const DOWNLOAD: &str = "https://github.com/ax2/zicode-studio-desktop/releases/download";
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -43,7 +45,7 @@ struct Candidate {
 }
 struct Ready {
     candidate: Candidate,
-    path: PathBuf,
+    package: staging::Package,
 }
 enum Stage {
     Idle,
@@ -336,7 +338,6 @@ pub(super) async fn install(
     current: &semver::Version,
 ) -> Result<(), String> {
     let dir = directory()?;
-    let path = dir.join(format!("candidate-{}.exe", uuid::Uuid::new_v4()));
     let token = CancellationToken::new();
     let checked = {
         let mut state = state()?;
@@ -353,43 +354,42 @@ pub(super) async fn install(
         c
     };
     progress(window, "downloading", 0, checked.size);
-    let mut owned_file = false;
     let work = async {
         let candidate = latest(current).await?.map(|(_, candidate)| candidate);
         if candidate.as_ref() != Some(&checked) {
             return Err("Official installer changed. Check again.".into());
         }
-        tokio::fs::create_dir_all(&dir)
-            .await
-            .map_err(|_| "Cannot create the update directory")?;
-        let file = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&path)
-            .map_err(|_| "Cannot create installer file")?;
-        owned_file = true;
-        download(window, &checked, tokio::fs::File::from_std(file)).await
+        staging::prepare(
+            &dir,
+            &checked,
+            || progress(window, "verifying", checked.size, checked.size),
+            |file| download(window, &checked, file),
+        )
+        .await
     };
     let result = tokio::select! {biased; _=token.cancelled()=>Err(CANCELLED.to_string()), result=work=>result};
     let result = {
         let mut state = state()?;
-        let result = if token.is_cancelled() {
-            Err(CANCELLED.to_string())
-        } else {
-            result
-        };
-        if result.is_ok() {
-            state.stage = Stage::Ready(
-                window.label().into(),
-                Ready {
-                    candidate: checked.clone(),
-                    path: path.clone(),
-                },
-            );
-        } else {
-            state.stage = Stage::Idle
+        match result {
+            Ok(package) if !token.is_cancelled() => {
+                state.stage = Stage::Ready(
+                    window.label().into(),
+                    Ready {
+                        candidate: checked.clone(),
+                        package,
+                    },
+                );
+                Ok(())
+            }
+            result => {
+                state.stage = Stage::Idle;
+                if token.is_cancelled() {
+                    Err(CANCELLED.into())
+                } else {
+                    result.map(|_| ())
+                }
+            }
         }
-        result
     };
     match result {
         Ok(()) => {
@@ -397,9 +397,6 @@ pub(super) async fn install(
             Ok(())
         }
         Err(e) => {
-            if owned_file {
-                let _ = tokio::fs::remove_file(path).await;
-            }
             progress(
                 window,
                 if e == CANCELLED {
@@ -422,7 +419,7 @@ pub(super) fn cancel(window: &WebviewWindow) -> Result<(), String> {
             Ok(())
         }
         Stage::Ready(owner, ready) if owner == window.label() => {
-            std::fs::remove_file(&ready.path).map_err(|_| "Cannot remove staged installer")?;
+            ready.package.discard()?;
             s.stage = Stage::Idle;
             progress(window, "cancelled", 0, 0);
             Ok(())
@@ -437,8 +434,7 @@ pub(super) fn forget_window(label: &str) {
         state.checked.remove(label);
         match &state.stage {
             Stage::Download(owner, token) if owner == label => token.cancel(),
-            Stage::Ready(owner, ready) if owner == label => {
-                let _ = std::fs::remove_file(&ready.path);
+            Stage::Ready(owner, _) if owner == label => {
                 state.stage = Stage::Idle;
             }
             _ => {}
@@ -477,8 +473,9 @@ pub(super) async fn handoff(
         ready
     };
     let outcome = async {
+        let _installer = ready.package.pin_for_handoff(ready.candidate.size)?;
         crate::reserve_background_worker_for_update(app, window).await?;
-        let path = ready.path.clone();
+        let path = ready.package.path.clone();
         let c = ready.candidate.clone();
         let r = tauri::async_runtime::spawn_blocking(move || {
             crate::desktop_update_handoff::start(&path, &c.sha, &c.version, &dir, relaunch)
