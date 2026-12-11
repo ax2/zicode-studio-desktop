@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { setLocale } from "../../shared/i18n";
+import { setLocale, t } from "../../shared/i18n";
 import { Mail, type Invoke } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
 import { defaultDirectory, type MailDirectory } from "./mail-directory-state";
@@ -417,5 +417,56 @@ it("keeps the sidebar outside the inbox and remembers the reading split after re
     navigation.remove();
     if (previousLayout === null) localStorage.removeItem(layoutKey);
     else localStorage.setItem(layoutKey, previousLayout);
+  }
+});
+
+it("moves keyboard focus only when resizing hides the focused mail control", () => {
+  let resize: (() => void) | undefined;
+  let compact = false;
+  const visible = [{}] as unknown as DOMRectList;
+  const hidden = [] as unknown as DOMRectList;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    const view = render(<>
+      <button type="button">Outside mail</button>
+      <MailInboxLayout directory={null}
+        messages={open => <button type="button" onClick={event => open(event.currentTarget)}>Read cached message</button>}
+        reader={<p>Unchanged cached body</p>} />
+    </>);
+    const reader = view.getByRole("region", { name: t("Reading pane") });
+    const message = view.getByRole("button", { name: "Read cached message" });
+    const back = view.getByRole("button", { name: t("Back to message list") });
+    const layout = reader.parentElement as HTMLElement;
+    vi.spyOn(layout, "getClientRects").mockReturnValue(visible);
+    vi.spyOn(message, "getClientRects").mockImplementation(() => compact ? hidden : visible);
+    vi.spyOn(back, "getClientRects").mockImplementation(() => compact ? visible : hidden);
+
+    message.focus();
+    fireEvent.click(message);
+    expect(document.activeElement).toBe(message);
+    compact = true;
+    message.blur();
+    act(() => resize?.());
+    expect(document.activeElement).toBe(reader);
+    expect(view.getByText("Unchanged cached body")).toBe(reader.querySelector("p"));
+
+    back.focus();
+    compact = false;
+    back.blur();
+    act(() => resize?.());
+    expect(document.activeElement).toBe(reader);
+
+    const outside = view.getByRole("button", { name: "Outside mail" });
+    outside.focus();
+    compact = true;
+    act(() => resize?.());
+    expect(document.activeElement).toBe(outside);
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
   }
 });
