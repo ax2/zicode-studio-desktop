@@ -18,6 +18,7 @@ on:
         options:
           - login
           - update-handoff
+          - desktop-capability
 
 permissions:
   actions: read
@@ -48,6 +49,7 @@ jobs:
           bun-version: 1.3.14
 
       - name: Receive the exact approved existing candidate
+        if: inputs.acceptance != 'desktop-capability'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,5 +102,22 @@ jobs:
         with:
           name: windows-installed-update-handoff-receipt
           path: ${{ runner.temp }}/installed-update-handoff-proof.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Inspect the disposable Windows desktop capability
+        if: inputs.acceptance == 'desktop-capability'
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./scripts/check-hosted-windows-tray-capability.ps1 -Receipt (Join-Path $env:RUNNER_TEMP 'installed-tray-capability.json')
+
+      - name: Retain the Windows desktop capability receipt
+        if: always() && inputs.acceptance == 'desktop-capability'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installed-tray-capability-receipt
+          path: ${{ runner.temp }}/installed-tray-capability.json
           if-no-files-found: ignore
           retention-days: 14
