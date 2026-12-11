@@ -1,0 +1,40 @@
+{
+  "contract": "zicode.devtools-plugin/1.0.0-rc.1",
+  "packageId": "com.zicode.devtools.table-merge-file",
+  "packageVersion": "0.1.0",
+  "deliveryStatus": "unsigned_provider_candidate_not_host_accepted",
+  "tools": [
+    {
+      "sourceToolId": "csv-merge",
+      "capabilityId": "devtools.table-merge-file.left",
+      "title": "左连接",
+      "status": "candidate",
+      "inputProfile": "resource.wasi.input.draft2",
+      "scope": "分别确认左表和右表，选择各自格式并合并。每份输入文件最多 65,536 字节。密集行或重复键展开可能先达到计算或结果上限。结果可分别确认为新的 CSV 或列式 JSON。"
+    },
+    {
+      "sourceToolId": "csv-merge",
+      "capabilityId": "devtools.table-merge-file.inner",
+      "title": "内连接",
+      "status": "candidate",
+      "inputProfile": "resource.wasi.input.draft2",
+      "scope": "分别确认左表和右表，选择各自格式并合并。每份输入文件最多 65,536 字节。密集行或重复键展开可能先达到计算或结果上限。结果可分别确认为新的 CSV 或列式 JSON。"
+    },
+    {
+      "sourceToolId": "csv-merge",
+      "capabilityId": "devtools.table-merge-file.append",
+      "title": "按行追加",
+      "status": "candidate",
+      "inputProfile": "resource.wasi.input.draft2",
+      "scope": "分别确认左表和右表，选择各自格式并合并。每份输入文件最多 65,536 字节。密集行或重复键展开可能先达到计算或结果上限。结果可分别确认为新的 CSV 或列式 JSON。"
+    },
+    {
+      "sourceToolId": "csv-merge",
+      "capabilityId": "devtools.table-merge-file.columns",
+      "title": "按行号拼列",
+      "status": "candidate",
+      "inputProfile": "resource.wasi.input.draft2",
+      "scope": "分别确认左表和右表，选择各自格式并合并。每份输入文件最多 65,536 字节。密集行或重复键展开可能先达到计算或结果上限。结果可分别确认为新的 CSV 或列式 JSON。"
+    }
+  ]
+}

@@ -1,0 +1,773 @@
+{
+  "schemaVersion": 2,
+  "id": "com.zicode.devtools.table-merge-file",
+  "name": "ZiDevTools Table Merge Files",
+  "displayName": "两表合并（文件）",
+  "description": "分别确认左表和右表，选择各自格式并合并。每份输入文件最多 65,536 字节。密集行或重复键展开可能先达到计算或结果上限。结果可分别确认为新的 CSV 或列式 JSON。",
+  "version": "0.1.0",
+  "publisher": "zicode",
+  "license": "MIT",
+  "engines": {
+    "zicode": ">=0.7.2 <1.0.0",
+    "pluginApi": "^1.0.0"
+  },
+  "requiredProfiles": {
+    "resource.wasi.table-merge.v1": "=1.0.0-preview.1",
+    "resource.input.types.v1": "=1.0.0-preview.1",
+    "resource.output.types.v1": "=1.0.0-preview.1",
+    "tool.directory.v1": "=1.0.0-preview.1",
+    "output.schema.v1": "=1.0.0-rc.1"
+  },
+  "activationEvents": [
+    "onCapability:devtools.table-merge-file.left",
+    "onCapability:devtools.table-merge-file.inner",
+    "onCapability:devtools.table-merge-file.append",
+    "onCapability:devtools.table-merge-file.columns"
+  ],
+  "runtime": {
+    "wasi": "runtime/tools.wasm",
+    "resourceInputProfile": "resource.wasi.input.draft2",
+    "resourceOutputProfile": "resource.wasi.output.draft1"
+  },
+  "contributes": {
+    "activities": [],
+    "views": [],
+    "commands": [],
+    "piTools": [],
+    "capabilities": [
+      {
+        "id": "devtools.table-merge-file.left",
+        "title": "左连接（表格文件）",
+        "description": "分别确认左表和右表，选择各自格式并合并。每份输入文件最多 65,536 字节。密集行或重复键展开可能先达到计算或结果上限。结果可分别确认为新的 CSV 或列式 JSON。",
+        "executionProfile": "resource.wasi.table-merge.v1",
+        "resourceInputMin": 2,
+        "resourceInputMax": 2,
+        "resourceInputMimeTypes": [
+          "application/octet-stream",
+          "application/json",
+          "text/plain",
+          "text/csv",
+          "text/tab-separated-values"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "leftFormat": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "tsv",
+                "json"
+              ],
+              "title": "左表格式"
+            },
+            "rightFormat": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "tsv",
+                "json"
+              ],
+              "title": "右表格式"
+            },
+            "leftKey": {
+              "type": "string",
+              "maxLength": 1024,
+              "title": "左表关联列"
+            },
+            "rightKey": {
+              "type": "string",
+              "maxLength": 1024,
+              "title": "右表关联列"
+            }
+          },
+          "required": [
+            "leftFormat",
+            "rightFormat"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 4096
+                    },
+                    "sourceByteCounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65536
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "leftRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "rightRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "outputRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "outputColumns": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 128
+                    },
+                    "csvBytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 262144
+                    },
+                    "jsonBytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 262144
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "sourceByteCounts",
+                    "leftRows",
+                    "rightRows",
+                    "outputRows",
+                    "outputColumns",
+                    "csvBytes",
+                    "jsonBytes"
+                  ],
+                  "additionalProperties": false
+                },
+                "error": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "ok",
+                "data",
+                "error"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "data": {
+                  "type": "null"
+                },
+                "error": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 240
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "ok",
+                "data",
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "maxResultBytes": 8192,
+        "directory": {
+          "categoryId": "files",
+          "aliases": [
+            "两表合并",
+            "CSV Merge",
+            "Join Tables"
+          ]
+        }
+      },
+      {
+        "id": "devtools.table-merge-file.inner",
+        "title": "内连接（表格文件）",
+        "description": "分别确认左表和右表，选择各自格式并合并。每份输入文件最多 65,536 字节。密集行或重复键展开可能先达到计算或结果上限。结果可分别确认为新的 CSV 或列式 JSON。",
+        "executionProfile": "resource.wasi.table-merge.v1",
+        "resourceInputMin": 2,
+        "resourceInputMax": 2,
+        "resourceInputMimeTypes": [
+          "application/octet-stream",
+          "application/json",
+          "text/plain",
+          "text/csv",
+          "text/tab-separated-values"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "leftFormat": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "tsv",
+                "json"
+              ],
+              "title": "左表格式"
+            },
+            "rightFormat": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "tsv",
+                "json"
+              ],
+              "title": "右表格式"
+            },
+            "leftKey": {
+              "type": "string",
+              "maxLength": 1024,
+              "title": "左表关联列"
+            },
+            "rightKey": {
+              "type": "string",
+              "maxLength": 1024,
+              "title": "右表关联列"
+            }
+          },
+          "required": [
+            "leftFormat",
+            "rightFormat"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 4096
+                    },
+                    "sourceByteCounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65536
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "leftRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "rightRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "outputRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "outputColumns": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 128
+                    },
+                    "csvBytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 262144
+                    },
+                    "jsonBytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 262144
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "sourceByteCounts",
+                    "leftRows",
+                    "rightRows",
+                    "outputRows",
+                    "outputColumns",
+                    "csvBytes",
+                    "jsonBytes"
+                  ],
+                  "additionalProperties": false
+                },
+                "error": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "ok",
+                "data",
+                "error"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "data": {
+                  "type": "null"
+                },
+                "error": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 240
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "ok",
+                "data",
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "maxResultBytes": 8192,
+        "directory": {
+          "categoryId": "files",
+          "aliases": [
+            "两表合并",
+            "CSV Merge",
+            "Join Tables"
+          ]
+        }
+      },
+      {
+        "id": "devtools.table-merge-file.append",
+        "title": "按行追加（表格文件）",
+        "description": "分别确认左表和右表，选择各自格式并合并。每份输入文件最多 65,536 字节。密集行或重复键展开可能先达到计算或结果上限。结果可分别确认为新的 CSV 或列式 JSON。",
+        "executionProfile": "resource.wasi.table-merge.v1",
+        "resourceInputMin": 2,
+        "resourceInputMax": 2,
+        "resourceInputMimeTypes": [
+          "application/octet-stream",
+          "application/json",
+          "text/plain",
+          "text/csv",
+          "text/tab-separated-values"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "leftFormat": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "tsv",
+                "json"
+              ],
+              "title": "左表格式"
+            },
+            "rightFormat": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "tsv",
+                "json"
+              ],
+              "title": "右表格式"
+            },
+            "leftKey": {
+              "type": "string",
+              "maxLength": 1024,
+              "title": "左表关联列"
+            },
+            "rightKey": {
+              "type": "string",
+              "maxLength": 1024,
+              "title": "右表关联列"
+            }
+          },
+          "required": [
+            "leftFormat",
+            "rightFormat"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 4096
+                    },
+                    "sourceByteCounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65536
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "leftRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "rightRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "outputRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "outputColumns": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 128
+                    },
+                    "csvBytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 262144
+                    },
+                    "jsonBytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 262144
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "sourceByteCounts",
+                    "leftRows",
+                    "rightRows",
+                    "outputRows",
+                    "outputColumns",
+                    "csvBytes",
+                    "jsonBytes"
+                  ],
+                  "additionalProperties": false
+                },
+                "error": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "ok",
+                "data",
+                "error"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "data": {
+                  "type": "null"
+                },
+                "error": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 240
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "ok",
+                "data",
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "maxResultBytes": 8192,
+        "directory": {
+          "categoryId": "files",
+          "aliases": [
+            "两表合并",
+            "CSV Merge",
+            "Join Tables"
+          ]
+        }
+      },
+      {
+        "id": "devtools.table-merge-file.columns",
+        "title": "按行号拼列（表格文件）",
+        "description": "分别确认左表和右表，选择各自格式并合并。每份输入文件最多 65,536 字节。密集行或重复键展开可能先达到计算或结果上限。结果可分别确认为新的 CSV 或列式 JSON。",
+        "executionProfile": "resource.wasi.table-merge.v1",
+        "resourceInputMin": 2,
+        "resourceInputMax": 2,
+        "resourceInputMimeTypes": [
+          "application/octet-stream",
+          "application/json",
+          "text/plain",
+          "text/csv",
+          "text/tab-separated-values"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "leftFormat": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "tsv",
+                "json"
+              ],
+              "title": "左表格式"
+            },
+            "rightFormat": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "tsv",
+                "json"
+              ],
+              "title": "右表格式"
+            },
+            "leftKey": {
+              "type": "string",
+              "maxLength": 1024,
+              "title": "左表关联列"
+            },
+            "rightKey": {
+              "type": "string",
+              "maxLength": 1024,
+              "title": "右表关联列"
+            }
+          },
+          "required": [
+            "leftFormat",
+            "rightFormat"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 4096
+                    },
+                    "sourceByteCounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65536
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "leftRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "rightRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "outputRows": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10000
+                    },
+                    "outputColumns": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 128
+                    },
+                    "csvBytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 262144
+                    },
+                    "jsonBytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 262144
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "sourceByteCounts",
+                    "leftRows",
+                    "rightRows",
+                    "outputRows",
+                    "outputColumns",
+                    "csvBytes",
+                    "jsonBytes"
+                  ],
+                  "additionalProperties": false
+                },
+                "error": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "ok",
+                "data",
+                "error"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "data": {
+                  "type": "null"
+                },
+                "error": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 240
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "ok",
+                "data",
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "maxResultBytes": 8192,
+        "directory": {
+          "categoryId": "files",
+          "aliases": [
+            "两表合并",
+            "CSV Merge",
+            "Join Tables"
+          ]
+        }
+      }
+    ]
+  },
+  "permissions": {
+    "required": [
+      {
+        "name": "resource.read",
+        "reason": "读取本次分别确认的两份表格快照。"
+      }
+    ],
+    "optional": []
+  }
+}
