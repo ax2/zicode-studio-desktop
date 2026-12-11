@@ -18,6 +18,7 @@ $uninstallKey='Software\Microsoft\Windows\CurrentVersion\Uninstall\ZiCode Studio
 $regPath="HKCU:\$uninstallKey"
 $targetVersion='0.8.18'
 $baselineVersion='0.8.17'
+$artifactName="ZiCode Studio Desktop_${targetVersion}_x64-setup.exe"
 $expectedName="ZiCode.Studio.Desktop_${targetVersion}_x64-setup.exe"
 $summary=[ordered]@{schemaVersion=1;scope='exact frozen PowerShell helper with real public NSIS registration and installer';
   status='failed'; error=$null; stage='provenance'; helperSource=$source; baselineVersion=$baselineVersion; targetVersion=$targetVersion;
@@ -61,11 +62,12 @@ try {
   $received=Get-Content -Raw -LiteralPath $ReceiveReport | ConvertFrom-Json -AsHashtable
   $verified=$received.installation.verified
   if ($received.sourceCommit -cne $targetSource -or $verified.sourceCommit -cne $targetSource -or $verified.platform -cne 'windows-x64' -or
-      $verified.version -cne $targetVersion -or $verified.file -cne $expectedName -or $verified.sha256 -cne $targetSha -or
+      $verified.version -cne $targetVersion -or $verified.file -cne $artifactName -or $verified.sha256 -cne $targetSha -or
       $verified.bytes -ne 371412564 -or [long]$verified.runId -ne [long]$received.runId -or [long]$verified.runId -le 0) {
     throw 'Expected the exact attested v0.8.18 package matching its published Windows installer'
   }
   $update=Validate-Bytes $received.installation.installer $verified.bytes $targetSha
+  if ([IO.Path]::GetFileName($update) -cne $artifactName) { throw 'Unexpected attested installer filename' }
   $catalog=Invoke-RestMethod -Uri 'https://api.github.com/repos/ax2/zicode-studio-desktop/releases/tags/v0.8.18' -MaximumRedirection 0
   $asset=@($catalog.assets | Where-Object {$_.name -ceq $expectedName})
   if ($catalog.id -ne 477635553 -or $catalog.target_commitish -cne $targetSource -or $catalog.draft -or $catalog.prerelease -or !$catalog.published_at -or
