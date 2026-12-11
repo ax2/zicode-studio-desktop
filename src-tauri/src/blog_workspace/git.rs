@@ -196,6 +196,51 @@ fn pending(root: &Path, branch: &str) -> Option<String> {
         .map(|v| v.trim().into())
 }
 
+fn commit_paths(root: &Path, oid: &str) -> Result<String, String> {
+    run(
+        root,
+        &[
+            "diff-tree",
+            "--no-commit-id",
+            "-r",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            oid,
+        ],
+    )
+}
+
+fn pending_belongs_to_site(
+    root: &Path,
+    layout: site::Layout,
+    prefix: &str,
+    oid: &str,
+) -> Result<bool, String> {
+    let paths = commit_paths(root, oid)?;
+    Ok(!paths.is_empty()
+        && paths.split_terminator('\0').all(|path| {
+            let Some(relative) = path.strip_prefix(prefix) else {
+                return false;
+            };
+            if key(layout, prefix, path).is_none()
+                && !(layout == site::Layout::Astro && assets::is_blog_asset(relative))
+            {
+                return false;
+            }
+            // A repository may contain two blog folders, including a blog inside another.
+            // A renamed/deleted file can still be attributed through its existing site layout.
+            let Ok(candidate) = site::checked(root, relative, true) else {
+                return false;
+            };
+            !candidate
+                .ancestors()
+                .skip(1)
+                .take_while(|parent| *parent != root)
+                .any(|parent| site::Layout::at(parent).is_ok())
+        }))
+}
+
 fn records(root: &Path) -> Result<Vec<(String, String)>, String> {
     let raw = run(
         root,
@@ -306,15 +351,17 @@ fn plan(
 pub(super) fn status(root: &Path) -> Result<Status, String> {
     let layout = site::Layout::at(root)?;
     let prefix = run(root, &["rev-parse", "--show-prefix"])?;
+    let prefix = prefix.trim_end_matches(['\r', '\n']);
     let changed = records(root)?
         .into_iter()
-        .filter_map(|(_, file)| key(layout, prefix.trim_end_matches(['\r', '\n']), &file))
+        .filter_map(|(_, file)| key(layout, prefix, &file))
         .collect();
     let name = branch(root)?;
-    Ok(Status {
-        changed,
-        pending: pending(root, &name).is_some(),
-    })
+    let pending = match pending(root, &name) {
+        Some(oid) => pending_belongs_to_site(root, layout, prefix, &oid)?,
+        None => false,
+    };
+    Ok(Status { changed, pending })
 }
 
 fn github_remote(value: &str) -> bool {
@@ -344,18 +391,25 @@ fn github_remote(value: &str) -> bool {
 }
 
 fn sync_branch(root: &Path) -> Result<String, String> {
-    let fetch = run(root, &["remote", "get-url", "--all", "origin"])?;
-    let push = run(root, &["remote", "get-url", "--push", "--all", "origin"])?;
+    let fetch =
+        run(root, &["remote", "get-url", "--all", "origin"]).map_err(|_| "blog_git_remote")?;
+    let push = run(root, &["remote", "get-url", "--push", "--all", "origin"])
+        .map_err(|_| "blog_git_remote")?;
     if fetch != push || !github_remote(&fetch) {
         return Err("blog_git_remote".into());
     }
     let name = branch(root)?;
-    let upstream =
-        run(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).map_err(|_| "blog_git_branch")?;
-    if upstream.trim() != format!("origin/{name}") {
-        return Err("blog_git_branch".into());
-    }
+    require_upstream(root, &name)?;
     Ok(name)
+}
+
+fn require_upstream(root: &Path, name: &str) -> Result<(), String> {
+    let upstream = run(root, &["rev-parse", "--abbrev-ref", "@{upstream}"])
+        .map_err(|_| "blog_git_upstream")?;
+    if upstream.trim() != format!("origin/{name}") {
+        return Err("blog_git_upstream".into());
+    }
+    Ok(())
 }
 
 fn commit_selected(
@@ -421,18 +475,7 @@ fn commit_selected(
     run(root, &commit).map_err(|_| "blog_git_commit_failed")?;
     let oid = head(root)?;
     let base = run(root, &["rev-parse", &format!("{oid}^")])?;
-    let files = run(
-        root,
-        &[
-            "diff-tree",
-            "--no-commit-id",
-            "-r",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            &oid,
-        ],
-    )?;
+    let files = commit_paths(root, &oid)?;
     if base.trim() != local
         || files.split_terminator('\0').any(|path| {
             !path
@@ -467,6 +510,13 @@ fn sync_reviewed(
     let branch_ref = format!("refs/heads/{name}");
     let local = head(root)?;
     let pending = pending(root, name);
+    if let Some(oid) = &pending {
+        let layout = site::Layout::at(root)?;
+        let prefix = run(root, &["rev-parse", "--show-prefix"])?;
+        if !pending_belongs_to_site(root, layout, prefix.trim_end_matches(['\r', '\n']), oid)? {
+            return Err("blog_git_unpublished".into());
+        }
+    }
     if action == "pull" {
         if !records(root)?.is_empty() {
             return Err("blog_git_dirty".into());
@@ -487,11 +537,12 @@ fn sync_reviewed(
         }
         return Ok(());
     }
-    let remote = run(
-        root,
-        &["ls-remote", "--exit-code", "--heads", "origin", &branch_ref],
-    )?;
-    let remote = remote.split_whitespace().next().ok_or("blog_git_branch")?;
+    let remote = run(root, &["ls-remote", "--heads", "origin", &branch_ref])
+        .map_err(|_| "blog_git_remote_unavailable")?;
+    let remote = remote
+        .split_whitespace()
+        .next()
+        .ok_or("blog_git_upstream")?;
     let reference = pending_ref(name);
     let oid = if let Some(oid) = pending {
         if oid != local {
@@ -518,9 +569,10 @@ fn sync_reviewed(
                         "origin",
                         &branch_ref,
                     ],
-                )?;
+                )
+                .map_err(|_| "blog_git_remote_unavailable")?;
                 run(root, &["merge-base", "--is-ancestor", &oid, remote])
-                    .map_err(|_| "blog_git_diverged")?;
+                    .map_err(|_| "blog_git_push_diverged")?;
                 published = true;
             }
         }
@@ -534,7 +586,7 @@ fn sync_reviewed(
         oid
     } else {
         if local != remote {
-            return Err("blog_git_diverged".into());
+            return Err("blog_git_push_diverged".into());
         }
         let changes = records(root)?;
         let latest = plan(root, &changes, owners)?;
@@ -714,7 +766,10 @@ mod tests {
         std::fs::write(peer.join(file), "machine two").unwrap();
         push(&peer, &["one.md"]).unwrap();
         std::fs::write(first.join(file), "concurrent edit").unwrap();
-        assert_eq!(push(&first, &["one.md"]).unwrap_err(), "blog_git_diverged");
+        assert_eq!(
+            push(&first, &["one.md"]).unwrap_err(),
+            "blog_git_push_diverged"
+        );
         assert_eq!(pull(&first).unwrap_err(), "blog_git_dirty");
         assert_eq!(
             std::fs::read_to_string(first.join(file)).unwrap(),

@@ -1,4 +1,6 @@
-use super::{changed_display_paths, head, pending, run, site, status, sync_reviewed};
+use super::{
+    changed_display_paths, head, pending, require_upstream, run, site, status, sync_reviewed,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -191,7 +193,7 @@ fn unpublished_pending_revision_stays_available_when_the_peer_diverges() {
 
     assert_eq!(
         retry_push(&checkouts.first).unwrap_err(),
-        "blog_git_diverged"
+        "blog_git_push_diverged"
     );
     assert!(status(&checkouts.first).unwrap().pending);
     assert_eq!(
@@ -207,6 +209,89 @@ fn unpublished_pending_revision_stays_available_when_the_peer_diverges() {
     assert_eq!(
         fs::read_to_string(checkouts.second.join(ARTICLE)).unwrap(),
         SECOND_REVISION
+    );
+}
+
+#[test]
+fn nested_site_reopens_pending_commit_without_exposing_it_to_other_sites() {
+    const NESTED: &str = "nested-site";
+    const NESTED_ARTICLE: &str = "nested-site/src/content/blog/one.md";
+    let checkouts = Checkouts::new();
+    let nested = checkouts.first.join(NESTED);
+    let base = commit_files(
+        &checkouts.first,
+        &[
+            ("nested-site/astro.config.mjs", ""),
+            (NESTED_ARTICLE, "Initial nested blog article.\n"),
+        ],
+    );
+    run(&checkouts.first, &["push", "origin", "main"]).unwrap();
+
+    fs::write(checkouts.first.join(NESTED_ARTICLE), FIRST_REVISION).unwrap();
+    checkouts.push_url(&checkouts.origin.with_file_name("unavailable.git"));
+    assert_eq!(push_article(&nested).unwrap_err(), "blog_git_push_pending");
+    let saved = head(&nested).unwrap();
+    let count = run(&nested, &["rev-list", "--count", "HEAD"]).unwrap();
+    assert_ne!(saved, base);
+    assert_eq!(head(&checkouts.origin).unwrap(), base);
+    assert!(status(&nested).unwrap().pending);
+    assert!(!status(&checkouts.first).unwrap().pending);
+    assert!(!status(&checkouts.second).unwrap().pending);
+    assert_eq!(
+        retry_push(&checkouts.first).unwrap_err(),
+        "blog_git_unpublished"
+    );
+    assert_eq!(head(&checkouts.origin).unwrap(), base);
+
+    checkouts.push_url(&checkouts.origin);
+    retry_push(&nested).unwrap();
+    assert_eq!(head(&nested).unwrap(), saved);
+    assert_eq!(head(&checkouts.origin).unwrap(), saved);
+    assert_eq!(
+        run(&nested, &["rev-list", "--count", "HEAD"]).unwrap(),
+        count
+    );
+    assert_eq!(
+        fs::read_to_string(checkouts.first.join(NESTED_ARTICLE)).unwrap(),
+        FIRST_REVISION
+    );
+    assert!(!status(&nested).unwrap().pending);
+}
+
+#[test]
+fn different_recovery_errors_keep_the_same_pending_commit() {
+    let checkouts = Checkouts::new();
+    let oid = pending_first(&checkouts);
+    run(&checkouts.first, &["branch", "--unset-upstream"]).unwrap();
+    assert_eq!(
+        require_upstream(&checkouts.first, "main").unwrap_err(),
+        "blog_git_upstream"
+    );
+    assert!(status(&checkouts.first).unwrap().pending);
+
+    run(
+        &checkouts.first,
+        &["branch", "--set-upstream-to", "origin/main"],
+    )
+    .unwrap();
+    let missing = checkouts.origin.with_file_name("unavailable.git");
+    run(
+        &checkouts.first,
+        &["remote", "set-url", "origin", missing.to_str().unwrap()],
+    )
+    .unwrap();
+    assert_eq!(
+        retry_push(&checkouts.first).unwrap_err(),
+        "blog_git_remote_unavailable"
+    );
+    assert_eq!(head(&checkouts.first).unwrap(), oid);
+    assert_eq!(
+        pending(&checkouts.first, "main").as_deref(),
+        Some(oid.as_str())
+    );
+    assert_eq!(
+        fs::read_to_string(checkouts.first.join(ARTICLE)).unwrap(),
+        FIRST_REVISION
     );
 }
 

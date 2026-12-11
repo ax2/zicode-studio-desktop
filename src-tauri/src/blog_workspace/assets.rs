@@ -24,7 +24,7 @@ pub(super) struct ArticleImages {
     pub references: BTreeSet<String>,
 }
 
-fn allowed(path: &str) -> bool {
+pub(super) fn is_blog_asset(path: &str) -> bool {
     let Some(name) = path.strip_prefix("public/") else {
         return false;
     };
@@ -60,7 +60,7 @@ impl ArticleImages {
             .decode_utf8()
             .map_err(|_| "blog_invalid_path")?;
         let file = format!("public/{local}");
-        if allowed(&file) {
+        if is_blog_asset(&file) {
             self.references.insert(file);
         }
         Ok(())
@@ -138,7 +138,7 @@ impl ArticleImages {
     }
 
     pub fn includes(&self, path: &str) -> bool {
-        if !allowed(path) {
+        if !is_blog_asset(path) {
             return false;
         }
         if self.references.contains(path) {
@@ -158,7 +158,7 @@ impl ArticleImages {
 }
 
 pub(super) fn checked_size(root: &Path, file: &str, deleted: bool) -> Result<Option<u64>, String> {
-    if !allowed(file) {
+    if !is_blog_asset(file) {
         return Err("blog_invalid_path".into());
     }
     let path = site::checked(root, file, deleted)?;

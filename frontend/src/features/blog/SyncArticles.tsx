@@ -58,81 +58,94 @@ export function SyncArticles({
       );
       onPushed();
     } catch (error) {
-      await refresh(await invoke<Site>({ action: "list" }));
+      try {
+        const next = await invoke<Site>({ action: "list" });
+        if (next.root === root) await refresh(next);
+      } catch {
+        // Keep the push error when the background site refresh also fails.
+      }
       throw error;
     }
+  }
+  if (site.pendingPush) {
+    return (
+      <section className="ui-panel blog-sync-recovery" aria-label={t("Sync articles to GitHub")}>
+        <strong>{t("Local commit saved · waiting to push")}</strong>
+        <p>{t("Retry sends the existing commit.")}</p>
+        <button
+          type="button"
+          className="ui-button ui-button--secondary"
+          disabled={disabled}
+          onClick={() => void run(push)}
+        >
+          {t("Retry push")}
+        </button>
+      </section>
+    );
   }
   return (
     <details className="blog-sync">
       <summary>{t("Sync articles to GitHub")}</summary>
       <fieldset disabled={disabled}>
-        {site.pendingPush ? (
-          <button className="ui-button" onClick={() => void run(push)}>
-            {t("Retry push")}
-          </button>
-        ) : (
-          <>
-            {choices.map((owner) => (
-              <label key={owner}>
-                <input
-                  type="checkbox"
-                  checked={owners.includes(owner)}
-                  onChange={(e) => select(owner, e.target.checked)}
-                />
-                {owner === "@homepagePicks" ? filename(owner, site.collection) : owner}
-              </label>
-            ))}
+        {choices.map((owner) => (
+          <label key={owner}>
+            <input
+              type="checkbox"
+              checked={owners.includes(owner)}
+              onChange={(e) => select(owner, e.target.checked)}
+            />
+            {owner === "@homepagePicks" ? filename(owner, site.collection) : owner}
+          </label>
+        ))}
+        <button
+          className="ui-button"
+          disabled={!owners.length}
+          onClick={() => void run(preview)}
+        >
+          {t("Review files to sync")}
+        </button>
+        {review && (
+          <section aria-label={t("Files to sync")}>
+            <ul>
+              {review.paths.map((key) => (
+                <li key={key}>
+                  {review.deletions.includes(key) ? (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={deletions.includes(key)}
+                        onChange={(e) =>
+                          setDeletions(
+                            e.target.checked
+                              ? [...deletions, key]
+                              : deletions.filter((k) => k !== key),
+                          )
+                        }
+                      />
+                      {t("Confirm deletion")} · {filename(key, site.collection)}
+                    </label>
+                  ) : (
+                    <>
+                      {filename(key, site.collection)}
+                      {review.sizes?.[key] !== undefined && (
+                        <small> · {Math.ceil(review.sizes[key] / 1024)} KiB</small>
+                      )}
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {!review.paths.length && <p>{t("No changes to sync for these articles")}</p>}
             <button
               className="ui-button"
-              disabled={!owners.length}
-              onClick={() => void run(preview)}
+              disabled={
+                !review.paths.length || review.deletions.some((k) => !deletions.includes(k))
+              }
+              onClick={() => void run(push)}
             >
-              {t("Review files to sync")}
+              {t("Commit and push selected changes")}
             </button>
-            {review && (
-              <section aria-label={t("Files to sync")}>
-                <ul>
-                  {review.paths.map((key) => (
-                    <li key={key}>
-                      {review.deletions.includes(key) ? (
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={deletions.includes(key)}
-                            onChange={(e) =>
-                              setDeletions(
-                                e.target.checked
-                                  ? [...deletions, key]
-                                  : deletions.filter((k) => k !== key),
-                              )
-                            }
-                          />
-                          {t("Confirm deletion")} · {filename(key, site.collection)}
-                        </label>
-                      ) : (
-                        <>
-                          {filename(key, site.collection)}
-                          {review.sizes?.[key] !== undefined && (
-                            <small> · {Math.ceil(review.sizes[key] / 1024)} KiB</small>
-                          )}
-                        </>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-                {!review.paths.length && <p>{t("No changes to sync for these articles")}</p>}
-                <button
-                  className="ui-button"
-                  disabled={
-                    !review.paths.length || review.deletions.some((k) => !deletions.includes(k))
-                  }
-                  onClick={() => void run(push)}
-                >
-                  {t("Commit and push selected changes")}
-                </button>
-              </section>
-            )}
-          </>
+          </section>
         )}
       </fieldset>
     </details>
