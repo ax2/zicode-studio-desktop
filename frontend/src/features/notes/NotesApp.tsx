@@ -3,6 +3,9 @@ import { isTreeItemVisible } from "./tree-navigation";
 import { CaptureForm } from "./CaptureForm";
 import { NoteDraftRecovery } from "./NoteDraftRecovery";
 import { NotePreview } from "./NotePreview";
+import { noteHtmlToMarkdown } from "./note-html-paste";
+import { colorMarkdownSelection } from "./note-markdown-color";
+import { applyNoteMarkdownEdit, insertNoteMarkdownBlock } from "./note-markdown-edit";
 import { NoteRelationshipStatus } from "./NoteRelationshipStatus";
 import { NoteShortcutStatus } from "./NoteShortcutStatus";
 import { NoteSourceDetails } from "./NoteSourceDetails";
@@ -1448,6 +1451,7 @@ function NoteEditor({ store }: { store: NotesStore }) {
   const linkAnchor = useRef<{ noteKey: string; value: string; cursor: number } | null>(null);
   const [activeLinkIndex, setActiveLinkIndex] = useState(0);
   const composingRef = useRef(false);
+  const [pasteNotice, setPasteNotice] = useState<{ noteKey: string; message: string } | null>(null);
   const readingMinutes = estimateReadingMinutes(draftContent);
   const startComposition = () => {
     composingRef.current = true;
@@ -1581,14 +1585,9 @@ function NoteEditor({ store }: { store: NotesStore }) {
   };
 
   const applyMarkdownEdit = (edit: MarkdownEdit) => {
-    setDraft({ content: edit.next });
-    window.requestAnimationFrame(() => {
-      const el = contentRef.current;
-      if (!el) return;
-      el.focus();
-      const selection = edit.selection ?? { start: edit.cursor, end: edit.cursor };
-      el.setSelectionRange(selection.start, selection.end);
-    });
+    const textarea = contentRef.current;
+    if (!textarea || composingRef.current) return;
+    applyNoteMarkdownEdit(textarea, edit, (value) => setDraft({ content: value }));
   };
 
   const wrapSelection = (wrapper: string) => {
@@ -1607,13 +1606,9 @@ function NoteEditor({ store }: { store: NotesStore }) {
   const wrapCodeBlock = () => {
     const textarea = contentRef.current;
     if (!textarea) return;
-    applyMarkdownEdit(
-      wrapMarkdownCodeBlock(
-        draftContent,
-        textarea.selectionStart ?? 0,
-        textarea.selectionEnd ?? 0,
-      ),
-    );
+    const { value, selectionStart: start, selectionEnd: end } = textarea;
+    const block = wrapMarkdownCodeBlock(value.slice(start, end), 0, end - start);
+    applyMarkdownEdit(insertNoteMarkdownBlock(value, start, end, block));
   };
 
   const insertPrefix = (prefix: string) => {
@@ -1627,13 +1622,8 @@ function NoteEditor({ store }: { store: NotesStore }) {
   const insertTable = () => {
     const textarea = contentRef.current;
     if (!textarea) return;
-    applyMarkdownEdit(
-      insertMarkdownTable(
-        draftContent,
-        textarea.selectionStart ?? 0,
-        [t("Column 1"), t("Column 2")],
-      ),
-    );
+    const block = insertMarkdownTable("", 0, [t("Column 1"), t("Column 2")]);
+    applyMarkdownEdit(insertNoteMarkdownBlock(textarea.value, textarea.selectionStart, textarea.selectionStart, block));
   };
 
   const insertLinkMarkdown = () => {
@@ -1654,18 +1644,11 @@ function NoteEditor({ store }: { store: NotesStore }) {
     const start = textarea.selectionStart ?? 0;
     const end = textarea.selectionEnd ?? 0;
     const selected = draftContent.slice(start, end);
-    if (!selected.trim()) {
-      applyMarkdownEdit(
-        insertMarkdownTable(draftContent, start, [t("Column 1"), t("Column 2")]),
-      );
-      return;
-    }
     const table = csvToMarkdownTable(selected);
-    applyMarkdownEdit(
-      table
-        ? replaceSelection(draftContent, start, end, table)
-        : insertMarkdownTable(draftContent, start, [t("Column 1"), t("Column 2")]),
-    );
+    const block = table
+      ? { next: table, cursor: table.length }
+      : insertMarkdownTable("", 0, [t("Column 1"), t("Column 2")]);
+    applyMarkdownEdit(insertNoteMarkdownBlock(textarea.value, start, table ? end : start, block));
   };
 
   return (
@@ -1773,6 +1756,42 @@ function NoteEditor({ store }: { store: NotesStore }) {
               onClick={() => wrapSelection("*")}
             >
               <em>I</em>
+            </button>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Strikethrough")}
+              aria-label={t("Strikethrough")}
+              onClick={() => wrapSelection("~~")}
+            >
+              <s>S</s>
+            </button>
+            <select
+              className="ui-select notes-format-btn"
+              aria-label={t("Text color")}
+              value=""
+              onChange={(event) => {
+                const textarea = contentRef.current;
+                const color = event.currentTarget.value;
+                if (!textarea || !color) return;
+                applyMarkdownEdit(colorMarkdownSelection(textarea.value, textarea.selectionStart, textarea.selectionEnd, color));
+              }}
+            >
+              <option value="">{t("Text color")}</option>
+              <option value="#d05258">{t("Red text")}</option>
+              <option value="#3480cb">{t("Blue text")}</option>
+              <option value="#328458">{t("Green")}</option>
+              <option value="#9162c4">{t("Purple")}</option>
+            </select>
+            <button
+              type="button"
+              className="notes-format-btn"
+              title={t("Insert image")}
+              aria-label={t("Insert image")}
+              disabled={attachmentBusy}
+              onClick={() => { if (!composingRef.current) void store.getState().attachFile("image"); }}
+            >
+              <Icon svg={ICONS.image} />
             </button>
             <button
               type="button"
@@ -1887,6 +1906,29 @@ function NoteEditor({ store }: { store: NotesStore }) {
             const textarea = event.target as HTMLTextAreaElement;
             editText({ content: textarea.value });
             if (!composingRef.current) detectLink(textarea);
+          }}
+          onPaste={(event) => {
+            if (composingRef.current || editorLocked) return;
+            setPasteNotice(null);
+            const { clipboardData, currentTarget: textarea } = event;
+            const html = clipboardData.getData("text/html");
+            const pasted = html ? noteHtmlToMarkdown(html) : null;
+            const image = Array.from(clipboardData.files ?? []).find((file) => /^image\/(png|jpeg|gif|webp)$/.test(file.type));
+            if (pasted?.markdown) {
+              event.preventDefault();
+              const { value, selectionStart: start, selectionEnd: end } = textarea;
+              applyMarkdownEdit(pasted.markdown.includes("\n")
+                ? insertNoteMarkdownBlock(value, start, end, { next: pasted.markdown, cursor: pasted.markdown.length })
+                : replaceSelection(value, start, end, pasted.markdown));
+            } else if (image && !clipboardData.getData("text/plain").trim()) {
+              event.preventDefault();
+              if (!attachmentBusy) void store.getState().attachFile(image);
+              else setPasteNotice({ noteKey, message: t("Wait for the current attachment before pasting an image.") });
+              return;
+            }
+            if (pasted?.simplified) {
+              setPasteNotice({ noteKey, message: t("Some rich formatting or links could not be kept in Markdown.") });
+            }
           }}
           onSelect={(event) => syncEditorSelection(event.currentTarget)}
           onKeyUp={(event) => syncEditorSelection(event.currentTarget)}
@@ -2083,6 +2125,7 @@ function NoteEditor({ store }: { store: NotesStore }) {
       ) : null}
       {saveState === "failed" && error && <div className="notes-error-banner" role="alert">{error.message}</div>}
       <footer className="notes-editor-footer">
+        {pasteNotice?.noteKey === noteKey && <p className="ui-muted" role="status">{pasteNotice.message}</p>}
         <p className="notes-editor-stats">
           <span title={t("Character count")}>{draftContent.length} {t("characters")}</span>
           {readingMinutes > 0 && <span title={t("Reading time")}>{" · "}≈ {readingMinutes} {t("min read")}</span>}
