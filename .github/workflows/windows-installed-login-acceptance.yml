@@ -11,6 +11,13 @@ on:
         description: Expected version in the candidate
         required: true
         type: string
+      acceptance:
+        description: Run login settings or the frozen updater-helper installation check
+        type: choice
+        default: login
+        options:
+          - login
+          - update-handoff
 
 permissions:
   actions: read
@@ -19,7 +26,7 @@ permissions:
 
 jobs:
   installed-login:
-    name: Check normal installed login settings
+    name: ${{ inputs.acceptance == 'update-handoff' && 'Verify installed Windows update helper' || 'Check normal installed login settings' }}
     if: github.repository == 'ax2/zicode-studio-desktop'
     runs-on: windows-2022
     timeout-minutes: 15
@@ -54,6 +61,7 @@ jobs:
             Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Encoding utf8NoBOM
 
       - name: Verify installed settings and existing-instance recovery
+        if: inputs.acceptance == 'login'
         shell: pwsh
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -69,10 +77,28 @@ jobs:
             -CandidateRunId $approved.runId -SourceCommit $approved.sourceCommit -Receipt (Join-Path $env:RUNNER_TEMP 'installed-login-proof.json')
 
       - name: Retain the login smoke receipt
-        if: always()
+        if: always() && inputs.acceptance == 'login'
         uses: actions/upload-artifact@v7
         with:
           name: windows-installed-login-receipt
           path: ${{ runner.temp }}/installed-login-proof.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Verify frozen update helper against real installed Windows packages
+        if: inputs.acceptance == 'update-handoff'
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./scripts/verify-windows-installed-update-handoff.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
+            -Receipt (Join-Path $env:RUNNER_TEMP 'installed-update-handoff-proof.json')
+
+      - name: Retain the installed update helper receipt
+        if: always() && inputs.acceptance == 'update-handoff'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installed-update-handoff-receipt
+          path: ${{ runner.temp }}/installed-update-handoff-proof.json
           if-no-files-found: ignore
           retention-days: 14
