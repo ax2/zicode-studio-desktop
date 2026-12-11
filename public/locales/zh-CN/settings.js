@@ -433,6 +433,8 @@ export default {
   "Receive prerelease desktop builds": "接收桌面端预发布版本",
   "Cloud sync status is unavailable.": "暂时无法读取云同步状态。",
   "Cloud sync settings have unsaved changes.": "同步配置有尚未保存的修改。",
+  "Refresh cloud sync settings? Unsaved settings and any newly generated recovery code will be discarded.": "刷新云同步设置？未保存的设置和新生成的恢复码将被丢弃。",
+  "Could not confirm the refresh. Your unsaved settings are kept.": "无法确认刷新，未保存的设置仍保留。",
   "Sync settings history": "同步配置历史",
   "Could not load sync settings history.": "无法读取同步配置历史。",
   "No earlier sync settings.": "尚无历史配置。",
