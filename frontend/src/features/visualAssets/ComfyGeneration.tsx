@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
-import type { ArchivedOutput } from "./ComfyOutputReview";
+import type { ArchivedOutput, OpenArchivedOutput } from "./ComfyOutputReview";
 import { ComfyOutputs, useComfyOutputReview } from "./ComfyOutputReview";
 import { useAnimationReview } from "./useAnimationReview";
 import type { ConfirmationStatus } from "./GenerationRecipes";
@@ -11,7 +11,7 @@ interface Selection {
   recipeId: string;
   version: number;
 }
-type Props = Selection & { disabled: boolean; request: CharacterRequest; confirmationStatus?: ConfirmationStatus; onConfirmationStatusChange?: (value: ConfirmationStatus) => void };
+type Props = Selection & { disabled: boolean; request: CharacterRequest; confirmationStatus?: ConfirmationStatus; onConfirmationStatusChange?: (value: ConfirmationStatus) => void; onOpenArchived?: OpenArchivedOutput };
 
 interface Plan {
   port: number;
@@ -86,7 +86,7 @@ export function ComfyGeneration(props: Props) {
   );
 }
 
-function GenerationControls({ characterId, recipeId, version, disabled, request, confirmationStatus, setConfirmationStatus }: Props & {
+function GenerationControls({ characterId, recipeId, version, disabled, request, confirmationStatus, setConfirmationStatus, onOpenArchived }: Props & {
   confirmationStatus: ConfirmationStatus;
   setConfirmationStatus: (value: ConfirmationStatus) => void;
 }) {
@@ -285,6 +285,7 @@ function GenerationControls({ characterId, recipeId, version, disabled, request,
               archived={attempt.archived ?? []}
               control={outputReview}
               disabled={disabled || review.busy}
+              onOpenArchived={onOpenArchived}
             />
           )}
         </div>

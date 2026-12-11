@@ -151,6 +151,14 @@ pub(crate) enum Request {
         asset_id: i64,
         revision: i64,
     },
+    #[cfg(windows)]
+    OpenGenerationArchive {
+        #[serde(rename = "libraryId")]
+        library_id: String,
+        #[serde(rename = "attemptId")]
+        attempt_id: uuid::Uuid,
+        filename: String,
+    },
     ReadPreview {
         handle: String,
     },
@@ -428,6 +436,17 @@ pub(crate) async fn visual_assets_control(
                     .map_err(|_| "visual_assets_unavailable")?
                     .issue(&tx, owner, &library_id, asset_id, revision)?;
                 json!(ticket)
+            }
+            #[cfg(windows)]
+            Request::OpenGenerationArchive { library_id, attempt_id, filename } => {
+                let mut previews = PREVIEWS.lock().map_err(|_| "visual_assets_unavailable")?;
+                let (archived, preview) = super::generation_outputs::open_archived(
+                    &tx, &root, &library_id, attempt_id, &filename, owner, &mut previews,
+                ).map_err(|error| {
+                    let code = error.to_string();
+                    if code.starts_with("visual_assets_") { code } else { "visual_assets_unavailable".into() }
+                })?;
+                json!({"archived": archived, "preview": preview})
             }
             Request::ReadPreview { handle } => {
                 let bytes = PREVIEWS

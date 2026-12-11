@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -13,10 +14,11 @@ const restored = join(root, "restored");
 const backup = join(root, "backup");
 const archiveBackup = join(root, "archive-backup");
 const archiveRestore = join(root, "archive-restored");
+const otherLibrary = join(root, "archive-other-library");
 const preparingBackup = join(root, "preparing-backup");
 const preparingRestore = join(root, "preparing-restored");
 await Promise.all(
-  [profile, restored, backup, archiveBackup, archiveRestore, preparingBackup, preparingRestore].map(
+  [profile, restored, backup, archiveBackup, archiveRestore, otherLibrary, preparingBackup, preparingRestore].map(
     (path) => mkdir(path, { recursive: true }),
   ),
 );
@@ -349,6 +351,44 @@ try {
     hash(await readFile(join(archiveRestore, "visual-assets", `${archived.sha256}.blob`))),
     archived.sha256,
   );
+  const openArchive = ["comfy-open-archive", library, ready.id, filename];
+  const initialArchive = JSON.parse(await run(openArchive));
+  const reopenArchive = JSON.parse(await run(openArchive, 0, archiveRestore));
+  assert.deepEqual(reopenArchive.archived, archived);
+  assert.deepEqual(reopenArchive, initialArchive);
+  // This restored catalog is isolated. Introduce a newer revision, then simulate
+  // the loss of the old file, asset row, or revision without deleting its history.
+  const catalogPath = join(archiveRestore, "visual-assets", "catalog.sqlite");
+  const sourceBlob = join(archiveRestore, "visual-assets", `${archived.sha256}.blob`);
+  const mutate = (sql, ...params) => {
+    const db = new Database(catalogPath, { create: false, readwrite: true });
+    try {
+      db.run("PRAGMA foreign_keys=OFF");
+      db.run(sql, params);
+    } finally { db.close(); }
+  };
+  const alternate = originalHash === archived.sha256
+    ? hash(await readFile(resolve("public/icons/app-192.png")))
+    : originalHash;
+  if (alternate !== originalHash) await run(["import", resolve("public/icons/app-192.png")], 0, archiveRestore);
+  mutate("INSERT INTO revision(asset,version,digest) VALUES (?1,2,?2)", archived.assetId, alternate);
+  assert.deepEqual(JSON.parse(await run(openArchive, 0, archiveRestore)), initialArchive);
+  await writeFile(sourceBlob, generated.subarray(0, 8));
+  assert.match(await run(openArchive, 1, archiveRestore), /visual_assets_generation_archive_missing/);
+  await writeFile(sourceBlob, generated);
+  mutate("DELETE FROM asset WHERE id=?1", archived.assetId);
+  assert.match(await run(openArchive, 1, archiveRestore), /visual_assets_generation_archive_missing/);
+  mutate("INSERT INTO asset(id,name) VALUES (?1,?2)", archived.assetId, filename);
+  mutate("DELETE FROM revision WHERE asset=?1 AND version=?2", archived.assetId, archived.revision);
+  const retainedArchive = JSON.parse(await run(["comfy-list", library, selection], 0, archiveRestore))
+    .attempts.find((entry) => entry.id === ready.id).archived;
+  assert.deepEqual(retainedArchive, [{ ...archived, sha256: null }]);
+  assert.match(await run(openArchive, 1, archiveRestore), /visual_assets_generation_archive_missing/);
+  await run(["restore", archiveSnapshot], 0, otherLibrary);
+  const foreignCatalog = new Database(join(otherLibrary, "visual-assets", "catalog.sqlite"), { create: false, readwrite: true });
+  try { foreignCatalog.run("UPDATE library SET id=?1", [randomUUID()]); } finally { foreignCatalog.close(); }
+  assert.match(await run(openArchive, 1, otherLibrary), /visual_assets_library_changed/);
+  assert.equal(hash(await readFile(sourceBlob)), archived.sha256);
   assert.equal(viewCount, viewsBeforeRetry);
   assert.equal(postCount, 2);
   rejectPrompt = false;
@@ -400,6 +440,8 @@ try {
     archived,
     rejectedChangedAndUnlistedOutputs: true,
     recoveredBeforeAndAfterArchiveCommit: true,
+    exactArchiveOpenedAndReopenedWithoutProvider: true,
+    archivedOriginalCheckedAcrossRevisionAssetAndLibraryChanges: true,
     rejectedMismatchedAndReversedTiming: true,
     interruptedExecutionUsage: failed.executionUsage,
   };

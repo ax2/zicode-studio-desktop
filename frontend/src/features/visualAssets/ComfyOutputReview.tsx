@@ -6,8 +6,10 @@ export interface ArchivedOutput {
   filename: string;
   assetId: number;
   revision: number;
-  sha256: string;
+  sha256: string | null;
 }
+
+export type OpenArchivedOutput = (attemptId: string, archived: ArchivedOutput, trigger: HTMLButtonElement) => void;
 
 type Review = {
   attemptId: string;
@@ -54,12 +56,14 @@ export function ComfyOutputs({
   archived,
   control,
   disabled,
+  onOpenArchived,
 }: {
   attemptId: string;
   files: { filename: string }[];
   archived: ArchivedOutput[];
   control: ReturnType<typeof useComfyOutputReview>;
   disabled: boolean;
+  onOpenArchived?: OpenArchivedOutput;
 }) {
   const review = control.review?.attemptId === attemptId ? control.review : undefined;
   return (
@@ -70,9 +74,19 @@ export function ComfyOutputs({
           <li key={filename} className="visual-assets-backup-path">
             <p>{filename}</p>
             {saved ? (
-              <p>
-                {t("Archived in visual library")} · #{saved.assetId}
-              </p>
+              <div className="ui-toolbar">
+                <span>{t("Archived in visual library")} · #{saved.assetId}</span>
+                {onOpenArchived && (
+                  <button
+                    type="button"
+                    className="ui-button ui-button--secondary"
+                    disabled={disabled || control.busy || !!control.review}
+                    onClick={(event) => onOpenArchived(attemptId, saved, event.currentTarget)}
+                  >
+                    {t("Open in library")}
+                  </button>
+                )}
+              </div>
             ) : (
               <button
                 type="button"
