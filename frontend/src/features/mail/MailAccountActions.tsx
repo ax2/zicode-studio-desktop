@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
+import { isImeComposing } from "../../shared/ime";
 import type { MailAccount } from "./MailAccountManagement";
 import type { AccountAction } from "./mail-account-lifecycle";
 
@@ -103,7 +104,7 @@ export function MailAccountActions({ account, provider, busy, canDisconnect, onA
           if (done && mounted.current) closeName();
         });
       }} onKeyDown={event => {
-        if (event.key === "Escape" && !busy) {
+        if (event.key === "Escape" && !busy && !isImeComposing(event.nativeEvent)) {
           event.preventDefault();
           event.stopPropagation();
           closeName();

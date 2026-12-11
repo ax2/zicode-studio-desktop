@@ -303,7 +303,12 @@ it("opens the rename field with focus and Escape puts focus back without editing
   fireEvent.click(edit);
   const input = await row.findByLabelText("Account display name");
   expect(document.activeElement).toBe(input);
-  fireEvent.change(input, { target: { value: "Discard this label" } });
+  fireEvent.change(input, { target: { value: "New display name" } });
+  for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+    expect(fireEvent.keyDown(input, { key: "Escape", ...ime })).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect(row.getByLabelText("Account display name")).toHaveProperty("value", "New display name");
+  }
   fireEvent.keyDown(input, { key: "Escape" });
   expect(document.activeElement).toBe(edit);
   expect(row.queryByLabelText("Account display name")).toBeNull();
