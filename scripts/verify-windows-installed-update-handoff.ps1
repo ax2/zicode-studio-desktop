@@ -49,6 +49,30 @@ function Run-RealSetup([string]$Path,[string]$Location,[string]$Sha) {
     }
   } finally {$pin.Dispose()}
 }
+function Test-OnlyWindowsPowerShellProgress([string]$Text) {
+  if (!$Text) { return $true }
+  $prefix='#< CLIXML'
+  if (!$Text.StartsWith($prefix,[StringComparison]::Ordinal)) { return $false }
+  $settings=[Xml.XmlReaderSettings]::new()
+  $settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit
+  $settings.MaxCharactersInDocument=131072
+  $reader=$null
+  try {
+    $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($Text.Substring($prefix.Length).Trim()),$settings)
+    $document=[Xml.XmlDocument]::new()
+    $document.Load($reader)
+    $top=$document.DocumentElement
+    if ($top.LocalName -cne 'Objs' -or $top.NamespaceURI -cne 'http://schemas.microsoft.com/powershell/2004/04') { return $false }
+    $records=@($top.ChildNodes | Where-Object {$_.NodeType -eq [Xml.XmlNodeType]::Element})
+    return $records.Count -gt 0 -and @($records | Where-Object {
+      $_.LocalName -cne 'Obj' -or $_.GetAttribute('S') -cne 'progress'
+    }).Count -eq 0
+  } catch {
+    return $false
+  } finally {
+    if ($reader) { $reader.Dispose() }
+  }
+}
 function Setup-Starts([string]$Trace,[string]$File,[uint32]$HelperPid) {
   foreach ($observed in @(Get-Event -SourceIdentifier $Trace -ErrorAction SilentlyContinue)) {
     $row=$observed.SourceEventArgs.NewEvent
@@ -188,27 +212,60 @@ try {
   $summary.stage='installer-and-data'
   $summary.parentStoppedByOwnedTest=$true
   if ($primary.Stop($desktop) -ne 0 -or !$parent.WaitForExit(5000)) { throw 'Could not stop the fixture-only baseline process' }
-  if (!$launcher.WaitForExit(150000) -or $launcher.ExitCode -ne 0) { throw 'Exact frozen helper did not complete the real NSIS upgrade' }
-  $errorText=$err.GetAwaiter().GetResult().Trim()
-  if ($errorText) { throw "Unexpected helper stderr: $errorText" }
-  Start-Sleep -Milliseconds 650
-  $starts=@(Setup-Starts $trace $installerName $launcher.Id)
-  $summary.installerLaunchCount=$starts.Count
-  if ($starts.Count -ne 1) { throw 'Process trace did not observe exactly one direct launch of the proved installer' }
-  $final=Get-Content -Raw -LiteralPath (Join-Path $updates 'result.json') | ConvertFrom-Json
-  $installRecord=Get-ItemProperty -LiteralPath $regPath
-  if ($final.status -cne 'installed' -or $final.version -cne $targetVersion -or
-      $installRecord.InstallLocation.Trim('"') -ine $installDir -or
-      (Get-Item -LiteralPath $app).VersionInfo.ProductVersion -notin $targetVersion,"$targetVersion.0") {
-    throw 'Actual NSIS upgrade was not reflected in the installer result and registered version'
+  $completed=$launcher.WaitForExit(150000)
+  $summary.helperExited=$completed
+  $observations=[ordered]@{
+    processExit={
+      if (!$completed) { throw 'The exact frozen helper timed out' }
+      $summary.helperExitCode=$launcher.ExitCode
+      if ($launcher.ExitCode -ne 0) { throw "The exact frozen helper exited $($launcher.ExitCode)" }
+    }
+    trace={
+      $starts=@(Setup-Starts $trace $installerName $launcher.Id)
+      $summary.installerLaunchCount=$starts.Count
+      $summary.installerProcessIds=$starts
+      if ($starts.Count -ne 1) { throw 'Process trace did not observe exactly one direct launch of the proved installer' }
+    }
+    result={
+      $final=Get-Content -Raw -LiteralPath (Join-Path $updates 'result.json') | ConvertFrom-Json
+      $summary.helperResultStatus=$final.status
+      $summary.helperResultVersion=$final.version
+      if ($final.status -cne 'installed' -or $final.version -cne $targetVersion) { throw 'Helper did not report the expected installed version' }
+    }
+    registration={
+      $installedRecord=Get-ItemProperty -LiteralPath $regPath
+      $summary.registeredLocationMatches=$installedRecord.InstallLocation.Trim('"') -ieq $installDir
+      $summary.installedExeVersion=(Get-Item -LiteralPath $app).VersionInfo.ProductVersion
+      $summary.installedExeSha256=Sha256 $app
+      $summary.installedTarget=$summary.registeredLocationMatches -and $summary.installedExeVersion -in @($targetVersion,"$targetVersion.0")
+      if (!$summary.installedTarget) { throw 'NSIS did not register the expected installed target and version' }
+    }
+    closed={
+      $summary.stagedInstallerRemoved=!(Test-Path -LiteralPath $staged)
+      $summary.keptClosed=!(Get-Process zicode-studio-desktop -ErrorAction SilentlyContinue)
+      if (!$summary.keptClosed -or !$summary.stagedInstallerRemoved) { throw 'Quit-mode update did not remain closed and remove its staged installer' }
+    }
+    preservedData={
+      $summary.noteBeforeSha256=$noteSha
+      $summary.attachmentBeforeSha256=$attachmentSha
+      $summary.noteAfterSha256=Sha256 $note
+      $summary.attachmentAfterSha256=Sha256 $attachment
+      $summary.isolatedDataPreserved=$summary.noteAfterSha256 -ceq $noteSha -and $summary.attachmentAfterSha256 -ceq $attachmentSha
+      if (!$summary.isolatedDataPreserved) { throw 'Actual upgrade changed isolated user data' }
+    }
+    diagnostics={
+      if (!$err.IsCompleted) { throw 'The helper did not close its diagnostic stream' }
+      $errorText=$err.GetAwaiter().GetResult().Trim()
+      if (!(Test-OnlyWindowsPowerShellProgress $errorText)) { throw "Unexpected helper stderr: $errorText" }
+      $summary.windowsPowerShellProgressObserved=[bool]$errorText
+    }
   }
-  $summary.installedTarget=$true
-  $summary.installedExeSha256=Sha256 $app
-  $summary.keptClosed=!(Get-Process zicode-studio-desktop -ErrorAction SilentlyContinue)
-  $summary.isolatedDataPreserved=(Sha256 $note) -ceq $noteSha -and (Sha256 $attachment) -ceq $attachmentSha
-  if (!$summary.keptClosed -or !$summary.isolatedDataPreserved -or (Test-Path -LiteralPath $staged)) {
-    throw 'Actual quit-mode update did not preserve data, remove its installer, and remain closed'
+  $summary.postcheckErrors=[ordered]@{}
+  foreach ($observation in $observations.GetEnumerator()) {
+    try { & $observation.Value }
+    catch { $summary.postcheckErrors[$observation.Key]=$_.Exception.Message }
   }
+  if ($summary.postcheckErrors.Count) { throw ('Failed independent observations: ' + ($summary.postcheckErrors.Keys -join ', ')) }
   $summary.status='passed'
 } catch {
   $summary.error=$_.Exception.Message
