@@ -100,7 +100,7 @@ export function setupSidebarToggle({ mobileBreakpoint = 768 } = {}) {
   const handleSidebarAction = (event) => {
     if (!isMobile()) return;
     const target = event.target?.closest?.("button, a[href]");
-    if (!target || target.closest(".plugin-sidebar-view-header, summary")) return;
+    if (!target || target.closest(".plugin-sidebar-view-header, summary, [data-keep-function-area-open]")) return;
     if (
       target.matches(
         "#session-search-clear, #refresh-sessions-btn, #workspace-switcher-btn",

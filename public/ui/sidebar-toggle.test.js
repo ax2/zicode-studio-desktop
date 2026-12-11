@@ -201,6 +201,24 @@ describe("mobile function area", () => {
     }
   });
 
+  it("leaves the narrow drawer open while expanding a mailbox branch", async () => {
+    controller = render();
+    const sidebar = document.getElementById("sidebar");
+    const toggle = document.getElementById("sidebar-toggle");
+    const branch = document.createElement("button");
+    branch.dataset.keepFunctionAreaOpen = "";
+    sidebar.append(branch);
+    const folder = document.createElement("button");
+    sidebar.append(folder);
+    toggle.click();
+    branch.click();
+    await Promise.resolve();
+    expect(sidebar.classList.contains("collapsed")).toBe(false);
+    folder.click();
+    await Promise.resolve();
+    expect(sidebar.classList.contains("collapsed")).toBe(true);
+  });
+
   it("keeps the selected settings category when closing a narrow drawer", async () => {
     history.replaceState(null, "", "/app/#/settings");
     controller = render();
