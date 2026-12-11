@@ -32,6 +32,7 @@ import type { NotesOperationScope } from "./operation-scope";
 import { createNotesOperationScope } from "./operation-scope";
 import { createShortcutRepository, referenceKey, type NoteReference, type ShortcutRepository } from "./shortcut-repository";
 import { defaultChooseFile, defaultChooseFolder, defaultDownloadFile, defaultFileToBase64 } from "./transfer-files";
+import type { TrayNoteLocation } from "./tray-pinned-notes";
 import { createTrashActions, type TrashExpectation } from "./trash-actions";
 import { type CapturePreview, createWebCapture } from "./web-capture";
 import { createNoteWorkflowActions, type NoteWorkflow } from "./workflow-actions";
@@ -227,7 +228,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   selectNote(summary: NoteSummary): Promise<Note | undefined>;
   loadBacklinks(note: Note): Promise<void>;
   openNote(notebookId: string, noteId: string): Promise<void>;
-  openWidgetShortcut(kind: "new" | "pinned" | "recent"): Promise<void>;
+  openWidgetShortcut(kind: "new" | "pinned" | "recent", location?: TrayNoteLocation): Promise<void>;
   selectNotebook(id: string): Promise<void>;
   resolveRecentNotes(): Promise<void>;
   resolvePinnedNotes(): Promise<void>;
@@ -577,8 +578,9 @@ export function createNotesStore(options: NotesStoreOptions) {
       await get().selectNote({ notebookId, id: noteId, title: "", updatedAt: "" });
     },
 
-    async openWidgetShortcut(kind) {
+    async openWidgetShortcut(kind, location) {
       const scope = operationScope.capture();
+      if (location && (kind !== "pinned" || location.workspaceId !== scope.workspaceId || location.sceneId !== scope.sceneId)) return;
       const request = ++widgetShortcutSequence;
       const selection = noteSelectionSequence;
       const current = () =>
@@ -591,9 +593,13 @@ export function createNotesStore(options: NotesStoreOptions) {
       await get().refreshShortcuts(true);
       if (!current()) return;
       const state = get();
-      const shortcut = (kind === "pinned" ? state.pinnedNotes : state.recentNotes)[0];
+      const notes = kind === "pinned" ? state.pinnedNotes : state.recentNotes;
+      const shortcut = location
+        ? notes.find(note => note.id === location.id && note.notebookId === location.notebookId)
+        : notes[0];
       if (!shortcut) {
-        notify(t(kind === "pinned" ? "No pinned notes yet." : "No recent notes yet."));
+        notify(t(location ? "This pinned note is no longer available." :
+          kind === "pinned" ? "No pinned notes yet." : "No recent notes yet."));
         return;
       }
       await state.openNote(shortcut.notebookId, shortcut.id);

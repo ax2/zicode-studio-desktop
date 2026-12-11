@@ -9,6 +9,7 @@ export default {
   "Some rich formatting or links could not be kept in Markdown.": "部分富文本格式或链接无法保留为 Markdown。",
   "Wait for the current attachment before pasting an image.": "当前附件正在添加，请稍后再粘贴图片。",
   "No pinned notes yet.": "还没有置顶笔记。",
+  "This pinned note is no longer available.": "这条置顶笔记已取消置顶或被删除。",
   "No recent notes yet.": "还没有最近打开的笔记。",
   "Destination notebook": "目标笔记本",
   "Draft is too large. Keep the previous content or download it.":

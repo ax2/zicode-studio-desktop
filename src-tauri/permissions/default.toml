@@ -60,6 +60,11 @@ description = "Allow a trusted workspace to restore the independent Host-owned t
 commands.allow = ["open_desktop_tool_center"]
 
 [[permission]]
+identifier = "allow-set-desktop-pinned-notes"
+description = "Publish selected pinned Notes titles and local navigation references to the Windows tray."
+commands.allow = ["set_desktop_pinned_notes"]
+
+[[permission]]
 identifier = "allow-set-desktop-tray-locale"
 description = "Allow a trusted workspace to update native tray labels to the selected interface language."
 commands.allow = ["set_desktop_tray_locale"]
@@ -436,6 +441,7 @@ permissions = [
   "allow-verify-resource-export",
   "allow-open-desktop-tool-center",
   "allow-set-desktop-tray-locale",
+  "allow-set-desktop-pinned-notes",
   "allow-set-desktop-tool-shortcuts",
   "allow-mail-gmail",
   "allow-clipboard-translation",

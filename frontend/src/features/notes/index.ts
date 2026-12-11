@@ -4,6 +4,8 @@ import { isImeComposing } from "../../shared/ime";
 import { createRoot, type Root } from "react-dom/client";
 import { createDesktopNoteDraftRepository } from "./desktop-draft-repository";
 import { NotesContent, NotesNav } from "./NotesApp";
+import { createShortcutRepository } from "./shortcut-repository";
+import { createTrayPinnedNotes } from "./tray-pinned-notes";
 import {
   createNotesStore,
   type NotesState,
@@ -20,6 +22,7 @@ export interface NotesAppHandle {
   openNote(notebookId: string, noteId: string): Promise<void>;
   newNote(): Promise<void>;
   openWidgetShortcut: NotesState["openWidgetShortcut"];
+  refreshTrayPinnedNotes(): Promise<void>;
   startCapture(): Promise<void>;
   captureChatExchange(input: { question?: string; answer?: string; sessionId?: string }): Promise<unknown>;
   receiveIncomingDraft(input: { title: string; content: string }, isCurrent: () => boolean, verify?: () => Promise<void>): Promise<void>;
@@ -28,6 +31,7 @@ export interface NotesAppHandle {
 }
 
 type NotesAppOptions = NotesStoreOptions & {
+  enablePinnedNotesTray?: () => boolean;
   listenToSyncChanges?: (onChange: (workspaceId: unknown) => void) => Promise<() => void>;
 };
 
@@ -38,7 +42,29 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
       ? createDesktopNoteDraftRepository(options.invoke)
       : undefined
   );
-  const store = createNotesStore({ ...options, draftRepository });
+  const shortcutRepository = options.shortcutRepository ?? createShortcutRepository();
+  const store = createNotesStore({ ...options, draftRepository, shortcutRepository });
+  const { invoke } = options;
+  const trayScope = () => {
+    const target = options.getTarget?.();
+    if (!options.enablePinnedNotesTray?.() || !target?.workspaceId) return;
+    return { workspaceId: target.workspaceId, sceneId: target.sceneId ?? "programming" };
+  };
+  const tray = options.enablePinnedNotesTray && invoke
+    ? createTrayPinnedNotes({
+        scope: trayScope,
+        repository: shortcutRepository,
+        gateway: options.gateway,
+        send: snapshot => invoke("set_desktop_pinned_notes", { snapshot }),
+      })
+    : null;
+  const stopTray = tray && store.subscribe((state, previous) => {
+    const scope = trayScope();
+    if (scope && state.pinnedNotes !== previous.pinnedNotes && !state.shortcutsLoading &&
+        state.shortcutsScope === JSON.stringify([scope.sceneId, scope.workspaceId])) {
+      tray.update(scope, state.pinnedNotes);
+    }
+  });
   const getWorkspaceId = () => options.getTarget?.()?.workspaceId;
   const refreshSyncedNotes = () => store.getState().load({ preserveSelection: true, refreshOpenNote: true });
   const stopSyncRefresh = watchNotesSyncLocalChanges(getWorkspaceId, refreshSyncedNotes);
@@ -184,8 +210,11 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     openNote(notebookId, noteId) {
       return store.getState().openNote(notebookId, noteId);
     },
-    openWidgetShortcut(kind) {
-      return store.getState().openWidgetShortcut(kind);
+    openWidgetShortcut(kind, location) {
+      return store.getState().openWidgetShortcut(kind, location);
+    },
+    async refreshTrayPinnedNotes() {
+      await tray?.refresh();
     },
     newNote() {
       return store.getState().newNote();
@@ -205,6 +234,8 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     destroy() {
       destroyed = true;
       stopSyncRefresh();
+      stopTray?.();
+      tray?.dispose();
       unlistenSyncChanges?.();
       document.removeEventListener("keydown", handleKeydown);
       store.getState().destroy();
