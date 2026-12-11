@@ -8,6 +8,8 @@ public static class StudioUpdateTrayQa {
   [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string className, string title);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll", SetLastError=true)] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
   static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder name, int capacity, out int actual);
@@ -42,18 +44,26 @@ function Get-OwnedAccessibleItems([IntPtr]$Window,[uint32]$Owner,[string[]]$Name
   }
 }
 
-function Find-HostedStudioTrayIcon($Tray) {
+function Find-HostedStudioTrayIcon($Tray,[switch]$IncludeElement) {
   $names=@('ZiCode Studio Desktop · Runs after windows close','ZiCode Studio Desktop · 关闭窗口后继续运行')
   $overflowOpened=$false
   $deadline=[DateTime]::UtcNow.AddSeconds(15)
   do {
     $matches=@(Get-OwnedAccessibleItems $Tray.hwnd $Tray.owner $names)
-    if ($matches.Count -eq 1) { return @{ location='notification-area';accessibleName=$matches[0].Current.Name } }
+    if ($matches.Count -eq 1) {
+      $result=@{ location='notification-area';accessibleName=$matches[0].Current.Name }
+      if ($IncludeElement) { $result.element=$matches[0] }
+      return $result
+    }
     if ($matches.Count -gt 1) { throw 'More than one matching Studio tray icon' }
     $overflow=[StudioUpdateTrayQa]::FindWindow('NotifyIconOverflowWindow',$null)
     if ($overflow -ne [IntPtr]::Zero -and [StudioUpdateTrayQa]::Owner($overflow) -eq $Tray.owner -and [StudioUpdateTrayQa]::IsWindowVisible($overflow)) {
       $matches=@(Get-OwnedAccessibleItems $overflow $Tray.owner $names)
-      if ($matches.Count -eq 1) { return @{ location='notification-overflow';accessibleName=$matches[0].Current.Name } }
+      if ($matches.Count -eq 1) {
+        $result=@{ location='notification-overflow';accessibleName=$matches[0].Current.Name }
+        if ($IncludeElement) { $result.element=$matches[0] }
+        return $result
+      }
       if ($matches.Count -gt 1) { throw 'More than one matching Studio tray icon in the overflow' }
     } elseif (!$overflowOpened) {
       $chevron=@(Get-OwnedAccessibleItems $Tray.hwnd $Tray.owner @('Show hidden icons') | Where-Object {
@@ -66,4 +76,68 @@ function Find-HostedStudioTrayIcon($Tray) {
     }
     Start-Sleep -Milliseconds 230
   } while ([DateTime]::UtcNow -lt $deadline)
+}
+
+function Invoke-HostedPointer($Element,[uint32]$Owner,[bool]$Right) {
+  $point=$Element.GetClickablePoint()
+  $hit=[Windows.Automation.AutomationElement]::FromPoint($point)
+  if (!$hit -or $hit.Current.ProcessId -ne $Owner -or $hit.Current.Name -cne $Element.Current.Name) { throw 'The host pointer does not identify the exact expected control' }
+  if (![StudioUpdateTrayQa]::SetCursorPos([int]$point.X,[int]$point.Y)) { throw 'Cannot position a pointer in the disposable Windows session' }
+  $hit=[Windows.Automation.AutomationElement]::FromPoint($point)
+  if (!$hit -or $hit.Current.ProcessId -ne $Owner -or $hit.Current.Name -cne $Element.Current.Name) { throw 'The target changed while acknowledging pointer position' }
+  $down,$up=if($Right){0x08,0x10}else{0x02,0x04}
+  [StudioUpdateTrayQa]::mouse_event($down,0,0,0,[UIntPtr]::Zero)
+  [StudioUpdateTrayQa]::mouse_event($up,0,0,0,[UIntPtr]::Zero)
+}
+
+function Invoke-HostedStudioTray($Tray,[IntPtr]$Desktop,[uint32]$StudioPid,[ValidateSet('show','quit')][string]$Action) {
+  $icon=Find-HostedStudioTrayIcon $Tray -IncludeElement
+  if (!$icon) { throw 'The owned Studio notification icon is unavailable' }
+  if ($Action -ceq 'show') {
+    Invoke-HostedPointer $icon.element $Tray.owner $false
+    return
+  }
+  Invoke-HostedPointer $icon.element $Tray.owner $true
+  $quitNames=@('Quit ZiCode Studio','退出 ZiCode Studio')
+  $deadline=[DateTime]::UtcNow.AddSeconds(10)
+  do {
+    $menus=@([Issue64Gui]::Windows($Desktop,$StudioPid) | Where-Object {
+      [Issue64Gui]::Class($_) -ceq '#32768' -and [Issue64Gui]::Visible($_) -and [StudioUpdateTrayQa]::Owner($_) -eq $StudioPid
+    })
+    $targets=@(foreach($menu in $menus){ Get-OwnedAccessibleItems $menu $StudioPid $quitNames })
+    if ($targets.Count -gt 1) { throw 'Multiple accessible actions match the owned Studio tray quit command' }
+    if ($targets.Count -eq 1) { Invoke-HostedPointer $targets[0] $StudioPid $false; return }
+    Start-Sleep -Milliseconds 220
+  } while ([DateTime]::UtcNow -lt $deadline)
+  throw 'Right click did not expose an identifiable owned Studio tray Quit command'
+}
+
+function Complete-HostedStudioQuit([IntPtr]$Desktop,[uint32]$StudioPid,[ValidateSet('keep-running','quit')][string]$Choice,[string]$TargetVersion) {
+  $labels,$id=if($Choice -ceq 'keep-running') { @('Keep running','继续运行'),2 } else { @('Quit Studio','退出 Studio'),1 }
+  $byId=[Windows.Automation.AutomationElement]::AutomationIdProperty
+  $byContent=[Windows.Automation.PropertyCondition]::new($byId,'ContentText')
+  $byButton=[Windows.Automation.PropertyCondition]::new($byId,"CommandButton_$id")
+  $scope=[Windows.Automation.TreeScope]::Descendants
+  $accepted=@(
+    "Quit Studio? Running tools will stop and unsaved results may be lost. Verified update v$TargetVersion will install after you quit.",
+    "退出 Studio？正在运行的工具将停止，尚未保存的结果可能丢失。 退出后将安装已校验的 v$TargetVersion 更新。"
+  )
+  $deadline=[DateTime]::UtcNow.AddSeconds(13)
+  do {
+    $matches=@(foreach($hwnd in [Issue64Gui]::Windows($Desktop,$StudioPid)) {
+      if ([Issue64Gui]::Class($hwnd) -cne '#32770' -or ![Issue64Gui]::Visible($hwnd) -or [StudioUpdateTrayQa]::Owner($hwnd) -ne $StudioPid) { continue }
+      $dialog=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
+      $summary=$dialog.FindFirst($scope,$byContent)
+      $button=$dialog.FindFirst($scope,$byButton)
+      if ($summary -and ($summary.Current.Name -replace '\s+',' ').Trim() -cin $accepted -and $button -and $button.Current.IsEnabled -and
+          $button.Current.ProcessId -eq $StudioPid -and $button.Current.Name.Replace('&','').Trim() -cin $labels) { @{handle=$hwnd;button=$button} }
+    })
+    if ($matches.Count -gt 1) { throw 'The installed update confirmation is ambiguous' }
+    if ($matches.Count -eq 1) {
+      if (![Issue64Gui]::PostMessage($matches[0].handle,0x0466,[IntPtr]$id,[IntPtr]::Zero)) { throw 'Could not choose the exact owned update confirmation' }
+      return @{targetVersion=$TargetVersion;choice=$Choice;nativeConfirmation=$true}
+    }
+    Start-Sleep -Milliseconds 140
+  } while ([DateTime]::UtcNow -lt $deadline)
+  throw 'No owned native prompt offered this exact target for installation on quit'
 }

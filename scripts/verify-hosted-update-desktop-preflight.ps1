@@ -54,10 +54,12 @@ try {
   $proof.stage='observe-owned-app-and-settings'
   $endpoints=Wait-NotesCandidateEndpoints $run @{Executable=$app.FullName} $desktop $profile $client $proof
   $proof.exactCandidateLaunch=$true
-  $proof.settings=(& node "$PSScriptRoot/inspect-hosted-update-ui.mjs" $endpoints.Debugger.AbsoluteUri $endpoints.Host.AbsoluteUri $version (Join-Path $profile 'data/desktop-updates') | ConvertFrom-Json -AsHashtable)
-  if ($proof.settings.status -cne 'passed') { throw 'Ordinary Software updates UI did not pass preflight' }
-  $proof.stage='observe-notification-area'
-  $proof.notificationIcon=Find-HostedStudioTrayIcon $tray
+  try { $proof.notificationIcon=Find-HostedStudioTrayIcon $tray }
+  catch { $proof.notificationIconError=$_.Exception.Message }
+  try {
+    $proof.settings=(& node "$PSScriptRoot/inspect-hosted-update-ui.mjs" $endpoints.Debugger.AbsoluteUri $endpoints.Host.AbsoluteUri $version (Join-Path $profile 'data/desktop-updates') | ConvertFrom-Json -AsHashtable)
+  } catch { $proof.settingsError=$_.Exception.Message }
+  if (!$proof.settings -or $proof.settings.status -cne 'passed') { throw 'Ordinary Software updates UI did not pass preflight' }
   if (!$proof.notificationIcon) { throw 'Studio notification icon was not found by its exact accessible name' }
   $proof.status='passed'
 } catch {
