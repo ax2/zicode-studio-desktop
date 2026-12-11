@@ -30,7 +30,58 @@ export function assertBaseNotes(notes) {
   }
 }
 
-export function render(notes, plan, issues, tag, { publish = false, releases = [] } = {}) {
+
+const sourceCommitPattern = /^[a-f0-9]{40}$/;
+const issueNumberPattern = /^[1-9]\d*$/;
+
+function reviewMapping(entries, field) {
+  if (!entries || typeof entries !== "object" || Array.isArray(entries) ||
+      Object.keys(entries).some(id => !issueNumberPattern.test(id) || !Number.isSafeInteger(Number(id)))) {
+    throw Error("Invalid release notes review " + field);
+  }
+  return Object.entries(entries);
+}
+
+function applyNotesReview(notes, plan, byId, completed, known, knownNotes, tag, frozenSource, review) {
+  if (!review || review.version !== tag || !sourceCommitPattern.test(frozenSource ?? "") ||
+      review.sourceCommit !== frozenSource) throw Error("Release notes review does not match the frozen source");
+
+  for (const [number, text] of reviewMapping(review.addKnown, "addKnown")) {
+    const id = Number(number);
+    const issue = byId.get(id);
+    const milestone = issue?.milestone?.title;
+    if (!issue || (milestone !== "v0.0.0" && !isLaterMilestone(milestone, tag)) ||
+      plan.known.includes(id) || typeof text !== "string" || !text.trim()) {
+      throw Error("Invalid reviewed known issue: " + id);
+    }
+    known.add(id);
+    knownNotes[id] = text;
+  }
+
+  for (const [number, edits] of reviewMapping(review.completeKnown, "completeKnown")) {
+    const id = Number(number);
+    const issue = byId.get(id);
+    if (!plan.known.includes(id) || !issue || !Array.isArray(edits)) {
+      throw Error("Invalid reviewed completion: " + id);
+    }
+    // Review only reconciles the original snapshot once the ordinary gates count this issue.
+    if (issue.milestone?.title !== tag || !completed.includes(issue)) continue;
+    known.delete(id);
+    delete knownNotes[id];
+    for (const edit of edits) {
+      const { before, after } = edit ?? {};
+      if (typeof before !== "string" || !before.trim() || typeof after !== "string" ||
+        before === after || !notes.includes(before) || notes.indexOf(before) !== notes.lastIndexOf(before)) {
+        throw Error("Reviewed release notes text does not match the frozen notes: " + id);
+      }
+      notes = notes.replace(before, () => after);
+    }
+  }
+  assertBaseNotes(notes);
+  return notes;
+}
+
+export function render(notes, plan, issues, tag, { publish = false, releases = [], review, frozenSource } = {}) {
   assertBaseNotes(notes);
   if (!Array.isArray(plan.milestones) || !plan.milestones.length || !Array.isArray(plan.known)
       || !Array.isArray(plan.extraCompleted) || !plan.exclude || Array.isArray(plan.exclude))
@@ -53,10 +104,15 @@ export function render(notes, plan, issues, tag, { publish = false, releases = [
     throw Error(`Cannot publish ${tag}: ${completed.length} of ${ISSUE_MINIMUM} completed deliveries, ${ISSUE_MINIMUM - completed.length} missing. Counted: ${ids.join(", ") || "none"}.`);
   }
   const known = new Set([...plan.known,...[...byId.values()].filter(i=>i.state==="open" && i.milestone?.title==="v0.0.0").map(i=>i.number)]);
-  for (const id of Object.keys(plan.knownNotes ?? {})) if (!known.has(Number(id))) throw Error("Unlisted known issue: "+id);
+  const knownNotes = { ...plan.knownNotes };
+  for (const id of Object.keys(knownNotes)) if (!known.has(Number(id))) throw Error("Unlisted known issue: "+id);
+  if (review !== undefined) {
+    if (!publish) throw Error("Release notes review requires the verified candidate publication path");
+    notes = applyNotesReview(notes, plan, byId, completed, known, knownNotes, tag, frozenSource, review);
+  }
   const knownRows = [...known].map(id => {
     const issue = byId.get(id);
-    const note = plan.knownNotes?.[id];
+    const note = knownNotes[id];
     const milestone = issue?.milestone?.title;
     // A fix scheduled for a later release does not change this frozen installer.
     const fixedLater = done(issue) && typeof note === "string" && note.trim()
@@ -89,8 +145,11 @@ function readGitHubRows(endpoint, projection) {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [tag, source, output, mode, ...extra] = process.argv.slice(2);
   if (!/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag) || !source || !output ||
-      (mode !== undefined && mode !== "--publish") || extra.length) {
-    throw Error("Expected tag, source and output, with optional --publish");
+      (mode !== undefined && mode !== "--publish") ||
+      (extra.length && (mode !== "--publish" || extra.length !== 3 || extra[0] !== "--review" ||
+        !extra[1] || !sourceCommitPattern.test(extra[2]) ||
+        process.env.RELEASE_CREATE_CANDIDATE_TAG !== "true"))) {
+    throw Error("Expected tag, source and output, with optional --publish or candidate --publish --review");
   }
   const plan=JSON.parse(readFileSync("docs/releases/"+tag+".issues.json","utf8"));
   if(!plan.milestones.includes(tag))throw Error("Release milestone missing");
@@ -99,5 +158,9 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const releases = isLaterMilestone(tag, "v0.8.18")
     ? readGitHubRows("releases?per_page=100", ".[] | select(.draft == false) | {tag_name, published_at, body} | @json")
     : [];
-  writeFileSync(output, render(readFileSync(source, "utf8"), plan, issues, tag, { publish: mode === "--publish", releases }));
+  const [, reviewPath, frozenSource] = extra;
+  const review = reviewPath ? JSON.parse(readFileSync(reviewPath, "utf8")) : undefined;
+  writeFileSync(output, render(readFileSync(source, "utf8"), plan, issues, tag, {
+    publish: mode === "--publish", releases, review, frozenSource,
+  }));
 }
