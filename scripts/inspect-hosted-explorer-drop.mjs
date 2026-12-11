@@ -14,10 +14,24 @@ assert.deepEqual(JSON.parse(await readFile(join(profile, "profile.json"), "utf8"
   schemaVersion: 1, kind: "zicode-isolated-desktop",
 });
 assert.equal((await readFile(join(profile, "data/webview/EBWebView/DevToolsActivePort"), "utf8")).split(/\r?\n/)[0], debug.port);
-const response = await fetch(new URL("json/list", debug), { redirect:"error", signal:AbortSignal.timeout(3000) });
-assert.ok(response.ok);
-const endpoint = selectInstalledShell(await response.json(), host, debug);
-assert.ok(endpoint);
+const deadline = Date.now() + 15_000;
+let endpoint = null;
+let candidates = [];
+do {
+  const response = await fetch(new URL("json/list", debug), { redirect:"error", signal:AbortSignal.timeout(3000) });
+  assert.ok(response.ok);
+  candidates = await response.json();
+  endpoint = selectInstalledShell(candidates, host, debug);
+  if (!endpoint) await delay(120);
+} while (!endpoint && Date.now() < deadline);
+assert.ok(endpoint, "Owned shell did not reach the Host origin; local page state: " + JSON.stringify(
+  candidates.map(({type,url}) => {
+    try {
+      const page = new URL(url);
+      return {type, protocol:page.protocol, hostMatch:page.origin === host.origin};
+    } catch { return {type, protocol:"unavailable"}; }
+  }),
+));
 const socket = new WebSocket(endpoint);
 const opened = Promise.withResolvers();
 const calls = new Map();
@@ -269,7 +283,7 @@ try {
     document.querySelector('button[data-plugin-id="com.zicode.mail"]').click();
   });
   await until(() => document.body.dataset.activePlugin === "com.zicode.mail", "normal Mail entry before tray shortcut");
-  await writeFile(join(signals,"studio-tray-ready.json"), JSON.stringify({title}), {flag:"wx"});
+  await writeFile(join(signals,"studio-tray-ready.json"), JSON.stringify({title, dropProof:result}), {flag:"wx"});
   const shortcut = await until(title => {
     const list = window.__studioObservedShortcut;
     const active = document.querySelector(".tool-open-tab[data-active=true] button[data-open-tool-id]");
