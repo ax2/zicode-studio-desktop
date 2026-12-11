@@ -942,11 +942,13 @@ const openBrowserSource = remoteAuth.clientType === "desktop" && globalThis.__TA
       open: (source, current) => browserApp.openSource(source, current),
     }).catch((error) => notifications.notify({ type: "error", message: t(error?.message ?? String(error)) }))
   : undefined;
+let pinnedNotesTrayReady = false;
 const notesApp = setupNotesApp({
   gateway: notesGateway,
   getTarget: () => target,
   getProject: () => currentProjectInfo,
   notify: notifications.notify,
+  enablePinnedNotesTray: () => pinnedNotesTrayReady && target.runtimeMode !== "tools",
   invoke: globalThis.__TAURI__?.core?.invoke
     ? (command, params) => globalThis.__TAURI__.core.invoke(command, params)
     : undefined,
@@ -1568,6 +1570,27 @@ convNav.mount();
 try {
   const bootstrappedTarget = await withTransientRetry(() => loadBootstrapTarget(route));
   await adoptTarget(bootstrappedTarget, { updateRoute: false });
+  if (remoteAuth.clientType === "desktop" && navigator.platform.startsWith("Win") && target.runtimeMode !== "tools") {
+    const shell = globalThis.__TAURI__?.webviewWindow?.getCurrentWebviewWindow();
+    const disarm = await shell?.listen("studio-open-pinned-note", ({ payload }) => {
+      const current = () => payload?.workspaceId === target.workspaceId &&
+        payload?.sceneId === (target.sceneId ?? "programming") && target.runtimeMode !== "tools";
+      if (!current() || typeof payload.id !== "string" || typeof payload.notebookId !== "string") return;
+      void pluginShell.activate("com.zicode.notes", { focus: false }).then(() => {
+        if (current() && pluginShell.getActivePluginId() === "com.zicode.notes") {
+          return notesApp?.openWidgetShortcut("pinned", payload);
+        }
+      }).catch(showError);
+    }).catch(() => null);
+    if (disarm) {
+      pinnedNotesTrayReady = true;
+      window.addEventListener("pagehide", () => {
+        pinnedNotesTrayReady = false;
+        disarm();
+      }, { once: true });
+      void notesApp?.refreshTrayPinnedNotes();
+    }
+  }
   if (target.workspaceId === route.workspaceId && target.sessionId !== route.sessionId) {
     replaceTemporarySessionRoute(history, route.workspaceId, route.sessionId, target.sessionId);
   }
@@ -2814,6 +2837,9 @@ async function adoptTarget(nextTarget, { updateRoute = true, waitForDraft = fals
   sceneIndicator?.setTarget(target);
   financeWorkbench?.setTarget(target);
   pluginShell?.setTarget(target);
+  if (previousTarget.workspaceId !== target.workspaceId || previousTarget.sceneId !== target.sceneId) {
+    void notesApp?.refreshTrayPinnedNotes();
+  }
   chatPluginResultActions.clear();
   if (nextTarget.workspaceId !== previousTarget.workspaceId || !currentProjectInfo) {
     void refreshCurrentProjectInfo();

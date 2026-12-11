@@ -103,6 +103,10 @@ use system_information::get_system_information;
 use system_temperature::{start_system_temperature_monitor, stop_system_temperature_monitor};
 use desktop_updates::{check_desktop_update, desktop_update_download_directory, desktop_update_preference, install_desktop_update, restart_desktop_after_update, cancel_desktop_update, take_desktop_update_result};
 use desktop_tool_shortcuts::set_desktop_tool_shortcuts;
+#[cfg(windows)]
+use desktop_tray::pinned_notes::set_desktop_pinned_notes;
+#[cfg(not(windows))]
+use desktop_tray::set_desktop_pinned_notes;
 use desktop_tray::set_desktop_tray_locale;
 use explorer_entry::{desktop_entry_mode, take_notes_widget_action};
 mod desktop_tools;
@@ -765,6 +769,7 @@ fn main() {
             visual_assets_control,
             open_desktop_tool_center,
             set_desktop_tray_locale,
+            set_desktop_pinned_notes,
             set_desktop_tool_shortcuts,
             mail_gmail,
             clipboard_translation,
