@@ -1,4 +1,10 @@
 export default {
+  "Read-only Simulation Ledger": "只读模拟账本",
+  "The read-only ledger is unavailable. Check ownership or use the built-in workbench.": "只读账本暂不可用。请检查账本归属，也可以继续使用工作台。",
+  "Allow read-only access to simulated accounts, orders and fills in this Finance session.": "允许在本次财务会话中查阅模拟账户、委托和成交。",
+  "Revoke access and return": "撤销访问并返回",
+  "Allow this session": "允许本次会话",
+  "Open read-only ledger": "打开只读账本",
   "Legacy ledger ownership": "旧模拟账本归属",
   "No saved simulation ledger to assign.": "当前资料没有可登记的模拟账本。",
   "The legacy simulation ledger has no confirmed workspace.": "旧模拟账本还没有确认归属。",

@@ -13,3 +13,4 @@ docs/plugins/catalog-snapshots/** -text
 
 # Read-only Watch package bytes are pinned by the Host.
 packages/watch-history-view/** text eol=lf
+packages/finance-ledger-view/** text eol=lf

@@ -192,6 +192,7 @@ struct RemoteAccessRuntime {
 struct HostState {
     finance_profile: PathBuf,
     finance_reviews: Mutex<finance_ledger_owner::Reviews>,
+    finance_session_views: Mutex<finance_ledger_owner::session_view::Grants>,
     tool_access: Arc<Mutex<crate::metadata_store::MetadataStore>>,
     lifecycle: lifecycle::HostLifecycle,
     project_tasks: crate::project_tasks::TaskRunner,
@@ -551,6 +552,7 @@ impl HostServer {
         let state = Arc::new(HostState {
             finance_profile,
             finance_reviews: Mutex::new(finance_ledger_owner::Reviews::default()),
+            finance_session_views: Mutex::default(),
             tool_access,
             lifecycle,
             project_tasks: crate::project_tasks::TaskRunner::for_host(&static_dir),

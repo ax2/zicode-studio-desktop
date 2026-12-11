@@ -679,6 +679,11 @@ export function setupPluginViewHost({
         try {
           if (instance.guard && !(await instance.guard.verify())) throw new Error("Plugin runtime changed");
           if (!isCurrent()) throw new Error("Plugin runtime changed");
+          if (instance.guard?.readCapability) {
+            const result = await instance.guard.readCapability(capabilityId, request.params?.input ?? {});
+            if (!(await instance.guard.verify()) || !isCurrent()) throw new Error("Plugin runtime changed");
+            return result;
+          }
           const response = await invokeViewCapability({
             gateway: capabilityGateway,
             scope,

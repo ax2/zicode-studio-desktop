@@ -10,6 +10,7 @@ import {
   type FinanceWorkbenchController,
 } from "./FinanceWorkbenchApp";
 import type { LedgerOwnershipRequest } from "./FinanceLedgerOwnership";
+import type { FinanceLedgerConnection, FinanceLedgerEntry } from "./FinanceLedgerView";
 import { createFinanceSessionEntry } from "./finance-session-entry";
 import { type FinanceResponse, shortTimestamp } from "./financeWorkbenchLogic";
 import {
@@ -17,12 +18,15 @@ import {
   type FinanceWorkbenchStoreHook,
 } from "./financeWorkbenchStore";
 
+type FinanceTarget = { sceneId: string; workspaceId: string; sessionId: string; instanceId: string };
+
 export interface FinanceWorkbenchOptions {
+  ledgerEntry?: FinanceLedgerEntry;
   configGateway?: {
     call(
       method: string,
       params?: Record<string, unknown>,
-      options?: { timeoutMs?: number; allowBackground?: boolean },
+      options?: { timeoutMs?: number; allowBackground?: boolean; target?: FinanceTarget },
     ): Promise<FinanceResponse>;
   };
   ledgerFetch?(path: string, options: RequestInit): Promise<Response>;
@@ -54,12 +58,14 @@ export interface FinanceWorkbenchHandle {
   selectView(viewId: string): void;
   renderNavigation(container: HTMLElement | null): void;
   renderContent(container: HTMLElement | null): void;
+  deactivate(): void;
   destroy(): void;
 }
 
 export function setupFinanceWorkbench({
   configGateway,
   ledgerFetch,
+  ledgerEntry,
   getTarget = () => null,
   openConfiguration = () => {},
   openSceneSettings = () => {},
@@ -70,6 +76,7 @@ export function setupFinanceWorkbench({
   confirmRemove = (message: string) => globalThis.confirm?.(message) ?? false,
 }: FinanceWorkbenchOptions): FinanceWorkbenchHandle | null {
   if (!configGateway) return null;
+  const runtimeConfig = configGateway;
   const store = createFinanceWorkbenchStore();
   const scopeKey = () => {
     const target = getTarget?.();
@@ -100,6 +107,43 @@ export function setupFinanceWorkbench({
     if (!response.ok) throw new Error(result.error?.code ?? "finance_owner_unavailable");
     return result;
   });
+  function connectLedgerView(): FinanceLedgerConnection | null {
+    const { sceneId, workspaceId, sessionId, instanceId } = getTarget() ?? {};
+    if (!ledgerFetch || sceneId !== "finance" || !workspaceId || !sessionId || !instanceId) return null;
+    const target = { sceneId, workspaceId, sessionId, instanceId };
+    const scope = ledgerScope();
+    const requireScope = () => {
+      if (scope !== ledgerScope()) throw new Error("finance_ledger_view_changed");
+    };
+    return {
+      async request(command) {
+        if (command.action !== "revoke") requireScope();
+        const response = await ledgerFetch("/v2/finance/session-ledger-view", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ target, command }),
+        });
+        if (!response.ok) throw new Error("finance_ledger_view_unavailable");
+        const result = await response.json();
+        if (command.action !== "prepare" && command.action !== "revoke") requireScope();
+        return result;
+      },
+      async read(accountId) {
+        requireScope();
+        const result = await runtimeConfig.call("finance_paper_accounts",
+          accountId ? { action: "get", accountId } : { action: "list" }, { target });
+        requireScope();
+        if (!result?.ok || !result.data) throw new Error("finance_ledger_view_unavailable");
+        if (accountId) {
+          const { name, cash, baseCurrency, orders, fills } = result.data;
+          return { name, cash, baseCurrency, orders, fills };
+        }
+        const accounts = result.data.accounts;
+        if (!Array.isArray(accounts)) throw new Error("finance_ledger_view_unavailable");
+        return { accounts: accounts.map(({ id, name }) => ({ id, name })) };
+      },
+    };
+  }
   let navigationContainer: HTMLElement | null = null;
   let contentContainer: HTMLElement | null = null;
   let navRoot: Root | null = null;
@@ -116,7 +160,7 @@ export function setupFinanceWorkbench({
   const call = (
     method: string,
     params?: Record<string, unknown>,
-    options?: { timeoutMs?: number; allowBackground?: boolean },
+    options?: { timeoutMs?: number; allowBackground?: boolean; target?: FinanceTarget },
   ): Promise<FinanceResponse> =>
     configGateway
       .call(method, params, options)
@@ -446,9 +490,17 @@ export function setupFinanceWorkbench({
     container.classList.add("finance-plugin-main");
     contentRoot = mountPluginSurface(
       container,
-      createElement(FinanceContentApp, { store, controller, ledgerOwnership, ledgerScope: ledgerScope() }),
+      createElement(FinanceContentApp, {
+        store, controller, ledgerOwnership, ledgerScope: ledgerScope(), ledgerEntry, connectLedgerView,
+      }),
       contentRoot,
     );
+  }
+
+  function deactivate() {
+    contentRoot?.unmount();
+    contentRoot = null;
+    contentContainer = null;
   }
 
   function setTarget() {
@@ -495,11 +547,12 @@ export function setupFinanceWorkbench({
     selectView: controller.selectView,
     renderNavigation,
     renderContent,
+    deactivate,
     destroy() {
       sessionEntry.getState().destroy();
       window.removeEventListener("zicode:locale-changed", handleLocaleChange);
       navRoot?.unmount();
-      contentRoot?.unmount();
+      deactivate();
     },
   };
 }

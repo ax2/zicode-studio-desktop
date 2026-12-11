@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { Select } from "../../shared/Select";
 import { FinanceLedgerOwnership, type LedgerOwnershipRequest } from "./FinanceLedgerOwnership";
+import { FinanceLedgerView, type FinanceLedgerConnection, type FinanceLedgerEntry } from "./FinanceLedgerView";
 import { FinanceSessionEntry } from "./FinanceSessionEntry";
 import type { FinanceSessionEntryStore } from "./finance-session-entry";
 import {
@@ -861,11 +862,15 @@ export function FinanceContentApp({
   controller,
   ledgerOwnership,
   ledgerScope,
+  ledgerEntry,
+  connectLedgerView,
 }: {
   store: FinanceWorkbenchStoreHook;
   controller: FinanceWorkbenchController;
   ledgerOwnership?: LedgerOwnershipRequest;
   ledgerScope?: string;
+  ledgerEntry?: FinanceLedgerEntry;
+  connectLedgerView?(): FinanceLedgerConnection | null;
 }) {
   const activeViewId = store((state) => state.activeViewId);
   const sceneId = store((state) => state.sceneId);
@@ -876,6 +881,10 @@ export function FinanceContentApp({
   const screening = store((state) => state.screening);
   const research = store((state) => state.research);
   const paperAccounts = store((state) => state.paperAccounts);
+  const [ledgerRevision, setLedgerRevision] = useState(0);
+  const paperResults = paperAccounts
+    ? <PaperAccountsResults response={paperAccounts} onRemove={controller.removePaperAccount} />
+    : null;
   const paperOrder = store((state) => state.paperOrder);
   const paperLimit = store((state) => state.paperLimit);
   const paperMark = store((state) => state.paperMark);
@@ -1287,14 +1296,13 @@ export function FinanceContentApp({
             </div>
           </form>
           {ledgerOwnership && ledgerScope && sceneId === "finance" ? (
-            <FinanceLedgerOwnership key={ledgerScope} request={ledgerOwnership} scope={ledgerScope} />
+            <FinanceLedgerOwnership key={ledgerScope} request={ledgerOwnership} scope={ledgerScope}
+              onChanged={() => setLedgerRevision(previous => previous + 1)} />
           ) : null}
-          {paperAccounts ? (
-            <PaperAccountsResults
-              response={paperAccounts}
-              onRemove={controller.removePaperAccount}
-            />
-          ) : null}
+          {ledgerEntry && connectLedgerView && sceneId === "finance" ? (
+            <FinanceLedgerView key={JSON.stringify([ledgerScope, ledgerRevision])} entry={ledgerEntry}
+              connect={connectLedgerView} fallback={paperResults} />
+          ) : paperResults}
           <JsonForm
             busy={Boolean(busy.paperOrder)}
             sample={samplePaperOrder()}

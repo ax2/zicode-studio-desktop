@@ -64,6 +64,7 @@ import { PluginHostGateway } from "./plugins/plugin-host-gateway.js";
 import { createBuiltinPluginRegistry } from "./plugins/plugin-registry.js";
 import { PLUGIN_HISTORY_STATE_KEY, setupPluginShell } from "./plugins/plugin-shell.js";
 import { mountIdPhotoHistoryPackage } from "./plugins/idphoto-history-entry.js";
+import { createFinanceLedgerEntry } from "./plugins/finance-ledger-entry.js";
 import { setupPluginViewHost } from "./plugins/plugin-view-host.js";
 import { setupArticlesApp } from "./react/articles.js";
 import { setupArtifactApp } from "./react/artifacts.js";
@@ -873,6 +874,12 @@ const artifactGateway = new ArtifactGateway({
 const financeWorkbench = setupFinanceWorkbench({
   configGateway: config,
   ledgerFetch: remoteAuth.clientType === "desktop" ? hostFetch : undefined,
+  ledgerEntry: remoteAuth.clientType === "desktop" && remoteAuth.desktopToken
+    ? createFinanceLedgerEntry({
+      getRegistry: () => pluginRegistry,
+      getViewHost: () => pluginViewHost,
+    })
+    : undefined,
   getTarget: () => target,
   openConfiguration: () => settingsPanel?.openSettings("configuration"),
   openSceneSettings: () => {
