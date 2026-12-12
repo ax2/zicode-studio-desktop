@@ -168,7 +168,8 @@ test("scope comparison carries the release sparse checkout policy into both targ
       platform: "win32", arch: "x64",
       observe: async () => ({ baseline: { commit: baseline }, plan }),
       executeTargeted: input => run(input),
-      executeFull: () => ({ status: "passed", reportSuccess: true, testFiles: 50, passedTests: 90, failedFileNames: [] }),
+      executeFull: () => ({ status: "passed", reportSuccess: true, testFiles: 50, passedTests: 90,
+        passedFileNames: notesFrontendTestFiles, failedFileNames: [] }),
     },
   );
   const result = await compare();
