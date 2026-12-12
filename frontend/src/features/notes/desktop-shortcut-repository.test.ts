@@ -60,3 +60,44 @@ it("shows the native list while a populated legacy source awaits migration permi
   ]);
   expect(legacy.change).not.toHaveBeenCalled();
 });
+
+it("avoids reopening an unavailable IndexedDB for every queued tray action and retries after recovery", async () => {
+  vi.useFakeTimers();
+  try {
+    let available = false;
+    const read = vi.fn(async () => {
+      if (available) return stored;
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      throw new DOMException("Internal error opening backing store", "UnknownError");
+    });
+    const request = vi.fn(async (_scene, _workspace, _action, legacy) => reply(stored, Boolean(legacy)));
+    const repository = createDesktopShortcutRepository(request, { read, change: vi.fn() });
+    const start = Date.now();
+    const burst = (async () => {
+      await repository.read(scope);
+      for (let i = 0; i < 3; i++) {
+        await repository.change(scope, { kind: "recent", note });
+        expect((await repository.read(scope)).pinned).toEqual([note]);
+      }
+    })();
+    await vi.runAllTimersAsync();
+    await burst;
+    expect(Date.now() - start).toBe(2000);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(7);
+    expect(request.mock.calls.every(call => call[3] === undefined)).toBe(true);
+
+    available = true;
+    const other = JSON.stringify(["finance", "workspace"]);
+    await repository.read(other);
+    expect(request).toHaveBeenLastCalledWith("finance", "workspace", { kind: "read" }, stored);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await repository.read(scope);
+    expect(request).toHaveBeenLastCalledWith("programming", "workspace", { kind: "read" }, stored);
+    await repository.read(scope);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenLastCalledWith("programming", "workspace", { kind: "read" }, undefined);
+  } finally {
+    vi.useRealTimers();
+  }
+});
