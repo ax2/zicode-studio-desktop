@@ -6,8 +6,8 @@ $PSNativeCommandUseErrorActionPreference=$true
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/windows-hosted-notes-tray-ui.ps1"
 Assert-HostedPinnedNotesSession
-$source='bfb2cfd8461e42d427bf25cb4f46aa44d414317e'
-$runId=48933318741
+$source='f2fd44aafa87ccb6d4a8d1cd127557fee93cd8d6'
+$runId=48970796960
 $version='0.8.20'
 function Read-Regular([string]$Path) {
   $item=Get-Item -LiteralPath $Path
@@ -73,9 +73,9 @@ try {
   $profile=Join-Path $root 'profile'
   $webview=Join-Path $profile 'data/webview'
   if($webview -notmatch '^[A-Za-z]:\\' -or (Test-Path -LiteralPath $profile)){throw 'Expected a fresh ordinary drive path'}
-  $proof.webviewPathMode='same-directory-dos-path'
+  $proof.webviewPathMode='product-default'
   $proof.webviewPathLength=$webview.Length
-  $environment+="WEBVIEW2_USER_DATA_FOLDER=$webview"
+  if($environment -match '^WEBVIEW2_USER_DATA_FOLDER='){throw 'Unexpected WebView2 path override'}
   $proof.stage='launch-exact-notes-package'
   $run=[StudioNotesCandidateProcess]::Start($app.FullName,$profile,$payload,'Default',$environment)
   $client=New-NotesLoopbackClient
