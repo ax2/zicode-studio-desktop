@@ -102,67 +102,89 @@ describe("finance workbench", () => {
 
 
 
-  it("opens the independent ledger only after session consent and restores the original after a stale read", async () => {
-    const left = { sceneId: "finance", workspaceId: "left", sessionId: "left-session", instanceId: "left-runtime" };
-    const right = { ...left, workspaceId: "right", sessionId: "right-session", instanceId: "right-runtime" };
-    let target = left;
-    const id = "scoped-ledger";
-    const account = { id: "first", name: "Same name", baseCurrency: "CNY", cash: 100, positions: [{ symbol: "OTHER" }],
-      orders: [{ id: "synthetic-order", symbol: "TEST" }], fills: [{ id: "synthetic-fill", symbol: "TEST" }] };
-    const call = vi.fn(async (_method, params) => ({ ok: true, data: params?.accountId ? account : { accounts: [account] } }));
-    const requests: Array<{ target: typeof left; command: { action: string; id?: string } }> = [];
-    let available = true;
-    const ledgerFetch = vi.fn(async (path: string, options: RequestInit) => {
-      const value = JSON.parse(String(options.body));
-      if (path.endsWith("legacy-ledger-ownership")) return new Response('{"status":"assigned"}');
-      requests.push(value);
-      if (value.command.action === "prepare") return Response.json({ id, workspace: "Left workspace" });
-      if (value.command.action === "check" && !available) return Response.json({}, { status: 409 });
-      return Response.json({ approved: true });
-    });
-    const teardown = vi.fn();
-    const mount = vi.fn<FinanceLedgerEntry["mount"]>(() => teardown);
-    const { content, workbench } = mountWorkbench(left, {
-      getTarget: () => target,
-      call,
-      ledgerFetch,
-      ledgerEntry: { revision: () => "package-1", subscribe: () => () => {}, mount },
-    });
-    await act(async () => { workbench.selectView("paper"); });
-    const button = (label: string) => {
-      const found = [...content.querySelectorAll("button")].find(item => item.textContent?.trim() === t(label));
-      if (!found) throw new Error(label);
-      return found;
-    };
-    fireEvent.click(button("Open read-only ledger"));
-    await waitFor(() => expect(content.textContent).toContain("Left workspace"));
-    expect(mount).not.toHaveBeenCalled();
-    fireEvent.click(button("Allow this session"));
-    await waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
-    const guarded = mount.mock.calls[0]?.[1];
-    if (!guarded) throw new Error("missing scoped View mount");
-    expect(await guarded.verify()).toBe(true);
-    expect(await guarded.read()).toEqual({ accounts: [{ id: "first", name: "Same name" }] });
-    expect(await guarded.read("first")).toEqual({
-      name: "Same name", baseCurrency: "CNY", cash: 100, orders: account.orders, fills: account.fills,
-    });
-    expect(call).toHaveBeenCalledWith("finance_paper_accounts", { action: "get", accountId: "first" }, { target: left });
-    expect(requests).toContainEqual({ target: left, command: { action: "confirm", id, confirmed: true } });
-    available = false;
-    await act(async () => { expect(await guarded.verify()).toBe(false); });
-    expect(teardown).toHaveBeenCalledTimes(1);
-    expect(requests.at(-1)).toEqual({ target: left, command: { action: "revoke", id } });
-    expect(content.textContent).toContain(t("The read-only ledger is unavailable. Check ownership or use the built-in workbench."));
-    expect(button("Open read-only ledger").disabled).toBe(false);
-    expect(content.textContent).toContain("Same name");
+  it.each(["stale read", "idle revocation", "unresponsive Host"])(
+    "requires session consent and restores the original ledger after %s", async (reason) => {
+      const left = { sceneId: "finance", workspaceId: "left", sessionId: "left-session", instanceId: "left-runtime" };
+      const right = { ...left, workspaceId: "right", sessionId: "right-session", instanceId: "right-runtime" };
+      let target = left;
+      const id = "scoped-ledger";
+      const account = { id: "first", name: "Same name", baseCurrency: "CNY", cash: 100, positions: [{ symbol: "OTHER" }],
+        orders: [{ id: "synthetic-order", symbol: "TEST" }], fills: [{ id: "synthetic-fill", symbol: "TEST" }] };
+      const call = vi.fn(async (_method, params) => ({ ok: true, data: params?.accountId ? account : { accounts: [account] } }));
+      const requests: Array<{ target: typeof left; command: { action: string; id?: string } }> = [];
+      let available = true;
+      const ledgerFetch = vi.fn(async (path: string, options: RequestInit) => {
+        const value = JSON.parse(String(options.body));
+        if (path.endsWith("legacy-ledger-ownership")) return new Response('{"status":"assigned"}');
+        requests.push(value);
+        if (value.command.action === "prepare") return Response.json({ id, workspace: "Left workspace" });
+        if (value.command.action === "observe") {
+          if (available) return Response.json({ active: true });
+          if (reason === "unresponsive Host") return new Promise<Response>((_, reject) => {
+            options.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          });
+          return Response.json({}, { status: 403 });
+        }
+        if (value.command.action === "check" && !available) return Response.json({}, { status: 409 });
+        return Response.json({ approved: true });
+      });
+      const teardown = vi.fn();
+      const mount = vi.fn<FinanceLedgerEntry["mount"]>(() => teardown);
+      const { content, workbench } = mountWorkbench(left, {
+        getTarget: () => target,
+        call,
+        ledgerFetch,
+        ledgerEntry: { revision: () => "package-1", subscribe: () => () => {}, mount },
+      });
+      await act(async () => { workbench.selectView("paper"); });
+      const button = (label: string) => {
+        const found = [...content.querySelectorAll("button")].find(item => item.textContent?.trim() === t(label));
+        if (!found) throw new Error(label);
+        return found;
+      };
+      fireEvent.click(button("Open read-only ledger"));
+      await waitFor(() => expect(content.textContent).toContain("Left workspace"));
+      expect(mount).not.toHaveBeenCalled();
+      vi.useFakeTimers();
+      try {
+        await act(async () => { fireEvent.click(button("Allow this session")); });
+        expect(mount).toHaveBeenCalledTimes(1);
+        const guarded = mount.mock.calls[0]?.[1];
+        if (!guarded) throw new Error("missing scoped View mount");
+        expect(await guarded.verify()).toBe(true);
+        expect(await guarded.read()).toEqual({ accounts: [{ id: "first", name: "Same name" }] });
+        expect(await guarded.read("first")).toEqual({
+          name: "Same name", baseCurrency: "CNY", cash: 100, orders: account.orders, fills: account.fills,
+        });
+        expect(call).toHaveBeenCalledWith("finance_paper_accounts", { action: "get", accountId: "first" }, { target: left });
+        expect(requests).toContainEqual({ target: left, command: { action: "confirm", id, confirmed: true } });
+        if (reason === "stale read") {
+          available = false;
+          await act(async () => { expect(await guarded.verify()).toBe(false); });
+        } else {
+          await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+          expect(requests.at(-1)?.command.action).toBe("observe");
+          expect(teardown).not.toHaveBeenCalled();
+          available = false;
+          await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+          expect(requests.filter(r => r.command.action === "observe")).toHaveLength(2);
+        }
+        expect(teardown).toHaveBeenCalledTimes(1);
+        expect(requests.at(-1)).toEqual({ target: left, command: { action: "revoke", id } });
+        expect(content.textContent).toContain(t("The read-only ledger is unavailable. Check ownership or use the built-in workbench."));
+        expect(button("Open read-only ledger").disabled).toBe(false);
+        expect(content.textContent).toContain("Same name");
 
-    await act(async () => {
-      target = right;
-      workbench.setTarget();
+        await act(async () => {
+          target = right;
+          workbench.setTarget();
+        });
+        await expect(guarded.read("first")).rejects.toThrow("finance_ledger_view_changed");
+      } finally {
+        workbench.destroy();
+        vi.useRealTimers();
+      }
     });
-    await expect(guarded.read("first")).rejects.toThrow("finance_ledger_view_changed");
-    workbench.destroy();
-  });
   it("drops a Finance ownership preview when the current workspace changes", async () => {
     const left = { sceneId: "finance", workspaceId: "left", sessionId: "left-session", instanceId: "left-runtime" };
     const right = { sceneId: "finance", workspaceId: "right", sessionId: "right-session", instanceId: "right-runtime" };
