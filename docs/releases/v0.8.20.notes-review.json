@@ -1,0 +1,8 @@
+{
+  "version": "v0.8.20",
+  "sourceCommit": "f2fd44aafa87ccb6d4a8d1cd127557fee93cd8d6",
+  "addKnown": {
+    "1226": "两表合并文件包已在 Windows 验证读取、合并和确认保存。旧 Compute 0.2.0 文本草稿入口曾在 v0.8.19 单独验证。本版尚未核对两个包同时启用并重启后的草稿保留情况，建议先另存重要草稿。共存验证排入 v0.8.22。"
+  },
+  "completeKnown": {}
+}
