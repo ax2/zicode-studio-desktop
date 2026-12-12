@@ -6,6 +6,8 @@ use crate::{
 };
 use std::{fs, sync::Mutex};
 
+mod embedded_pi;
+
 const LEGACY: &str = r#"{"version":1,"accounts":{"sample":{"id":"sample","name":"Synthetic private label","baseCurrency":"CNY","initialCash":10000,"fills":[{"id":"fixture-fill","symbol":"TEST","side":"buy","quantity":1,"price":100}],"orders":[{"id":"fixture-order","status":"pending","symbol":"TEST"}]}}}"#;
 
 struct Fixture {
