@@ -6,8 +6,8 @@ $PSNativeCommandUseErrorActionPreference=$true
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/windows-hosted-notes-tray-ui.ps1"
 Assert-HostedPinnedNotesSession
-$source='c896ded5e7c714a96dca1db91c83524ab7b52ebe'
-$runId=48926151621
+$source='bfb2cfd8461e42d427bf25cb4f46aa44d414317e'
+$runId=48933318741
 $version='0.8.20'
 function Read-Regular([string]$Path) {
   $item=Get-Item -LiteralPath $Path
