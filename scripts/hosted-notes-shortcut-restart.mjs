@@ -1,7 +1,8 @@
 export async function probeShortcutRestart(phase) {
   const { workspaceId, sceneId } = window.__picotNative.target;
   const { NotesGateway } = await import(new URL("/native/plugins/notes-gateway.js", location.origin).href);
-  const gateway = new NotesGateway({ timeoutMs: 7500 });
+  if (typeof window.__zicodeHostFetch !== "function") throw Error("Missing desktop Host transport");
+  const gateway = new NotesGateway({ fetchImpl: window.__zicodeHostFetch, timeoutMs: 7500 });
   const check = (value, message) => { if (!value) throw Error(message); };
   const wait = async (read, reason) => {
     for (let attempt = 0; attempt < 100; attempt++) {
