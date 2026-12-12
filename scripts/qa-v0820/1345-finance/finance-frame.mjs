@@ -95,7 +95,7 @@ export async function inspectFinanceLedgerFrame(debugUrl,hostUrl,key) {
     if(!reply.ok)throw Error("Private WebView discovery failed");
     return reply.json();
   };
-  const endpoint=selectInstalledShell(await targets(),host,debug);
+  const endpoint=await selectWorkspace(debug,host,false);
   if(!endpoint)throw Error("Original Finance window unavailable");
   const page=await attach(endpoint);
   let child;
@@ -147,8 +147,51 @@ async function captureLedgerEvidence(page,key,stage,origin){
 export async function captureLedgerOverview(debugUrl,hostUrl,key,phase){
  const debug=localOrigin(debugUrl),host=localOrigin(hostUrl);
  if(debug.origin===host.origin||!["A","B"].includes(key)||!["assign","reopen","verify","view"].includes(phase))throw Error("Unexpected capture scope");
- const reply=await fetch(new URL("json/list",debug),{redirect:"error",signal:AbortSignal.timeout(2500)});
- if(!reply.ok)throw Error("No synthetic Finance shell");
- const page=await attach(selectInstalledShell(await reply.json(),host,debug));
+ const page=await attach(await selectWorkspace(debug,host,false));
  try{return await captureLedgerEvidence(page,key,phase,host.origin)}finally{page.close()}
+}
+
+
+// Ignore startup surfaces. Opening Finance may create a second workspace. Only
+// issue actions in one positively identified workspace on the owned QA port.
+async function selectWorkspace(debug,host,initial){
+  const deadline=Date.now()+22000;
+  let last=[];
+  while(Date.now()<deadline){
+    const reply=await fetch(new URL("json/list",debug),{redirect:"error",signal:AbortSignal.timeout(2500)});
+    if(!reply.ok)throw Error("No owned Finance workspace");
+    const pages=[], targets=await reply.json();
+    for(const target of targets){
+      const address=selectInstalledShell([target],host,debug);
+      if(!address)continue;
+      const page=await attach(address);
+      try{
+        const expression='location.origin==='+JSON.stringify(host.origin)+' && (()=>{const t=window.__picotNative?.target;if(!t?.workspaceId||!document.querySelector(\'button[data-plugin-id="core.tools"]\'))return "loading";return t.sceneId==="finance"?"finance":t.sceneId==="programming"?"programming":"other"})()';
+        const info=await page.send("Runtime.evaluate",{expression,returnByValue:true});
+        pages.push({address,scene:info.result?.value});
+      }finally{page.close()}
+    }
+    last=pages.map(p=>p.scene);
+    const matches=pages.filter(p=>p.scene==="finance");
+    if(matches.length===1)return matches[0].address;
+    if(!matches.length&&initial){
+      const regular=pages.filter(p=>p.scene==="programming");
+      if(regular.length===1)return regular[0].address;
+    }
+    await delay(250);
+  }
+  throw Error("Expected exactly one owned Finance workspace: "+JSON.stringify(last));
+}
+export async function inspectFinanceWorkspace(debugUrl,hostUrl,probe,step,...args){
+  const debug=localOrigin(debugUrl),host=localOrigin(hostUrl);
+  if(debug.origin===host.origin)throw Error("Unexpected QA port");
+  const endpoint=await selectWorkspace(debug,host,step==="enter");
+  const page=await attach(endpoint);
+  try{
+    const expression='location.origin==='+JSON.stringify(host.origin)+' && ('+probe+')(...'+JSON.stringify([step,...args])+')';
+    const result=await page.send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});
+    const observed=result.result?.value;
+    if(result.exceptionDetails||!observed||observed.error)throw Error(observed?.error??"Finance workspace evaluation failed: "+step);
+    return observed;
+  }finally{page.close()}
 }

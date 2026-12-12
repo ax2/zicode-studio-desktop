@@ -3,7 +3,7 @@ import { lstatSync,readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { inspectInstalledShell } from "../../../scripts/verify-windows-installed-shell.mjs";
+import { inspectFinanceWorkspace } from "./finance-frame.mjs";
 
 const area=fileURLToPath(new URL("./", import.meta.url));
 const digests={ A:"d48fb741db2de7ec3f4673dae54f1e0e3dfbb0e701fce30781601347d259d7ed", B:"8be237874e76f74ba1c9fa76c0885cd118db02b6366a664b1d9e702ad9321641" };
@@ -218,7 +218,7 @@ async function main(){
   if(process.argv.length!==6 || !["A","B"].includes(key) || !["inspect","assign","reopen","verify","view"].includes(phase))
     throw Error("Usage: node finance-webview.mjs debugUrl hostUrl A|B inspect|assign|reopen|verify|view");
   const before=validate(key);
-  const inspect=step=>inspectInstalledShell(debug,host,financeProbe,step,key,phase);
+  const inspect=step=>inspectFinanceWorkspace(debug,host,financeProbe,step,key,phase);
   const entry=await inspect("enter");
   if(entry.launch)await delay(1400);
   let paper;
