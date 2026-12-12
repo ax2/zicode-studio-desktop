@@ -39,6 +39,10 @@ on:
         description: Try scoped Windows source tests (requires publish=false; mutually exclusive with the Rust trial)
         type: boolean
         default: false
+      windows_scope_comparison:
+        description: Compare fixed Mail or Notes tests with full Vitest on the same candidate (publish=false)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,6 +75,11 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_targeted_tests && (inputs.publish || inputs.platform != 'windows' || inputs.windows_rust_without_check) }}
         run: |
           echo "::error::The Windows targeted test trial requires platform=windows, publish=false and windows_rust_without_check=false"
+          exit 1
+      - name: Validate Windows scope comparison scope
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_scope_comparison && (inputs.publish || inputs.platform != 'windows' || inputs.windows_rust_without_check || inputs.windows_targeted_tests) }}
+        run: |
+          echo "::error::The Windows scope comparison requires platform=windows, publish=false and no other test trial"
           exit 1
 
       - name: Checkout workflow matrix source
@@ -222,11 +231,12 @@ jobs:
         run: cp scripts/check-rust.sh "$RUNNER_TEMP/studio-release-verifier/check-rust.sh"
 
       - name: Preserve pinned Windows targeted test trial tools
-        if: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.publish == false && inputs.windows_targeted_tests }}
+        if: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.publish == false && (inputs.windows_targeted_tests || inputs.windows_scope_comparison) }}
         shell: bash
         run: |
           cp scripts/run-windows-release-test-trial.mjs scripts/run-windows-release-tests.mjs \
             scripts/windows-release-test-commands.mjs scripts/observe-windows-release-tests.mjs \
+            scripts/compare-windows-release-test-scopes.mjs \
             scripts/windows-release-baseline.mjs scripts/windows-release-test-plan.mjs \
             scripts/windows-release-version-metadata.mjs scripts/strict-json-keys.mjs \
             scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs scripts/release-issue-policy.mjs \
@@ -450,6 +460,26 @@ jobs:
 
       - name: Check lint and design rules
         run: bun run check
+
+      - name: Compare fixed Windows scope with full Vitest
+        id: windows_scope_comparison
+        if: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.publish == false && inputs.windows_scope_comparison }}
+        shell: pwsh
+        env:
+          RELEASE_SHA: ${{ needs.prepare-release.outputs.release_sha }}
+          APP_VERSION: ${{ needs.prepare-release.outputs.app_version }}
+        run: |
+          node "$env:RUNNER_TEMP/studio-release-verifier/compare-windows-release-test-scopes.mjs" --receipt "$env:RUNNER_TEMP/windows-release-scope-comparison.json"
+          exit $LASTEXITCODE
+
+      - name: Retain Windows scope comparison evidence
+        if: ${{ always() && (steps.windows_scope_comparison.outcome == 'success' || steps.windows_scope_comparison.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-scope-comparison-${{ env.RELEASE_TAG }}
+          path: ${{ runner.temp }}/windows-release-scope-comparison.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Run the opt-in Windows targeted test trial
         id: windows_test_trial

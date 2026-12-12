@@ -78,7 +78,7 @@ describe("GitHub build triggers", () => {
     expect(trial.if).toContain(
       "runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && inputs.publish == false && inputs.windows_targeted_tests",
     );
-    expect(pin.if).toBe(trial.if);
+    expect(pin.if).toContain("inputs.windows_targeted_tests || inputs.windows_scope_comparison");
     expect(steps.indexOf(pin)).toBeLessThan(steps.findIndex((step) => step.name === "Checkout pinned release commit"));
     expect(trial.env.RELEASE_SHA).toBe(`\${{ needs.prepare-release.outputs.release_sha }}`);
     expect(trial.run).toContain('"$env:RUNNER_TEMP/studio-release-verifier/run-windows-release-test-trial.mjs"');
@@ -94,6 +94,27 @@ describe("GitHub build triggers", () => {
     const evidence = steps.find((step) => step.name === "Retain Windows targeted test trial evidence");
     expect(evidence.if).toContain("steps.windows_test_trial.outcome == 'failure'");
     expect(evidence.with.path).toContain("windows-release-full-fallback.json");
+  });
+
+  it("keeps same-candidate scope comparisons opt-in and non-publishing", () => {
+    const workflow = parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
+    expect(workflow.on.workflow_dispatch.inputs.windows_scope_comparison).toMatchObject({
+      type: "boolean", default: false,
+    });
+    const { steps } = workflow.jobs.build;
+    const comparison = steps.find(step => step.id === "windows_scope_comparison");
+    const validation = workflow.jobs["prepare-release"].steps.find(step => step.name === "Validate Windows scope comparison scope");
+    expect(validation.if).toContain("inputs.publish || inputs.platform != 'windows' || inputs.windows_rust_without_check || inputs.windows_targeted_tests");
+    expect(comparison.if).toContain("inputs.publish == false && inputs.windows_scope_comparison");
+    expect(comparison.run).toContain("compare-windows-release-test-scopes.mjs");
+    expect(comparison["continue-on-error"]).toBeUndefined();
+    expect(steps.find(step => step.name === "Preserve pinned Windows targeted test trial tools").run)
+      .toContain("scripts/compare-windows-release-test-scopes.mjs");
+    const evidence = steps.find(step => step.name === "Retain Windows scope comparison evidence");
+    expect(evidence.if).toContain("steps.windows_scope_comparison.outcome == 'failure'");
+    expect(evidence.with.name).toContain("windows-release-scope-comparison-");
+    expect(evidence.with.name).toContain("env.RELEASE_TAG");
+    expect(workflow.jobs["publish-release"].if).toContain("inputs.publish == true");
   });
 
   it("runs the existing frontend release gate before attested packaging and reuses only verified evidence", () => {
@@ -126,9 +147,11 @@ describe("GitHub build triggers", () => {
   it("loads the pinned Windows observer and trial without the candidate's scripts", () => {
     const release = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
     const { jobs } = parse(release);
-    for (const [steps, stepName, entry] of [
-      [jobs["prepare-release"].steps, "Preserve pinned Windows release observer", "observe-windows-release-tests.mjs"],
-      [jobs.build.steps, "Preserve pinned Windows targeted test trial tools", "run-windows-release-test-trial.mjs"],
+    for (const [steps, stepName, entries] of [
+      [jobs["prepare-release"].steps, "Preserve pinned Windows release observer", ["observe-windows-release-tests.mjs"]],
+      [jobs.build.steps, "Preserve pinned Windows targeted test trial tools", [
+        "run-windows-release-test-trial.mjs", "compare-windows-release-test-scopes.mjs",
+      ]],
     ]) {
       const directory = mkdtempSync(join(tmpdir(), "studio-release-verifier-"));
       try {
@@ -136,8 +159,10 @@ describe("GitHub build triggers", () => {
         for (const path of step.run.match(/scripts\/[\w.-]+/g)) {
           copyFileSync(new URL(`../${path}`, import.meta.url), join(directory, basename(path)));
         }
-        const moduleUrl = pathToFileURL(join(directory, entry)).href;
-        execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(moduleUrl)})`]);
+        for (const entry of entries) {
+          const moduleUrl = pathToFileURL(join(directory, entry)).href;
+          execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(moduleUrl)})`]);
+        }
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
