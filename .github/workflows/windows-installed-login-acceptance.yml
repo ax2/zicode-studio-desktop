@@ -114,7 +114,7 @@ jobs:
           bun "$dir/seed.mjs" stage
           try {
             foreach($phase in 'assign','reopen','install','view','view-disable','verify','enable',
-                'view-revoke','verify','enable','view-uninstall','verify','install','view'){
+                'view-revoke','verify','enable','view-uninstall','verify','reinstall','view'){
               pwsh -NoProfile -File "$dir/native.ps1" -Phase $phase
             }
           } finally { bun "$dir/seed.mjs" verify }

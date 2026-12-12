@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 # Dedicated acceptance branch. Only run on fresh hosted Windows guests.
 param(
- [Parameter(Mandatory)][ValidateSet('init','inspect','assign','reopen','verify','view','view-disable','view-revoke','view-uninstall','install','check','disable','enable','uninstall')][string]$Phase,
+ [Parameter(Mandatory)][ValidateSet('init','inspect','assign','reopen','verify','view','view-disable','view-revoke','view-uninstall','install','reinstall','check','disable','enable','uninstall')][string]$Phase,
  [ValidateSet('A','B','both','T')][string]$Case='both'
 )
 $ErrorActionPreference='Stop'
@@ -10,7 +10,7 @@ if($env:GITHUB_ACTIONS -cne 'true' -or $env:STUDIO_RUNNER_ENVIRONMENT -cne 'gith
 $root=(Get-Item -LiteralPath "$PSScriptRoot/../../..").FullName
 $area=Join-Path $root 'scripts/qa-v0820/1345-release'
 $qa=if($Case -eq 'T'){Join-Path $root 'scripts/qa-v0820/1345-table'}else{$PSScriptRoot}
-$packagePhase=$Phase -in 'install','check','disable','enable','uninstall'
+$packagePhase=$Phase -in 'install','reinstall','check','disable','enable','uninstall'
 if($Case -eq 'T' -and !$packagePhase -and $Phase -ne 'init'){throw 'Wrong test profile'}
 if($root -ine $env:GITHUB_WORKSPACE -or (Join-Path $root 'scripts/qa-v0820/1345-finance') -ine $PSScriptRoot){throw 'Unexpected workspace'}
 function Assert-RegularPath([string]$path) {

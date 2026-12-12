@@ -9,7 +9,7 @@ const [debug,host,id,phase]=process.argv.slice(2);
 const root=resolve(import.meta.dirname,"../../..");
 const isTable=id==="T";
 assert(["A","B","T"].includes(id));
-assert(["precheck","install","check","disable","enable","uninstall"].includes(phase));
+assert(["precheck","install","check","disable","enable","uninstall"].includes(phase)||(!isTable&&phase==="reinstall"));
 const profile=resolve(import.meta.dirname,isTable?"../1345-table/profile-T":"../1345-finance/profile-"+id);
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const pluginId=isTable?"com.zicode.devtools.table-merge-file":"com.zicode.finance.ledger";
@@ -65,7 +65,8 @@ async function probe({pluginId,permission,pkg,contentSha256,isTable,phase}){
   const log={pluginId,sceneId,phase,steps:[]};
   async function enabled(value){
     const p=await find();
-    assert(p?.origin==="developer" && p.enabled===value,"Unexpected plugin state");
+    assert(p?.origin==="developer","Developer package missing");
+    assert(p.enabled===value,value?"Expected enabled package":"Expected disabled package");
     if(value)assert(p.permissionGrants[permission]===true && Object.entries(p.permissionGrants).every(([name,allowed])=>!allowed||name===permission),"Grant scope");
     if(isTable){
       const catalog=await tools.searchTools(sceneId,{pluginId});
@@ -84,14 +85,22 @@ async function probe({pluginId,permission,pkg,contentSha256,isTable,phase}){
     log.steps.push(value?"checked-enabled":"checked-disabled");
     return p;
   }
-  if(phase==="install"){
+  if(phase==="install"||phase==="reinstall"){
     assert(!(await find()),"Expected a fresh fixture");
     const receipt=await invoke("install_previewed_developer_plugin",{sourcePath:pkg,contentSha256});
     assert(receipt.pluginId===pluginId,"Installation identity");
+    if(phase==="reinstall"){
+      // Byte-identical packages retain their scoped plugin permissions. Session
+      // access still requires a new confirmation in the following view phase.
+      const restored=await enabled(true);
+      assert(restored.activationReview.packageRevision===receipt.packageRevision,"Reinstall revision");
+      log.steps.push("identical-package-grant-restored");
+      await api.setPermission(sceneId,pluginId,permission,false);
+    }
     const initial=await enabled(false);
     assert(initial.activationReview.packageRevision===receipt.packageRevision && initial.permissionGrants[permission]!==true,"Unexpected initial grant");
   }
-  if(phase==="install"||phase==="enable"){
+  if(phase==="install"||phase==="reinstall"||phase==="enable"){
     const p=await enabled(false);
     await api.activateReviewed(sceneId,pluginId,p.activationReview,[permission]);
     await enabled(true);
