@@ -312,9 +312,14 @@ mod tests {
         assert!(crate::app_paths::metadata_path()
             .unwrap()
             .starts_with(&expected));
-        assert!(crate::app_paths::webview_root()
-            .unwrap()
-            .starts_with(&expected));
+        let webview = crate::app_paths::webview_root().unwrap();
+        let expected_webview = expected.join("data").join("webview");
+        #[cfg(windows)]
+        assert_eq!(webview, dunce::simplified(&expected_webview));
+        #[cfg(not(windows))]
+        assert_eq!(webview, expected_webview);
+        fs::create_dir_all(&webview).unwrap();
+        assert_eq!(webview.canonicalize().unwrap(), expected_webview);
         assert!(crate::app_paths::plugins_root()
             .unwrap()
             .starts_with(&expected));
