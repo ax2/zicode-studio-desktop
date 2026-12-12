@@ -1,3 +1,4 @@
+import { probeShortcutRestart } from "./hosted-notes-shortcut-restart.mjs";
 import assert from "node:assert/strict";
 import { lstat, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -37,7 +38,7 @@ if (phase === "self-test") {
   console.log(JSON.stringify({ status: "fixture-checked", pins: ordered.length, trayLimit: limit,
     startupRetryChecked: true, failedObservationRetained: true, nativeRuntime: false }));
 } else {
-  assert.ok(["seed", "twins", "before-alpha", "before-beta", "after-alpha", "after-beta"].includes(phase));
+  assert.ok(["seed", "twins", "before-alpha", "before-beta", "after-alpha", "after-beta", "legacy", "migrate", "reopen"].includes(phase));
   assert.ok(isAbsolute(profile) && basename(profile) === "profile" && basename(dirname(profile)).startsWith("studio-notes-restart-"),
     "Expected the dedicated disposable candidate profile");
   const debug = localOrigin(debugUrl);
@@ -51,8 +52,10 @@ if (phase === "self-test") {
     { schemaVersion: 1, kind: "zicode-isolated-desktop" });
   const debuggerPort = (await readRegular(join(profile, "data", "webview", "EBWebView", "DevToolsActivePort"))).split(/\r?\n/)[0];
   assert.equal(debuggerPort, debug.port);
-  if (phase === "seed") await waitForNotesShell(debug.href, host.href);
-  const observed = await inspectInstalledShell(debug.href, host.href, probe, phase, ordered, anchor, limit);
+  if (["seed", "migrate", "reopen"].includes(phase)) await waitForNotesShell(debug.href, host.href);
+  const observed = ["legacy", "migrate", "reopen"].includes(phase)
+    ? await inspectInstalledShell(debug.href, host.href, probeShortcutRestart, phase)
+    : await inspectInstalledShell(debug.href, host.href, probe, phase, ordered, anchor, limit);
   console.log(JSON.stringify(observed));
 }
 
@@ -282,7 +285,21 @@ async function probe(phase, ordered, anchor, limit) {
     if (phase.startsWith("before-")) {
       await showEditor("anchor", true);
       state.events.length = 0;
-      return { status: "anchor-ready", phase, before: readSelection() };
+      if (phase === "before-beta") {
+        const edit = await waitFor(() => document.querySelector(".notes-edit-tab"), "Missing Edit control");
+        edit.click();
+        const editor = await waitFor(() => {
+          const field = document.querySelector("textarea.notes-content-input");
+          return visible(field) && field;
+        }, "No editable anchor body");
+        editor.focus();
+        state.notes.anchor.body += " / edited before tray close 中文";
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(editor, state.notes.anchor.body);
+        editor.dispatchEvent(new Event("input", { bubbles: true }));
+        await waitFor(() => document.querySelector('.notes-save-state[data-save-state="dirty"]'),
+          "The editor did not record an unsaved change before closing");
+      }
+      return { status: "anchor-ready", phase, before: readSelection(), dirty: phase === "before-beta" };
     }
     const chosen = phase === "after-alpha" ? "alpha" : "beta";
     const readings = [];
@@ -292,13 +309,13 @@ async function probe(phase, ordered, anchor, limit) {
     });
     require(state.events.length === 1 && state.events[0].target === chosen,
       "Real native tray event did not identify the selected synthetic notebook");
-    for (const key of ["alpha", "beta"]) {
+    for (const key of ["alpha", "beta", "anchor"]) {
       const note = state.notes[key];
       const response = await gateway.get(sceneId, workspaceId, note.notebookId, note.id);
       require(response.note.title === note.title && response.note.content === note.body, "A synthetic original note changed");
     }
     return { status: "correct-twin-opened", phase, label: state.label, matchedNotebook: chosen,
-      originalNotesUnchanged: true, observation: observation() };
+      originalNotesUnchanged: true, draftReadBack: chosen === "beta", observation: observation() };
   } catch (error) {
     const message = error.message || String(error);
     // Only transport/setup failures use the evaluator's reserved error field.
