@@ -48,6 +48,9 @@ try {
   $desktop=[StudioUpdateTrayQa]::OpenInputDesktop(0,$false,0x41)
   if($desktop -eq [IntPtr]::Zero -or [StudioUpdateTrayQa]::DesktopName($desktop) -cne 'Default'){throw 'Expected the connected hosted Explorer input desktop'}
   $tray=Get-HostedTrayWindow
+  $guestTemp=Get-Item -LiteralPath $env:RUNNER_TEMP
+  if(!$guestTemp.PSIsContainer -or ($guestTemp.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Expected runner temporary directory'}
+  $env:TMP=$env:TEMP=$guestTemp.FullName
   $root=[IO.Directory]::CreateTempSubdirectory('studio-notes-restart-').FullName
   $payload=[IO.Directory]::CreateDirectory((Join-Path $root 'payload')).FullName
   $seven=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) '7-Zip/7z.exe'
@@ -95,6 +98,7 @@ try {
   Invoke-HostedPinnedNotesStages $desktop $run.Id $endpoint $profile $openTrayMenu $proof
   $proof.shortcuts=[ordered]@{}
   $previousPort=$endpoint.Host.Port
+  $legacyState='required'
   $reservation=$null
   try {
     foreach($phase in 'legacy','migrate','reopen'){
@@ -109,14 +113,17 @@ try {
         $endpoint=Wait-NotesCandidateEndpoints $run @{Executable=$app.FullName} $desktop $profile $client $record
       }
       if(($phase -eq 'reopen') -ne ($previousPort -ne $endpoint.Host.Port)){throw 'Unexpected restart port'}
-      $result=& node "$PSScriptRoot/inspect-hosted-tray-notes.mjs" $phase $endpoint.Debugger.AbsoluteUri $endpoint.Host.AbsoluteUri $profile
+      $result=& node "$PSScriptRoot/inspect-hosted-tray-notes.mjs" $phase $endpoint.Debugger.AbsoluteUri $endpoint.Host.AbsoluteUri $profile $legacyState
       $record.product=$result|ConvertFrom-Json -AsHashtable
+      if($phase -eq 'legacy' -and !$record.product.legacyAvailable){$legacyState='unavailable'}
       if(!$record.product.verified -or $record.product.phase -cne $phase -or [int]$record.product.port -ne $endpoint.Host.Port -or
           $record.product.identity -cnotmatch '^[0-9a-f]{64}$' -or $record.product.identity -cne $proof.shortcuts.legacy.product.identity){
         throw 'Restart scope or synthetic notebook identity changed'
       }
     }
   }finally{if($reservation){$reservation.Stop()}}
+  $proof.nativePortRestartVerified=$true
+  if($legacyState -ne 'required'){throw 'The legacy IndexedDB source could not be opened; migration remains unverified'}
   $proof.shortcutsVerified=$true
   if(!$proof.notesTrayVerified){throw 'Actual Windows tray selections failed; see the separate per-item evidence'}
   $proof.status='passed'

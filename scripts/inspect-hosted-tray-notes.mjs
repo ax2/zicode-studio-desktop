@@ -54,7 +54,7 @@ if (phase === "self-test") {
   assert.equal(debuggerPort, debug.port);
   if (["seed", "migrate", "reopen"].includes(phase)) await waitForNotesShell(debug.href, host.href);
   const observed = ["legacy", "migrate", "reopen"].includes(phase)
-    ? await inspectInstalledShell(debug.href, host.href, probeShortcutRestart, phase)
+    ? await inspectInstalledShell(debug.href, host.href, probeShortcutRestart, phase, process.argv[6] !== "unavailable")
     : await inspectInstalledShell(debug.href, host.href, probe, phase, ordered, anchor, limit);
   console.log(JSON.stringify(observed));
 }
@@ -172,6 +172,20 @@ async function probe(phase, ordered, anchor, limit) {
         document.addEventListener(type, event => trace(type, { active: view(), hidden: document.hidden,
           closing: event.detail?.open === false }));
       }
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (name, ...args) {
+        const request = open.call(this, name, ...args);
+        if (name === "zicode-note-shortcuts-v1") {
+          const before = performance.now();
+          for (const type of ["error", "success", "blocked"]) {
+            request.addEventListener(type, () => trace("idb-" + type, {
+              elapsedMs: Math.round(performance.now() - before),
+              error: type === "error" ? request.error?.name : undefined,
+            }), { once: true });
+          }
+        }
+        return request;
+      };
       const json = Response.prototype.json;
       Response.prototype.json = function (...args) {
         const pending = json.apply(this, args);

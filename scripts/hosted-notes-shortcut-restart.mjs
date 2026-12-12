@@ -1,4 +1,4 @@
-export async function probeShortcutRestart(phase) {
+export async function probeShortcutRestart(phase, expectLegacy) {
   const { workspaceId, sceneId } = window.__picotNative.target;
   const { NotesGateway } = await import(new URL("/native/plugins/notes-gateway.js", location.origin).href);
   if (typeof window.__zicodeHostFetch !== "function") throw Error("Missing desktop Host transport");
@@ -47,7 +47,11 @@ export async function probeShortcutRestart(phase) {
     const stored = await read();
     check(!has(stored.pinned, pin) && !has(stored.recent, recent), "Legacy sample was already in fixed storage");
     check(stored.pinned.length === 2 && has(stored.recent, anchor), "Original tray pins and recent missing");
-    await legacy(seed);
+    try { await legacy(seed); }
+    catch (err) {
+      if (err.name !== "UnknownError") throw err;
+      expectLegacy = false;
+    }
   } else {
     const button = await wait(() => document.querySelector('button[data-plugin-id="com.zicode.notes"]'), "Missing Notes entry");
     button.click();
@@ -58,10 +62,10 @@ export async function probeShortcutRestart(phase) {
     const row = (title, pinned) => [...list.querySelectorAll(".notes-shortcut-row")].find(item =>
       (item.dataset.pinned === "true") === pinned &&
       item.querySelector(".notes-nav-item-label")?.textContent === title && item.getClientRects().length);
-    await wait(() => row("QA Tray tail", true) && row("QA Tray promoted", false) &&
+    await wait(() => (!expectLegacy || (row("QA Tray tail", true) && row("QA Tray promoted", false))) &&
       row("QA Tray starting point", false), "Legacy and current shortcuts did not render together");
     const stored = await read();
-    check(stored.pinned.length === 3 && has(stored.pinned, pin) && has(stored.recent, recent) && has(stored.recent, anchor),
+    check(stored.pinned.length === (expectLegacy ? 3 : 2) && has(stored.pinned, pin) === expectLegacy && has(stored.recent, recent) === expectLegacy && has(stored.recent, anchor),
       "Fixed storage did not retain the migrated and current shortcuts");
     const twinPaths = [...list.querySelectorAll('[data-pinned="true"] .notes-shortcut-open')]
       .filter(b => b.querySelector(".notes-nav-item-label")?.textContent === "QA Tray Twin").map(b => b.title);
@@ -72,10 +76,10 @@ export async function probeShortcutRestart(phase) {
       check(answer.note.content === expected, "Shortcut original bytes changed");
     }
   }
-  const old = await legacy();
+  const old = expectLegacy ? await legacy() : null;
   if (phase === "reopen") check(!old, "New port unexpectedly inherited the old IndexedDB source");
-  else check(JSON.stringify(old) === JSON.stringify(seed), "Legacy source was not retained");
-  return { phase, port: location.port, legacyAvailable: !!old, verified: true,
+  else if (expectLegacy) check(JSON.stringify(old) === JSON.stringify(seed), "Legacy source was not retained");
+  return { phase, port: location.port, legacyExpected: expectLegacy, legacyAvailable: !!old, verified: true,
     identity: Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
       new TextEncoder().encode(JSON.stringify([key, pin, recent, anchor]))))).map(b => b.toString(16).padStart(2, "0")).join("") };
 }
