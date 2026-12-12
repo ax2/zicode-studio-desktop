@@ -43,6 +43,7 @@ export async function probeShortcutRestart(phase, expectLegacy) {
   const seed = { version: 1, pinned: [pin], recent: [recent] };
   const has = (list, target) => list.some(n => n.notebookId === target.notebookId && n.id === target.id);
   const read = async () => (await gateway.shortcuts(sceneId, workspaceId, { kind: "read" })).shortcuts;
+  let storageFailure = null;
   if (phase === "legacy") {
     const stored = await read();
     check(!has(stored.pinned, pin) && !has(stored.recent, recent), "Legacy sample was already in fixed storage");
@@ -50,6 +51,12 @@ export async function probeShortcutRestart(phase, expectLegacy) {
     try { await legacy(seed); }
     catch (err) {
       if (err.name !== "UnknownError") throw err;
+      const estimate = await navigator.storage.estimate().catch(() => null);
+      storageFailure = {
+        backingStore: /backing store/i.test(err.message),
+        quotaMiB: estimate ? Math.floor(estimate.quota / 1048576) : null,
+        canList: await indexedDB.databases().then(() => true, () => false),
+      };
       expectLegacy = false;
     }
   } else {
@@ -79,7 +86,7 @@ export async function probeShortcutRestart(phase, expectLegacy) {
   const old = expectLegacy ? await legacy() : null;
   if (phase === "reopen") check(!old, "New port unexpectedly inherited the old IndexedDB source");
   else if (expectLegacy) check(JSON.stringify(old) === JSON.stringify(seed), "Legacy source was not retained");
-  return { phase, port: location.port, legacyExpected: expectLegacy, legacyAvailable: !!old, verified: true,
+  return { phase, port: location.port, legacyExpected: expectLegacy, legacyAvailable: !!old, verified: true, storageFailure,
     identity: Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
       new TextEncoder().encode(JSON.stringify([key, pin, recent, anchor]))))).map(b => b.toString(16).padStart(2, "0")).join("") };
 }

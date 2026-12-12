@@ -71,6 +71,11 @@ try {
     @("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=$options",'HTTP_PROXY=http://127.0.0.1:1','HTTPS_PROXY=http://127.0.0.1:1',
       'ALL_PROXY=http://127.0.0.1:1','NO_PROXY=127.0.0.1,localhost,::1'))
   $profile=Join-Path $root 'profile'
+  $webview=Join-Path $profile 'data/webview'
+  if($webview -notmatch '^[A-Za-z]:\\' -or (Test-Path -LiteralPath $profile)){throw 'Expected a fresh ordinary drive path'}
+  $proof.webviewPathMode='same-directory-dos-path'
+  $proof.webviewPathLength=$webview.Length
+  $environment+="WEBVIEW2_USER_DATA_FOLDER=$webview"
   $proof.stage='launch-exact-notes-package'
   $run=[StudioNotesCandidateProcess]::Start($app.FullName,$profile,$payload,'Default',$environment)
   $client=New-NotesLoopbackClient
@@ -115,6 +120,10 @@ try {
       if(($phase -eq 'reopen') -ne ($previousPort -ne $endpoint.Host.Port)){throw 'Unexpected restart port'}
       $result=& node "$PSScriptRoot/inspect-hosted-tray-notes.mjs" $phase $endpoint.Debugger.AbsoluteUri $endpoint.Host.AbsoluteUri $profile $legacyState
       $record.product=$result|ConvertFrom-Json -AsHashtable
+      $record.storage=[ordered]@{}
+      foreach($artifact in 'IndexedDB','QuotaManager','WebStorage','Local Storage'){
+        $record.storage[$artifact]=Test-Path -LiteralPath (Join-Path $webview "EBWebView/Default/$artifact")
+      }
       if($phase -eq 'legacy' -and !$record.product.legacyAvailable){$legacyState='unavailable'}
       if(!$record.product.verified -or $record.product.phase -cne $phase -or [int]$record.product.port -ne $endpoint.Host.Port -or
           $record.product.identity -cnotmatch '^[0-9a-f]{64}$' -or $record.product.identity -cne $proof.shortcuts.legacy.product.identity){
