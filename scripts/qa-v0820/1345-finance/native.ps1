@@ -23,7 +23,7 @@ $receipt=Get-Content -Raw -LiteralPath "$area/runtime.json" | ConvertFrom-Json
 $exe=Get-Item -LiteralPath "$area/runtime/zicode-studio-desktop.exe"
 Assert-RegularPath $exe.DirectoryName
 Assert-RegularPath $exe.FullName
-if($verified.sourceCommit -cne '4024708918e044b43ae118a0b5f375aeade2458d' -or $verified.runId -ne 48965958788 -or
+if($verified.sourceCommit -cne 'f2fd44aafa87ccb6d4a8d1cd127557fee93cd8d6' -or $verified.runId -ne 48970796960 -or
   $verified.installation.verified.sha256 -cne $receipt.installerSha256 -or $verified.installation.verified.version -cne '0.8.20' -or
   $exe.VersionInfo.ProductVersion -notin @('0.8.20','0.8.20.0') -or (Get-FileHash -LiteralPath $exe.FullName).Hash -ine $receipt.exeSha256){throw 'Candidate receipt mismatch'}
 . "$root/scripts/windows-notes-restart-platform.ps1"

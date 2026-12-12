@@ -71,13 +71,13 @@ jobs:
           $dir='scripts/qa-v0820/1345-release'
           Copy-Item -LiteralPath "$env:RUNNER_TEMP/installed-login-receive.json" -Destination "$dir/received.json"
           $info=Get-Content "$dir/received.json" -Raw|ConvertFrom-Json
-          if($info.runId -ne 48965958788 -or $info.sourceCommit -cne '4024708918e044b43ae118a0b5f375aeade2458d' -or
-             $info.installation.verified.sha256 -cne '80db0f9ba797fa82c2e04d13b8beb90a1765320f76eb00635b47b70426c9a804' -or
+          if($info.runId -ne 48970796960 -or $info.sourceCommit -cne 'f2fd44aafa87ccb6d4a8d1cd127557fee93cd8d6' -or
+             $info.installation.verified.sha256 -cne 'd5190297c3af84bb6b251a79fa35f2d7e3d265a520d6d90bfa60efdf19dccfc4' -or
              $info.installation.verified.sha256 -ine (Get-FileHash -LiteralPath $info.installation.installer).Hash){throw 'Candidate mismatch'}
           & "$env:ProgramFiles/7-Zip/7z.exe" x $info.installation.installer "-o$dir/runtime" -y|Out-Null
           if($LASTEXITCODE -or (Get-ChildItem "$dir/runtime" -Recurse -Force -Attributes ReparsePoint|Select-Object -First 1)){throw 'Unexpected extraction'}
           $exe=(Get-FileHash "$dir/runtime/zicode-studio-desktop.exe").Hash.ToLowerInvariant()
-          if($exe -cne '0e10e4357f4e7df0b3f4392f6665313bdf96213cb734aa7cc04fa074cc165f0d'){throw 'Unexpected executable'}
+          if($exe -cne '9f3fdd8fb1957388e28bb57af7a55d43c1ab55c9bad51356b600ad7ad2666e10'){throw 'Unexpected executable'}
           @{exeSha256=$exe;installerSha256=$info.installation.verified.sha256;runId=$info.runId;source=$info.sourceCommit}|ConvertTo-Json|Set-Content "$dir/runtime.json"
           node "$dir/package-test.mjs" - - T precheck
           node "$dir/package-test.mjs" - - A precheck
