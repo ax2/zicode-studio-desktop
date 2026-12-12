@@ -48,6 +48,27 @@ it("keeps a staged installer ready and shows the reason when an explicit handoff
   ]);
 });
 
+it.each([
+  ["Close other Studio instances before installing the update", "另一个 Studio 实例正在使用此安装目录。请在那个实例中保存内容并退出，然后重试。"],
+  ["Windows update helper did not become ready", "Windows 更新助手未就绪。请重新选择「安装并退出」。"],
+])("keeps the same verified installer for a single explicit retry after %s", async (reason, status) => {
+  setLocale("zh-CN");
+  let handoffs = 0;
+  const invoke = vi.fn(async (command: string) => {
+    if (command === "check_desktop_update") return release;
+    if (command === "restart_desktop_after_update" && ++handoffs === 1) throw new Error(reason);
+  });
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  await state().installUpdate();
+  await state().installUpdate();
+  expect(state()).toMatchObject({ status, installerReady: true, disabled: false, button: "安装并退出" });
+  await Promise.all([state().installUpdate(), state().installUpdate()]);
+  expect(state().status).toBe("正在退出 Studio 以安装更新…");
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual([
+    "check_desktop_update", "install_desktop_update", "restart_desktop_after_update", "restart_desktop_after_update",
+  ]);
+});
+
 it("can discard a verified installer and download again without exiting Studio", async () => {
   const invoke = vi.fn(async (command: string) => command === "check_desktop_update" ? release : undefined);
   vi.stubGlobal("__TAURI__", { core: { invoke } });

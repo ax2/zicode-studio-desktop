@@ -441,8 +441,24 @@
   overflow-wrap: anywhere;
 }
 
+.settings-update-row {
+  gap: var(--space-2);
+}
+
+.settings-update-row .settings-label {
+  white-space: nowrap;
+}
+
+.settings-update-row .settings-update-controls {
+  flex-wrap: wrap;
+}
+
 .settings-update-controls .settings-static-value {
   max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  color: var(--text-secondary);
 }
 
 .settings-static-value[data-tone="ok"] {
@@ -579,8 +595,14 @@
     word-break: normal;
   }
 
+  #setting-updater-section .settings-update-row .settings-label {
+    flex: none;
+  }
+
   #setting-updater-section .settings-update-row .settings-static-value {
-    max-width: 36%;
+    flex-basis: 100%;
+    max-width: 100%;
+    white-space: normal;
   }
 
   .settings-value-btn {
