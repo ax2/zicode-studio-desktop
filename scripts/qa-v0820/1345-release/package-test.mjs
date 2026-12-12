@@ -115,6 +115,11 @@ async function probe({pluginId,permission,pkg,contentSha256,isTable,phase}){
 for(let attempt=0;attempt<45;attempt++){
  const result=await inspectInstalledShell(debug,host,probe,{pluginId,permission,pkg,contentSha256,isTable,phase});
  if(result.retry){await sleep(400);continue}
- assert(result.verified);console.log(JSON.stringify({...result,contentSha256}));process.exit(0);
+ assert(result.verified);
+ if(isTable && phase==="check"){
+   const { verifyTableHost } = await import("../1345-table/host.mjs");
+   result.host = await verifyTableHost(debug,host,profile);
+ }
+ console.log(JSON.stringify({...result,contentSha256}));process.exit(0);
 }
 throw Error("No isolated application workspace");
