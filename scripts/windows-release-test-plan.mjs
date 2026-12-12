@@ -19,6 +19,36 @@ const blogTestFiles = [
   "src-tauri/src/blog_workspace.rs",
 ];
 const blogTests = ["blog.frontend", "blog.rust", "blog.windows-astro-publication"];
+const notesDirectory = "frontend/src/features/notes";
+export const notesFrontendTestFiles = Object.freeze([
+  "attachment-recovery.test.ts",
+  "desktop-draft-repository.test.ts",
+  "desktop-shortcut-repository.test.ts",
+  "draft-copy.test.tsx",
+  "editor-conflict.test.tsx",
+  "editor-save-scope.test.ts",
+  "incoming-draft.test.ts",
+  "NotePreviewOutline.test.tsx",
+  "NoteSourceDetails.test.tsx",
+  "NoteTreeItem.test.tsx",
+  "note-content-i18n.test.tsx",
+  "note-markdown-formatting.test.tsx",
+  "note-move-shortcuts.test.ts",
+  "note-quick-access.test.tsx",
+  "note-recovery-layout.test.tsx",
+  "note-selection-scope.test.tsx",
+  "note-wikilink-selection.test.tsx",
+  "notebook-layout.test.tsx",
+  "notes.test.tsx",
+  "tray-pinned-notes.test.ts",
+  "tree-navigation.test.tsx",
+].map(file => `${notesDirectory}/${file}`).concat([
+  "frontend/src/features/settings/NotesSyncConflictsReview.test.tsx",
+  "frontend/src/features/settings/NotesSyncHistory.test.tsx",
+  "frontend/src/features/settings/NotesSyncRunControl.test.tsx",
+  "frontend/src/features/settings/NotesSyncTab.test.tsx",
+]));
+const notesPath = /^frontend\/src\/features\/notes\/.+\.[jt]sx?$/;
 const mailDirectory = "frontend/src/features/mail";
 export const mailFrontendTestFiles = Object.freeze([
   "AlibabaInbox.test.tsx",
@@ -147,6 +177,7 @@ export function planWindowsReleaseTests({ baseline, candidate, forceFull = false
     if (!regular || modeChanged) reasons.push({ code: "file-type-or-mode-change", path });
     else if (sharedPath.test(path)) reasons.push({ code: "shared-or-platform-change", path });
     else if (blogPath.test(path)) modules.add("blog");
+    else if (notesPath.test(path)) modules.add("notes");
     else if (mailPath.test(path) && plainFile) modules.add("mail");
     else reasons.push({ code: "unmapped-change", path });
   }
@@ -154,8 +185,11 @@ export function planWindowsReleaseTests({ baseline, candidate, forceFull = false
   if (modules.size > 1) reasons.push({ code: "multiple-mapped-modules" });
   const mail = modules.has("mail");
   if (reasons.length === 0) {
-    const expected = mail ? mailFrontendTestFiles : blogTestFiles;
-    const paths = mail ? [mailDirectory] : expected;
+    const notes = modules.has("notes");
+    const expected = mail ? mailFrontendTestFiles : notes ? notesFrontendTestFiles : blogTestFiles;
+    const paths = mail ? [mailDirectory] : notes
+      ? [notesDirectory, "frontend/src/features/settings"]
+      : expected;
     const tree = git(cwd, ["ls-tree", "-r", "-z", candidateCommit, "--", ...paths]);
     if (tree === null) reasons.push({ code: "unreadable-test-inventory" });
     else {
@@ -169,9 +203,11 @@ export function planWindowsReleaseTests({ baseline, candidate, forceFull = false
           reasons.push({ code: "missing-mapped-test-source", path });
         }
       }
-      if (mail) {
+      if (mail || notes) {
         for (const path of entries.keys()) {
-          if (frontendTestPath.test(path) && !expected.includes(path)) {
+          const inScope = mail ? path.startsWith(`${mailDirectory}/`) :
+            path.startsWith(`${notesDirectory}/`) || path.startsWith("frontend/src/features/settings/NotesSync");
+          if (inScope && frontendTestPath.test(path) && !expected.includes(path)) {
             reasons.push({ code: "unmapped-test-source", path });
           }
         }
@@ -191,7 +227,7 @@ export function planWindowsReleaseTests({ baseline, candidate, forceFull = false
     reasons,
     changes: changes?.map(({ path, status }) => ({ path, status })) ?? null,
     modules: [...modules],
-    tests: full ? ["release.full"] : mail ? ["mail.frontend"] : blogTests.slice(),
+    tests: full ? ["release.full"] : mail ? ["mail.frontend"] : modules.has("notes") ? ["notes.frontend"] : blogTests.slice(),
   };
 }
 
