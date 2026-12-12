@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runWindowsReleaseTestTrial } from "./run-windows-release-test-trial.mjs";
 import { runWindowsReleaseTests } from "./run-windows-release-tests.mjs";
+import { compareWindowsReleaseTestScopes } from "./compare-windows-release-test-scopes.mjs";
 import { blogFrontendTestFiles, mailFrontendTestFiles, notesFrontendTestFiles, planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
 
 const astro = "blog_workspace::astro_build::tests::real_verified_windows_astro_build_and_local_publication";
@@ -156,6 +157,28 @@ test("rejects dirty, hidden-index and changed-during-run checkouts", t => {
   assert.equal(receipt.reason, "candidate-worktree-not-clean");
   assert.deepEqual(receipt.results.map(r => r.status), ["failed", "not-run", "not-run"]);
   assert.equal(receipt.recommendedMode, "full");
+});
+
+test("scope comparison carries the release sparse checkout policy into both targeted runs", async t => {
+  const { cwd, git, baseline, candidate, plan, run, calls } = fixture(t, "notes");
+  git("sparse-checkout", "set", "--no-cone", "/*", "!/.cargo/config.toml");
+  const compare = () => compareWindowsReleaseTestScopes(
+    { cwd, candidateCommit: candidate, releaseWorkflow: true },
+    {
+      platform: "win32", arch: "x64",
+      observe: async () => ({ baseline: { commit: baseline }, plan }),
+      executeTargeted: input => run(input),
+      executeFull: () => ({ status: "passed", reportSuccess: true, testFiles: 50, passedTests: 90, failedFileNames: [] }),
+    },
+  );
+  const result = await compare();
+  assert.equal(result.status, "passed", JSON.stringify(result.targetedRuns));
+  assert.equal(calls.length, 2);
+  git("sparse-checkout", "set", "--no-cone", "/*", "!/.cargo/config.toml", `!/${notesFrontendTestFiles[0]}`);
+  const invalid = await compare();
+  assert.equal(invalid.status, "failed");
+  assert.equal(invalid.targetedRuns[0].reason, "candidate-worktree-not-clean");
+  assert.equal(calls.length, 2);
 });
 
 test("the release workflow allows only its exact sparse mirror omission", t => {

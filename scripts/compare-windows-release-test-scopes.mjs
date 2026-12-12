@@ -123,8 +123,8 @@ export async function compareWindowsReleaseTestScopes(
   receipt.planSha256 = createHash("sha256").update(JSON.stringify(plan)).digest("hex");
   const testEnv = { ...env };
   for (const key of ["GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"]) delete testEnv[key];
-  const input = { baseline: baseline.commit, candidate: receipt.candidateCommit, expectedPlatform: actualPlatform, plan, cwd };
-  const targeted = () => executeTargeted(input, { env: testEnv, platform, arch, releaseWorkflow, log: () => {} });
+  const input = { baseline: baseline.commit, candidate: receipt.candidateCommit, expectedPlatform: actualPlatform, plan, cwd, releaseWorkflow };
+  const targeted = () => executeTargeted(input, { env: testEnv, platform, arch, log: () => {} });
   let first;
   try {
     first = targeted();
