@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { classify, readCheckPlan } from "./windows-light-checks.mjs";
-import { mailFrontendTestFiles, planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
+import { mailFrontendTestFiles, notesFrontendTestFiles, planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
+import { hasWindowsReleaseTestCommand } from "./windows-release-test-commands.mjs";
 
 const frontend = "frontend/src/features/blog";
 const rust = "src-tauri/src/blog_workspace";
@@ -138,6 +139,36 @@ test("Mail frontend and verified wrapper metadata plan only the fixed Mail suite
   assert.deepEqual(result.modules, ["mail"]);
   assert.deepEqual(result.tests, ["mail.frontend"]);
   assert.equal(plan(base, candidate, true).mode, "full");
+});
+
+test("an isolated Notes frontend change selects the fixed Notes and sync UI suite", t => {
+  const { write, commit, base, plan } = fixture(
+    t, Object.fromEntries(notesFrontendTestFiles.map(path => [path, "test source"])),
+  );
+  write("frontend/src/features/notes/note-markdown-edit.ts", "changed notes editor");
+  const result = plan(base, commit());
+  assert.equal(result.mode, "targeted");
+  assert.deepEqual(result.modules, ["notes"]);
+  assert.deepEqual(result.tests, ["notes.frontend"]);
+  assert.equal(hasWindowsReleaseTestCommand("notes.frontend"), true);
+});
+
+test("Notes changes fall back for shared Host code and unknown Notes tests", t => {
+  const { git, write, commit, base, plan } = fixture(
+    t, Object.fromEntries(notesFrontendTestFiles.map(path => [path, "test source"])),
+  );
+  write("frontend/src/features/notes/note-markdown-edit.ts", "changed notes editor");
+  write("src-tauri/src/notes_sync/repository.rs", "shared Host change");
+  let result = plan(base, commit());
+  assert.equal(result.mode, "full");
+  assert.ok(result.reasons.some(reason => reason.code === "unmapped-change" &&
+    reason.path === "src-tauri/src/notes_sync/repository.rs"));
+
+  const extra = "frontend/src/features/notes/new-regression.test.ts";
+  write(extra, "unmapped test");
+  result = plan(git("rev-parse", "HEAD"), commit());
+  assert.equal(result.mode, "full");
+  assert.deepEqual(result.reasons, [{ code: "unmapped-test-source", path: extra }]);
 });
 
 for (const [path, code] of [

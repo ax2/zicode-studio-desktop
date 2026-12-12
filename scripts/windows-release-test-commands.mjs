@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { blogFrontendTestFiles, mailFrontendTestFiles } from "./windows-release-test-plan.mjs";
+import { blogFrontendTestFiles, mailFrontendTestFiles, notesFrontendTestFiles } from "./windows-release-test-plan.mjs";
 
 const astroTest = "blog_workspace::astro_build::tests::real_verified_windows_astro_build_and_local_publication";
 const cargoArgs = [
@@ -50,6 +50,7 @@ function frontendCommand(files) {
 const commands = new Map([
   ["blog.frontend", frontendCommand(blogFrontendTestFiles)],
   ["mail.frontend", frontendCommand(mailFrontendTestFiles)],
+  ["notes.frontend", frontendCommand(notesFrontendTestFiles)],
   ["blog.rust", {
     executable: "cargo",
     args: () => [...cargoArgs, "blog_workspace::", "--", "--format", "pretty"],

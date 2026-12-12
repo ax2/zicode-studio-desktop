@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runWindowsReleaseTestTrial } from "./run-windows-release-test-trial.mjs";
 import { runWindowsReleaseTests } from "./run-windows-release-tests.mjs";
-import { blogFrontendTestFiles, mailFrontendTestFiles, planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
+import { blogFrontendTestFiles, mailFrontendTestFiles, notesFrontendTestFiles, planWindowsReleaseTests } from "./windows-release-test-plan.mjs";
 
 const astro = "blog_workspace::astro_build::tests::real_verified_windows_astro_build_and_local_publication";
 const cargo = [
@@ -43,14 +43,16 @@ function fixture(t, module = "blog") {
   git("init", "-q");
   write(".gitignore", ".cache/\n");
   write(".cargo/config.toml");
-  const frontendFiles = module === "mail" ? mailFrontendTestFiles : blogFrontendTestFiles;
+  const frontendFiles = module === "mail" ? mailFrontendTestFiles :
+    module === "notes" ? notesFrontendTestFiles : blogFrontendTestFiles;
   for (const file of frontendFiles) write(file);
   if (module === "blog") {
     write("src-tauri/src/blog_workspace.rs");
     write("src-tauri/src/blog_workspace/astro_build/tests.rs");
   }
   const baseline = commit();
-  write(module === "mail" ? "frontend/src/features/mail/CachedMailSearch.tsx" : "frontend/src/features/blog/Article.tsx");
+  write(module === "mail" ? "frontend/src/features/mail/CachedMailSearch.tsx" :
+    module === "notes" ? "frontend/src/features/notes/note-markdown-edit.ts" : "frontend/src/features/blog/Article.tsx");
   const candidate = commit();
   const plan = planWindowsReleaseTests({ cwd, baseline, candidate });
   const inputs = { cwd, baseline, candidate, expectedPlatform: "windows-x64", plan };
@@ -242,6 +244,20 @@ test("the Mail trial runs exactly the thirteen fixed frontend files without an A
     "./node_modules/vitest/vitest.mjs", "run", ...mailFrontendTestFiles, "--reporter=default", "--reporter=json",
   ]);
   assert.match(calls[0].args.at(-1), /^--outputFile\.json=/);
+});
+
+test("the Notes trial executes its fixed Notes and sync UI inventory", t => {
+  const { baseline, candidate, run, calls } = fixture(t, "notes");
+  const receipt = run();
+  assert.equal(receipt.status, "passed");
+  assert.deepEqual(receipt.results.map(result => [result.id, result.passedTests]), [
+    ["notes.frontend", notesFrontendTestFiles.length],
+  ]);
+  assert.equal(receipt.baselineCommit, baseline);
+  assert.equal(receipt.candidateCommit, candidate);
+  assert.deepEqual(calls[0].args.slice(0, -1), [
+    "./node_modules/vitest/vitest.mjs", "run", ...notesFrontendTestFiles, "--reporter=default", "--reporter=json",
+  ]);
 });
 
 test("a proposed Mail command change or a missing Mail test result cannot pass", t => {
