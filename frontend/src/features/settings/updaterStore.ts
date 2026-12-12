@@ -332,8 +332,11 @@ export const useAppUpdaterStore = create<AppUpdaterState>()((set, get) => ({
         cancelled ||= String(error).includes("UPDATE_CANCELLED");
         let failureStatus = state.installerReady ? t("Install failed") : t("Download failed");
         const detail = String(error).replace(/^Error:\s*/, "").trim();
-        if (detail.includes("Close other Studio instances")) failureStatus = t("Close other Studio instances and try again.");
-        else if (detail.includes("Start the installed copy")) failureStatus = t("Open the installed copy of Studio to update it.");
+        if (detail === "Close other Studio instances before installing the update") {
+          failureStatus = t("Another instance is using this Studio installation. Save your work there, exit that instance, then try again.");
+        } else if (detail === "Windows update helper did not become ready") {
+          failureStatus = t("The Windows update helper did not become ready. Try Install and exit again.");
+        } else if (detail.includes("Start the installed copy")) failureStatus = t("Open the installed copy of Studio to update it.");
         else if (state.installerReady && detail) {
           failureStatus = `${t("Could not start the installer. Try Install and exit again.")} ${detail}`;
         }

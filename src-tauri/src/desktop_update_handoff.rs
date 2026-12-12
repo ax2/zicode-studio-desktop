@@ -4,10 +4,17 @@ use serde::Serialize;
 use std::{
     io::{BufRead, BufReader},
     path::Path,
-    process::Stdio,
+    process::{Child, Stdio},
     sync::mpsc,
     time::Duration,
 };
+
+mod instances;
+#[cfg(test)]
+mod tests;
+
+const OCCUPIED: &str = "Close other Studio instances before installing the update";
+const NOT_READY: &str = "Windows update helper did not become ready";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +53,9 @@ pub(crate) fn start(
     relaunch: bool,
 ) -> Result<(), String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    if instances::same_install_running(&executable) {
+        return Err(OCCUPIED.into());
+    }
     let arguments = restart_arguments(std::env::args_os().any(|arg| arg == "--tools-only"))?;
     let data = Handoff {
         pid: std::process::id(),
@@ -63,7 +73,7 @@ pub(crate) fn start(
     let script = include_str!("desktop_update_handoff.ps1");
     let encoded: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let system = std::env::var_os("SystemRoot").ok_or("Missing Windows system root")?;
-    let mut child = crate::process_command::new_command(
+    let child = crate::process_command::new_command(
         Path::new(&system).join("System32/WindowsPowerShell/v1.0/powershell.exe"),
     )
     .args([
@@ -80,6 +90,10 @@ pub(crate) fn start(
     .stderr(Stdio::null())
     .spawn()
     .map_err(|e| format!("Could not start the Windows update helper: {e}"))?;
+    wait_for_ready(child, &executable, Duration::from_secs(45))
+}
+
+fn wait_for_ready(mut child: Child, executable: &Path, timeout: Duration) -> Result<(), String> {
     let stdout = child
         .stdout
         .take()
@@ -90,15 +104,21 @@ pub(crate) fn start(
         let _ = BufReader::new(stdout).read_line(&mut first);
         let _ = send.send(first.trim().to_owned());
     });
-    match receive.recv_timeout(Duration::from_secs(45)) {
+    match receive.recv_timeout(timeout) {
         Ok(line) if line == "ready" => Ok(()),
         status => {
             let _ = child.kill();
             let _ = child.wait();
-            Err(match status {
-                Ok(message) if !message.is_empty() => message,
-                _ => "Windows update helper did not become ready".to_owned(),
-            })
+            // The helper conservatively blocks any matching name. A peer may also have
+            // arrived while PowerShell was starting. Only diagnose a confirmed live peer.
+            let message = status.unwrap_or_default();
+            if !message.is_empty() && message != OCCUPIED {
+                return Err(message);
+            }
+            if instances::same_install_running(executable) {
+                return Err(OCCUPIED.into());
+            }
+            Err(NOT_READY.into())
         }
     }
 }
