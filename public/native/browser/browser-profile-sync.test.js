@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { getLocale, setLocale } from "../../i18n.js";
 import { setupBrowserApp } from "./browser-app.js";
+import { checkBookmarkRetry } from "../../../scripts/probes/bookmark-approval-retry.mjs";
 
 const prototype = HTMLDialogElement.prototype;
 const original = Object.getOwnPropertyDescriptors(prototype);
@@ -321,6 +322,38 @@ it("requires a fresh selection and device confirmation after a bookmark approval
     { kind: "previewBookmarkSend", profileId: source, expectedRevision: 8, bookmarkIds: ["updated"] },
   ]);
   expect(requests.filter(request => request.kind === "cancel")).toHaveLength(0);
+});
+
+it("rehearses changing the same bookmark after preview without changing the sender on failure", async () => {
+  const sourceItem = { ...bookmark("stable", "QA-1256-before", 0), url: "https://bookmark.invalid/1256" };
+  let library = { revision: 3, folders: [], bookmarks: [sourceItem] };
+  const { requests } = await openSync(({ kind, profileId, expectedRevision, reviewId }) => {
+    if (kind === "state") return senderState();
+    if (kind === "bookmarkCatalog") return { revision: library.revision, tree: library };
+    if (kind === "previewBookmarkSend") {
+      expect(expectedRevision).toBe(library.revision);
+      return { ...senderPreview(profileId, library.bookmarks), reviewId: String(expectedRevision) };
+    }
+    if (kind === "approve") {
+      if (reviewId !== String(library.revision)) throw Error("Browser sync changed; review the operation again");
+      return { kind: "send", transfer: "synthetic-transfer" };
+    }
+    throw Error("Unexpected request");
+  });
+  const receive = vi.fn();
+  const result = await checkBookmarkRetry({
+    t: text => text, peerFingerprint: fingerprint, read: () => structuredClone(library),
+    replace(revision, entry) {
+      expect(revision).toBe(library.revision);
+      library = { ...library, revision: revision + 1, bookmarks: [entry] };
+      return structuredClone(library);
+    },
+    receive,
+  });
+  expect(result).toEqual({ staleRejected: true, sourceIntact: true, freshApproved: true });
+  expect(receive).toHaveBeenCalledTimes(1);
+  expect(receive).toHaveBeenCalledWith("synthetic-transfer", "stable", "QA-1256-after");
+  expect(requests.filter(r => r.kind === "approve").map(r => r.reviewId)).toEqual(["3", "4"]);
 });
 
 it("blocks the normal sync route in private browser windows", async () => {
