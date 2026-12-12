@@ -4,7 +4,8 @@ param(
   [Parameter(Mandatory)][string]$ReceiveReport,
   [Parameter(Mandatory)][long]$CandidateRunId,
   [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$SourceCommit,
-  [Parameter(Mandatory)][string]$Receipt
+  [Parameter(Mandatory)][string]$Receipt,
+  [switch]$ConfigMigration
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -141,6 +142,12 @@ try {
     $normalEnvironment += "$name=$([Environment]::GetEnvironmentVariable($name))"
   }
   if (Test-Path -LiteralPath $normalData) { throw 'The installed login profile already existed before Studio started' }
+  if ($ConfigMigration) {
+    $report.stage = 'seed-config'
+    . "$PSScriptRoot/windows-installed-config-fixture.ps1"
+    $cases = New-StudioMigrationFixture ([Environment]::GetFolderPath('UserProfile')) ([Environment]::GetFolderPath('LocalApplicationData'))
+    $report.stage = 'installed-startup'
+  }
   $primary = [StudioNotesCandidateProcess]::StartInstalled($exe, $false, $installed, $desktopName, $normalEnvironment)
   $client = New-NotesLoopbackClient
   $process = [Diagnostics.Process]::GetProcessById($primary.Id)
@@ -169,8 +176,6 @@ try {
     freshProfileVerified = $true
     exited = $false
   }
-  $report.uiAutomation = [ordered]@{ ownedWindow=$true; enabled=$null; disabled=$null }
-
   function Invoke-LoginWindow([ValidateSet('enable','close','disable')][string]$Action) {
     if ($process.HasExited -or (Find-InstalledStartupHost $process $client) -ne $origin -or
         [Issue64Gui]::Windows($desktop, $primary.Id) -notcontains $original -or
@@ -207,35 +212,43 @@ try {
       } finally { $probe.Dispose() }
     }
   }
-  $report.uiAutomation.enabled = Invoke-LoginWindow 'enable'
-  $report.defaultOff = $true
-  $command = Read-Value $userKey $runKey $entry
-  if ($command -cne $expectedCommand -or $null -ne (Read-Value $machineKey $runKey $entry) -or
-      $null -ne (Read-Value $userKey $runKey $worker)) { throw 'The user startup entry was not the exact independent Studio command' }
-  $report.registeredForTestUser = $true
-  $report.exactCommand = $true
 
-  $report.stage = 'existing-instance'
-  $report.uiAutomation.close = Invoke-LoginWindow 'close'
-  Wait-Window $original $false
-  if ((Read-Value $userKey $runKey $entry) -cne $expectedCommand) { throw 'Startup command changed before execution' }
-  # The exact reported command was checked above. Start only that installed exe
-  # and marker, by native process handle. No shell evaluation of registry text.
-  $secondary = [StudioNotesCandidateProcess]::StartInstalled($exe, $true, $installed, $desktopName, $normalEnvironment)
-  Wait-Window $original $true
-  [uint32]$secondaryExit = 1
-  if ([Issue64Gui]::WaitForSingleObject($secondary.Handle, 5000) -ne 0 -or
-      ![Issue64Gui]::GetExitCodeProcess($secondary.Handle, [ref]$secondaryExit) -or $secondaryExit -ne 0 -or
-      [Issue64Gui]::WaitForSingleObject($primary.Handle, 0) -ne 258 -or
-      [Issue64Gui]::Windows($desktop, $primary.Id) -notcontains $original) {
-    throw 'Login command did not return to the same running instance'
+  if ($ConfigMigration) {
+    $report.stage = 'config-migration'
+    $report.migrations = Test-StudioMigrationFixture $cases
+    Check-AbsentRegistration
+  } else {
+    $report.uiAutomation = [ordered]@{ ownedWindow=$true; enabled=$null; disabled=$null }
+    $report.uiAutomation.enabled = Invoke-LoginWindow 'enable'
+    $report.defaultOff = $true
+    $command = Read-Value $userKey $runKey $entry
+    if ($command -cne $expectedCommand -or $null -ne (Read-Value $machineKey $runKey $entry) -or
+        $null -ne (Read-Value $userKey $runKey $worker)) { throw 'The user startup entry was not the exact independent Studio command' }
+    $report.registeredForTestUser = $true
+    $report.exactCommand = $true
+
+    $report.stage = 'existing-instance'
+    $report.uiAutomation.close = Invoke-LoginWindow 'close'
+    Wait-Window $original $false
+    if ((Read-Value $userKey $runKey $entry) -cne $expectedCommand) { throw 'Startup command changed before execution' }
+    # The exact reported command was checked above. Start only that installed exe
+    # and marker, by native process handle. No shell evaluation of registry text.
+    $secondary = [StudioNotesCandidateProcess]::StartInstalled($exe, $true, $installed, $desktopName, $normalEnvironment)
+    Wait-Window $original $true
+    [uint32]$secondaryExit = 1
+    if ([Issue64Gui]::WaitForSingleObject($secondary.Handle, 5000) -ne 0 -or
+        ![Issue64Gui]::GetExitCodeProcess($secondary.Handle, [ref]$secondaryExit) -or $secondaryExit -ne 0 -or
+        [Issue64Gui]::WaitForSingleObject($primary.Handle, 0) -ne 258 -or
+        [Issue64Gui]::Windows($desktop, $primary.Id) -notcontains $original) {
+      throw 'Login command did not return to the same running instance'
+    }
+    $report.existingInstanceRestored = $true
+
+    $report.stage = 'remove-entry'
+    $report.uiAutomation.disabled = Invoke-LoginWindow 'disable'
+    Check-AbsentRegistration
+    $report.removedNewEntry = $true
   }
-  $report.existingInstanceRestored = $true
-
-  $report.stage = 'remove-entry'
-  $report.uiAutomation.disabled = Invoke-LoginWindow 'disable'
-  Check-AbsentRegistration
-  $report.removedNewEntry = $true
   $report.stage = 'cleanup'
   $report.status = 'passed'
 } catch {
@@ -308,4 +321,4 @@ try {
     try { $summary.Write($bytes, 0, $bytes.Length) } finally { $summary.Dispose() }
   }
 }
-if ($report.status -cne 'passed') { throw 'Installed Windows login smoke failed; see the receipt' }
+if ($report.status -cne 'passed') { throw 'Installed Windows acceptance failed; see the receipt' }

@@ -12,12 +12,13 @@ on:
         required: true
         type: string
       acceptance:
-        description: Run login settings or the frozen updater-helper installation check
+        description: Check login settings, configuration migration or the frozen update helper
         type: choice
         default: login
         options:
           - login
           - update-handoff
+          - config-migration
 
 permissions:
   actions: read
@@ -26,7 +27,7 @@ permissions:
 
 jobs:
   installed-login:
-    name: ${{ inputs.acceptance == 'update-handoff' && 'Verify installed Windows update helper' || 'Check normal installed login settings' }}
+    name: ${{ inputs.acceptance == 'config-migration' && 'Verify installed configuration migration' || inputs.acceptance == 'update-handoff' && 'Verify installed Windows update helper' || 'Check normal installed login settings' }}
     if: github.repository == 'ax2/zicode-studio-desktop'
     runs-on: windows-2022
     timeout-minutes: 15
@@ -60,11 +61,12 @@ jobs:
           ./scripts/receive-windows-candidate.ps1 -ApprovalPath $approval -CacheDirectory $cacheDirectory -Version $env:CANDIDATE_VERSION |
             Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Encoding utf8NoBOM
 
-      - name: Verify installed settings and existing-instance recovery
-        if: inputs.acceptance == 'login'
+      - name: Verify the selected installed startup scenario
+        if: (inputs.acceptance == 'login' || inputs.acceptance == 'config-migration')
         shell: pwsh
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ACCEPTANCE: ${{ inputs.acceptance }}
           NO_PROXY: 'localhost,127.0.0.1,::1'
           HTTP_PROXY: ''
           HTTPS_PROXY: ''
@@ -74,13 +76,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $approved = $env:CANDIDATE_APPROVAL | ConvertFrom-Json
           ./scripts/verify-windows-login-start.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
-            -CandidateRunId $approved.runId -SourceCommit $approved.sourceCommit -Receipt (Join-Path $env:RUNNER_TEMP 'installed-login-proof.json')
+            -ConfigMigration:($env:ACCEPTANCE -ceq 'config-migration') -CandidateRunId $approved.runId -SourceCommit $approved.sourceCommit -Receipt (Join-Path $env:RUNNER_TEMP 'installed-login-proof.json')
 
-      - name: Retain the login smoke receipt
-        if: always() && inputs.acceptance == 'login'
+      - name: Retain the installed startup receipt
+        if: always() && (inputs.acceptance == 'login' || inputs.acceptance == 'config-migration')
         uses: actions/upload-artifact@v7
         with:
-          name: windows-installed-login-receipt
+          name: windows-installed-${{ inputs.acceptance }}-receipt
           path: ${{ runner.temp }}/installed-login-proof.json
           if-no-files-found: ignore
           retention-days: 14
