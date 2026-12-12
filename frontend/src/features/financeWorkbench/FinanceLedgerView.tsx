@@ -4,12 +4,13 @@ import { t } from "../../shared/i18n";
 type ViewCommand =
   | { action: "prepare" }
   | { action: "confirm"; id: string; confirmed: true }
-  | { action: "check" | "revoke"; id: string };
+  | { action: "check" | "observe" | "revoke"; id: string };
 
 interface ViewReply {
   id?: string;
   workspace?: string;
   approved?: boolean;
+  active?: boolean;
 }
 
 export interface FinanceLedgerEntry {
@@ -24,7 +25,7 @@ export interface FinanceLedgerEntry {
 }
 
 export type FinanceLedgerConnection = {
-  request(command: ViewCommand): Promise<ViewReply>;
+  request(command: ViewCommand, signal?: AbortSignal): Promise<ViewReply>;
   read(accountId?: string): Promise<unknown>;
 };
 
@@ -71,15 +72,38 @@ function LedgerGrant({ entry, revision, connect, fallback }: {
     const sessionGrant = grant.current;
     if (!open || !sessionGrant || !container.current) return;
     const { id, connection } = sessionGrant;
-    const valid = () => current.current && grant.current === sessionGrant;
+    let disposed = false;
+    const valid = () => !disposed && current.current && grant.current === sessionGrant;
     const restore = () => {
       if (!valid()) return;
       stop();
       setOpen(false);
       setFailed(true);
     };
+    // Host changes from another window do not update this window's registry.
+    let timer: number;
+    let pending: AbortController | undefined;
+    async function observe() {
+      if (!valid()) return;
+      const controller = new AbortController();
+      pending = controller;
+      timer = window.setTimeout(() => {
+        controller.abort();
+        restore();
+      }, 5000);
+      try {
+        const result = await connection.request({ action: "observe", id }, controller.signal);
+        if (!result.active) restore();
+      } catch {
+        restore();
+      } finally {
+        window.clearTimeout(timer);
+        pending = undefined;
+        if (valid()) timer = window.setTimeout(observe, 2000);
+      }
+    }
     try {
-      return entry.mount(container.current, {
+      const unmount = entry.mount(container.current, {
         revision,
         async verify() {
           if (!valid()) return false;
@@ -94,6 +118,13 @@ function LedgerGrant({ entry, revision, connect, fallback }: {
         read: connection.read,
         onFailure: restore,
       });
+      timer = window.setTimeout(observe, 2000);
+      return () => {
+        disposed = true;
+        window.clearTimeout(timer);
+        pending?.abort();
+        unmount();
+      };
     } catch {
       restore();
     }

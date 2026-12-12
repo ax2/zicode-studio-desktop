@@ -471,6 +471,10 @@ async fn finance_view_receipts_follow_confirmed_ownership_runtime_and_package_re
     )
     .await;
     view(&left, json!({"action":"check","id":id}), StatusCode::OK).await;
+    assert_eq!(
+        view(&left, json!({"action":"observe","id":id}), StatusCode::OK).await,
+        json!({"active":true})
+    );
     view(
         &another_session,
         json!({"action":"check","id":id}),
@@ -513,6 +517,12 @@ async fn finance_view_receipts_follow_confirmed_ownership_runtime_and_package_re
     )
     .await;
     send(enable(false), StatusCode::OK).await;
+    view(
+        &left,
+        json!({"action":"observe","id":id}),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
     view(
         &left,
         json!({"action":"check","id":id}),
