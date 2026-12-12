@@ -109,8 +109,25 @@ try {
   Check-AbsentRegistration
   . "$PSScriptRoot/windows-notes-restart-platform.ps1"
   . "$PSScriptRoot/windows-installed-login-webview.ps1"
+  if ($BookmarkRetry) {
+# This disposable runner has no other Studio sessions. Its normal desktop
+# keeps the WebView process in the same job as the application.
+if(Get-Process -Name zicode-studio-desktop -ErrorAction SilentlyContinue){throw 'The hosted session already has a Studio process'}
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class HostedDesktop {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  public static extern IntPtr OpenDesktop(string name, uint flags, bool inherit, uint access);
+}
+"@
+$desktopName='Default'
+$desktop=[HostedDesktop]::OpenDesktop($desktopName,0,$false,0x41)
+if($desktop -eq [IntPtr]::Zero){throw 'Cannot access the hosted guest desktop'}
+  } else {
   $desktop = [Issue64Gui]::CreateDesktop($desktopName, [IntPtr]::Zero, [IntPtr]::Zero, 0, 0x1ff, [IntPtr]::Zero)
   if ($desktop -eq [IntPtr]::Zero) { throw 'Could not create the private test desktop' }
+  }
 
   $report.stage = 'normal-install'
   # Keep the attested bytes locked between hashing and Windows opening the installer.
