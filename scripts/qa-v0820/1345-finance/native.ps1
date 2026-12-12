@@ -28,9 +28,20 @@ if($verified.sourceCommit -cne 'c896ded5e7c714a96dca1db91c83524ab7b52ebe' -or $v
   $exe.VersionInfo.ProductVersion -notin @('0.8.20','0.8.20.0') -or (Get-FileHash -LiteralPath $exe.FullName).Hash -ine $receipt.exeSha256){throw 'Candidate receipt mismatch'}
 . "$root/scripts/windows-notes-restart-platform.ps1"
 $client=New-NotesLoopbackClient
-$desktopName='StudioFinanceQA-'+[guid]::NewGuid().ToString('N')
-$desktop=[Issue64Gui]::CreateDesktop($desktopName,[IntPtr]::Zero,[IntPtr]::Zero,0,0x1ff,[IntPtr]::Zero)
-if($desktop -eq [IntPtr]::Zero){throw 'Cannot create private QA desktop'}
+# This disposable runner has no other Studio sessions. Its normal desktop
+# keeps the WebView process in the same job as the application.
+if(Get-Process -Name zicode-studio-desktop -ErrorAction SilentlyContinue){throw 'The hosted session already has a Studio process'}
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class HostedDesktop {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  public static extern IntPtr OpenDesktop(string name, uint flags, bool inherit, uint access);
+}
+"@
+$desktopName='Default'
+$desktop=[HostedDesktop]::OpenDesktop($desktopName,0,$false,0x41)
+if($desktop -eq [IntPtr]::Zero){throw 'Cannot access the hosted guest desktop'}
 $cases=if($Case -eq 'both'){@('A','B')}else{@($Case)}
 $proof=[ordered]@{runId=$verified.runId;source=$verified.sourceCommit;exeSha256=$receipt.exeSha256;phase=$Phase;cases=[ordered]@{};time=(Get-Date).ToString('o');status='failed'}
 $stamp=[datetime]::UtcNow.ToString('yyyyMMdd-HHmmssfff')
@@ -57,6 +68,10 @@ try {
   try{
     $endpoint=Wait-NotesCandidateEndpoints $run @{Executable=$exe.FullName} $desktop $profile $client $record
     $record.hostPort=$endpoint.Host.Port
+    if($Phase -eq 'init'){
+      Start-Sleep -Milliseconds 1500
+      if(!$run.ActiveProcesses()){throw 'The isolated candidate exited during startup'}
+    }
     if($Phase -ne 'init'){
       $script=if($packagePhase){"$area/package-test.mjs"}else{"$qa/finance-webview.mjs"}
       $observed=& node $script $endpoint.Debugger.AbsoluteUri $endpoint.Host.AbsoluteUri $id $Phase
@@ -76,8 +91,8 @@ try {
  $proof.error=$_.Exception.Message
  throw
 }finally{
- $proof.privateDesktopClosed=[Issue64Gui]::CloseDesktop($desktop)
- if(!$proof.privateDesktopClosed){$proof.status='failed'}
+ $proof.guestDesktopHandleClosed=[Issue64Gui]::CloseDesktop($desktop)
+ if(!$proof.guestDesktopHandleClosed){$proof.status='failed'}
  $client.Dispose()
  $proof|ConvertTo-Json -Depth 12|Set-Content -LiteralPath "$qa/native-$stamp-$Phase-$Case.json" -Encoding utf8NoBOM
 }
