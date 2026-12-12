@@ -65,7 +65,12 @@ pub fn logs_root() -> Result<PathBuf, String> {
 }
 
 pub fn webview_root() -> Result<PathBuf, String> {
-    Ok(data_root()?.join("webview"))
+    let directory = data_root()?.join("webview");
+    // Chromium can fail to open IndexedDB with a verbatim drive path. Keep
+    // the canonical profile identity, simplifying only the WebView2 argument.
+    #[cfg(windows)]
+    let directory = dunce::simplified(&directory).to_path_buf();
+    Ok(directory)
 }
 
 #[cfg_attr(test, allow(dead_code))]
