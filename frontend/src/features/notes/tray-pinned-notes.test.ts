@@ -187,3 +187,84 @@ it.each([["pinned", 1], ["recent", 0]] as const)("still opens the current %s sho
     expect(store.getState().selectedNote).toMatchObject(notes[index]);
   } finally { store.getState().destroy(); }
 });
+
+function draftTrayStore(save: NotesGatewayLike["save"], list = vi.fn(async () => ({ snapshot: {
+  notebooks: refs.slice(0, 2).map(({ notebookId: id }) => ({ id, title: id })),
+  notes: notes.slice(0, 2), tags: [],
+} }))) {
+  const pins = { ...emptyShortcuts(), pinned: refs.slice(0, 2) };
+  const store = createNotesStore({
+    getTarget: () => scope,
+    gateway: {
+      list, save,
+      get: async (_scene: string, _workspace: string, book: string, id: string) => ({ note: find(book, id) }),
+      knowledge: async () => ({ snapshot: { links: [] } }),
+    } as unknown as NotesGatewayLike,
+    shortcutRepository: { read: async () => pins, change: async () => pins },
+    draftRepository: { list: async () => ({ drafts: [], unreadable: 0 }), put: async () => {}, remove: async () => {} },
+  });
+  const state = store.getState;
+  const open = (index: number) => state().openWidgetShortcut("pinned", { ...scope, ...refs[index] });
+  const edit = (content: string) => {
+    state().setDraft({ content });
+    state().cancelAutosave();
+  };
+  return { state, open, edit, list };
+}
+
+it.each([false, true])("waits for the write but not its library refresh when opening a tray pin (autosave in progress: %s)", async autosaving => {
+  let finishWrite!: () => void;
+  let finishList!: () => void;
+  const writing = new Promise<void>(resolve => { finishWrite = resolve; });
+  const refreshing = new Promise<void>(resolve => { finishList = resolve; });
+  const save = vi.fn<NotesGatewayLike["save"]>(async (_scene, _workspace, note) => {
+    await writing;
+    return { note: { ...note, version: 2 } };
+  });
+  const { state, open, edit, list } = draftTrayStore(save);
+  list.mockImplementationOnce(async () => {
+    await refreshing;
+    return { snapshot: { notebooks: [{ id: "book-0", title: "Old" }], notes: [notes[0]], tags: [] } };
+  });
+  try {
+    await open(0);
+    edit("draft for book zero");
+    const autosave = autosaving ? state().saveEditor(true) : undefined;
+    const opening = open(1);
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][2]).toMatchObject({ ...refs[0], content: "draft for book zero" });
+    expect(state().selectedNote).toMatchObject(refs[0]);
+    finishWrite();
+    await vi.waitFor(() => expect(state().selectedNote).toMatchObject(notes[1]));
+    expect(list).toHaveBeenCalledOnce();
+    await Promise.all([opening, autosave]);
+    finishList();
+    await vi.waitFor(() => expect(state().snapshot.notes).toHaveLength(1));
+    expect(state()).toMatchObject({ selectedNote: notes[1], draftContent: notes[1].content, dirty: false });
+    expect(save).toHaveBeenCalledOnce();
+  } finally { finishWrite(); finishList(); state().destroy(); }
+});
+
+it.each(["permission_denied", "version_conflict"])("keeps the original draft after a tray save fails with %s", async code => {
+  const { state, open, edit } = draftTrayStore(async () => { throw Object.assign(new Error(code), { code }); });
+  try {
+    await open(0);
+    edit("keep this draft");
+    await open(1);
+    expect(state()).toMatchObject({ selectedNote: notes[0], draftContent: "keep this draft", dirty: true, saveState: "failed" });
+    expect(state().editorConflict ?? state().error).toBeTruthy();
+  } finally { state().destroy(); }
+});
+
+it("retains edits made during the save triggered by a tray click", async () => {
+  const { state, open, edit } = draftTrayStore(async (_scene, _workspace, note) => {
+    edit("newer draft");
+    return { note: { ...note, version: 2 } };
+  });
+  try {
+    await open(0);
+    edit("first draft");
+    await open(1);
+    expect(state()).toMatchObject({ selectedNote: refs[0], draftContent: "newer draft", dirty: true });
+  } finally { state().destroy(); }
+});
