@@ -91,7 +91,7 @@ export function showSiteSettings({ origin, blockedPermissions, request, onClose 
       try {
         await request({ ...action, confirmed: true });
         if (!dialog.open || stale) return;
-        status.textContent = permissionName
+        status.textContent = action.type === "allowAutoplay" ? t("Autoplay allowed for this site") : permissionName
           ? `${t("Site permission revoked")} · ${permissionName}` : t("Site settings updated");
         await load();
       } catch (error) {
@@ -127,6 +127,14 @@ export function showSiteSettings({ origin, blockedPermissions, request, onClose 
       if (!dialog.open || stale) return;
       list.replaceChildren();
       if (!saved.length) list.append(el("p", t("No saved permissions for this site")));
+      const canAllowAutoplay = origin.startsWith("https://") || /^http:\/\/127\.0\.0\.1(:\d+)?$/.test(origin);
+      function allowAutoplay() {
+        const allow = button("Allow autoplay", () => prompt(
+          "This site can play media with sound without a click. This applies to all tabs in this browser profile until you revoke it.",
+          { type: "allowAutoplay" }, allow, t("Autoplay"),
+        ));
+        return allow;
+      }
       for (const { permission, allowed } of saved) {
         const name = t(kinds[permission] ?? "Other permission");
         const row = el("p");
@@ -135,9 +143,12 @@ export function showSiteSettings({ origin, blockedPermissions, request, onClose 
           const revoke = button("Revoke permission", () => prompt("Revoke this permission for the displayed site?", { type: "revoke", permission }, revoke, name));
           revoke.setAttribute("aria-label", `${t("Revoke permission")} · ${name}`);
           row.append(revoke);
+        } else if (permission === 9 && canAllowAutoplay) {
+          row.append(allowAutoplay());
         }
         list.append(row);
       }
+      if (canAllowAutoplay && !saved.some(item => item.permission === 9)) list.append(allowAutoplay());
     } catch (error) {
       if (!dialog.open || invalidatedBy(error)) return;
       const failure = el("p", `${t("Could not read saved site permissions.")} ${errorText(error)}`);

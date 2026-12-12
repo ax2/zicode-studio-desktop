@@ -50,6 +50,7 @@ it.each([
   ["Clear site storage", "Remove this site's local storage, databases, offline caches and service workers? Cookies are kept."],
   ["Clear host cookies", "Clear cookies belonging only to this host across its ports? This may sign you out. Shared domain cookies are kept."],
   ["Revoke permission", "Revoke this permission for the displayed site?"],
+  ["Allow autoplay", "This site can play media with sound without a click. This applies to all tabs in this browser profile until you revoke it."],
 ])("uses Escape to cancel only confirmation for %s and describes both review buttons", async (label, message) => {
   const origin = "https://example.test:8443";
   const request = vi.fn(async () => [{ permission: 2, allowed: true }]);
@@ -93,6 +94,37 @@ it.each([
   expect(dialog.open).toBe(false);
   expect(closed).toHaveBeenCalledOnce();
   expect(request.mock.calls).toEqual([[{ type: "list" }]]);
+});
+
+it("reviews only autoplay, reloads the grant, then offers revocation and reapproval", async () => {
+  let allowed = false;
+  const request = vi.fn(async action => {
+    if (action.type === "list") return [{ permission: 9, allowed }, { permission: 2, allowed: false }];
+    allowed = action.type === "allowAutoplay";
+  });
+  const panel = showSiteSettings({ origin: "https://example.test", request, onClose() {} });
+  const button = name => getByRole(document.body, "button", { name });
+  const allow = () => button(t("Allow autoplay"));
+  (await waitFor(allow)).click();
+  expect(request).toHaveBeenCalledTimes(1);
+  button(t("Confirm")).click();
+  (await waitFor(() => button(revokeName("Autoplay")))).click();
+  expect(queryByRole(document.body, "button", { name: t("Allow autoplay") })).toBeNull();
+  button(t("Confirm")).click();
+  (await waitFor(allow)).click();
+  const stale = button(t("Confirm"));
+  panel.invalidate();
+  stale.click();
+  expect(request.mock.calls.map(([action]) => action)).toEqual([
+    { type: "list" }, { type: "allowAutoplay", confirmed: true }, { type: "list" },
+    { type: "revoke", permission: 9, confirmed: true }, { type: "list" },
+  ]);
+});
+
+it("does not offer a new grant on an insecure remote origin", async () => {
+  showSiteSettings({ origin: "http://example.test", request: async () => [], onClose() {} });
+  await waitFor(() => getByText(document.body, t("No saved permissions for this site")));
+  expect(queryByRole(document.body, "button", { name: t("Allow autoplay") })).toBeNull();
 });
 
 async function mountSiteSettings({ readUrl, twoTabs = false, hasDocument = true } = {}) {
@@ -139,6 +171,25 @@ async function mountSiteSettings({ readUrl, twoTabs = false, hasDocument = true 
   const navigate = () => emit({ kind: "navigationStarted", tab: tab.id });
   return { origin, tab, peer, host, request, nativeControls, open, navigate, emit, revision };
 }
+
+it.each([false, true])("binds autoplay approval to the reviewed browser document (navigated: %s)", async navigated => {
+  const { origin, tab, nativeControls, open, revision, navigate } = await mountSiteSettings();
+  open();
+  const allow = await waitFor(() => getByRole(document.body, "button", { name: t("Allow autoplay") }));
+  allow.click();
+  const review = allow.closest("dialog").querySelector("section");
+  expect(getByText(review, origin)).toBeTruthy();
+  const confirm = getByRole(review, "button", { name: t("Confirm") });
+  if (navigated) navigate();
+  confirm.click();
+  confirm.click();
+  if (!navigated) await waitFor(() => expect(nativeControls).toHaveLength(3));
+  const actions = [{ type: "list" }];
+  if (!navigated) actions.push({ type: "allowAutoplay", confirmed: true }, { type: "list" });
+  expect(nativeControls).toEqual(actions.map(action => ({
+    kind: "siteSettings", tab: tab.id, expectedOrigin: origin, expectedDocumentRevision: revision, action,
+  })));
+});
 
 it("shows the exact site and permission before one explicit revocation", async () => {
   const { origin, tab, request, nativeControls, open, revision } = await mountSiteSettings();

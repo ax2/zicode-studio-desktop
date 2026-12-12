@@ -10,6 +10,29 @@ use webview2_com::{
 use windows::core::{Interface, HSTRING, PWSTR};
 use wry::WebViewExtWindows;
 
+fn autoplay_origin(url: &tauri::Url) -> bool {
+    url.scheme() == "https" || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+}
+
+#[test]
+fn autoplay_grant_is_specific_and_requires_confirmation() {
+    let permits = |s| autoplay_origin(&tauri::Url::parse(s).unwrap());
+    assert!(permits("https://media.example:8443"));
+    assert!(permits("http://127.0.0.1:8080"));
+    assert!(!permits("http://127.0.0.1.example"));
+    assert!(!permits("http://media.example"));
+    for invalid in [
+        json!({"type":"allowAutoplay"}),
+        json!({"type":"allowAutoplay","confirmed":true,"permission":2}),
+    ] {
+        assert!(serde_json::from_value::<SiteAction>(invalid).is_err());
+    }
+    assert!(matches!(
+        serde_json::from_value::<SiteAction>(json!({"type":"allowAutoplay","confirmed":true})),
+        Ok(SiteAction::AllowAutoplay { confirmed: true })
+    ));
+}
+
 fn entries(settings: ICoreWebView2PermissionSettingCollectionView, origin: &str) -> windows::core::Result<Value> {
     let mut result = Vec::new();
     unsafe {
@@ -93,9 +116,15 @@ pub(super) fn run(
                     done(result.map_err(|e| e.to_string())); Ok(())
                 })))
             }
-            SiteAction::Revoke { permission, confirmed: true } => {
+            SiteAction::AllowAutoplay { confirmed: true } | SiteAction::Revoke { confirmed: true, .. } => {
+                let (kind, state) = match action {
+                    SiteAction::Revoke { permission, .. } => (COREWEBVIEW2_PERMISSION_KIND(permission), COREWEBVIEW2_PERMISSION_STATE_DENY),
+                    SiteAction::AllowAutoplay { .. } if autoplay_origin(&url) =>
+                        (COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, COREWEBVIEW2_PERMISSION_STATE_ALLOW),
+                    _ => return Err("Autoplay unavailable for this site".into()),
+                };
                 let profile = native.cast::<ICoreWebView2_13>().and_then(|n| n.Profile()).and_then(|p| p.cast::<ICoreWebView2Profile4>()).map_err(|e| e.to_string())?;
-                profile.SetPermissionState(COREWEBVIEW2_PERMISSION_KIND(permission), &HSTRING::from(origin), COREWEBVIEW2_PERMISSION_STATE_DENY,
+                profile.SetPermissionState(kind, &HSTRING::from(origin), state,
                     &SetPermissionStateCompletedHandler::create(Box::new(move |status| {
                         done(status.map(|_| Value::Null).map_err(|e| e.to_string())); Ok(())
                     })))

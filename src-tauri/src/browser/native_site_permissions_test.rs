@@ -178,7 +178,10 @@ fn remembered_autoplay_revocation_preserves_other_origin() {
     {
         let (engine, id) = open(&owner, &profile, &first, |_| {});
         let view = engine.view(&id).unwrap();
-        seed(view, &first);
+        assert_eq!(action(&engine, &id, &first, SiteAction::AllowAutoplay { confirmed: false }).unwrap_err(), "Confirmation required");
+        assert!(action(&engine, &id, &neighbor, SiteAction::AllowAutoplay { confirmed: true }).is_err());
+        assert_eq!(action(&engine, &id, &first, SiteAction::List).unwrap(), json!([]));
+        action(&engine, &id, &first, SiteAction::AllowAutoplay { confirmed: true }).unwrap();
         seed(view, &neighbor);
         assert_eq!(action(&engine, &id, &first, SiteAction::List).unwrap(), grant);
         close_profile(engine, &id);
@@ -296,6 +299,7 @@ fn selection_and_reload_retire_site_settings_reviews() {
     let kind = COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY.0;
     let grant = json!([{"permission":kind,"allowed":true}]);
     let revoke = || SiteAction::Revoke { permission: kind, confirmed: true };
+    let allow = || SiteAction::AllowAutoplay { confirmed: true };
     assert_eq!(action(&engine, &first, &origin, SiteAction::List).unwrap(), grant);
     assert_eq!(
         action(&engine, &first, &origin, SiteAction::Revoke { permission: kind, confirmed: false }).unwrap_err(),
@@ -303,6 +307,7 @@ fn selection_and_reload_retire_site_settings_reviews() {
     );
 
     engine.activate(Some(&peer), BOUNDS, false).unwrap();
+    assert!(scoped_action(&engine, &first, &origin, &original, allow()).is_err());
     assert_eq!(
         scoped_action(&engine, &first, &origin, &original, revoke()).unwrap_err(),
         "Site changed. Open site settings again."
@@ -323,6 +328,7 @@ fn selection_and_reload_retire_site_settings_reviews() {
     // The settings panel hides the child view while retaining the same selected tab.
     engine.activate(None, BOUNDS, false).unwrap();
     action(&engine, &first, &origin, revoke()).unwrap();
+    assert!(scoped_action(&engine, &first, &origin, &original, allow()).is_err());
     assert_eq!(
         action(&engine, &first, &origin, SiteAction::List).unwrap(),
         json!([{"permission":kind,"allowed":false}])
