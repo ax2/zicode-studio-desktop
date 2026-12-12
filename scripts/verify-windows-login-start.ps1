@@ -5,7 +5,8 @@ param(
   [Parameter(Mandatory)][long]$CandidateRunId,
   [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$SourceCommit,
   [Parameter(Mandatory)][string]$Receipt,
-  [switch]$ConfigMigration
+  [switch]$ConfigMigration,
+  [switch]$BookmarkRetry
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -133,6 +134,37 @@ try {
   $report.executableSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
   Check-AbsentRegistration
 
+  if ($BookmarkRetry) {
+    $report.stage = 'bookmark-retry'
+    if ($env:GITHUB_REF -cne 'refs/heads/test/1256-installed-bookmark-retry' -or
+        $CandidateRunId -ne 48970796960 -or $SourceCommit -cne 'f2fd44aafa87ccb6d4a8d1cd127557fee93cd8d6' -or
+        $report.executableSha256 -cne '9f3fdd8fb1957388e28bb57af7a55d43c1ab55c9bad51356b600ad7ad2666e10') { throw 'Unexpected QA candidate' }
+    $client = New-NotesLoopbackClient
+    $arguments = @()
+    foreach ($role in 'sender','receiver') {
+      $profile = Join-Path $root "profile-$role"
+      if (Test-Path -LiteralPath $profile) { throw 'Profile must be fresh' }
+      $environment = Get-NotesCandidateEnvironment (Join-Path $root $role)
+      $environment = [string[]]@($environment | ForEach-Object {
+        if ($_ -like 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=*') {
+          "$_ --disable-background-networking --disable-component-update --proxy-server=http://127.0.0.1:1 --proxy-bypass-list=127.0.0.1;localhost"
+        } else { $_ }
+      })
+      $child = [StudioNotesCandidateProcess]::Start($exe,$profile,$installed,$desktopName,$environment)
+      if ($role -eq 'sender') { $primary=$child } else { $secondary=$child }
+      $report[$role] = [ordered]@{}
+      $endpoint = Wait-NotesCandidateEndpoints $child @{Executable=$exe} $desktop $profile $client $report[$role]
+      if ((Get-Content -LiteralPath "$profile/profile.json" -Raw).Trim() -cne '{"schemaVersion":1,"kind":"zicode-isolated-desktop"}') { throw 'Profile marker missing' }
+      $arguments += $endpoint.Debugger.AbsoluteUri,$endpoint.Host.AbsoluteUri
+    }
+    $response = & node "$PSScriptRoot/probes/installed-bookmark-retry.mjs" @arguments
+    $report.bookmarks = $response | ConvertFrom-Json -AsHashtable
+    if (!$report.bookmarks.receiverReadBack -or !$report.bookmarks.sourceIntact -or
+        !$report.bookmarks.staleRejected -or !$report.bookmarks.freshApproved -or $report.bookmarks.sequence -ne 1) {
+      throw 'Incomplete bookmark verification'
+    }
+  } else {
+
   $report.stage = 'normal-settings'
   # Keep the actual disposable runner profile and the application's ordinary paths.
   # Limit the child environment and leave WebView debugging disabled.
@@ -248,6 +280,7 @@ try {
     $report.uiAutomation.disabled = Invoke-LoginWindow 'disable'
     Check-AbsentRegistration
     $report.removedNewEntry = $true
+  }
   }
   $report.stage = 'cleanup'
   $report.status = 'passed'

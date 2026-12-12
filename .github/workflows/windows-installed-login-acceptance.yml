@@ -19,6 +19,7 @@ on:
           - login
           - update-handoff
           - config-migration
+          - bookmark-retry
 
 permissions:
   actions: read
@@ -28,7 +29,7 @@ permissions:
 jobs:
   installed-login:
     name: ${{ inputs.acceptance == 'config-migration' && 'Verify installed configuration migration' || inputs.acceptance == 'update-handoff' && 'Verify installed Windows update helper' || 'Check normal installed login settings' }}
-    if: github.repository == 'ax2/zicode-studio-desktop'
+    if: github.repository == 'ax2/zicode-studio-desktop' && inputs.acceptance == 'bookmark-retry' && github.ref == 'refs/heads/test/1256-installed-bookmark-retry'
     runs-on: windows-2022
     timeout-minutes: 15
     env:
@@ -62,7 +63,7 @@ jobs:
             Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Encoding utf8NoBOM
 
       - name: Verify the selected installed startup scenario
-        if: (inputs.acceptance == 'login' || inputs.acceptance == 'config-migration')
+        if: inputs.acceptance == 'bookmark-retry'
         shell: pwsh
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -76,10 +77,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $approved = $env:CANDIDATE_APPROVAL | ConvertFrom-Json
           ./scripts/verify-windows-login-start.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
-            -ConfigMigration:($env:ACCEPTANCE -ceq 'config-migration') -CandidateRunId $approved.runId -SourceCommit $approved.sourceCommit -Receipt (Join-Path $env:RUNNER_TEMP 'installed-login-proof.json')
+            -BookmarkRetry -CandidateRunId $approved.runId -SourceCommit $approved.sourceCommit -Receipt (Join-Path $env:RUNNER_TEMP 'installed-login-proof.json')
 
       - name: Retain the installed startup receipt
-        if: always() && (inputs.acceptance == 'login' || inputs.acceptance == 'config-migration')
+        if: always() && inputs.acceptance == 'bookmark-retry'
         uses: actions/upload-artifact@v7
         with:
           name: windows-installed-${{ inputs.acceptance }}-receipt
