@@ -116,9 +116,10 @@ export function setupFinanceWorkbench({
       if (scope !== ledgerScope()) throw new Error("finance_ledger_view_changed");
     };
     return {
-      async request(command) {
+      async request(command, signal) {
         if (command.action !== "revoke") requireScope();
         const response = await ledgerFetch("/v2/finance/session-ledger-view", {
+          signal,
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ target, command }),

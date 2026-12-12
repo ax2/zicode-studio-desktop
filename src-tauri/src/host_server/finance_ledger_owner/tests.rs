@@ -6,6 +6,8 @@ use crate::{
 };
 use std::{fs, sync::Mutex};
 
+mod embedded_pi;
+
 const LEGACY: &str = r#"{"version":1,"accounts":{"sample":{"id":"sample","name":"Synthetic private label","baseCurrency":"CNY","initialCash":10000,"fills":[{"id":"fixture-fill","symbol":"TEST","side":"buy","quantity":1,"price":100}],"orders":[{"id":"fixture-order","status":"pending","symbol":"TEST"}]}}}"#;
 
 struct Fixture {
@@ -469,6 +471,10 @@ async fn finance_view_receipts_follow_confirmed_ownership_runtime_and_package_re
     )
     .await;
     view(&left, json!({"action":"check","id":id}), StatusCode::OK).await;
+    assert_eq!(
+        view(&left, json!({"action":"observe","id":id}), StatusCode::OK).await,
+        json!({"active":true})
+    );
     view(
         &another_session,
         json!({"action":"check","id":id}),
@@ -511,6 +517,12 @@ async fn finance_view_receipts_follow_confirmed_ownership_runtime_and_package_re
     )
     .await;
     send(enable(false), StatusCode::OK).await;
+    view(
+        &left,
+        json!({"action":"observe","id":id}),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
     view(
         &left,
         json!({"action":"check","id":id}),

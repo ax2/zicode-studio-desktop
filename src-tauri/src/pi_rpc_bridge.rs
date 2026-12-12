@@ -54,6 +54,10 @@ pub struct PiRpcProcess {
 }
 
 impl PiRpcBridge {
+    pub(crate) fn same_connection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
     pub fn attach(
         mut child: Child,
         max_frame_bytes: usize,

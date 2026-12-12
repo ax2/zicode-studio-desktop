@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
+mod readiness;
+
 const MAX_RPC_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MODEL_PROXY_BYPASS: &str = "localhost,.localhost,127.0.0.1,::1,[::1]";
 
@@ -594,7 +596,7 @@ impl NativePiManager {
     ) -> Result<Value, String> {
         // Reject before accepting/caching mutations. Tool sessions never
         // auto-upgrade to AI sessions or enter the Pi respawn path.
-        let bridge = self.rpc_bridge(target)?;
+        let mut bridge = self.rpc_bridge(target)?;
         let mut mutation_key = None;
         {
             let mut coordinator = self
@@ -627,6 +629,7 @@ impl NativePiManager {
                 mutation_key = Some(key.to_owned());
             }
         }
+        let state_request = command["type"] == "get_state";
         let response = match bridge.request(command.clone(), timeout).await {
             Ok(response) => response,
             Err(BridgeError::ProcessClosed) => {
@@ -636,7 +639,7 @@ impl NativePiManager {
                 // every dependent view stuck on a disconnected error until the
                 // user manually starts a new session.
                 self.respawn(target)?;
-                let bridge = self.rpc_bridge(target)?;
+                bridge = self.rpc_bridge(target)?;
                 bridge
                     .request(command, timeout)
                     .await
@@ -646,6 +649,9 @@ impl NativePiManager {
                 return Err(format!("Pi RPC request failed: {error:?}"));
             }
         };
+        if state_request {
+            self.observe_state_response(target, &bridge, &response)?;
+        }
         if let Some(key) = mutation_key {
             self.inner
                 .coordinator

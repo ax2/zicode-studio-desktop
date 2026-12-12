@@ -35,6 +35,7 @@ enum ViewCommand {
     Prepare,
     Confirm { id: Uuid, confirmed: bool },
     Check { id: Uuid },
+    Observe { id: Uuid },
     Revoke { id: Uuid },
 }
 
@@ -91,10 +92,18 @@ fn apply(state: &HostState, request: ViewRequest) -> Result<Value, ApiError> {
     let auth = with_scope(state, &target, Ok)?;
     let initial = saved(state)?;
     let owner = owner_in_workspace(&initial, &auth)?;
-    let snapshot = read_snapshot(&auth)?.ok_or_else(view_changed)?;
-    if snapshot.digest != owner.digest {
-        return Err(view_changed());
-    }
+    // An idle view may learn that its grant expired, but cannot authorize a
+    // read or extend the session. Only actual reads need the locked ledger.
+    let observing = matches!(command, ViewCommand::Observe { .. });
+    let snapshot = if observing {
+        None
+    } else {
+        let snapshot = read_snapshot(&auth)?.ok_or_else(view_changed)?;
+        if snapshot.digest != owner.digest {
+            return Err(view_changed());
+        }
+        Some(snapshot)
+    };
     let result = with_scope_context(state, &target, |current, registry| {
         scope_unchanged(&auth, &current)?;
         authorize_view(registry, "finance", PACKAGE_ID)?;
@@ -147,7 +156,7 @@ fn apply(state: &HostState, request: ViewRequest) -> Result<Value, ApiError> {
                     "finance_owner_confirmation_required",
                 ));
             }
-            ViewCommand::Check { id } => (id, false),
+            ViewCommand::Check { id } | ViewCommand::Observe { id } => (id, false),
             _ => unreachable!("handled separately"),
         };
         let grant = grants.0.get_mut(&id).ok_or_else(view_changed)?;
@@ -158,6 +167,9 @@ fn apply(state: &HostState, request: ViewRequest) -> Result<Value, ApiError> {
             || grant.approved == confirm
         {
             return Err(view_changed());
+        }
+        if observing {
+            return Ok(json!({"active": true}));
         }
         grant.approved = true;
         grant.expires = now + VIEW_EXPIRY;
