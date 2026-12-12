@@ -43,7 +43,6 @@ mod trash;
 mod trash_guard;
 mod trash_metadata;
 mod workspace_storage;
-#[cfg_attr(not(test), allow(dead_code))] // Standalone conflict/transaction helpers are also exercised by focused tests.
 mod sync;
 pub(crate) use sync::{BaselineUpdate, Transfer, TransferBinding};
 pub(crate) use sync::conflicts;

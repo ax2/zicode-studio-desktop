@@ -178,6 +178,21 @@ Shutdown signals, draining, and final listener cleanup live in `host_server/life
 Session listing, backup export and restore live in `host_server/session_routes.rs`.
 Single-note operations and attachment transfer live in `host_server/notes_entry_routes.rs`.
 Folder, external file, and single Markdown imports live in `host_server/notes_import_routes.rs`.
+Their isolated Host preview and confirmation test lives next to those routes.
+Web capture and preview share `host_server/notes_capture_routes.rs`, including the
+Notes network grant and workspace-scoped duplicate check. Its `source.rs` owns
+URL validation, redirect and response limits, and Markdown extraction. The shared
+Notes storage grant and error mapping stay in the Host facade.
+
+This [#778](https://github.com/ax2/zicode-studio-desktop/issues/778) step reduced
+`host_server.rs` from 7,088 lines at `ba0327eb` to 6,379. The web routes occupy
+156 lines, the source module 374 and the isolated HTTP regression 129. The
+file import routes and tests occupy 242 and 275 lines. The Host still owns
+listener setup, route composition and cross-domain tests. Keep extracting by
+request family. The Notes vault now checks its sync module for dead code in
+production builds. The sync repository uses both transaction paths, with and
+without a new baseline.
+
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
 The loopback model gateway and its streaming response handling live in
 `host_server/model_gateway_http.rs`.
