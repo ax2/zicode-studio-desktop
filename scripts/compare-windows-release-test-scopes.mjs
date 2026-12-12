@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -31,10 +31,13 @@ export function parseVitestReport(path, cwd = process.cwd()) {
       if (typeof file.name !== "string") return null;
       const name = relative(cwd, file.name).replaceAll("\\", "/");
       if (name === ".." || name.startsWith("../")) return null;
-      return { name, passed, failed, skipped, status: file.status };
+      const status = failed > 0 || file.status === "failed" ? "failed" :
+        passed === 0 ? "skipped" : "passed";
+      return { name, passed, failed, skipped, status };
     });
     return counts.every(Boolean) ? {
       testFiles: counts.length,
+      reportSuccess: report.success,
       passedFiles: counts.filter(file => file.status === "passed").length,
       skippedFiles: counts.filter(file => file.status === "skipped" || file.status === "pending").length,
       passedTests: counts.reduce((sum, file) => sum + file.passed, 0),
@@ -69,10 +72,13 @@ export function runFullVitest({ cwd, env, spawn = spawnSync }) {
     });
     const counts = parseVitestReport(reportPath, cwd);
     return {
-      status: child.status === 0 && counts && counts.passedTests > 0 && counts.failedTests === 0 ? "passed" : "failed",
+      status: child.status === 0 && counts?.reportSuccess === true && counts.passedTests > 0 &&
+        counts.failedTests === 0 && counts.failedFileNames.length === 0 ? "passed" : "failed",
       exitCode: child.status,
       reason: child.error?.code === "ENOENT" ? "command-unavailable" :
-        counts?.failedTests > 0 ? "tests-failed" : counts ? "tests-passed" : "incomplete-test-result",
+        counts?.reportSuccess === false ? "vitest-reported-failure" :
+          counts?.failedTests > 0 || counts?.failedFileNames.length > 0 ? "tests-failed" :
+            counts?.passedTests === 0 ? "no-passing-tests" : counts ? "tests-passed" : "incomplete-test-result",
       ...(counts ?? {}),
       elapsedMs: Math.round(performance.now() - started),
     };
@@ -144,7 +150,8 @@ export async function compareWindowsReleaseTestScopes(
   if (!checkoutIsClean(cwd, receipt.candidateCommit)) return finish("failed", "candidate-checkout-changed-during-comparison");
   const stablePlan = first.planSha256 === receipt.planSha256 && last.planSha256 === receipt.planSha256;
   const stableCounts = first.results?.[0]?.passedTests > 0 && first.results[0].passedTests === last.results?.[0]?.passedTests;
-  const fullEvidence = receipt.fullRun.status === "passed" && receipt.fullRun.testFiles > 0 && receipt.fullRun.passedTests > 0;
+  const fullEvidence = receipt.fullRun.status === "passed" && receipt.fullRun.reportSuccess === true &&
+    receipt.fullRun.testFiles > 0 && receipt.fullRun.passedTests > 0 && receipt.fullRun.failedFileNames?.length === 0;
   const passed = stablePlan && stableCounts && first.status === "passed" && last.status === "passed" && fullEvidence;
   receipt.comparison = {
     targetedMedianMs: Math.round((receipt.targetedRuns[0].elapsedMs + receipt.targetedRuns[1].elapsedMs) / 2),
@@ -167,7 +174,9 @@ export async function compareWindowsReleaseTestScopes(
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { values } = parseArgs({ options: { receipt: { type: "string" } } });
-  if (!values.receipt || !isAbsolutePath(values.receipt)) throw new Error("--receipt requires an absolute path outside the checkout");
+  if (!values.receipt || !isReceiptOutsideCheckout(values.receipt, process.cwd())) {
+    throw new Error("--receipt requires a new absolute path outside the checkout");
+  }
   const receipt = await compareWindowsReleaseTestScopes({
     repository: process.env.GITHUB_REPOSITORY,
     targetTag: process.env.RELEASE_TAG,
@@ -180,6 +189,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (receipt.status !== "passed") process.exitCode = 1;
 }
 
-function isAbsolutePath(value) {
-  return typeof value === "string" && (value.startsWith("\\\\") || /^[a-zA-Z]:[\\/]/.test(value));
+export function isReceiptOutsideCheckout(value, cwd) {
+  if (typeof value !== "string" || !isAbsolute(value)) return false;
+  try {
+    const destination = resolve(value);
+    if (lstatSync(destination, { throwIfNoEntry: false })) return false;
+    const root = realpathSync(cwd);
+    const parent = realpathSync(dirname(destination));
+    const realDestination = join(parent, basename(destination));
+    const fromRoot = relative(root, realDestination);
+    return fromRoot !== "" && (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot));
+  } catch {
+    return false;
+  }
 }

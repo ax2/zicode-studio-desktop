@@ -147,9 +147,11 @@ describe("GitHub build triggers", () => {
   it("loads the pinned Windows observer and trial without the candidate's scripts", () => {
     const release = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
     const { jobs } = parse(release);
-    for (const [steps, stepName, entry] of [
-      [jobs["prepare-release"].steps, "Preserve pinned Windows release observer", "observe-windows-release-tests.mjs"],
-      [jobs.build.steps, "Preserve pinned Windows targeted test trial tools", "run-windows-release-test-trial.mjs"],
+    for (const [steps, stepName, entries] of [
+      [jobs["prepare-release"].steps, "Preserve pinned Windows release observer", ["observe-windows-release-tests.mjs"]],
+      [jobs.build.steps, "Preserve pinned Windows targeted test trial tools", [
+        "run-windows-release-test-trial.mjs", "compare-windows-release-test-scopes.mjs",
+      ]],
     ]) {
       const directory = mkdtempSync(join(tmpdir(), "studio-release-verifier-"));
       try {
@@ -157,8 +159,10 @@ describe("GitHub build triggers", () => {
         for (const path of step.run.match(/scripts\/[\w.-]+/g)) {
           copyFileSync(new URL(`../${path}`, import.meta.url), join(directory, basename(path)));
         }
-        const moduleUrl = pathToFileURL(join(directory, entry)).href;
-        execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(moduleUrl)})`]);
+        for (const entry of entries) {
+          const moduleUrl = pathToFileURL(join(directory, entry)).href;
+          execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(moduleUrl)})`]);
+        }
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }

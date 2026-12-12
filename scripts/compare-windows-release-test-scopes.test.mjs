@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { compareWindowsReleaseTestScopes, runFullVitest } from "./compare-windows-release-test-scopes.mjs";
+import { compareWindowsReleaseTestScopes, isReceiptOutsideCheckout, runFullVitest } from "./compare-windows-release-test-scopes.mjs";
 
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), "studio-scope-comparison-test-"));
@@ -51,7 +51,7 @@ function dependencies({ baselineCommit, plan, targetedStatuses = ["passed", "pas
     },
     executeFull: () => {
       mutate?.();
-      return { status: fullStatus, elapsedMs: 210000, testFiles: 620, passedTests: 4480 };
+      return { status: fullStatus, reportSuccess: fullStatus === "passed", failedFileNames: [], elapsedMs: 210000, testFiles: 620, passedTests: 4480 };
     },
   };
 }
@@ -120,6 +120,19 @@ test("candidate drift after full Vitest invalidates the comparison receipt", asy
   assert.equal(receipt.reason, "candidate-checkout-changed-during-comparison");
 });
 
+test("receipt destinations must be new and outside the checkout", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "studio-scope-receipt-path-test-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const externalDir = mkdtempSync(join(tmpdir(), "studio-scope-external-"));
+  t.after(() => rmSync(externalDir, { recursive: true, force: true }));
+  const outside = join(externalDir, "scope-comparison.json");
+  assert.equal(isReceiptOutsideCheckout(join(cwd, "inside.json"), cwd), false);
+  assert.equal(isReceiptOutsideCheckout(outside, cwd), true);
+  assert.equal(isReceiptOutsideCheckout(join(cwd, "relative.json"), cwd), false);
+  writeFileSync(outside, "occupied");
+  assert.equal(isReceiptOutsideCheckout(outside, cwd), false);
+});
+
 test("full Vitest counts skipped files and tests while rejecting an all-skipped report", t => {
   const cwd = mkdtempSync(join(tmpdir(), "studio-vitest-report-test-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -148,13 +161,15 @@ test("full Vitest counts skipped files and tests while rejecting an all-skipped 
   const allSkipped = runFullVitest({ cwd, env: {}, spawn: (_exe, args) => {
     const output = args.find(arg => arg.startsWith("--outputFile.json="));
     writeFileSync(output.slice("--outputFile.json=".length), JSON.stringify({
-      success: true, testResults: [{ name: join(cwd, "all-skipped.test.ts"), status: "skipped", assertionResults: [{ status: "skipped" }] }],
+      success: true, testResults: [{ name: join(cwd, "all-skipped.test.ts"), status: "passed", assertionResults: [{ status: "skipped" }] }],
     }));
     return child();
   } });
   assert.equal(allSkipped.status, "failed");
   assert.equal(allSkipped.passedTests, 0);
+  assert.equal(allSkipped.passedFiles, 0);
   assert.equal(allSkipped.skippedFiles, 1);
+  assert.equal(allSkipped.reason, "no-passing-tests");
 
   const failed = runFullVitest({ cwd, env: {}, spawn: (_exe, args) => {
     const output = args.find(arg => arg.startsWith("--outputFile.json="));
@@ -167,4 +182,28 @@ test("full Vitest counts skipped files and tests while rejecting an all-skipped 
   assert.equal(failed.status, "failed");
   assert.equal(failed.failedTests, 1);
   assert.deepEqual(failed.failedFileNames, ["broken.test.ts"]);
+
+  const failedFileWithoutFailedAssertions = runFullVitest({ cwd, env: {}, spawn: (_exe, args) => {
+    const output = args.find(arg => arg.startsWith("--outputFile.json="));
+    writeFileSync(output.slice("--outputFile.json=".length), JSON.stringify({
+      success: true,
+      testResults: [{ name: join(cwd, "failed-status.test.ts"), status: "failed", assertionResults: [{ status: "skipped" }] }],
+    }));
+    return { status: 0, error: null };
+  } });
+  assert.equal(failedFileWithoutFailedAssertions.status, "failed");
+  assert.equal(failedFileWithoutFailedAssertions.failedTests, 0);
+  assert.deepEqual(failedFileWithoutFailedAssertions.failedFileNames, ["failed-status.test.ts"]);
+  assert.equal(failedFileWithoutFailedAssertions.reason, "tests-failed");
+
+  const unsuccessfulReport = runFullVitest({ cwd, env: {}, spawn: (_exe, args) => {
+    const output = args.find(arg => arg.startsWith("--outputFile.json="));
+    writeFileSync(output.slice("--outputFile.json=".length), JSON.stringify({
+      success: false,
+      testResults: [{ name: join(cwd, "report-failed.test.ts"), status: "passed", assertionResults: [{ status: "passed" }] }],
+    }));
+    return { status: 0, error: null };
+  } });
+  assert.equal(unsuccessfulReport.status, "failed");
+  assert.equal(unsuccessfulReport.reason, "vitest-reported-failure");
 });
