@@ -2,6 +2,19 @@ import { describe, expect, it, vi } from "vitest";
 import { NotesGateway } from "./notes-gateway.js";
 
 describe("NotesGateway", () => {
+  it("keeps web capture preview separate from saving into a notebook", async () => {
+    const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
+    const gateway = new NotesGateway({ fetchImpl, location: { origin: "http://localhost" } });
+    const page = { url: "https://example.org/article", title: "阅读", tags: ["example"] };
+    await gateway.capturePreview("programming", "workspace", page);
+    await gateway.capture("programming", "workspace", "book", page);
+    const scope = { sceneId: "programming", workspaceId: "workspace" };
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url.pathname, init.method, JSON.parse(init.body)])).toEqual([
+      ["/v2/notes/capture-preview", "POST", { ...scope, url: page.url }],
+      ["/v2/notes/capture", "POST", { ...scope, notebookId: "book", ...page }],
+    ]);
+  });
+
   it("uploads a selected directory without folding its relative paths into filenames", async () => {
     const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({ digest: "preview" }) }));
     const gateway = new NotesGateway({ fetchImpl, location: { origin: "http://localhost" } });

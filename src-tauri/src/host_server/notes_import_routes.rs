@@ -1,4 +1,7 @@
 //! Folder, external file and single Markdown imports through the desktop Host.
+#[cfg(test)]
+mod tests;
+
 use super::{
     ensure_notes_authorized, notes_api_error, notes_unavailable, ExportAllNotesQuery, HostState,
     MAX_BACKUP_HTTP_BODY_BYTES,
