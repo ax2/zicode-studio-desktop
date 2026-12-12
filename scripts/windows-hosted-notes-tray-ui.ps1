@@ -228,6 +228,7 @@ function Invoke-HostedPinnedNotesStages(
   if($candidateWindows.Count -ne 1){throw 'Expected the one regular Notes window before testing tray restoration'}
   $original=$candidateWindows[0]
   $expected=$Proof.notesStages.twins.expectedVisibleMenuTitles
+  $failures=@()
   foreach($name in 'alpha','beta'){
     $Proof.stage="notes-open-twin-$name"
     $before=Run-Stage "before-$name"
@@ -242,9 +243,10 @@ function Invoke-HostedPinnedNotesStages(
     $entry.original=$original.ToInt64()
     $entry.product=Run-Stage "after-$name"
     if($entry.product.status -cne 'correct-twin-opened' -or $entry.product.matchedNotebook -cne $name){
-      throw "The selected tray item did not open the expected notebook: $name"
+      $failures+=$name
     }
   }
+  if($failures.Count){$Proof.failedSelections=$failures;return}
   if(!$Proof.notesStages.beta.before.dirty -or !$Proof.notesStages.beta.product.draftReadBack){
     throw 'Edited draft was not confirmed in the original note'
   }

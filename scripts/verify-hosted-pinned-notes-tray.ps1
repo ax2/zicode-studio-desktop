@@ -117,6 +117,8 @@ try {
       }
     }
   }finally{if($reservation){$reservation.Stop()}}
+  $proof.shortcutsVerified=$true
+  if(!$proof.notesTrayVerified){throw 'Actual Windows tray selections failed; see the separate per-item evidence'}
   $proof.status='passed'
 } catch {
   $proof.error=$_.Exception.Message

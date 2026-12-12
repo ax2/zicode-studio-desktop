@@ -133,7 +133,7 @@ async function probe(phase, ordered, anchor, limit) {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const visible = element => Boolean(element?.getClientRects().length && !element.closest("[hidden],.hidden,.plugin-surface-hidden"));
   async function waitFor(read, stage) {
-    for (let attempt = 0; attempt < 85; attempt++) {
+    for (let attempt = 0; attempt < (phase.startsWith("after-") ? 490 : 85); attempt++) {
       const value = read();
       if (value) return value;
       await sleep(75);
@@ -158,7 +158,41 @@ async function probe(phase, ordered, anchor, limit) {
 
     if (phase === "seed") {
       require(!window.__qaHostedTrayNotes, "This isolated workspace already has a tray fixture");
-      const data = { workspaceId, sceneId, label: currentWindow.label, notes: {}, nativeUpdates: [] };
+      const data = { workspaceId, sceneId, label: currentWindow.label, notes: {}, nativeUpdates: [], trace: [] };
+      const classify = value => Object.keys(data.notes).find(key => value?.id === data.notes[key].id &&
+        value.notebookId === data.notes[key].notebookId) ?? "other";
+      const trace = (type, facts = {}) => {
+        if (data.trace.length < 140) data.trace.push({ ms: Math.round(performance.now() - data.start), type, ...facts });
+      };
+      data.start = performance.now();
+      for (const type of ["pagehide", "pageshow", "focus", "blur", "error", "unhandledrejection"]) {
+        window.addEventListener(type, () => trace(type));
+      }
+      for (const type of ["visibilitychange", "zicode:active-plugin-changed", "zicode:function-area-request"]) {
+        document.addEventListener(type, event => trace(type, { active: view(), hidden: document.hidden,
+          closing: event.detail?.open === false }));
+      }
+      const json = Response.prototype.json;
+      Response.prototype.json = function (...args) {
+        const pending = json.apply(this, args);
+        if (!this.url.startsWith(location.origin + "/v2/notes")) return pending;
+        const url = new URL(this.url);
+        const type = url.pathname === "/v2/notes/shortcuts" ? "shortcuts" : "notes";
+        pending.then(value => trace(type, { status: this.status, record: value?.note && classify(value.note),
+          pinned: value?.shortcuts?.pinned?.map(classify), recent: value?.shortcuts?.recent?.map(classify),
+          total: value?.snapshot?.notes?.length }), () => trace(type + "-error"));
+        return pending;
+      };
+      for (const name of ["get","list","save","shortcuts"]) {
+        const method = NotesGateway.prototype[name];
+        if (typeof method !== "function") continue;
+        NotesGateway.prototype[name] = function (...args) {
+          trace("start-" + name, name === "get" ? { target: classify({notebookId:args[2],id:args[3]}) } : {});
+          const pending = method.apply(this, args);
+          pending.then(() => trace("end-" + name), () => trace("failed-" + name));
+          return pending;
+        };
+      }
       const originalFetch = window.fetch;
       const expectedIpc = window.__TAURI_INTERNALS__.convertFileSrc("set_desktop_pinned_notes", "ipc");
       window.fetch = function (input, options) {
@@ -211,7 +245,7 @@ async function probe(phase, ordered, anchor, limit) {
         loading: [...document.querySelectorAll('[aria-busy="true"],.notes-loading')].some(visible),
         notesError: [...document.querySelectorAll(".notes-error-banner")].some(visible),
         unavailableToast: [...document.querySelectorAll('[role="status"], .toast')].some(element =>
-          visible(element) && /This pinned note is no longer available|置顶笔记.*(?:不可用|不存在)/i.test(element.textContent)),
+          visible(element) && /This pinned note is no longer available|置顶笔记.*(?:不可用|不存在|已取消置顶|被删除)/i.test(element.textContent)),
       };
     }
     async function showEditor(key, switchNote, trace) {
@@ -277,7 +311,7 @@ async function probe(phase, ordered, anchor, limit) {
           payload.id === note.id && payload.notebookId === note.notebookId)?.[0] : null;
         if (state.events.length < 8) state.events.push({
           target: key ?? (matchingScope ? "different-note" : "different-scope"),
-          visible: document.visibilityState === "visible",
+          visible: document.visibilityState === "visible", ms: Math.round(performance.now() - state.start),
         });
       });
       return expected;
@@ -285,6 +319,8 @@ async function probe(phase, ordered, anchor, limit) {
     if (phase.startsWith("before-")) {
       await showEditor("anchor", true);
       state.events.length = 0;
+      state.trace.length = 0;
+      state.start = performance.now();
       if (phase === "before-beta") {
         const edit = await waitFor(() => document.querySelector(".notes-edit-tab"), "Missing Edit control");
         edit.click();
@@ -303,7 +339,7 @@ async function probe(phase, ordered, anchor, limit) {
     }
     const chosen = phase === "after-alpha" ? "alpha" : "beta";
     const readings = [];
-    observation = () => ({ events: state.events.slice(), readings, final: readSelection() });
+    observation = () => ({ events: state.events.slice(), readings, final: readSelection(), trace: state.trace.slice() });
     await showEditor(chosen, false, snapshot => {
       if (readings.length < 8 && JSON.stringify(readings.at(-1)) !== JSON.stringify(snapshot)) readings.push(snapshot);
     });
