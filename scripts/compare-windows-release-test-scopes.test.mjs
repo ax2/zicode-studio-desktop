@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { compareWindowsReleaseTestScopes, runFullVitest } from "./compare-windows-release-test-scopes.mjs";
+
+function fixture(t) {
+  const cwd = mkdtempSync(join(tmpdir(), "studio-scope-comparison-test-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => {
+    const result = spawnSync("git", [
+      "-c", "user.name=Scope fixture", "-c", "user.email=scope@example.invalid", "-c", "commit.gpgsign=false", ...args,
+    ], { cwd, encoding: "utf8", windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(cwd, "source.txt"), "frozen source");
+  git("add", "source.txt");
+  git("commit", "-qm", "baseline");
+  const baselineCommit = git("rev-parse", "HEAD");
+  writeFileSync(join(cwd, "source.txt"), "frozen candidate");
+  git("add", "source.txt");
+  git("commit", "-qm", "frozen candidate");
+  const candidateCommit = git("rev-parse", "HEAD");
+  const plan = { schemaVersion: 1, candidateCommit, mode: "targeted", modules: ["notes"], tests: ["notes.frontend"] };
+  return { cwd, candidateCommit, baselineCommit, plan };
+}
+
+function dependencies({ baselineCommit, plan, targetedStatuses = ["passed", "passed"], fullStatus = "passed", mutate = null }) {
+  let index = 0;
+  return {
+    platform: "win32",
+    arch: "x64",
+    env: { GITHUB_OUTPUT: "must-not-leak" },
+    observe: async ({ candidateCommit }) => ({
+      baseline: { commit: baselineCommit }, plan: { ...plan, candidateCommit }, reason: "plan-recorded",
+    }),
+    executeTargeted: (input) => {
+      const runIndex = index++;
+      const status = targetedStatuses[runIndex];
+      return {
+        status,
+        reason: status === "passed" ? "targeted-tests-passed" : "targeted-tests-not-passed",
+        planSha256: input.plan ? undefined : "unused",
+        results: [{ passedTests: 334 }],
+        elapsedMs: runIndex === 0 ? 12000 : 14000,
+      };
+    },
+    executeFull: () => {
+      mutate?.();
+      return { status: fullStatus, elapsedMs: 210000, testFiles: 620, passedTests: 4480 };
+    },
+  };
+}
+
+test("records two passing targeted runs and a passing full Vitest run for the exact candidate", async t => {
+  const context = fixture(t);
+  const deps = dependencies(context);
+  const planHash = (await import("node:crypto")).createHash("sha256").update(JSON.stringify(context.plan)).digest("hex");
+  deps.executeTargeted = input => ({
+    status: "passed", reason: "targeted-tests-passed", planSha256: planHash,
+    results: [{ passedTests: 334 }], elapsedMs: input.plan.tests[0] === "notes.frontend" ? 12000 : 0,
+  });
+  let runs = 0;
+  const original = deps.executeTargeted;
+  deps.executeTargeted = input => ({ ...original(input), elapsedMs: [12000, 14000][runs++] });
+  const receipt = await compareWindowsReleaseTestScopes({
+    repository: "ax2/zicode-studio-desktop", targetTag: "v0.8.22", candidateCommit: context.candidateCommit,
+    candidateVersion: "0.8.22", cwd: context.cwd,
+  }, deps);
+  assert.equal(receipt.status, "passed");
+  assert.equal(receipt.observation.baseline.commit, context.baselineCommit);
+  assert.equal(receipt.planSha256, planHash);
+  assert.equal(receipt.comparison.sameCandidate, true);
+  assert.equal(receipt.comparison.samePlan, true);
+  assert.equal(receipt.comparison.targetedMedianMs, 13000);
+  assert.equal(receipt.comparison.targetedPassedTests, 334);
+  assert.equal(receipt.comparison.fullPassedTests, 4480);
+  assert.equal(receipt.comparison.fullTestFiles, 620);
+});
+
+test("refuses a full or unsupported plan without running either comparison", async t => {
+  const context = fixture(t);
+  const deps = dependencies(context);
+  let runs = 0;
+  deps.executeTargeted = deps.executeFull = () => { runs++; throw new Error("must not execute"); };
+  const receipt = await compareWindowsReleaseTestScopes({ candidateCommit: context.candidateCommit, cwd: context.cwd }, {
+    ...deps, observe: async () => ({ baseline: { commit: context.baselineCommit }, plan: { ...context.plan, mode: "full", tests: ["release.full"] } }),
+  });
+  assert.equal(receipt.status, "failed");
+  assert.equal(receipt.reason, "comparison-requires-fixed-mail-or-notes-frontend-plan");
+  assert.equal(runs, 0);
+});
+
+test("a failing targeted run or full run cannot produce a passing comparison", async t => {
+  const context = fixture(t);
+  const failingTargeted = dependencies({ ...context, targetedStatuses: ["failed", "passed"] });
+  const receipt = await compareWindowsReleaseTestScopes({ candidateCommit: context.candidateCommit, cwd: context.cwd }, failingTargeted);
+  assert.equal(receipt.status, "failed");
+  assert.equal(receipt.reason, "scope-comparison-evidence-incomplete");
+
+  const failingFull = dependencies(context);
+  failingFull.executeFull = () => ({ status: "failed", elapsedMs: 5000 });
+  const second = await compareWindowsReleaseTestScopes({ candidateCommit: context.candidateCommit, cwd: context.cwd }, failingFull);
+  assert.equal(second.status, "failed");
+});
+
+test("candidate drift after full Vitest invalidates the comparison receipt", async t => {
+  const context = fixture(t);
+  const deps = dependencies(context);
+  deps.executeFull = () => {
+    writeFileSync(join(context.cwd, "source.txt"), "changed during comparison");
+    return { status: "passed", elapsedMs: 5, testFiles: 1, passedTests: 1 };
+  };
+  const receipt = await compareWindowsReleaseTestScopes({ candidateCommit: context.candidateCommit, cwd: context.cwd }, deps);
+  assert.equal(receipt.status, "failed");
+  assert.equal(receipt.reason, "candidate-checkout-changed-during-comparison");
+});
+
+test("full Vitest counts skipped files and tests while rejecting an all-skipped report", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "studio-vitest-report-test-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const report = {
+    success: true,
+    testResults: [
+      { name: join(cwd, "notes.test.tsx"), status: "passed", assertionResults: [{ status: "passed" }, { status: "skipped" }] },
+      { name: join(cwd, "optional.test.tsx"), status: "skipped", assertionResults: [{ status: "pending" }, { status: "skipped" }] },
+    ],
+  };
+  const child = () => ({ status: 0, error: null });
+  const mixed = runFullVitest({ cwd, env: {}, spawn: (_exe, args) => {
+    const output = args.find(arg => arg.startsWith("--outputFile.json="));
+    writeFileSync(output.slice("--outputFile.json=".length), JSON.stringify(report));
+    return child();
+  } });
+  assert.equal(mixed.status, "passed");
+  assert.equal(mixed.testFiles, 2);
+  assert.equal(mixed.passedFiles, 1);
+  assert.equal(mixed.skippedFiles, 1);
+  assert.deepEqual(mixed.passedFileNames, ["notes.test.tsx"]);
+  assert.deepEqual(mixed.skippedFileNames, ["optional.test.tsx"]);
+  assert.equal(mixed.passedTests, 1);
+  assert.equal(mixed.skippedTests, 3);
+
+  const allSkipped = runFullVitest({ cwd, env: {}, spawn: (_exe, args) => {
+    const output = args.find(arg => arg.startsWith("--outputFile.json="));
+    writeFileSync(output.slice("--outputFile.json=".length), JSON.stringify({
+      success: true, testResults: [{ name: join(cwd, "all-skipped.test.ts"), status: "skipped", assertionResults: [{ status: "skipped" }] }],
+    }));
+    return child();
+  } });
+  assert.equal(allSkipped.status, "failed");
+  assert.equal(allSkipped.passedTests, 0);
+  assert.equal(allSkipped.skippedFiles, 1);
+
+  const failed = runFullVitest({ cwd, env: {}, spawn: (_exe, args) => {
+    const output = args.find(arg => arg.startsWith("--outputFile.json="));
+    writeFileSync(output.slice("--outputFile.json=".length), JSON.stringify({
+      success: false,
+      testResults: [{ name: join(cwd, "broken.test.ts"), status: "failed", assertionResults: [{ status: "failed" }] }],
+    }));
+    return { status: 1, error: null };
+  } });
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.failedTests, 1);
+  assert.deepEqual(failed.failedFileNames, ["broken.test.ts"]);
+});
