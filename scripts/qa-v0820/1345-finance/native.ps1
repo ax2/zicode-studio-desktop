@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 # Dedicated acceptance branch. Only run on fresh hosted Windows guests.
 param(
- [Parameter(Mandatory)][ValidateSet('init','inspect','assign','reopen','verify','view','install','check','disable','enable','uninstall')][string]$Phase,
+ [Parameter(Mandatory)][ValidateSet('init','inspect','assign','reopen','verify','view','view-disable','view-revoke','view-uninstall','install','check','disable','enable','uninstall')][string]$Phase,
  [ValidateSet('A','B','both','T')][string]$Case='both'
 )
 $ErrorActionPreference='Stop'
@@ -23,7 +23,7 @@ $receipt=Get-Content -Raw -LiteralPath "$area/runtime.json" | ConvertFrom-Json
 $exe=Get-Item -LiteralPath "$area/runtime/zicode-studio-desktop.exe"
 Assert-RegularPath $exe.DirectoryName
 Assert-RegularPath $exe.FullName
-if($verified.sourceCommit -cne 'c896ded5e7c714a96dca1db91c83524ab7b52ebe' -or $verified.runId -ne 48926151621 -or
+if($verified.sourceCommit -cne '4024708918e044b43ae118a0b5f375aeade2458d' -or $verified.runId -ne 48965958788 -or
   $verified.installation.verified.sha256 -cne $receipt.installerSha256 -or $verified.installation.verified.version -cne '0.8.20' -or
   $exe.VersionInfo.ProductVersion -notin @('0.8.20','0.8.20.0') -or (Get-FileHash -LiteralPath $exe.FullName).Hash -ine $receipt.exeSha256){throw 'Candidate receipt mismatch'}
 . "$root/scripts/windows-notes-restart-platform.ps1"

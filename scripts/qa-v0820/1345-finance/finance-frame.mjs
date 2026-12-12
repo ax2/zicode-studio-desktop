@@ -146,7 +146,7 @@ async function captureLedgerEvidence(page,key,stage,origin){
 }
 export async function captureLedgerOverview(debugUrl,hostUrl,key,phase){
  const debug=localOrigin(debugUrl),host=localOrigin(hostUrl);
- if(debug.origin===host.origin||!["A","B"].includes(key)||!["assign","reopen","verify","view"].includes(phase))throw Error("Unexpected capture scope");
+ if(debug.origin===host.origin||!["A","B"].includes(key)||!["assign","reopen","verify","view","view-disable","view-revoke","view-uninstall"].includes(phase))throw Error("Unexpected capture scope");
  const page=await attach(await selectWorkspace(debug,host,false));
  try{return await captureLedgerEvidence(page,key,phase,host.origin)}finally{page.close()}
 }

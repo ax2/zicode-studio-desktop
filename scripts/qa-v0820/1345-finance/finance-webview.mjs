@@ -31,7 +31,8 @@ function validate(key) {
   return {sha256,accounts:3,orders:6,fills:3};
 }
 
-// Serialized by the project helper. All actions below use the visible Studio controls.
+// Use the visible controls for ownership and review. Simulate a second
+// administrator window via the normal plugin gateway while the view is open.
 async function financeProbe(step,key,phase) {
   const visible=e=>Boolean(e?.getClientRects().length && !e.closest("[hidden],.hidden,.plugin-surface-hidden") && getComputedStyle(e).visibility!=="hidden");
   const select=(s,root=document)=>[...root.querySelectorAll(s)].filter(visible);
@@ -175,6 +176,29 @@ async function financeProbe(step,key,phase) {
         track.push("approved-session-visible");
       }
     };
+    if(step==="invalidate"){
+      if(!["view-disable","view-revoke","view-uninstall"].includes(phase)||status()!=="assigned"||
+          !visible(frame())||!revoke()||window.__picotNative.target.sceneId!=="finance")fail("invalid live view scope");
+      const previous=frame();
+      const {PluginHostGateway}=await import(new URL("/native/plugins/plugin-host-gateway.js",location.origin).href);
+      const api=new PluginHostGateway({fetchImpl:window.__zicodeHostFetch});
+      const pluginId="com.zicode.finance.ledger";
+      const find=async()=> (await api.list("finance")).plugins.find(p=>p.id===pluginId);
+      const before=await find();
+      if(!before?.enabled||before.origin!=="developer"||before.version!=="0.1.0"||
+        before.permissionGrants["storage.plugin"]!==true)fail("unexpected ledger package");
+      if(phase==="view-disable")await api.setEnabled("finance",pluginId,false);
+      else if(phase==="view-revoke")await api.setPermission("finance",pluginId,"storage.plugin",false);
+      else await api.uninstall(pluginId);
+      const after=await find();
+      if(phase==="view-uninstall"?!!after:after?.enabled!==false)fail("plugin state unchanged");
+      if(phase==="view-revoke" && after.permissionGrants["storage.plugin"]!==false)fail("storage permission retained");
+      track.push(phase+"-accepted");
+      await wait(()=>!previous.isConnected&&!frame()&&!revoke()&&accounts(),"live view did not return to original accounts",18000);
+      await refresh("assigned");
+      return {track,originalRestored:true,iframeRemoved:true,pluginDisabled:after?.enabled===false,
+        storageRevoked:phase==="view-revoke",pluginRemoved:!after};
+    }
     if(step==="revoke"){
       if(phase!=="view"||status()!=="assigned")fail("unexpected grant cleanup scope");
       const previouslyMounted=frame();
@@ -215,7 +239,7 @@ async function financeProbe(step,key,phase) {
     await wait(accounts,"simulated accounts unavailable: check local Pi session",20000);
     track.push("three-accounts-matched");
     if(step==="grant"){
-      if(phase!=="view"||initial!=="assigned")fail("unexpected grant scope");
+      if(!["view","view-disable","view-revoke","view-uninstall"].includes(phase)||initial!=="assigned")fail("unexpected grant scope");
       await sessionReview(false);
       await sessionReview(true);
       return {track};
@@ -240,8 +264,8 @@ async function financeProbe(step,key,phase) {
 
 async function main(){
   const [debug,host,key,phase]=process.argv.slice(2);
-  if(process.argv.length!==6 || !["A","B"].includes(key) || !["inspect","assign","reopen","verify","view"].includes(phase))
-    throw Error("Usage: node finance-webview.mjs debugUrl hostUrl A|B inspect|assign|reopen|verify|view");
+  if(process.argv.length!==6 || !["A","B"].includes(key) || !["inspect","assign","reopen","verify","view","view-disable","view-revoke","view-uninstall"].includes(phase))
+    throw Error("Unexpected Finance QA profile or phase");
   const before=validate(key);
   const inspect=step=>inspectFinanceWorkspace(debug,host,financeProbe,step,key,phase);
   const entry=await inspect("enter");
@@ -261,13 +285,20 @@ async function main(){
     throw e;
   }
   let session;
-  if(phase==="view"){
+  if(phase==="verify" && observed.independentEntry)throw Error("Disabled or removed ledger still available after restart");
+  if(phase.startsWith("view")){
     if(!observed.independentEntry)throw Error("Finance QA missing reviewed enabled ledger package with storage.plugin");
     const {inspectFinanceLedgerFrame}=await import("./finance-frame.mjs");
     validate(key);
     session={grant:await inspect("grant")};
-    try{session.view=await inspectFinanceLedgerFrame(debug,host,key)}
-    finally{session.cleanup=await inspect("revoke")}
+    try{
+      session.view=await inspectFinanceLedgerFrame(debug,host,key);
+      session.cleanup=await inspect(phase==="view"?"revoke":"invalidate");
+    }catch(error){
+      await (await import("./finance-frame.mjs")).captureLedgerOverview(debug,host,key,phase).catch(()=>{});
+      if(phase==="view")await inspect("revoke").catch(()=>{});
+      throw error;
+    }
   }
   const after=validate(key);
   const screenshot=phase==="inspect"?undefined:await (await import("./finance-frame.mjs")).captureLedgerOverview(debug,host,key,phase);
