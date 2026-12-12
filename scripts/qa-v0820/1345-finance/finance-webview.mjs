@@ -186,6 +186,31 @@ async function financeProbe(step,key,phase) {
       await refresh("assigned");
       return {track,originalRestored:true,iframeRemoved:true,requiresNewConfirmation:true};
     }
+    if(step==="ledger"){
+      const pane=await wait(()=>ownership()?.getAttribute("aria-busy")==="false"&&ownership(),"ownership load timed out");
+      if(first('[role="alert"]',pane)){
+        const {sceneId,workspaceId,sessionId,instanceId}=window.__picotNative.target;
+        if(sceneId!=="finance"||!workspaceId||!sessionId||!instanceId)fail("missing Finance runtime target");
+        const diagnose=async()=>{
+          const res=await window.__zicodeHostFetch("/v2/finance/legacy-ledger-ownership",{
+            method:"POST",headers:{"content-type":"application/json"},
+            body:JSON.stringify({target:{sceneId,workspaceId,sessionId,instanceId},command:{action:"status"}})
+          });
+          const body=await res.json().catch(()=>({}));
+          const code=body.error?.code??body.status??"unknown";
+          const safe=/^(finance_owner_[a-z_]+|assigned|unassigned|noLedger|reviewRequired|otherWorkspace)$/.test(code)?code:"unknown";
+          return "status-"+res.status+"-"+safe+"-accounts-"+select(".finance-paper-account",paper()).length;
+        };
+        track.push("initial-error",await diagnose());
+        await new Promise(resolve=>setTimeout(resolve,2200));
+        const refresh=button(ownership(),"Refresh","刷新");
+        if(!refresh)fail("initial load missing refresh button");
+        click(refresh);
+        await new Promise(resolve=>setTimeout(resolve,300));
+        await wait(()=>ownership()?.getAttribute("aria-busy")==="false","status refresh did not settle");
+        track.push("after-refresh",await diagnose());
+      }
+    }
     const initial=await wait(status,"ownership status missing");
     await wait(accounts,"simulated accounts unavailable: check local Pi session",20000);
     track.push("three-accounts-matched");
@@ -228,7 +253,13 @@ async function main(){
     await delay(750);paper=await inspect("paper");
   }
   validate(key);
-  const observed=await inspect("ledger");
+  let observed;
+  try{observed=await inspect("ledger")}
+  catch(e){
+    validate(key);
+    await (await import("./finance-frame.mjs")).captureLedgerOverview(debug,host,key,phase).catch(()=>{});
+    throw e;
+  }
   let session;
   if(phase==="view"){
     if(!observed.independentEntry)throw Error("Finance QA missing reviewed enabled ledger package with storage.plugin");
