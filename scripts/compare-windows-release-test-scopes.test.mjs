@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { notesFrontendTestFiles } from "./windows-release-test-plan.mjs";
 import { compareWindowsReleaseTestScopes, isReceiptOutsideCheckout, runFullVitest } from "./compare-windows-release-test-scopes.mjs";
 
 function fixture(t) {
@@ -51,7 +52,8 @@ function dependencies({ baselineCommit, plan, targetedStatuses = ["passed", "pas
     },
     executeFull: () => {
       mutate?.();
-      return { status: fullStatus, reportSuccess: fullStatus === "passed", failedFileNames: [], elapsedMs: 210000, testFiles: 620, passedTests: 4480 };
+      return { status: fullStatus, reportSuccess: fullStatus === "passed", failedFileNames: [],
+        passedFileNames: notesFrontendTestFiles, elapsedMs: 210000, testFiles: 620, passedTests: 4480 };
     },
   };
 }
@@ -80,6 +82,17 @@ test("records two passing targeted runs and a passing full Vitest run for the ex
   assert.equal(receipt.comparison.targetedPassedTests, 334);
   assert.equal(receipt.comparison.fullPassedTests, 4480);
   assert.equal(receipt.comparison.fullTestFiles, 620);
+  assert.deepEqual(receipt.comparison.targetedTestFiles, notesFrontendTestFiles);
+  assert.deepEqual(receipt.comparison.missingTargetedFiles, []);
+
+  const full = deps.executeFull();
+  runs = 0;
+  deps.executeFull = () => ({ ...full, passedFileNames: notesFrontendTestFiles.slice(1) });
+  const missing = await compareWindowsReleaseTestScopes(context, deps);
+  assert.equal(missing.status, "failed");
+  assert.equal(missing.comparison.samePlan, true);
+  assert.equal(missing.comparison.targetedPassedTests, 334);
+  assert.deepEqual(missing.comparison.missingTargetedFiles, [notesFrontendTestFiles[0]]);
 });
 
 test("refuses a full or unsupported plan without running either comparison", async t => {

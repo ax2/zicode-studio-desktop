@@ -7,8 +7,12 @@ import { parseArgs } from "node:util";
 import { observeWindowsReleaseTests } from "./observe-windows-release-tests.mjs";
 import { runWindowsReleaseTests } from "./run-windows-release-tests.mjs";
 import { exactSha } from "./windows-release-baseline.mjs";
+import { mailFrontendTestFiles, notesFrontendTestFiles } from "./windows-release-test-plan.mjs";
 
-const targetableTests = new Set(["mail.frontend", "notes.frontend"]);
+const targetableTests = new Map([
+  ["mail.frontend", mailFrontendTestFiles],
+  ["notes.frontend", notesFrontendTestFiles],
+]);
 
 function checkoutIsClean(cwd, candidate) {
   const head = spawnSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], { cwd, encoding: "utf8", windowsHide: true });
@@ -30,12 +34,12 @@ export function parseVitestReport(path, cwd = process.cwd()) {
       const skipped = file.assertionResults.filter(test => test.status === "skipped" || test.status === "pending").length;
       if (typeof file.name !== "string") return null;
       const name = relative(cwd, file.name).replaceAll("\\", "/");
-      if (name === ".." || name.startsWith("../")) return null;
+      if (!name || name === ".." || name.startsWith("../") || isAbsolute(name)) return null;
       const status = failed > 0 || file.status === "failed" ? "failed" :
         passed === 0 ? "skipped" : "passed";
       return { name, passed, failed, skipped, status };
     });
-    return counts.every(Boolean) ? {
+    return counts.every(Boolean) && new Set(counts.map(file => file.name)).size === counts.length ? {
       testFiles: counts.length,
       reportSuccess: report.success,
       passedFiles: counts.filter(file => file.status === "passed").length,
@@ -150,14 +154,20 @@ export async function compareWindowsReleaseTestScopes(
   if (!checkoutIsClean(cwd, receipt.candidateCommit)) return finish("failed", "candidate-checkout-changed-during-comparison");
   const stablePlan = first.planSha256 === receipt.planSha256 && last.planSha256 === receipt.planSha256;
   const stableCounts = first.results?.[0]?.passedTests > 0 && first.results[0].passedTests === last.results?.[0]?.passedTests;
-  const fullEvidence = receipt.fullRun.status === "passed" && receipt.fullRun.reportSuccess === true &&
+  const targetedFiles = targetableTests.get(plan.tests[0]);
+  const passedFiles = new Set(receipt.fullRun.passedFileNames ?? []);
+  const missingTargetedFiles = targetedFiles.filter(file => !passedFiles.has(file));
+  const fullEvidence = missingTargetedFiles.length === 0 && receipt.fullRun.passedTests >= first.results?.[0]?.passedTests &&
+    receipt.fullRun.status === "passed" && receipt.fullRun.reportSuccess === true &&
     receipt.fullRun.testFiles > 0 && receipt.fullRun.passedTests > 0 && receipt.fullRun.failedFileNames?.length === 0;
   const passed = stablePlan && stableCounts && first.status === "passed" && last.status === "passed" && fullEvidence;
   receipt.comparison = {
     targetedMedianMs: Math.round((receipt.targetedRuns[0].elapsedMs + receipt.targetedRuns[1].elapsedMs) / 2),
     targetedPassedTests: stableCounts ? first.results[0].passedTests : null,
     fullPassedTests: receipt.fullRun.passedTests ?? null,
-    targetedTestFiles: plan.tests,
+    targetedTestIds: plan.tests,
+    targetedTestFiles: targetedFiles,
+    missingTargetedFiles,
     fullTestFiles: receipt.fullRun.testFiles ?? null,
     fullPassedFiles: receipt.fullRun.passedFiles ?? null,
     fullSkippedFiles: receipt.fullRun.skippedFiles ?? null,
