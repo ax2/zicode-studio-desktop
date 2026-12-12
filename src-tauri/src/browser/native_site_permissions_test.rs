@@ -5,9 +5,7 @@ use crate::browser::{
     policy::BrowserPolicy,
 };
 use std::{
-    io::{Read, Write},
     net::TcpListener,
-    path::PathBuf,
     sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
@@ -23,28 +21,43 @@ const BOUNDS: Bounds = Bounds {
     height: 400.0,
 };
 
-fn site() -> String {
+struct TestSite {
+    origin: String,
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl std::ops::Deref for TestSite {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.origin
+    }
+}
+
+fn site() -> TestSite {
+    site_with_page("ok")
+}
+
+fn site_with_page(page: &'static str) -> TestSite {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
-    std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while Instant::now() < deadline {
-            if let Ok((mut stream, _)) = listener.accept() {
-                stream
-                    .set_read_timeout(Some(Duration::from_millis(500)))
-                    .unwrap();
-                let mut request = [0; 2048];
-                let _ = stream.read(&mut request);
-                let _=stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok");
-            } else {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
+    // Service preconnects independently and only reply to complete HTTP requests.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.spawn(async move {
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        let routes = axum::Router::new().route("/", axum::routing::get(move || async move {
+            ([("cache-control", "no-store")], axum::response::Html(page))
+        }));
+        axum::serve(listener, routes).await.unwrap();
     });
-    format!("http://{addr}")
+    TestSite { origin: format!("http://{addr}"), _runtime: runtime }
 }
 
+#[track_caller]
 fn wait<T>(mut poll: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -147,6 +160,88 @@ fn action(engine: &NativeBrowserEngine, tab: &str, origin: &str, action: SiteAct
     scoped_action(engine, tab, origin, &engine.document_revision(tab)?, action)
 }
 
+// Keep the element unmuted for the policy check, but use silent PCM samples.
+const MEDIA_PAGE: &str = r#"<!doctype html><script>
+        async function tryPlayback() {
+            const report = result => document.title = "media:" + result;
+            if (document.hidden) {
+                report("unexpected hidden document");
+                return;
+            }
+            if (navigator.userActivation.hasBeenActive) {
+                report("unexpected user gesture");
+                return;
+            }
+            const wav = new Uint8Array(8044);
+            wav.set([82,73,70,70,100,31,0,0,87,65,86,69,102,109,116,32,
+                16,0,0,0,1,0,1,0,64,31,0,0,64,31,0,0,1,0,8,0,
+                100,97,116,97,64,31,0,0]);
+            wav.fill(128, 44);
+            const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+            const audio = new Audio(url);
+            try {
+                await audio.play();
+                report(audio.paused || audio.muted ? "inactive" : "playing");
+            } catch (error) {
+                report(error.name);
+            } finally {
+                audio.pause();
+                URL.revokeObjectURL(url);
+            }
+        }
+        // Studio creates the WebView hidden. Exercise foreground playback only
+        // after activation, without a synthetic click or a retry after rejection.
+        function onVisible() {
+            if (document.hidden) return;
+            document.removeEventListener("visibilitychange", onVisible);
+            requestAnimationFrame(() => requestAnimationFrame(tryPlayback));
+        }
+        document.addEventListener("visibilitychange", onVisible);
+        onVisible();
+    </script>"#;
+
+fn autoplay_result(view: &wry::WebView) -> String {
+    // ExecuteScript itself activates the document. Only observe the native title.
+    wait(|| {
+        let mut title = PWSTR::null();
+        unsafe { view.webview().DocumentTitle(&mut title).unwrap() };
+        take_pwstr(title).strip_prefix("media:").map(str::to_owned)
+    })
+}
+
+#[test]
+#[ignore = "Explicit Windows WebView2 media acceptance; silent local WAV only"]
+fn autoplay_obeys_grant_and_revocation_on_fresh_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let owner = HiddenOwner::new();
+    let origin = site_with_page(MEDIA_PAGE);
+    let media_tab = || open(&owner, root.path(), &origin, |event| {
+        if let EngineEvent::PermissionBlocked { permission_kind, .. } = event {
+            eprintln!("blocked kind {permission_kind}");
+        }
+    });
+    let (engine, tab) = media_tab();
+    let initial = autoplay_result(engine.view(&tab).unwrap());
+    action(&engine, &tab, &origin, SiteAction::AllowAutoplay { confirmed: true }).unwrap();
+    close_profile(engine, &tab);
+    let (engine, tab) = media_tab();
+    assert_eq!(action(&engine, &tab, &origin, SiteAction::List).unwrap(),
+        json!([{"permission":COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY.0,"allowed":true}]));
+    let granted = autoplay_result(engine.view(&tab).unwrap());
+    action(&engine, &tab, &origin, SiteAction::Revoke {
+        permission: COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY.0,
+        confirmed: true,
+    }).unwrap();
+    close_profile(engine, &tab);
+    let (engine, tab) = media_tab();
+    let revoked = autoplay_result(engine.view(&tab).unwrap());
+    close_profile(engine, &tab);
+    assert_eq!(
+        (initial.as_str(), granted.as_str(), revoked.as_str()),
+        ("NotAllowedError", "playing", "NotAllowedError")
+    );
+}
+
 fn scoped_action(
     engine: &NativeBrowserEngine, tab: &str, origin: &str, revision: &str, action: SiteAction,
 ) -> Result<Value, String> {
@@ -159,16 +254,8 @@ fn scoped_action(
 #[test]
 #[ignore = "Explicit Windows WebView2 acceptance; private fixture, loopback only"]
 fn remembered_autoplay_revocation_preserves_other_origin() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../.cache/task-scratch/site-permissions-12")
-        .join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(
-        root.join("owner.txt"),
-        "synthetic autoplay permission acceptance",
-    )
-    .unwrap();
-    let profile = root.join("profile");
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile");
     let owner = HiddenOwner::new();
     let first = site();
     let neighbor = site();
