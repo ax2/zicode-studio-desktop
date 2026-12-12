@@ -52,6 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           if ($env:CANDIDATE_VERSION -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Expected an exact Windows candidate version' }
           $approval = Join-Path $env:RUNNER_TEMP 'installed-login-approval.json'
           $env:CANDIDATE_APPROVAL | Set-Content -LiteralPath $approval -Encoding utf8NoBOM
@@ -66,6 +67,7 @@ jobs:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $dir='scripts/qa-v0820/1345-release'
           Copy-Item -LiteralPath "$env:RUNNER_TEMP/installed-login-receive.json" -Destination "$dir/received.json"
           $info=Get-Content "$dir/received.json" -Raw|ConvertFrom-Json
@@ -96,6 +98,7 @@ jobs:
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $entry='scripts/qa-v0820/1345-finance/native.ps1'
           foreach($phase in 'init','install','check'){pwsh -NoProfile -File $entry -Case T -Phase $phase}
 
@@ -105,6 +108,7 @@ jobs:
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $dir='scripts/qa-v0820/1345-finance'
           pwsh -NoProfile -File "$dir/native.ps1" -Phase init
           bun "$dir/seed.mjs" stage
