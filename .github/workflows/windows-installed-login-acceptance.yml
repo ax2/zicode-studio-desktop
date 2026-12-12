@@ -12,13 +12,11 @@ on:
         required: true
         type: string
       acceptance:
-        description: Check login settings, configuration migration or the frozen update helper
+        description: Dedicated v0.8.20 synthetic acceptance
+        required: true
         type: choice
-        default: login
         options:
-          - login
-          - update-handoff
-          - config-migration
+          - native-qa
 
 permissions:
   actions: read
@@ -27,10 +25,10 @@ permissions:
 
 jobs:
   installed-login:
-    name: ${{ inputs.acceptance == 'config-migration' && 'Verify installed configuration migration' || inputs.acceptance == 'update-handoff' && 'Verify installed Windows update helper' || 'Check normal installed login settings' }}
-    if: github.repository == 'ax2/zicode-studio-desktop'
+    name: Table Worker, catalog and Finance application
+    if: github.repository == 'ax2/zicode-studio-desktop' && inputs.acceptance == 'native-qa' && github.ref == 'refs/heads/test/1345-v0820-native'
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       CANDIDATE_APPROVAL: ${{ inputs.windows_candidate }}
       CANDIDATE_VERSION: ${{ inputs.version }}
@@ -42,7 +40,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '24'
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -61,46 +59,72 @@ jobs:
           ./scripts/receive-windows-candidate.ps1 -ApprovalPath $approval -CacheDirectory $cacheDirectory -Version $env:CANDIDATE_VERSION |
             Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Encoding utf8NoBOM
 
-      - name: Verify the selected installed startup scenario
-        if: (inputs.acceptance == 'login' || inputs.acceptance == 'config-migration')
+      - name: Verify exact attested bytes and extract to the private test workspace
+        id: extract
         shell: pwsh
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          ACCEPTANCE: ${{ inputs.acceptance }}
-          NO_PROXY: 'localhost,127.0.0.1,::1'
-          HTTP_PROXY: ''
-          HTTPS_PROXY: ''
-          ALL_PROXY: ''
-          NODE_USE_ENV_PROXY: '0'
         run: |
           $ErrorActionPreference = 'Stop'
-          $approved = $env:CANDIDATE_APPROVAL | ConvertFrom-Json
-          ./scripts/verify-windows-login-start.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
-            -ConfigMigration:($env:ACCEPTANCE -ceq 'config-migration') -CandidateRunId $approved.runId -SourceCommit $approved.sourceCommit -Receipt (Join-Path $env:RUNNER_TEMP 'installed-login-proof.json')
+          $dir='scripts/qa-v0820/1345-release'
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/installed-login-receive.json" -Destination "$dir/received.json"
+          $info=Get-Content "$dir/received.json" -Raw|ConvertFrom-Json
+          if($info.runId -ne 48926151621 -or $info.sourceCommit -cne 'c896ded5e7c714a96dca1db91c83524ab7b52ebe' -or
+             $info.installation.verified.sha256 -cne '76bcb9712f8187ceb0f91cf209f793e45e55f95ff65fb2b5565a40ba85cdd52c' -or
+             $info.installation.verified.sha256 -ine (Get-FileHash -LiteralPath $info.installation.installer).Hash){throw 'Candidate mismatch'}
+          & "$env:ProgramFiles/7-Zip/7z.exe" x $info.installation.installer "-o$dir/runtime" -y|Out-Null
+          if($LASTEXITCODE -or (Get-ChildItem "$dir/runtime" -Recurse -Force -Attributes ReparsePoint|Select-Object -First 1)){throw 'Unexpected extraction'}
+          $exe=(Get-FileHash "$dir/runtime/zicode-studio-desktop.exe").Hash.ToLowerInvariant()
+          if($exe -cne '24aa74d8ade9f223431c84caaad599ce6e5a21169aad0df9626a90dc8a50fc53'){throw 'Unexpected executable'}
+          @{exeSha256=$exe;installerSha256=$info.installation.verified.sha256;runId=$info.runId;source=$info.sourceCommit}|ConvertTo-Json|Set-Content "$dir/runtime.json"
+          node "$dir/package-test.mjs" - - T precheck
+          node "$dir/package-test.mjs" - - A precheck
 
-      - name: Retain the installed startup receipt
-        if: always() && (inputs.acceptance == 'login' || inputs.acceptance == 'config-migration')
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-installed-${{ inputs.acceptance }}-receipt
-          path: ${{ runner.temp }}/installed-login-proof.json
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Verify frozen update helper against real installed Windows packages
-        if: inputs.acceptance == 'update-handoff'
+      - name: Four real table operations in the installed candidate Worker
+        id: worker
         shell: pwsh
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          ./scripts/verify-windows-installed-update-handoff.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
-            -Receipt (Join-Path $env:RUNNER_TEMP 'installed-update-handoff-proof.json')
+          $dir='scripts/qa-v0820/1345-release'
+          $info=Get-Content "$dir/runtime.json" -Raw|ConvertFrom-Json
+          node scripts/qa-v0820/1345-table/preflight.mjs (Resolve-Path "$dir/runtime/zicode-studio-desktop.exe").Path $info.exeSha256
 
-      - name: Retain the installed update helper receipt
-        if: always() && inputs.acceptance == 'update-handoff'
+      - name: Check table package installation, grants, catalog, details and restart
+        if: ${{ !cancelled() && steps.extract.outcome == 'success' }}
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $entry='scripts/qa-v0820/1345-finance/native.ps1'
+          foreach($phase in 'init','install','check'){pwsh -NoProfile -File $entry -Case T -Phase $phase}
+
+      - name: Check synthetic Finance ledgers through the normal application
+        if: ${{ !cancelled() && steps.extract.outcome == 'success' }}
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $dir='scripts/qa-v0820/1345-finance'
+          pwsh -NoProfile -File "$dir/native.ps1" -Phase init
+          bun "$dir/seed.mjs" stage
+          try {
+            foreach($phase in 'assign','reopen','install','view','disable','verify','enable','view','uninstall','verify','install','view'){
+              pwsh -NoProfile -File "$dir/native.ps1" -Phase $phase
+            }
+          } finally { bun "$dir/seed.mjs" verify }
+
+      - name: Retain only QA receipts and synthetic screen captures
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: windows-installed-update-handoff-receipt
-          path: ${{ runner.temp }}/installed-update-handoff-proof.json
-          if-no-files-found: ignore
+          name: studio-v0820-acceptance
+          path: |
+            scripts/qa-v0820/1345-release/runtime.json
+            scripts/qa-v0820/1345-table/worker-report.json
+            scripts/qa-v0820/1345-table/native-*.json
+            scripts/qa-v0820/1345-finance/native-*.json
+            scripts/qa-v0820/1345-finance/finance-*.png
+            scripts/qa-v0820/1345-finance/verify.json
+          if-no-files-found: warn
           retention-days: 14
