@@ -999,16 +999,13 @@ describe("desktop three-region layout contract", () => {
     // production write target can ever point at `~/.pi` again.
     const productionSource = appPaths.split("#[cfg(test)]")[0];
     expect(productionSource.match(/home\.join\("\.pi"\)/g)).toHaveLength(1);
-    const migrationStart = appPaths.indexOf(
-      "One-time migration of Pi's legacy global agent directory",
+    const migration = productionSource.match(
+      /^pub fn migrate_legacy_pi_agent\(\)[^{]*\{([\s\S]*?)^\}/m,
+    )?.[1];
+    expect(migration).toBeDefined();
+    expect(migration?.replace(/\s+/g, "")).toContain(
+      'legacy_config::migrate(&home.join(".pi").join("agent"),&pi_global_agent_dir()?)',
     );
-    const migrationEnd = appPaths.indexOf("\n}\n", migrationStart);
-    expect(migrationStart).toBeGreaterThan(-1);
-    expect(migrationEnd).toBeGreaterThan(migrationStart);
-    expect(productionSource.indexOf('home.join(".pi")')).toBeGreaterThanOrEqual(
-      migrationStart,
-    );
-    expect(productionSource.indexOf('home.join(".pi")')).toBeLessThan(migrationEnd);
     // The global agent dir must derive from `~/.zicode`, never `~/.pi`.
     expect(appPaths).toContain(
       "pub fn pi_global_agent_dir() -> Result<PathBuf, String> {\n    Ok(system_root()?.join(\"agent\"))",
