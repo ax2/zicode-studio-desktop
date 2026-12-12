@@ -1,4 +1,5 @@
-import zhCN from "../../public/locales/zh-CN/shared.js";
+// The approved 1.0.0 bundle includes the complete dictionary from 7370aad7.
+import zhCN from "./zh-CN.v1.js";
 
 let locale = "en";
 

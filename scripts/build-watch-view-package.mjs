@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, resolve } from "node:path";
 import { build } from "esbuild";
@@ -58,12 +59,21 @@ const html = `<!doctype html>
 </html>
 `;
 
+// Check both reviewed files before creating an installable directory. The
+// Host independently verifies the entire directory when it opens the View.
+const manifest = await readPackageText("packages/watch-view/plugin.json");
+const reviewed = [
+  ["plugin.json", manifest, "55ebf70667b10ff0497382e3884034f3decb5683a792cc6c87f437c17ef92ef5"],
+  ["views/main.html", html, "2a89137df58bb2709df69fff744b8cbff4d3099748e6c2f3bc351265a1bcb721"],
+];
+for (const [name, contents, expected] of reviewed) {
+  if (createHash("sha256").update(contents).digest("hex") !== expected) {
+    throw new Error(`Web Watch 1.0.0: ${name} differs from the approved package. Check the pinned inputs and dependencies.`);
+  }
+}
+
 const target = resolve(out);
 await mkdir(target);
 await mkdir(resolve(target, "views"));
-await writeFile(
-  resolve(target, "plugin.json"),
-  await readPackageText("packages/watch-view/plugin.json"),
-);
-await writeFile(resolve(target, "views/main.html"), html);
+for (const [name, contents] of reviewed) await writeFile(resolve(target, name), contents);
 console.log(`Built Web Watch View at ${target}`);

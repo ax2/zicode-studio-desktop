@@ -9,6 +9,14 @@ installed.
 
     node scripts/build-watch-view-package.mjs <new-package-directory>
 
+The 1.0.0 build uses the original Chinese dictionary from
+`7370aad7:public/locales/zh-CN/shared.js`, preserved as
+`packages/watch-view/zh-CN.v1.js`. The complete dictionary was part of the
+approved JavaScript bundle. Keep new Studio translations in the live locale
+file. The builder checks both output files before creating the directory.
+If verification fails, check the source revision and locked dependencies.
+Changing the approved bytes requires a separate package review.
+
 In desktop Studio, preview that directory in the plugin manager and review the
 storage and network permissions. Allow network access for both the existing
 Web Watch module and the package to add or edit subscriptions and run checks.
