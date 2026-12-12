@@ -72,7 +72,8 @@ export function createNoteEditorSave({
       setTimeout(() => {
         if (sameEditor() && !get().dirty && get().saveState === "saved") set({ saveState: "idle" });
       }, 2000);
-      await get().load();
+      // Serialize writes only. A slow library refresh must not block opening another note.
+      void get().load();
       if (sameEditor() && !get().dirty) void get().loadBacklinks(response.note);
     } catch (error) {
       if (sameEditor()) {
