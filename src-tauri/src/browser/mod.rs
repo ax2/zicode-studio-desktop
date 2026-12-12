@@ -191,6 +191,7 @@ pub enum Request {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum SiteAction {
     List,
+    AllowAutoplay { confirmed: bool },
     Revoke { permission: i32, confirmed: bool },
     ClearStorage { confirmed: bool },
     ClearHostCookies { confirmed: bool },
