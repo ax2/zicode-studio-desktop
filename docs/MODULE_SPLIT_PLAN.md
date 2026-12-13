@@ -212,8 +212,15 @@ updates, subtree deletion, listing and metadata access into
 `notes_vault/notebooks/tests.rs` (221 lines) include reopening the vault
 after renaming a notebook, changing its parent and adding a note. Deletion
 still uses the existing trash transaction. The vault facade dropped from
-2,011 to 1,618 lines. It still owns individual note operations, indexing
-and integration tests that span those responsibilities.
+2,011 to 1,618 lines.
+
+The #778 step based on `51238cff` moved individual note operations into
+`notes_vault/entries.rs` (220 lines). Saves, moves and deletions share a
+version check. Saving still compares the bytes on disk again before writing,
+and moves still commit through the existing transaction. The tests in
+`notes_vault/entries/tests.rs` (167 lines) cover reopening, source metadata,
+stale versions and the change log. The facade dropped from 1,618 to 1,308
+lines; it still owns listing, indexing, shared types and cross-module tests.
 
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
 The loopback model gateway and its streaming response handling live in
