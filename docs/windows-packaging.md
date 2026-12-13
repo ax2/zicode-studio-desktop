@@ -18,6 +18,11 @@ bun run check:rust:static
 源码模式提示找不到前端资源时，在当前工作树重新生成后启动应用。安装版从自身安装目录读取 `public/`。
 若安装版报告资源缺失，使用对应版本的已验证安装器修复安装。
 
+在 Windows 上运行 `bun run vitest run scripts/windows-installed-frontend.test.js` 可用临时目录和回环服务复验安装资源检查器。
+检查器逐项核对安装目录中的入口、浏览器、插件外壳、邮箱、博客、笔记、工具中心、样式和供应方资源。
+出现 `Installed frontend file is missing` 或 `Installed frontend file is empty` 时，按错误中的相对路径检查安装目录下的 `public/`。
+真实安装验收还要核对 Host 响应类型、SHA-256 和 WebView 页面，回执中的 `startup.frontendAssetHashes` 记录各文件摘要。
+
 若 MSVC 编译依赖时报告 `D8050`，检查当前 PowerShell 是否加载了 Visual Studio 的 x64
 开发环境，并检查 `TEMP`、`TMP` 是否指向较短、可写的本机目录。若 Rust 构建脚本在
 `extensions/dist` 或 `src-tauri/gen/schemas` 写入时报错误 5，可在可写的较短目录新建

@@ -21,8 +21,9 @@ function Find-InstalledStartupHost([Diagnostics.Process]$Process, [Net.Http.Http
 
 function Get-InstalledFrontendProof([string]$PublicDirectory, [uri]$Origin, [Net.Http.HttpClient]$Client) {
   $files = @(
-    'index.html', 'native/app.js', 'native/browser/browser-app.js',
-    'native/react/vendor.js', 'native/react/blog.js', 'native/react/notes.js', 'native/react/tool-center.js',
+    'index.html', 'native/app.js', 'native/browser/browser-app.js', 'native/plugins/plugin-shell.js',
+    'native/react/vendor.js', 'native/react/plugin-shell.js', 'native/react/mail.js',
+    'native/react/blog.js', 'native/react/notes.js', 'native/react/tool-center.js',
     'style.bundle.css', 'vendor/chart.umd.js'
   )
   $allowedTypes = @{
@@ -34,6 +35,7 @@ function Get-InstalledFrontendProof([string]$PublicDirectory, [uri]$Origin, [Net
   foreach ($file in $files) {
     $local = Join-Path $PublicDirectory $file
     if (!(Test-Path -LiteralPath $local -PathType Leaf)) { throw "Installed frontend file is missing: $file" }
+    if ((Get-Item -LiteralPath $local).Length -eq 0) { throw "Installed frontend file is empty: $file" }
     $expected = (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash
     $response = $Client.GetAsync([uri]::new($Origin, $file)).GetAwaiter().GetResult()
     try {

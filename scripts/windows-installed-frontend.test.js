@@ -14,7 +14,7 @@ const run = promisify(execFile);
 const mimeTypes = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 
 it.skipIf(process.platform !== "win32")(
-  "verifies installed resources and rejects stale bytes or HTML in a JS route",
+  "rejects missing, empty, stale or incorrectly served installed resources",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "studio-installed-frontend-"));
     const publicDir = join(root, "public");
@@ -23,7 +23,10 @@ it.skipIf(process.platform !== "win32")(
         "index.html",
         "native/app.js",
         "native/browser/browser-app.js",
+        "native/plugins/plugin-shell.js",
         "native/react/vendor.js",
+        "native/react/plugin-shell.js",
+        "native/react/mail.js",
         "native/react/blog.js",
         "native/react/notes.js",
         "native/react/tool-center.js",
@@ -106,6 +109,23 @@ finally { $client.Dispose() }
       await expect(proof()).rejects.toHaveProperty(
         "stderr",
         expect.stringContaining("Installed Host served the wrong media type for native/app.js"),
+      );
+      defect = "";
+      const mail = "native/react/mail.js";
+      const originalMail = files.get(mail);
+      files.set(mail, "");
+      await writeFile(join(publicDir, mail), "");
+      await expect(proof()).rejects.toHaveProperty(
+        "stderr",
+        expect.stringContaining(`Installed frontend file is empty: ${mail}`),
+      );
+      files.set(mail, originalMail);
+      await writeFile(join(publicDir, mail), originalMail);
+      const shell = "native/react/plugin-shell.js";
+      await rm(join(publicDir, shell));
+      await expect(proof()).rejects.toHaveProperty(
+        "stderr",
+        expect.stringContaining(`Installed frontend file is missing: ${shell}`),
       );
     } finally {
       await new Promise((resolve) => server.close(resolve));
