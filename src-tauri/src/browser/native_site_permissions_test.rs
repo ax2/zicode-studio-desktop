@@ -2,6 +2,8 @@
 use super::*;
 #[path = "native_download_acceptance.rs"]
 mod native_download_acceptance;
+#[path = "native_socket_acceptance.rs"]
+mod native_socket_acceptance;
 use crate::browser::{
     engine::{native_privacy_tests::HiddenOwner, Bounds, EngineEvent, NativeBrowserEngine},
     policy::BrowserPolicy,
