@@ -234,10 +234,30 @@ fn autoplay_obeys_grant_and_revocation_on_fresh_documents() {
     let initial = autoplay_result(engine.view(&tab).unwrap());
     action(&engine, &tab, &origin, SiteAction::AllowAutoplay { confirmed: true }).unwrap();
     close_profile(engine, &tab);
-    let (engine, tab) = media_tab();
-    assert_eq!(action(&engine, &tab, &origin, SiteAction::List).unwrap(),
-        json!([{"permission":COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY.0,"allowed":true}]));
+    let (send, blocked) = mpsc::channel();
+    let (engine, tab) = open(&owner, root.path(), &origin, move |event| {
+        if let EngineEvent::PermissionBlocked { permission_kind, .. } = event {
+            let _ = send.send(permission_kind);
+        }
+    });
+    let autoplay_only = json!([{"permission":COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY.0,"allowed":true}]);
+    assert_eq!(action(&engine, &tab, &origin, SiteAction::List).unwrap(), autoplay_only);
     let granted = autoplay_result(engine.view(&tab).unwrap());
+    // Only execute script after the unassisted media outcome is final. Never
+    // inspect position data, even if the browser unexpectedly grants access.
+    let view = engine.view(&tab).unwrap();
+    view.evaluate_script(r#"navigator.geolocation.getCurrentPosition(
+        () => { document.title = "location:unexpected"; },
+        error => { document.title = "location:" + error.code; }
+    )"#).unwrap();
+    assert_eq!(wait(|| blocked.try_recv().ok()), COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION.0);
+    let result = wait(|| {
+        let mut title = PWSTR::null();
+        unsafe { view.webview().DocumentTitle(&mut title).unwrap() };
+        take_pwstr(title).strip_prefix("location:").map(str::to_owned)
+    });
+    assert_eq!(result, "1", "expected PERMISSION_DENIED");
+    assert_eq!(action(&engine, &tab, &origin, SiteAction::List).unwrap(), autoplay_only);
     action(&engine, &tab, &origin, SiteAction::Revoke {
         permission: COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY.0,
         confirmed: true,
