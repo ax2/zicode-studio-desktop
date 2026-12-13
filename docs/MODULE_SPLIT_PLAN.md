@@ -231,6 +231,13 @@ a vault with a malformed note and an orphan attachment directory. The facade
 dropped from 1,362 to 1,057 lines. Shared types, validation, Markdown import,
 Astro publishing and cross-module tests remain there.
 
+The #778 step based on `60728b3b` extracted shared ID, title, icon, tag,
+content and source checks plus import title and newline normalization into
+`notes_vault/validation.rs` (125 lines). Its tests (108 lines) distinguish
+character limits from UTF-8 byte limits and check the reopened vault after
+rejected writes. The facade dropped from 1,057 to 946 lines. Shared types,
+Markdown import, Astro publishing and cross-module tests remain there.
+
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
 The loopback model gateway and its streaming response handling live in
 `host_server/model_gateway_http.rs`.
