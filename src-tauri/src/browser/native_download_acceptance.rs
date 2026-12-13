@@ -137,3 +137,74 @@ fn executable_is_saved_without_launch() {
         true,
     );
 }
+
+#[test]
+#[ignore = "Explicit Windows WebView2 download acceptance, loopback only"]
+fn cancelling_active_transfer_removes_only_its_partial_file() {
+    use futures_util::{stream, StreamExt};
+
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("incomplete.txt");
+    let sibling = root.path().join("keep.txt");
+    fs::write(&sibling, b"keep").unwrap();
+    let site = site_with_routes(
+        Router::new()
+            .route(
+                "/",
+                get(|| async { Html(r#"<a href="/file" download>Save</a>"#) }),
+            )
+            .route(
+                "/file",
+                get(|| async {
+                    // Keep the response open until the native download is cancelled.
+                    let first = Ok::<_, std::io::Error>(vec![b'x'; 256 * 1024]);
+                    let body = stream::iter([first]).chain(stream::pending());
+                    (
+                        [
+                            ("content-type", "application/octet-stream"),
+                            ("content-disposition", "attachment; filename=incomplete.txt"),
+                            ("content-length", "524288"),
+                        ],
+                        axum::body::Body::from_stream(body),
+                    )
+                }),
+            ),
+    );
+    let owner = HiddenOwner::new();
+    let (engine, tab) = open(&owner, &root.path().join("profile"), &site, |_| {});
+    engine
+        .view(&tab)
+        .unwrap()
+        .evaluate_script("document.querySelector('a').click()")
+        .unwrap();
+    let request = wait(|| engine.downloads.list().pop());
+    assert_eq!(request.state, "waiting");
+    engine.downloads.save(&request.id, &target).unwrap();
+    let active = wait(|| {
+        let current = engine
+            .downloads
+            .list()
+            .into_iter()
+            .find(|r| r.id == request.id)?;
+        assert_eq!(current.state, "downloading");
+        (current.received > 0).then_some(current)
+    });
+    let partial = active.partial_path.unwrap();
+    assert!(Path::new(&partial).try_exists().unwrap());
+    assert!(!target.try_exists().unwrap());
+    engine.downloads.cancel(&request.id).unwrap();
+    let stopped = wait(|| {
+        let current = engine
+            .downloads
+            .list()
+            .into_iter()
+            .find(|r| r.id == request.id)?;
+        (current.state != "downloading").then_some(current)
+    });
+    assert_eq!(stopped.state, "cancelled");
+    assert!(stopped.partial_path.is_none(), "{:?}", stopped.error);
+    assert!(!Path::new(&partial).try_exists().unwrap());
+    close_profile(engine, &tab);
+    assert!(!target.try_exists().unwrap());
+    assert_eq!(fs::read(sibling).unwrap(), b"keep");
+}
