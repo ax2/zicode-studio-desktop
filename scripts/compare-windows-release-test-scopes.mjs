@@ -56,6 +56,21 @@ export function parseVitestReport(path, cwd = process.cwd()) {
   }
 }
 
+export function inspectWindowsAccountContext({ spawn = spawnSync, platform = process.platform, systemRoot = process.env.SystemRoot } = {}) {
+  if (platform !== "win32") return { status: "unavailable", administratorGroupMember: null };
+  const unknown = { status: "unverified", administratorGroupMember: null };
+  if (!systemRoot || !isAbsolute(systemRoot)) return unknown;
+  const result = spawn(join(systemRoot, "System32", "whoami.exe"), ["/groups", "/fo", "csv", "/nh"], {
+    encoding: "utf8", windowsHide: true, timeout: 5000, maxBuffer: 1024 * 1024, shell: false,
+  });
+  if (result.error || result.status !== 0 || typeof result.stdout !== "string") return unknown;
+  // Match the SID column, never localized group names or UAC-filtered attributes.
+  const rows = result.stdout.trim().split(/\r?\n/);
+  const sids = rows.map(row => /^"(?:[^"]|"")*","(?:[^"]|"")*","(S-1-\d+(?:-\d+)+)","(?:[^"]|"")*"$/.exec(row)?.[1]);
+  if (sids.includes(undefined) || !sids.includes("S-1-1-0")) return unknown;
+  return { status: "verified", administratorGroupMember: sids.includes("S-1-5-32-544") };
+}
+
 export function runFullVitest({ cwd, env, spawn = spawnSync }) {
   const scratchRoot = join(cwd, ".cache", "task-scratch");
   mkdirSync(scratchRoot, { recursive: true });
@@ -94,7 +109,7 @@ export function runFullVitest({ cwd, env, spawn = spawnSync }) {
 export async function compareWindowsReleaseTestScopes(
   { repository, targetTag, candidateCommit, candidateVersion, cwd = process.cwd(), releaseWorkflow = false },
   { observe = observeWindowsReleaseTests, executeTargeted = runWindowsReleaseTests, executeFull = runFullVitest,
-    env = process.env, platform = process.platform, arch = process.arch } = {},
+    inspectAccount = inspectWindowsAccountContext, env = process.env, platform = process.platform, arch = process.arch } = {},
 ) {
   const actualPlatform = platform === "win32" ? `windows-${arch}` : `${platform}-${arch}`;
   const receipt = {
@@ -102,6 +117,7 @@ export async function compareWindowsReleaseTestScopes(
     kind: "windows-release-test-scope-comparison",
     platform: actualPlatform,
     candidateCommit: exactSha(candidateCommit) ? candidateCommit : null,
+    accountContext: null,
     observation: null,
     planSha256: null,
     targetedRuns: [],
@@ -111,6 +127,14 @@ export async function compareWindowsReleaseTestScopes(
   const finish = (status, reason) => ({ ...receipt, status, reason });
 
   if (actualPlatform !== "windows-x64") return finish("failed", "target-platform-unavailable");
+  try {
+    receipt.accountContext = inspectAccount({ platform });
+  } catch {
+    receipt.accountContext = { status: "unverified", administratorGroupMember: null };
+  }
+  if (receipt.accountContext?.status !== "verified" || typeof receipt.accountContext.administratorGroupMember !== "boolean") {
+    return finish("failed", "account-context-unverified");
+  }
   if (!receipt.candidateCommit || !checkoutIsClean(cwd, receipt.candidateCommit)) return finish("failed", "candidate-checkout-not-clean-or-mismatched");
   let observation;
   try {
@@ -179,7 +203,10 @@ export async function compareWindowsReleaseTestScopes(
     sameCandidate: true,
     samePlan: stablePlan,
   };
-  return finish(passed ? "passed" : "failed", passed ? "scope-comparison-complete" : "scope-comparison-evidence-incomplete");
+  if (!passed) return finish("failed", "scope-comparison-evidence-incomplete");
+  // Hosted Windows runners can still provide timings, never standard-account evidence.
+  if (receipt.accountContext.administratorGroupMember) return finish("diagnostic", "administrator-account-context");
+  return finish("passed", "scope-comparison-complete");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -196,7 +223,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   });
   writeFileSync(values.receipt, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
   console.log(`Windows release scope comparison: ${receipt.status} (${receipt.reason})`);
-  if (receipt.status !== "passed") process.exitCode = 1;
+  if (receipt.status !== "passed" && receipt.status !== "diagnostic") process.exitCode = 1;
 }
 
 export function isReceiptOutsideCheckout(value, cwd) {

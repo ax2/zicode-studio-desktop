@@ -166,6 +166,7 @@ test("scope comparison carries the release sparse checkout policy into both targ
     { cwd, candidateCommit: candidate, releaseWorkflow: true },
     {
       platform: "win32", arch: "x64",
+      inspectAccount: () => ({ status: "verified", administratorGroupMember: false }),
       observe: async () => ({ baseline: { commit: baseline }, plan }),
       executeTargeted: input => run(input),
       executeFull: () => ({ status: "passed", reportSuccess: true, testFiles: 50, passedTests: 90,
