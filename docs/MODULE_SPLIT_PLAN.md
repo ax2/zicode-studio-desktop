@@ -204,8 +204,16 @@ retrieval (91 to 181 lines). Uploads, imports and reads share a single table
 of canonical extensions and MIME types. Uploading a JPEG accepts `.jpeg`,
 while saved attachment IDs still require `.jpg`. Backup and trash round trips
 live in `notes_vault/attachments/tests.rs`. This reduced `notes_vault.rs`
-from 2,213 to 2,011 lines. Notebook operations, indexing and their integration
-tests remain candidates for later extraction.
+from 2,213 to 2,011 lines.
+
+At `a4b21885`, the next #778 step moved notebook creation, hierarchy
+updates, subtree deletion, listing and metadata access into
+`notes_vault/notebooks.rs` (226 lines). The six tests in
+`notes_vault/notebooks/tests.rs` (221 lines) include reopening the vault
+after renaming a notebook, changing its parent and adding a note. Deletion
+still uses the existing trash transaction. The vault facade dropped from
+2,011 to 1,618 lines. It still owns individual note operations, indexing
+and integration tests that span those responsibilities.
 
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
 The loopback model gateway and its streaming response handling live in
