@@ -313,6 +313,7 @@ export default {
   "Content read locally. Nothing has been sent to AI.": "内容已在本地读取，尚未发送给 AI。",
   "Page changed. Read it again.": "网页已发生变化，请重新读取。",
   "Popup blocked": "已拦截弹窗",
+  "Studio blocked this address. Use a public HTTP or HTTPS address.": "Studio 已拦截此地址。请使用公开的 HTTP 或 HTTPS 网址。",
   "New tab": "新标签页",
   "Search tabs": "查找标签页",
   "Search tab titles or addresses": "搜索标签页标题或网址",
