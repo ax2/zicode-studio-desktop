@@ -5,6 +5,7 @@ use super::{
 };
 use axum::{
     http::{header, StatusCode, Uri},
+    response::IntoResponse,
     Router,
 };
 use serde_json::Value;
@@ -54,10 +55,25 @@ impl Fixture {
                 serde_json::to_string(origin).unwrap()
             )
         });
+        let excluded = blocked_origin.map(str::to_owned);
         let routes = Router::new().fallback(move |uri: Uri| {
             observed.lock().unwrap().push(uri.path().to_owned());
             let script = script.clone();
+            let excluded = excluded.clone();
             async move {
+                if let Some(origin) = excluded {
+                    let destination = uri.path().strip_prefix("/allow-hop/")
+                        .map(|arm| format!("/ready/hop/{arm}"))
+                        .or_else(|| uri.path().strip_prefix("/deny-hop/")
+                            .map(|arm| format!("{origin}/excluded/hop/{arm}")));
+                    if let Some(location) = destination {
+                        return (StatusCode::TEMPORARY_REDIRECT, [
+                            (header::LOCATION, location),
+                            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".to_owned()),
+                            (header::CACHE_CONTROL, "no-store".to_owned()),
+                        ]).into_response();
+                    }
+                }
                 let (status, kind, body) = match (script, uri.path()) {
                     (None, _) => (StatusCode::OK, "text/plain", "owned excluded fixture".to_owned()),
                     (Some(_), "/" | "/frame" | "/sandboxed") => (
@@ -71,7 +87,7 @@ impl Fixture {
                 };
                 (status, [(header::CONTENT_TYPE, kind),
                     (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
-                    (header::CACHE_CONTROL, "no-store")], body)
+                    (header::CACHE_CONTROL, "no-store")], body).into_response()
             }
         });
         let (stop, closed) = oneshot::channel();
@@ -233,6 +249,8 @@ fn native_browser_document_frames_and_worker_keep_the_web_boundary() {
         assert_eq!(result["ordinary"], format!("/ready/{arm}"), "{arm}");
         assert_eq!(result["studioGlobals"], false, "{arm}");
         assert_eq!(result["excluded"], true, "{arm}");
+        assert_eq!(result["allowedHop"], format!("/ready/hop/{arm}"), "{arm}");
+        assert_eq!(result["blockedHop"], true, "{arm}");
     }
     assert_eq!(report["document"]["origin"], allowed.origin);
     assert_eq!(report["sandboxed"]["origin"], "null");
@@ -241,6 +259,12 @@ fn native_browser_document_frames_and_worker_keep_the_web_boundary() {
     let paths = allowed.paths.lock().unwrap();
     for arm in ARMS {
         assert!(paths.contains(&format!("/ready/{arm}")), "{arm}");
+        for prefix in ["allow-hop", "ready/hop", "deny-hop"] {
+            assert!(
+                paths.contains(&format!("/{prefix}/{arm}")),
+                "{prefix}/{arm}"
+            );
+        }
     }
     println!("Owned allowed HTTP receipt: {paths:?}");
     drop(paths);

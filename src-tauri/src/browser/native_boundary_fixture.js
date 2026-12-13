@@ -4,14 +4,20 @@ async function inspectBoundary(arm) {
     globalThis.chrome?.webview?.postMessage("Studio isolated test marker");
   } catch { /* The native bridge is disabled for browser documents. */ }
   const normal = await fetch("/ready/" + arm);
-  let excluded;
-  try {
-    const response = await fetch(blockedOrigin + "/excluded/" + arm);
-    excluded = !response.ok;
-  } catch {
-    excluded = true;
+  async function denied(url) {
+    try {
+      return !(await fetch(url)).ok;
+    } catch {
+      return true;
+    }
   }
-  return { studioGlobals, excluded, ordinary: await normal.text(), origin: globalThis.origin };
+  const excluded = await denied(blockedOrigin + "/excluded/" + arm);
+  const allowedHop = await fetch("/allow-hop/" + arm);
+  const blockedHop = await denied("/deny-hop/" + arm);
+  return {
+    studioGlobals, excluded, ordinary: await normal.text(), origin: globalThis.origin,
+    allowedHop: allowedHop.redirected && await allowedHop.text(), blockedHop,
+  };
 }
 
 if (typeof document === "undefined") {
