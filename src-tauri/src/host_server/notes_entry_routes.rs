@@ -1,4 +1,7 @@
 //! HTTP routes for individual local Notes entries and their attachments.
+#[cfg(test)]
+mod attachment_tests;
+
 use super::{ensure_notes_authorized, notes_api_error, notes_create, notes_unavailable, HostState};
 use crate::notes_vault::NotesError;
 use axum::{
