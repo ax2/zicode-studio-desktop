@@ -39,7 +39,7 @@ export function parseVitestReport(path, cwd = process.cwd()) {
         passed === 0 ? "skipped" : "passed";
       return { name, passed, failed, skipped, status };
     });
-    return counts.every(Boolean) && new Set(counts.map(file => file.name)).size === counts.length ? {
+    return counts.every(Boolean) && new Set(counts.map(file => file.name.toLowerCase())).size === counts.length ? {
       testFiles: counts.length,
       reportSuccess: report.success,
       passedFiles: counts.filter(file => file.status === "passed").length,
@@ -47,6 +47,7 @@ export function parseVitestReport(path, cwd = process.cwd()) {
       passedTests: counts.reduce((sum, file) => sum + file.passed, 0),
       failedTests: counts.reduce((sum, file) => sum + file.failed, 0),
       skippedTests: counts.reduce((sum, file) => sum + file.skipped, 0),
+      passedTestsByFile: Object.fromEntries(counts.filter(file => file.status === "passed").map(file => [file.name, file.passed])),
       passedFileNames: counts.filter(file => file.status === "passed").map(file => file.name),
       skippedFileNames: counts.filter(file => file.status === "skipped" || file.status === "pending").map(file => file.name),
       failedFileNames: counts.filter(file => file.status === "failed" || file.failed > 0).map(file => file.name),
@@ -160,7 +161,8 @@ export async function compareWindowsReleaseTestScopes(
     receipt.targetedRuns.push({ status: "failed", reason: "targeted-execution-error", passedTests: 0, elapsedMs: null });
     return finish("failed", "targeted-execution-error");
   }
-  receipt.targetedRuns.push({ status: first.status, reason: first.reason, passedTests: first.results?.[0]?.passedTests ?? 0, elapsedMs: first.elapsedMs });
+  receipt.targetedRuns.push({ status: first.status, reason: first.reason, passedTests: first.results?.[0]?.passedTests ?? 0,
+    passedTestsByFile: first.results?.[0]?.passedTestsByFile, elapsedMs: first.elapsedMs });
   try {
     receipt.fullRun = executeFull({ cwd, env: testEnv });
   } catch {
@@ -174,24 +176,34 @@ export async function compareWindowsReleaseTestScopes(
     receipt.targetedRuns.push({ status: "failed", reason: "targeted-execution-error", passedTests: 0, elapsedMs: null });
     return finish("failed", "targeted-execution-error");
   }
-  receipt.targetedRuns.push({ status: last.status, reason: last.reason, passedTests: last.results?.[0]?.passedTests ?? 0, elapsedMs: last.elapsedMs });
+  receipt.targetedRuns.push({ status: last.status, reason: last.reason, passedTests: last.results?.[0]?.passedTests ?? 0,
+    passedTestsByFile: last.results?.[0]?.passedTestsByFile, elapsedMs: last.elapsedMs });
   if (!checkoutIsClean(cwd, receipt.candidateCommit)) return finish("failed", "candidate-checkout-changed-during-comparison");
   const stablePlan = first.planSha256 === receipt.planSha256 && last.planSha256 === receipt.planSha256;
   const stableCounts = first.results?.[0]?.passedTests > 0 && first.results[0].passedTests === last.results?.[0]?.passedTests;
   const targetedFiles = targetableTests.get(plan.tests[0]);
   const passedFiles = new Set(receipt.fullRun.passedFileNames ?? []);
   const missingTargetedFiles = targetedFiles.filter(file => !passedFiles.has(file));
-  const fullEvidence = missingTargetedFiles.length === 0 && receipt.fullRun.passedTests >= first.results?.[0]?.passedTests &&
+  // Unrelated suites must not mask missing assertions in the selected module.
+  const selectedCounts = targetedFiles.map(file => receipt.fullRun.passedTestsByFile?.[file]);
+  const fullSelectedPassedTests = missingTargetedFiles.length === 0 && selectedCounts.every(count => Number.isSafeInteger(count) && count > 0)
+    ? selectedCounts.reduce((sum, count) => sum + count, 0) : null;
+  const mismatchedFiles = targetedFiles.filter(file => [first, last].some(run =>
+    run.results?.[0]?.passedTestsByFile?.[file] !== receipt.fullRun.passedTestsByFile?.[file]));
+  const fullEvidence = mismatchedFiles.length === 0 && fullSelectedPassedTests !== null && fullSelectedPassedTests === first.results?.[0]?.passedTests &&
+    receipt.fullRun.passedTests >= fullSelectedPassedTests &&
     receipt.fullRun.status === "passed" && receipt.fullRun.reportSuccess === true &&
     receipt.fullRun.testFiles > 0 && receipt.fullRun.passedTests > 0 && receipt.fullRun.failedFileNames?.length === 0;
   const passed = stablePlan && stableCounts && first.status === "passed" && last.status === "passed" && fullEvidence;
   receipt.comparison = {
     targetedMedianMs: Math.round((receipt.targetedRuns[0].elapsedMs + receipt.targetedRuns[1].elapsedMs) / 2),
     targetedPassedTests: stableCounts ? first.results[0].passedTests : null,
+    fullSelectedPassedTests,
     fullPassedTests: receipt.fullRun.passedTests ?? null,
     targetedTestIds: plan.tests,
     targetedTestFiles: targetedFiles,
     missingTargetedFiles,
+    mismatchedFiles,
     fullTestFiles: receipt.fullRun.testFiles ?? null,
     fullPassedFiles: receipt.fullRun.passedFiles ?? null,
     fullSkippedFiles: receipt.fullRun.skippedFiles ?? null,
