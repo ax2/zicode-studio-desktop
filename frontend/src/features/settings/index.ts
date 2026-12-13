@@ -26,6 +26,7 @@ export interface SettingsPanelOptions {
   remoteAccessGateway?: unknown;
   configGateway?: unknown;
   onModelConfigurationChanged?: unknown;
+  onThinkingChanged?: (level: string) => void;
   runtime?: unknown;
   getTarget?: () => unknown;
   onError?: (error: unknown) => void;
@@ -40,7 +41,7 @@ export interface SettingsPanelHandle {
   renderNavigation(container: HTMLElement | null | undefined): void;
   renderContent(container: HTMLElement | null | undefined): void;
   deactivate(): void;
-  thinkingControl: { updateUI(level: string): void };
+  thinkingControl: { updateUI(level: string): void; setLevel(level: string): Promise<void> };
   setTarget(target: unknown): void;
   selectScene(id: string): void;
 }
@@ -97,6 +98,7 @@ export function setupSettingsPanel(options: SettingsPanelOptions = {}): Settings
       | undefined,
   });
   const widgetsStore = createSettingsWidgetsStore({
+    onThinkingChanged: options.onThinkingChanged,
     runtime: options.runtime as
       | {
           request(
@@ -248,6 +250,7 @@ export function setupSettingsPanel(options: SettingsPanelOptions = {}): Settings
       contentRoot = null;
     },
     thinkingControl: {
+      setLevel: (level) => widgetsStore.getState().setThinkingLevel(level),
       updateUI(level: string) {
         widgetsStore.getState().updateThinkingUI(level);
       },

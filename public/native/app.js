@@ -854,6 +854,7 @@ const settingsPanel = setupSettingsPanel({
   getWorkspaceId: () => target.workspaceId,
   configGateway: config,
   onModelConfigurationChanged: () => loadAvailableModels(),
+  onThinkingChanged: renderComposerThinking,
   runtime,
   getTarget: () => target,
   onError: showError,
@@ -3140,6 +3141,11 @@ function updateComposerModel(model) {
 }
 
 function updateComposerThinking(level) {
+  renderComposerThinking(level);
+  settingsPanel?.thinkingControl?.updateUI(level);
+}
+
+function renderComposerThinking(level) {
   currentThinkingLevel = level ?? "off";
   if (thinkingBtn) {
     const translatedLevel = t(currentThinkingLevel);
@@ -3156,8 +3162,6 @@ function updateComposerThinking(level) {
       ),
     );
   }
-  // Sync settings panel radio group
-  settingsPanel?.thinkingControl?.updateUI(level);
 }
 
 window.addEventListener("zicode:locale-changed", () => {
@@ -3283,14 +3287,7 @@ if (thinkingBtn) {
   thinkingBtn.addEventListener("click", async () => {
     const idx = THINKING_LEVELS.indexOf(currentThinkingLevel);
     const nextLevel = THINKING_LEVELS[(idx + 1) % THINKING_LEVELS.length];
-    try {
-      await runtime.request({ type: "set_thinking_level", level: nextLevel }, target, {
-        idempotencyKey: randomId(),
-      });
-      updateComposerThinking(nextLevel);
-    } catch (error) {
-      showError(error);
-    }
+    await settingsPanel.thinkingControl.setLevel(nextLevel);
   });
 }
 

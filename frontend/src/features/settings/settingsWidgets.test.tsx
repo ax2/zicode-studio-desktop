@@ -55,22 +55,47 @@ describe("settings widgets store", () => {
     window.removeEventListener("picot-update-channel-changed", dispatched);
   });
 
-  it("sets the thinking level through the runtime and syncs the UI", async () => {
-    const request = vi.fn(async () => ({}));
+  it("syncs the effective thinking level even when Pi clamps the request", async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce({ response: { success: true } })
+      .mockResolvedValueOnce({ response: { success: true, data: { thinkingLevel: "minimal" } } });
+    const target = { sceneId: "programming" };
+    const onThinkingChanged = vi.fn();
     const store = createSettingsWidgetsStore({
       runtime: { request },
-      getTarget: () => ({ sceneId: "programming" }),
+      getTarget: () => target,
+      onThinkingChanged,
       randomId: () => "id-1",
     });
-    await store.getState().setThinkingLevel("high");
+    await store.getState().setThinkingLevel("off");
     expect(request).toHaveBeenCalledWith(
-      { type: "set_thinking_level", level: "high" },
+      { type: "set_thinking_level", level: "off" },
       { sceneId: "programming" },
       { idempotencyKey: "id-1" },
     );
-    expect(store.getState().thinkingLevel).toBe("high");
+    expect(request).toHaveBeenLastCalledWith({ type: "get_state" }, target);
+    expect(onThinkingChanged).toHaveBeenCalledWith("minimal");
+    expect(store.getState().thinkingLevel).toBe("minimal");
     store.getState().updateThinkingUI("low");
     expect(store.getState().thinkingLevel).toBe("low");
+  });
+
+  it("ignores a thinking level readback after switching sessions", async () => {
+    let target = { sceneId: "programming" };
+    const request = vi.fn()
+      .mockResolvedValueOnce({ response: { success: true } })
+      .mockImplementationOnce(async () => {
+        target = { sceneId: "programming" };
+        return { response: { success: true, data: { thinkingLevel: "high" } } };
+      });
+    const onThinkingChanged = vi.fn();
+    const store = createSettingsWidgetsStore({
+      runtime: { request }, getTarget: () => target, onThinkingChanged,
+    });
+    await store.getState().setThinkingLevel("high");
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(onThinkingChanged).not.toHaveBeenCalled();
+    expect(store.getState().thinkingLevel).toBe("off");
   });
 
   it("sends the auto-compaction preference to the session runtime", async () => {

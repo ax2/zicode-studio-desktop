@@ -11,6 +11,7 @@ const STORAGE_PREFIX = "picot-settings-";
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"];
 
 export interface SettingsWidgetsOptions {
+  onThinkingChanged?: (level: string) => void;
   runtime?: {
     request(
       operation: { type: string; level?: string; enabled?: boolean },
@@ -69,6 +70,7 @@ function readToggle(key: string, defaultValue: boolean): boolean {
 export function createSettingsWidgetsStore(options: SettingsWidgetsOptions = {}) {
   const invoke = options.invoke;
   const getTarget = options.getTarget ?? (() => null);
+  let thinkingRevision = 0;
   const onError = options.onError ?? (() => {});
   const randomId = options.randomId ?? (() => `${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const confirmImpl = options.confirmImpl ?? ((message: string) => globalThis.confirm(message));
@@ -145,19 +147,35 @@ export function createSettingsWidgetsStore(options: SettingsWidgetsOptions = {})
 
     async setThinkingLevel(level) {
       const target = getTarget();
-      if (!target) {
+      if (!target || !options.runtime) {
         onError(new Error("No active session"));
         return;
       }
+      const revision = ++thinkingRevision;
+      const current = () => revision === thinkingRevision && target === getTarget();
       try {
-        await options.runtime?.request(
+        const result = await options.runtime.request(
           { type: "set_thinking_level", level },
           target,
           { idempotencyKey: randomId() },
-        );
-        get().updateThinkingUI(level);
+        ) as { response?: { success?: boolean; error?: string } };
+        if (!current()) return;
+        if (!result.response?.success) {
+          throw new Error(result.response?.error || "Could not set thinking level");
+        }
+        // Pi may clamp the requested level to the model's supported range.
+        const state = await options.runtime.request({ type: "get_state" }, target) as {
+          response?: { success?: boolean; data?: { thinkingLevel?: string }; error?: string };
+        };
+        if (!current()) return;
+        const actual = state.response?.data?.thinkingLevel;
+        if (!state.response?.success || !actual) {
+          throw new Error(state.response?.error || "Could not read thinking level");
+        }
+        set({ thinkingLevel: actual });
+        options.onThinkingChanged?.(actual);
       } catch (error) {
-        onError(error);
+        if (current()) onError(error);
       }
     },
 
