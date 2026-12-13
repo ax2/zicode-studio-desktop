@@ -992,6 +992,7 @@ export function GeneralTab({
 }) {
   const toggles = widgets((state) => state.toggles);
   const thinkingLevel = widgets((state) => state.thinkingLevel);
+  const toolsOnly = widgets((state) => state.toolsOnly);
   const taskNotifications = useTaskNotificationsState();
   const storagePersistence = useStoragePersistenceState();
   const [sessionExportState, setSessionExportState] = useState<"idle" | "busy" | "done" | "error">(
@@ -1145,9 +1146,11 @@ export function GeneralTab({
         <div className="settings-row" id="setting-thinking">
           <span className="settings-label settings-label-stack">
             <span className="settings-label-main">{t("Thinking effort")}</span>
-            <span className="settings-label-sub">{t("Reasoning depth")}</span>
+            <span className="settings-label-sub">
+              {toolsOnly ? t("Open or create an AI session in Chat to change thinking effort.") : t("Reasoning depth")}
+            </span>
           </span>
-          <ThinkingEffortControl widgets={widgets} level={thinkingLevel} />
+          {!toolsOnly && <ThinkingEffortControl widgets={widgets} level={thinkingLevel} />}
         </div>
         <div className="settings-row" id="setting-work-mode">
           <span className="settings-label">{t("Default work mode")}</span>

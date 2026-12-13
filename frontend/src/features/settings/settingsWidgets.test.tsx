@@ -55,6 +55,20 @@ describe("settings widgets store", () => {
     window.removeEventListener("picot-update-channel-changed", dispatched);
   });
 
+  it("explains how to start an AI session without sending a tool session mutation", async () => {
+    const request = vi.fn();
+    const onError = vi.fn();
+    const store = createSettingsWidgetsStore({
+      runtime: { request },
+      getTarget: () => ({ runtimeMode: "tools" }),
+      onError,
+    });
+    await store.getState().setThinkingLevel("high");
+    expect(request).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(expect.any(Error));
+    expect(store.getState().thinkingLevel).toBe("off");
+  });
+
   it("syncs the effective thinking level even when Pi clamps the request", async () => {
     const request = vi.fn()
       .mockResolvedValueOnce({ response: { success: true } })
