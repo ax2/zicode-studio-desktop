@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { notesFrontendTestFiles } from "./windows-release-test-plan.mjs";
-import { compareWindowsReleaseTestScopes, isReceiptOutsideCheckout, runFullVitest } from "./compare-windows-release-test-scopes.mjs";
+import { compareWindowsReleaseTestScopes, inspectWindowsAccountContext, isReceiptOutsideCheckout, runFullVitest } from "./compare-windows-release-test-scopes.mjs";
 
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), "studio-scope-comparison-test-"));
@@ -35,6 +36,7 @@ function dependencies({ baselineCommit, plan, targetedStatuses = ["passed", "pas
   return {
     platform: "win32",
     arch: "x64",
+    inspectAccount: () => ({ status: "verified", administratorGroupMember: false }),
     env: { GITHUB_OUTPUT: "must-not-leak" },
     observe: async ({ candidateCommit }) => ({
       baseline: { commit: baselineCommit }, plan: { ...plan, candidateCommit }, reason: "plan-recorded",
@@ -45,7 +47,7 @@ function dependencies({ baselineCommit, plan, targetedStatuses = ["passed", "pas
       return {
         status,
         reason: status === "passed" ? "targeted-tests-passed" : "targeted-tests-not-passed",
-        planSha256: input.plan ? undefined : "unused",
+        planSha256: createHash("sha256").update(JSON.stringify(input.plan)).digest("hex"),
         results: [{ passedTests: 334 }],
         elapsedMs: runIndex === 0 ? 12000 : 14000,
       };
@@ -58,10 +60,54 @@ function dependencies({ baselineCommit, plan, targetedStatuses = ["passed", "pas
   };
 }
 
+test("Windows identity probe uses the Administrators SID and fails closed when unverifiable", () => {
+  const probe = (stdout, status = 0) => inspectWindowsAccountContext({
+    platform: "win32", systemRoot: tmpdir(), spawn: () => ({ status, stdout }),
+  });
+  const everyone = '"Everyone","Well-known group","S-1-1-0","Enabled"';
+  const admin = '"Administrators","Alias","S-1-5-32-544","Group used for deny only"';
+  const standard = '"Users, local","Alias","S-1-5-32-545","Enabled"';
+  assert.deepEqual(probe([everyone, standard].join("\r\n")), { status: "verified", administratorGroupMember: false });
+  assert.deepEqual(probe([everyone, admin].join("\r\n")), { status: "verified", administratorGroupMember: true });
+  for (const result of [probe("", 1), probe(""), probe(standard), probe(everyone + "\ninvalid")]) {
+    assert.deepEqual(result, { status: "unverified", administratorGroupMember: null });
+  }
+});
+
+test("administrator timings are diagnostic only and never hide failed comparisons", async t => {
+  const context = fixture(t);
+  for (const [last, expected] of [["passed", "diagnostic"], ["failed", "failed"]]) {
+    const deps = dependencies({ ...context, targetedStatuses: ["passed", last] });
+    deps.inspectAccount = () => ({ status: "verified", administratorGroupMember: true });
+    const receipt = await compareWindowsReleaseTestScopes({ candidateCommit: context.candidateCommit, cwd: context.cwd }, deps);
+    assert.equal(receipt.status, expected);
+    assert.equal(receipt.targetedRuns.length, 2);
+    assert.equal(receipt.accountContext.administratorGroupMember, true);
+  }
+});
+
+test("comparison rejects unverified account contexts before running tests", async t => {
+  const context = fixture(t);
+  for (const [accountContext, expected] of [
+    [{ status: "verified", administratorGroupMember: null }, "account-context-unverified"],
+    [{ status: "unverified", administratorGroupMember: null }, "account-context-unverified"],
+  ]) {
+    const deps = dependencies(context);
+    let runs = 0;
+    deps.inspectAccount = () => accountContext;
+    deps.executeTargeted = deps.executeFull = () => { runs++; throw new Error("must not execute"); };
+    const receipt = await compareWindowsReleaseTestScopes({ candidateCommit: context.candidateCommit, cwd: context.cwd }, deps);
+    assert.equal(receipt.status, "failed");
+    assert.equal(receipt.reason, expected);
+    assert.deepEqual(receipt.accountContext, accountContext);
+    assert.equal(runs, 0);
+  }
+});
+
 test("records two passing targeted runs and a passing full Vitest run for the exact candidate", async t => {
   const context = fixture(t);
   const deps = dependencies(context);
-  const planHash = (await import("node:crypto")).createHash("sha256").update(JSON.stringify(context.plan)).digest("hex");
+  const planHash = createHash("sha256").update(JSON.stringify(context.plan)).digest("hex");
   deps.executeTargeted = input => ({
     status: "passed", reason: "targeted-tests-passed", planSha256: planHash,
     results: [{ passedTests: 334 }], elapsedMs: input.plan.tests[0] === "notes.frontend" ? 12000 : 0,
