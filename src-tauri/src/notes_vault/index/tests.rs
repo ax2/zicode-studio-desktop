@@ -1,0 +1,97 @@
+use super::{snippet_for, NotesVault};
+use std::fs;
+
+#[test]
+fn extracts_a_readable_snippet_around_the_query() {
+    let content = "A long note body with many words. ".repeat(4)
+        + "The unique needle lives here in the middle of the text and is surrounded by other content. "
+        + &"More trailing text after the match. ".repeat(4);
+    let snippet = snippet_for(&content, "unique needle").unwrap();
+    assert!(snippet.contains("unique needle"));
+    assert!(snippet.starts_with('…'));
+    assert!(snippet.ends_with('…'));
+    assert_eq!(snippet_for("", "needle"), None);
+    assert_eq!(snippet_for("body", ""), None);
+}
+
+#[test]
+fn unicode_snippets_keep_original_matches_after_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let plugins = root.path().join("plugins");
+    let vault = NotesVault::new(plugins.clone()).unwrap();
+    let book = vault.create_notebook("Unicode", None, None).unwrap();
+    let body = "中".repeat(60) + "🎨目标" + &"文".repeat(90);
+    vault
+        .create_note(&book.id, "混合", &body, vec![], None, None)
+        .unwrap();
+    drop(vault);
+    let vault = NotesVault::new(plugins).unwrap();
+    let result = vault
+        .list(Some(&book.id), Some("🎨目标"), None, false)
+        .unwrap();
+    assert_eq!(result.notes.len(), 1);
+    let expected = format!("…{}🎨目标{}…", "中".repeat(40), "文".repeat(80));
+    assert_eq!(result.notes[0].snippet.as_deref(), Some(expected.as_str()));
+    for prefix in ["İ", "K"] {
+        let text = prefix.repeat(150) + "Needle" + &"文".repeat(100);
+        let expected = format!("…{}Needle{}…", prefix.repeat(40), "文".repeat(80));
+        assert_eq!(snippet_for(&text, "NEEDLE"), Some(expected));
+    }
+    assert_eq!(snippet_for("İ", "i"), Some("İ".into()));
+}
+
+#[test]
+fn imports_markdown_and_rebuilds_an_index_with_corruption_diagnostics() {
+    let root = tempfile::tempdir().unwrap();
+    let vault = NotesVault::new(root.path().join("plugins")).unwrap();
+    let notebook = vault.create_notebook("Recovery", None, None).unwrap();
+    let imported = vault
+        .import_markdown(
+            &notebook.id,
+            "outside-note.md",
+            "---\ntitle: \"External note\"\ntags: [\"imported\"]\n---\n\nReadable body.",
+        )
+        .unwrap();
+    assert_eq!(imported.summary.title, "External note");
+    assert_eq!(imported.summary.tags, vec!["imported"]);
+
+    let vault_root = root
+        .path()
+        .join("plugin-data/com.zicode.notes/vaults")
+        .join(&notebook.id);
+    fs::write(
+        vault_root.join("src/content/notes/broken.md"),
+        "not frontmatter",
+    )
+    .unwrap();
+    fs::create_dir_all(vault_root.join("public/attachments/orphan")).unwrap();
+    let report = vault.rebuild_index(&notebook.id).unwrap();
+    assert_eq!(report.valid_notes, 1);
+    assert_eq!(report.invalid_files[0].file_name, "broken.md");
+    assert_eq!(report.orphan_attachment_directories, vec!["orphan"]);
+    let index = fs::read_to_string(vault_root.join(".zicode/index.json")).unwrap();
+    assert!(index.contains("External note"));
+    assert!(index.contains("broken.md"));
+    drop(vault);
+    let reopened = NotesVault::new(root.path().join("plugins")).unwrap();
+    let found = reopened
+        .list(
+            Some(&notebook.id),
+            Some("READABLE"),
+            Some("Imported"),
+            false,
+        )
+        .unwrap();
+    assert_eq!(found.notes.len(), 1);
+    assert_eq!(found.notes[0].id, imported.summary.id);
+    assert_eq!(found.notes[0].snippet.as_deref(), Some("Readable body."));
+    assert!(reopened
+        .list(Some(&notebook.id), None, None, true)
+        .unwrap()
+        .notes
+        .is_empty());
+    let rebuilt = reopened.rebuild_index(&notebook.id).unwrap();
+    assert_eq!(rebuilt.valid_notes, 1);
+    assert_eq!(rebuilt.invalid_files[0].file_name, "broken.md");
+    assert_eq!(rebuilt.orphan_attachment_directories, vec!["orphan"]);
+}

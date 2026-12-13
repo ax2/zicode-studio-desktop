@@ -1,0 +1,248 @@
+//! Search the live vault and rebuild its diagnostic index on demand.
+#[cfg(test)]
+mod tests;
+
+use super::{
+    atomic_json_write, json, now_iso, read_note_file, validate_opaque_id, NoteSummary, NotesError,
+    NotesSnapshot, NotesVault, VaultInvalidFile, VaultRebuildReport, MAX_NOTES,
+    VAULT_SCHEMA_VERSION,
+};
+use std::{collections::BTreeSet, fs};
+
+fn snippet_for(content: &str, needle: &str) -> Option<String> {
+    let needle = needle.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    let needle = needle.to_lowercase();
+    let lower = content.to_lowercase();
+    let index = lower.find(&needle)?;
+    // Lowercasing can change byte lengths and even expand one character (İ → i + dot).
+    // Map the first and last matched bytes back to whole original characters.
+    let (first, last) = if content.is_ascii() {
+        (index, index + needle.len())
+    } else {
+        let mut offset = 0;
+        let mut first = None;
+        let mut last = None;
+        for (pos, ch) in content.char_indices() {
+            offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+            if offset > index {
+                first.get_or_insert(pos);
+            }
+            if offset >= index + needle.len() {
+                last = Some(pos + ch.len_utf8());
+                break;
+            }
+        }
+        (first?, last?)
+    };
+    let start = content[..first]
+        .char_indices()
+        .rev()
+        .nth(39)
+        .map_or(0, |(pos, _)| pos);
+    let end = content[last..]
+        .char_indices()
+        .nth(80)
+        .map_or(content.len(), |(pos, _)| last + pos);
+    let mut snippet = content[start..end].trim().to_string();
+    if start > 0 {
+        snippet.insert(0, '…');
+    }
+    if end < content.len() {
+        snippet.push('…');
+    }
+    Some(snippet)
+}
+
+impl NotesVault {
+    pub fn list(
+        &self,
+        notebook_id: Option<&str>,
+        query: Option<&str>,
+        tag: Option<&str>,
+        source_only: bool,
+    ) -> Result<NotesSnapshot, NotesError> {
+        let notebooks = self.list_notebooks()?;
+        let selected = notebook_id.map(validate_opaque_id).transpose()?;
+        let query = query
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_lowercase);
+        let requested_tag = tag
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_lowercase);
+        let mut notes = Vec::new();
+        let mut tags = BTreeSet::new();
+        for notebook in &notebooks {
+            if selected.as_ref().is_some_and(|id| id != &notebook.id) {
+                continue;
+            }
+            for mut note in self.scan_notebook_notes(&notebook.id)? {
+                for candidate in &note.tags {
+                    tags.insert(candidate.clone());
+                }
+                if source_only && note.source.is_none() {
+                    continue;
+                }
+                if requested_tag.as_ref().is_some_and(|expected| {
+                    !note
+                        .tags
+                        .iter()
+                        .any(|candidate| candidate.to_lowercase() == *expected)
+                }) {
+                    continue;
+                }
+                if let Some(needle) = &query {
+                    let document = self.get_note(&notebook.id, &note.id)?;
+                    let source_url = document
+                        .summary
+                        .source
+                        .as_ref()
+                        .map(|source| source.url.as_str())
+                        .unwrap_or_default();
+                    if !format!(
+                        "{}\n{}\n{}\n{}",
+                        document.summary.title,
+                        document.summary.tags.join("\n"),
+                        document.content,
+                        source_url
+                    )
+                    .to_lowercase()
+                    .contains(needle)
+                    {
+                        continue;
+                    }
+                    note.snippet = snippet_for(&document.content, needle);
+                }
+                notes.push(note);
+                if notes.len() >= MAX_NOTES {
+                    break;
+                }
+            }
+        }
+        notes.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+        Ok(NotesSnapshot {
+            notebook_order: self.stored_notebook_order()?,
+            notebooks,
+            notes,
+            tags: tags.into_iter().collect(),
+        })
+    }
+
+    pub fn rebuild_index(&self, notebook_id: &str) -> Result<VaultRebuildReport, NotesError> {
+        let notebook_id = validate_opaque_id(notebook_id)?;
+        self.read_notebook(&notebook_id)?;
+        let vault_root = self.vault_root(&notebook_id)?;
+        let notes_directory = vault_root.join("src").join("content").join("notes");
+        fs::create_dir_all(&notes_directory)
+            .map_err(|_| NotesError::new("storage_unavailable", "Cannot repair notes directory"))?;
+        let mut summaries = Vec::new();
+        let mut invalid_files = Vec::new();
+        for entry in fs::read_dir(&notes_directory)
+            .map_err(|_| NotesError::new("storage_unavailable", "Cannot scan notes directory"))?
+            .flatten()
+            .take(MAX_NOTES + 1)
+        {
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            if entry.path().extension().and_then(|value| value.to_str()) != Some("md") {
+                continue;
+            }
+            match read_note_file(&entry.path(), &notebook_id) {
+                Ok(note) => summaries.push(note.summary),
+                Err(error) => invalid_files.push(VaultInvalidFile {
+                    file_name,
+                    error: error.message,
+                }),
+            }
+        }
+        summaries.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+        let valid_note_ids = summaries
+            .iter()
+            .map(|summary| summary.id.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut orphan_attachment_directories = Vec::new();
+        let attachment_root = vault_root.join("public").join("attachments");
+        fs::create_dir_all(&attachment_root).map_err(|_| {
+            NotesError::new("storage_unavailable", "Cannot repair attachment directory")
+        })?;
+        for entry in fs::read_dir(&attachment_root)
+            .map_err(|_| NotesError::new("storage_unavailable", "Cannot scan attachments"))?
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if entry.path().is_dir() && !valid_note_ids.contains(name.as_str()) {
+                orphan_attachment_directories.push(name);
+            }
+        }
+        let rebuilt_at = now_iso();
+        atomic_json_write(
+            &vault_root.join(".zicode").join("index.json"),
+            &json!({
+                "schemaVersion": VAULT_SCHEMA_VERSION,
+                "rebuiltAt": rebuilt_at,
+                "notes": &summaries,
+                "invalidFiles": &invalid_files,
+                "orphanAttachmentDirectories": &orphan_attachment_directories,
+            }),
+        )?;
+        Ok(VaultRebuildReport {
+            notebook_id,
+            valid_notes: summaries.len(),
+            invalid_files,
+            orphan_attachment_directories,
+            rebuilt_at,
+        })
+    }
+
+    pub fn find_source_duplicate(
+        &self,
+        content_hash: &str,
+    ) -> Result<Option<NoteSummary>, NotesError> {
+        for notebook in self.list_notebooks()? {
+            if let Some(note) = self
+                .scan_notebook_notes(&notebook.id)?
+                .into_iter()
+                .find(|note| {
+                    note.source
+                        .as_ref()
+                        .is_some_and(|source| source.content_hash == content_hash)
+                })
+            {
+                return Ok(Some(note));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn scan_notebook_notes(
+        &self,
+        notebook_id: &str,
+    ) -> Result<Vec<NoteSummary>, NotesError> {
+        let directory = self
+            .vault_root(notebook_id)?
+            .join("src")
+            .join("content")
+            .join("notes");
+        let entries = fs::read_dir(directory)
+            .map_err(|_| NotesError::new("vault_corrupt", "Notebook notes directory is missing"))?;
+        let mut notes = Vec::new();
+        for entry in entries.flatten().take(MAX_NOTES + 1) {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_file()
+                || file_type.is_symlink()
+                || entry.path().extension().and_then(|value| value.to_str()) != Some("md")
+            {
+                continue;
+            }
+            if let Ok(note) = read_note_file(&entry.path(), notebook_id) {
+                notes.push(note.summary);
+            }
+        }
+        Ok(notes)
+    }
+}

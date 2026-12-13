@@ -220,7 +220,16 @@ version check. Saving still compares the bytes on disk again before writing,
 and moves still commit through the existing transaction. The tests in
 `notes_vault/entries/tests.rs` (167 lines) cover reopening, source metadata,
 stale versions and the change log. The facade dropped from 1,618 to 1,308
-lines; it still owns listing, indexing, shared types and cross-module tests.
+lines.
+
+After the Unicode snippet fix (#1401), the #778 step based on `ddf423cd`
+moved live listing, snippet generation, source deduplication and diagnostic
+index rebuilding into `notes_vault/index.rs` (248 lines). Search still reads
+the vault directly; the diagnostic index is not a cache for search.
+`notes_vault/index/tests.rs` (97 lines) covers Unicode matches and reopening
+a vault with a malformed note and an orphan attachment directory. The facade
+dropped from 1,362 to 1,057 lines. Shared types, validation, Markdown import,
+Astro publishing and cross-module tests remain there.
 
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
 The loopback model gateway and its streaming response handling live in
