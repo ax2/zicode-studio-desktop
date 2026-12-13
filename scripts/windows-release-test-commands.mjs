@@ -28,11 +28,25 @@ function frontendCount(cwd, reportPath, files) {
 }
 
 function rustCount(stdout, exact) {
-  const summaries = [...stdout.matchAll(/^test result: ok\. (\d+) passed; 0 failed; \d+ ignored;/gm)];
+  // Both fixed commands use a single binary and libtest's pretty output.
+  const lines = stdout.split(/\r?\n/);
+  const summaries = lines.filter(line => line.startsWith("test result:"));
   if (summaries.length !== 1) return 0;
-  const count = Number(summaries[0][1]);
-  if (exact && (count !== 1 || !stdout.split(/\r?\n/).includes(`test ${exact} ... ok`))) return 0;
-  return count;
+  const summary = /^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;/.exec(summaries[0]);
+  if (!summary) return 0;
+  const passed = Number(summary[1]);
+  const ignored = Number(summary[2]);
+  if (exact && (passed !== 1 || ignored !== 0)) return 0;
+  const names = new Set();
+  let successes = 0;
+  for (const line of lines) {
+    if (!line.startsWith("test ") || line === summaries[0]) continue;
+    const row = /^test (blog_workspace::\S+) \.\.\. (ok|ignored(?:, .*)?)$/.exec(line);
+    if (!row || names.has(row[1]) || (exact && row[1] !== exact)) return 0;
+    names.add(row[1]);
+    if (row[2] === "ok") successes++;
+  }
+  return successes === passed && names.size === passed + ignored ? passed : 0;
 }
 
 function frontendCommand(files) {
