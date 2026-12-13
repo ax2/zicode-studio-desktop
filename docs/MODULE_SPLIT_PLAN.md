@@ -181,8 +181,7 @@ Folder, external file, and single Markdown imports live in `host_server/notes_im
 Their isolated Host preview and confirmation test lives next to those routes.
 Web capture and preview share `host_server/notes_capture_routes.rs`, including the
 Notes network grant and workspace-scoped duplicate check. Its `source.rs` owns
-URL validation, redirect and response limits, and Markdown extraction. The shared
-Notes storage grant and error mapping stay in the Host facade.
+URL validation, redirect and response limits, and Markdown extraction.
 
 This [#778](https://github.com/ax2/zicode-studio-desktop/issues/778) step reduced
 `host_server.rs` from 7,088 lines at `ba0327eb` to 6,379. The web routes occupy
@@ -192,6 +191,21 @@ listener setup, route composition and cross-domain tests. Keep extracting by
 request family. The Notes vault now checks its sync module for dead code in
 production builds. The sync repository uses both transaction paths, with and
 without a new baseline.
+
+The next [#778](https://github.com/ax2/zicode-studio-desktop/issues/778) step
+at `bb97bfb8` moved the shared scene and storage grant, workspace query and
+HTTP error mapping to `host_server/notes_storage.rs` (69 lines). The Host
+facade now has 6,320 lines. The attachment routes retain their 8 MiB request
+limit. An isolated HTTP test alongside the routes checks the 5 MiB decoded
+limit, workspace isolation, response headers and the effect of revoking storage.
+
+`notes_vault/attachments.rs` now owns attachment validation, storage and
+retrieval (91 to 181 lines). Uploads, imports and reads share a single table
+of canonical extensions and MIME types. Uploading a JPEG accepts `.jpeg`,
+while saved attachment IDs still require `.jpg`. Backup and trash round trips
+live in `notes_vault/attachments/tests.rs`. This reduced `notes_vault.rs`
+from 2,213 to 2,011 lines. Notebook operations, indexing and their integration
+tests remain candidates for later extraction.
 
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
 The loopback model gateway and its streaming response handling live in

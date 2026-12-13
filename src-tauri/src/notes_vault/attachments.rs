@@ -1,10 +1,12 @@
-//! Storage and retrieval of note attachments.
+//! Validation, storage and retrieval of note attachments.
+#[cfg(test)]
+mod tests;
 
 use super::{
-    atomic_write, attachment_mime_from_name, validate_attachment, validate_attachment_id,
-    validate_opaque_id, AttachmentDescriptor, NotesError, NotesVault, MAX_ATTACHMENT_BYTES,
+    atomic_write, validate_opaque_id, AttachmentDescriptor, NotesError, NotesVault,
+    MAX_ATTACHMENT_BYTES,
 };
-use std::fs;
+use std::{fs, path::Path};
 use uuid::Uuid;
 
 impl NotesVault {
@@ -88,4 +90,92 @@ impl NotesVault {
             .map_err(|_| NotesError::new("storage_unavailable", "Cannot read attachment"))?;
         Ok((bytes, mime.to_string()))
     }
+}
+
+fn validate_attachment(
+    file_name: &str,
+    mime_type: &str,
+) -> Result<(&'static str, &'static str, bool), NotesError> {
+    if file_name.trim().is_empty()
+        || file_name.chars().count() > 255
+        || file_name.chars().any(char::is_control)
+    {
+        return Err(NotesError::new(
+            "invalid_parameters",
+            "Attachment filename is invalid",
+        ));
+    }
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    // Uploads accept JPEG's long extension, but stored identifiers use only the canonical suffix.
+    let descriptor = attachment_type(if extension == "jpeg" {
+        "jpg"
+    } else {
+        &extension
+    })?;
+    let supplied = mime_type.trim().to_ascii_lowercase();
+    if !supplied.is_empty()
+        && supplied != "application/octet-stream"
+        && supplied != descriptor.1
+        && !(descriptor.0 == "md" && supplied == "text/plain")
+        && !(descriptor.0 == "csv" && supplied == "application/vnd.ms-excel")
+    {
+        return Err(NotesError::new(
+            "invalid_parameters",
+            "Attachment MIME type does not match its extension",
+        ));
+    }
+    Ok(descriptor)
+}
+
+pub(super) fn validate_attachment_id(value: &str) -> Result<String, NotesError> {
+    let (uuid, extension) = value
+        .rsplit_once('.')
+        .ok_or_else(|| NotesError::new("invalid_parameters", "Invalid attachment ID"))?;
+    let uuid = Uuid::parse_str(uuid)
+        .map_err(|_| NotesError::new("invalid_parameters", "Invalid attachment ID"))?;
+    attachment_mime_from_extension(extension)?;
+    let canonical = format!("{}.{}", uuid, extension.to_ascii_lowercase());
+    if canonical != value {
+        return Err(NotesError::new(
+            "invalid_parameters",
+            "Invalid attachment ID",
+        ));
+    }
+    Ok(canonical)
+}
+
+pub(super) fn attachment_mime_from_name(value: &str) -> Result<&'static str, NotesError> {
+    let extension = Path::new(value)
+        .extension()
+        .and_then(|candidate| candidate.to_str())
+        .unwrap_or_default();
+    attachment_mime_from_extension(extension)
+}
+
+pub(super) fn attachment_mime_from_extension(extension: &str) -> Result<&'static str, NotesError> {
+    Ok(attachment_type(extension)?.1)
+}
+
+fn attachment_type(extension: &str) -> Result<(&'static str, &'static str, bool), NotesError> {
+    Ok(match extension {
+        "png" => ("png", "image/png", true),
+        "jpg" => ("jpg", "image/jpeg", true),
+        "gif" => ("gif", "image/gif", true),
+        "webp" => ("webp", "image/webp", true),
+        "pdf" => ("pdf", "application/pdf", false),
+        "txt" => ("txt", "text/plain", false),
+        "md" => ("md", "text/markdown", false),
+        "csv" => ("csv", "text/csv", false),
+        "json" => ("json", "application/json", false),
+        _ => {
+            return Err(NotesError::new(
+                "invalid_parameters",
+                "Attachment type is not allowed",
+            ))
+        }
+    })
 }

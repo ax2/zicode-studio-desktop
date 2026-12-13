@@ -60,6 +60,7 @@ mod notes_backup_routes;
 mod notes_capture_routes;
 mod notes_query_routes;
 mod notes_shortcut_routes;
+mod notes_storage;
 mod notes_trash_routes;
 mod notes_create;
 mod notes_entry_routes;
@@ -122,6 +123,7 @@ mod websocket_session;
 mod workspace_git_queries;
 use http_access::desktop_http_token_authorized;
 use model_tools_http::{model_tool_catalog, summarize_note, translate_http};
+use notes_storage::{ensure_notes_authorized, notes_api_error, notes_unavailable, ExportAllNotesQuery};
 use watch_routes::{
     add_watch_http, check_watch_http, list_watch_http, remove_watch_http, update_watch_http,
 };
@@ -1872,13 +1874,6 @@ struct PluginToolInvokeRequest {
     capture_result: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ExportAllNotesQuery {
-    workspace_id: String,
-    scene_id: String,
-}
-
 async fn import_document_http(
     State(state): State<Arc<HostState>>,
     Json(request): Json<Value>,
@@ -3571,39 +3566,6 @@ async fn exchange_pairing(
     }))
 }
 
-fn ensure_notes_authorized(
-    state: &HostState,
-    scene_id: &str,
-    _write: bool,
-) -> Result<(), (StatusCode, Json<Value>)> {
-    let registry = state.plugins.lock().map_err(|_| {
-        plugin_api_error(StatusCode::SERVICE_UNAVAILABLE, "registry_unavailable", "")
-    })?;
-    let notes = registry
-        .execution_plugin(scene_id, "com.zicode.notes")
-        .filter(|plugin| plugin.enabled)
-        .ok_or_else(|| {
-            plugin_api_error(
-                StatusCode::FORBIDDEN,
-                "plugin_not_enabled",
-                "Notes is not enabled in this scene",
-            )
-        })?;
-    if !notes
-        .permission_grants
-        .get("storage.plugin")
-        .copied()
-        .unwrap_or(false)
-    {
-        return Err(plugin_api_error(
-            StatusCode::FORBIDDEN,
-            "permission_denied",
-            "Notes storage permission is not granted",
-        ));
-    }
-    Ok(())
-}
-
 fn idphoto_permission_revision(
     state: &HostState,
     scene_id: &str,
@@ -3764,13 +3726,6 @@ fn ensure_ocr_authorized(
     Ok(())
 }
 
-fn notes_unavailable() -> (StatusCode, Json<Value>) {
-    notes_api_error(NotesError {
-        code: "storage_unavailable",
-        message: "Notes vault is unavailable".into(),
-    })
-}
-
 fn artifacts_unavailable() -> (StatusCode, Json<Value>) {
     artifacts_api_error(ArtifactError::new(
         "storage_unavailable",
@@ -3784,20 +3739,6 @@ fn artifacts_api_error(error: ArtifactError) -> (StatusCode, Json<Value>) {
         "artifact_not_found" => StatusCode::NOT_FOUND,
         "version_conflict" => StatusCode::CONFLICT,
         "payload_too_large" | "quota_exceeded" => StatusCode::PAYLOAD_TOO_LARGE,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
-    };
-    plugin_api_error(status, error.code, &error.message)
-}
-
-fn notes_api_error(error: NotesError) -> (StatusCode, Json<Value>) {
-    let status = match error.code {
-        "invalid_parameters" => StatusCode::BAD_REQUEST,
-        "notebook_not_found" | "note_not_found" | "attachment_not_found" => StatusCode::NOT_FOUND,
-        "version_conflict" | "conflict" | "notes_storage_busy" | "notebook_order_changed" => StatusCode::CONFLICT,
-        "payload_too_large" | "quota_exceeded" => StatusCode::PAYLOAD_TOO_LARGE,
-        "permission_denied" => StatusCode::FORBIDDEN,
-        "capture_blocked" => StatusCode::FORBIDDEN,
-        "capture_failed" => StatusCode::BAD_GATEWAY,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     plugin_api_error(status, error.code, &error.message)
