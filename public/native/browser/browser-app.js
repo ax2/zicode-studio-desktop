@@ -98,7 +98,12 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     if (status.textContent !== text) status.textContent = text;
   };
   const setStatus = message => { statusMessage = message; paintStatus(); };
-  const report = error => setStatus(String(error?.message ?? error));
+  const report = error => {
+    const message = String(error?.message ?? error);
+    setStatus(message === "Browser navigation blocked"
+      ? t("Studio blocked this address. Use a public HTTP or HTTPS address.")
+      : message);
+  };
   const run = work => Promise.resolve().then(work).catch(report);
   function chooseStartupMode(mode) {
     if (!savedStartupMode || (mode !== "browser" && mode !== "workspace")) return;
