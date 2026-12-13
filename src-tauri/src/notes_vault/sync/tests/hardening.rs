@@ -51,7 +51,12 @@ fn unknown_notebook_metadata_is_rejected_without_discarding_fields() {
 
 #[test]
 fn committed_recovery_preserves_a_new_external_edit() {
-    let fixture = Fixture::new();
+    check_committed_edit(false);
+    check_committed_edit(true);
+}
+
+fn check_committed_edit(reopen: bool) {
+    let mut fixture = Fixture::new();
     let book = fixture.book();
     let note = fixture.note(&book.id);
     fs::create_dir_all(fixture.vault.vault_root(&book.id).unwrap().join(".trash")).unwrap();
@@ -78,6 +83,9 @@ fn committed_recovery_preserves_a_new_external_edit() {
         .unwrap()
         .replace("remote change", "new external edit");
     fs::write(&path, edited.as_bytes()).unwrap();
+    if reopen {
+        fixture.restart();
+    }
     let captured = fixture.vault.capture_sync().unwrap();
     assert!(String::from_utf8(
         captured.records[&format!("note/{}/{}", book.id, note.summary.id)].clone()
@@ -89,9 +97,10 @@ fn committed_recovery_preserves_a_new_external_edit() {
 
 #[test]
 fn uncommitted_recovery_preserves_unexpected_edits_and_original_backup() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
     let book = fixture.book();
     let note = fixture.note(&book.id);
+    let original = fs::read(fixture.vault.note_path(&book.id, &note.summary.id).unwrap()).unwrap();
     fs::create_dir_all(fixture.vault.vault_root(&book.id).unwrap().join(".trash")).unwrap();
     let before = fixture.vault.capture_sync().unwrap();
     let mut desired = before.records.clone();
@@ -117,8 +126,17 @@ fn uncommitted_recovery_preserves_unexpected_edits_and_original_backup() {
         .unwrap()
         .replace("remote version", "keep external edit");
     fs::write(&path, edited.as_bytes()).unwrap();
-    assert!(fixture.vault.capture_sync().is_err());
-    let stage = fs::read_dir(fixture.vault.vaults_dir().join(JOURNALS))
+    assert_eq!(
+        fixture.vault.capture_sync().err().unwrap().code,
+        "sync_recovery_required"
+    );
+    // A second recovery attempt at workspace open must retain both versions.
+    let journals = fixture.vault.vaults_dir().join(JOURNALS);
+    assert_eq!(
+        fixture.try_restart().unwrap_err().code,
+        "sync_recovery_required"
+    );
+    let stage = fs::read_dir(journals)
         .unwrap()
         .next()
         .unwrap()
@@ -135,12 +153,12 @@ fn uncommitted_recovery_preserves_unexpected_edits_and_original_backup() {
         .unwrap(),
         edited.as_bytes()
     );
-    assert!(stage
+    let backup = stage
         .join("old")
         .join(&book.id)
         .join("1")
-        .join(format!("{}.md", note.summary.id))
-        .is_file());
+        .join(format!("{}.md", note.summary.id));
+    assert_eq!(fs::read(backup).unwrap(), original);
 }
 
 #[cfg(windows)]

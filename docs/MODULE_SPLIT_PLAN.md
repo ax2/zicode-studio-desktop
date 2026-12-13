@@ -238,6 +238,14 @@ character limits from UTF-8 byte limits and check the reopened vault after
 rejected writes. The facade dropped from 1,057 to 946 lines. Shared types,
 Markdown import, Astro publishing and cross-module tests remain there.
 
+At `d11d2d73`, #778 separated synchronization recovery from installation.
+`notes_vault/sync/transaction.rs` (534 to 315 lines) keeps preparation,
+installation, backup verification and the durable commit. Its 229-line
+`transaction/recovery.rs` owns journal validation, rollback, completion
+and cleanup. The existing `transaction::recover` entry is shared by sync
+and workspace open. Tests cover external edits on both sides of commit,
+including another attempt to open a workspace after rollback stops.
+
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
 The loopback model gateway and its streaming response handling live in
 `host_server/model_gateway_http.rs`.

@@ -43,10 +43,13 @@ impl Fixture {
             .unwrap()
     }
     fn restart(&mut self) {
-        let base = NotesVault::new(self.root.join("plugins")).unwrap();
-        let temporary = std::mem::replace(&mut self.vault, base.clone());
-        drop(temporary);
-        self.vault = base.scoped(&self.workspace_id).unwrap();
+        self.try_restart().unwrap();
+    }
+    fn try_restart(&mut self) -> Result<(), NotesError> {
+        // Drop the scoped handle and its storage lock before reopening.
+        self.vault = NotesVault::new(self.root.join("plugins")).unwrap();
+        self.vault = self.vault.scoped(&self.workspace_id)?;
+        Ok(())
     }
 }
 impl Drop for Fixture {
