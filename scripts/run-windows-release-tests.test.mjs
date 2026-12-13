@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runWindowsReleaseTestCommand } from "./windows-release-test-commands.mjs";
 import { runWindowsReleaseTestTrial } from "./run-windows-release-test-trial.mjs";
 import { runWindowsReleaseTests } from "./run-windows-release-tests.mjs";
 import { compareWindowsReleaseTestScopes } from "./compare-windows-release-test-scopes.mjs";
@@ -65,7 +66,8 @@ function fixture(t, module = "blog") {
       calls.push({ executable, args, options });
       const output = args.find(arg => arg.startsWith(outputFileOption));
       if (output) writeFrontendReport(output.slice(outputFileOption.length), cwd, frontendFiles);
-      const stdout = args.includes(astro) ? `test ${astro} ... ok\n${success}` : success;
+      const name = args.includes(astro) ? astro : "blog_workspace::tests::fixture";
+      const stdout = `test ${name} ... ok\n${success}`;
       return spawnSync(process.execPath, ["-e", "console.log(process.argv[1])", stdout], {
         cwd, encoding: "utf8", windowsHide: true,
       });
@@ -315,6 +317,27 @@ test("zero tests, a missing frontend file result and an unavailable Astro fixtur
   ]);
   assert.equal(receipt.rustTestThreads, "3");
   assert.equal(receipt.recommendedMode, "full");
+});
+
+test("Rust and Astro receipts require unique in-scope pretty results matching one summary", () => {
+  const run = (stdout, id = "blog.rust") => runWindowsReleaseTestCommand(id, {
+    env: { ZICODE_BLOG_OWNED_ASTRO_TOOLCHAIN: "fixture" },
+    spawn: () => ({ status: 0, stdout }), log: () => {},
+  });
+  const ok = "test blog_workspace::tests::loads ... ok";
+  const ignored = `test ${astro} ... ignored, requires the pinned Windows offline Astro toolchain`;
+  const mixed = success.replace("0 ignored", "1 ignored");
+  assert.equal(run([ok, ignored, mixed].join("\r\n")).passedTests, 1);
+  for (const rows of [
+    [success], [ok, mixed], [ok, ignored, success], [ok, success, "test result: FAILED."],
+    [ok, ok, success.replace("1 passed", "2 passed")],
+    ["test another::loads ... ok", success], [ok, "test blog_workspace::tests::writes ... FAILED", success],
+  ]) assert.equal(run(rows.join("\n")).reason, "incomplete-test-result");
+  const native = `test ${astro} ... ok`;
+  assert.equal(run([native, success].join("\n"), ids[2]).passedTests, 1);
+  for (const rows of [[ok, success], [native, ok, success], [native, ignored, mixed]]) {
+    assert.equal(run(rows.join("\n"), ids[2]).reason, "incomplete-test-result");
+  }
 });
 
 test("preserves failure codes and rejects zero-exit Astro output without the exact native test", t => {
