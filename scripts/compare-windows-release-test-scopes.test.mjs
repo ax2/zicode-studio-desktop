@@ -8,6 +8,10 @@ import { test } from "node:test";
 import { notesFrontendTestFiles } from "./windows-release-test-plan.mjs";
 import { compareWindowsReleaseTestScopes, inspectWindowsAccountContext, isReceiptOutsideCheckout, runFullVitest } from "./compare-windows-release-test-scopes.mjs";
 
+function notesCounts() {
+  return Object.fromEntries(notesFrontendTestFiles.map((file, i) => [file, i ? 1 : 335 - notesFrontendTestFiles.length]));
+}
+
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), "studio-scope-comparison-test-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -48,13 +52,14 @@ function dependencies({ baselineCommit, plan, targetedStatuses = ["passed", "pas
         status,
         reason: status === "passed" ? "targeted-tests-passed" : "targeted-tests-not-passed",
         planSha256: createHash("sha256").update(JSON.stringify(input.plan)).digest("hex"),
-        results: [{ passedTests: 334 }],
+        results: [{ passedTests: 334, passedTestsByFile: notesCounts() }],
         elapsedMs: runIndex === 0 ? 12000 : 14000,
       };
     },
     executeFull: () => {
       mutate?.();
       return { status: fullStatus, reportSuccess: fullStatus === "passed", failedFileNames: [],
+        passedTestsByFile: notesCounts(),
         passedFileNames: notesFrontendTestFiles, elapsedMs: 210000, testFiles: 620, passedTests: 4480 };
     },
   };
@@ -110,7 +115,7 @@ test("records two passing targeted runs and a passing full Vitest run for the ex
   const planHash = createHash("sha256").update(JSON.stringify(context.plan)).digest("hex");
   deps.executeTargeted = input => ({
     status: "passed", reason: "targeted-tests-passed", planSha256: planHash,
-    results: [{ passedTests: 334 }], elapsedMs: input.plan.tests[0] === "notes.frontend" ? 12000 : 0,
+    results: [{ passedTests: 334, passedTestsByFile: notesCounts() }], elapsedMs: input.plan.tests[0] === "notes.frontend" ? 12000 : 0,
   });
   let runs = 0;
   const original = deps.executeTargeted;
@@ -131,7 +136,25 @@ test("records two passing targeted runs and a passing full Vitest run for the ex
   assert.deepEqual(receipt.comparison.targetedTestFiles, notesFrontendTestFiles);
   assert.deepEqual(receipt.comparison.missingTargetedFiles, []);
 
+  assert.equal(receipt.comparison.fullSelectedPassedTests, 334);
   const full = deps.executeFull();
+  for (const delta of [-1, 1]) {
+    runs = 0;
+    const passedTestsByFile = { ...full.passedTestsByFile };
+    passedTestsByFile[notesFrontendTestFiles[0]] += delta;
+    deps.executeFull = () => ({ ...full, passedTestsByFile });
+    const mismatch = await compareWindowsReleaseTestScopes(context, deps);
+    assert.equal(mismatch.status, "failed");
+    assert.equal(mismatch.comparison.fullSelectedPassedTests, 334 + delta);
+  }
+  runs = 0;
+  const swapped = notesCounts();
+  swapped[notesFrontendTestFiles[0]]--;
+  swapped[notesFrontendTestFiles[1]]++;
+  deps.executeFull = () => ({ ...full, passedTestsByFile: swapped });
+  const shifted = await compareWindowsReleaseTestScopes(context, deps);
+  assert.equal(shifted.status, "failed");
+  assert.deepEqual(shifted.comparison.mismatchedFiles, notesFrontendTestFiles.slice(0, 2));
   runs = 0;
   deps.executeFull = () => ({ ...full, passedFileNames: notesFrontendTestFiles.slice(1) });
   const missing = await compareWindowsReleaseTestScopes(context, deps);
@@ -215,7 +238,19 @@ test("full Vitest counts skipped files and tests while rejecting an all-skipped 
   assert.deepEqual(mixed.passedFileNames, ["notes.test.tsx"]);
   assert.deepEqual(mixed.skippedFileNames, ["optional.test.tsx"]);
   assert.equal(mixed.passedTests, 1);
+  assert.deepEqual(mixed.passedTestsByFile, { "notes.test.tsx": 1 });
   assert.equal(mixed.skippedTests, 3);
+
+  const duplicate = runFullVitest({ cwd, env: {}, spawn: (_exe, args) => {
+    const output = args.find(arg => arg.startsWith("--outputFile.json="));
+    const file = report.testResults[0];
+    writeFileSync(output.slice("--outputFile.json=".length), JSON.stringify({
+      success: true, testResults: [file, { ...file, name: join(cwd, "NOTES.test.tsx") }],
+    }));
+    return child();
+  } });
+  assert.equal(duplicate.status, "failed");
+  assert.equal(duplicate.reason, "incomplete-test-result");
 
   const allSkipped = runFullVitest({ cwd, env: {}, spawn: (_exe, args) => {
     const output = args.find(arg => arg.startsWith("--outputFile.json="));

@@ -172,6 +172,7 @@ test("scope comparison carries the release sparse checkout policy into both targ
       observe: async () => ({ baseline: { commit: baseline }, plan }),
       executeTargeted: input => run(input),
       executeFull: () => ({ status: "passed", reportSuccess: true, testFiles: 50, passedTests: 90,
+        passedTestsByFile: Object.fromEntries(notesFrontendTestFiles.map(file => [file, 1])),
         passedFileNames: notesFrontendTestFiles, failedFileNames: [] }),
     },
   );

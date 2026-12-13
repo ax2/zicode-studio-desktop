@@ -24,7 +24,11 @@ function frontendCount(cwd, reportPath, files) {
     file.status === "passed" ? file.assertionResults.filter(test => test?.status === "passed").length : 0,
   ]));
   const counts = files.map(file => passedByFile.get(resolve(cwd, file).toLowerCase()));
-  return counts.every(count => count > 0) ? counts.reduce((total, count) => total + count, 0) : 0;
+  if (!counts.every(count => count > 0)) return 0;
+  return {
+    passedTests: counts.reduce((total, count) => total + count, 0),
+    passedTestsByFile: Object.fromEntries(files.map((file, i) => [file, counts[i]])),
+  };
 }
 
 function rustCount(stdout, exact) {
@@ -108,9 +112,10 @@ export function runWindowsReleaseTestCommand(id, { cwd, env, spawn = spawnSync, 
       return result("failed", child.error.code === "ENOENT" ? "command-unavailable" : "command-error");
     }
     if (child.status !== 0) return result("failed", "command-failed", child.status, child.signal);
-    const passedTests = command.count(cwd, reportPath, child.stdout ?? "");
-    return passedTests > 0
-      ? result("passed", "tests-passed", 0, null, passedTests)
+    const counts = command.count(cwd, reportPath, child.stdout ?? "");
+    if (command.report && counts) return { ...result("passed", "tests-passed", 0), ...counts };
+    return counts > 0
+      ? result("passed", "tests-passed", 0, null, counts)
       : result("failed", "incomplete-test-result", 0);
   } catch {
     return result("failed", "test-execution-or-report-error");
