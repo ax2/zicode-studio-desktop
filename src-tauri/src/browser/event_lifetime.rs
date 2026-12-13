@@ -5,6 +5,41 @@ use std::sync::{
     Arc,
 };
 pub(super) type Emit = Arc<dyn Fn(EngineEvent) + Send + Sync>;
+
+// SourceChanged may precede DocumentTitleChanged on a same-document traversal.
+// Bind just the next title to this controller's visit, never to the latest URL.
+#[derive(Default)]
+pub(super) struct RouteTitle(Option<(std::time::Instant, super::VisitId)>);
+
+impl RouteTitle {
+    pub fn observe(&mut self, event: &mut EngineEvent) {
+        match event {
+            EngineEvent::Visited {
+                same_document: true,
+                visit,
+                ..
+            } => {
+                let id = super::VisitId::default();
+                self.0 = Some((std::time::Instant::now(), id.clone()));
+                *visit = Some(id);
+            }
+            EngineEvent::Title { visit, .. } => {
+                // Later changes such as notification badges aren't navigation titles.
+                if let Some((at, id)) = self.0.take() {
+                    if at.elapsed() < std::time::Duration::from_secs(1) {
+                        *visit = Some(id);
+                    }
+                }
+            }
+            EngineEvent::Visited { .. }
+            | EngineEvent::NavigationStarted { .. }
+            | EngineEvent::Loading {
+                finished: false, ..
+            } => self.0 = None,
+            _ => {}
+        }
+    }
+}
 pub(super) struct EventLifetime {
     live: Arc<AtomicBool>,
     emit: Emit,
@@ -59,8 +94,33 @@ mod tests {
         EngineEvent::Title {
             tab: "same-restored-id".into(),
             title: value.into(),
+            visit: None,
         }
     }
+    #[test]
+    fn route_title_is_one_shot_and_invalidated_by_navigation() {
+        let mut route = RouteTitle::default();
+        let mut visit = EngineEvent::Visited {
+            tab: "tab".into(),
+            url: "https://example.org/a".into(),
+            title: "old".into(),
+            same_document: true,
+            transient: false,
+            visit: None,
+        };
+        route.observe(&mut visit);
+        let mut first = title("new");
+        route.observe(&mut first);
+        assert!(matches!(first, EngineEvent::Title { visit: Some(_), .. }));
+        let mut late = title("badge");
+        route.observe(&mut late);
+        assert!(matches!(late, EngineEvent::Title { visit: None, .. }));
+        route.observe(&mut visit);
+        route.observe(&mut EngineEvent::NavigationStarted { tab: "tab".into() });
+        route.observe(&mut late);
+        assert!(matches!(late, EngineEvent::Title { visit: None, .. }));
+    }
+
     #[test]
     fn retired_page_cannot_update_recreated_identity() {
         let received = Arc::new(Mutex::new(Vec::new()));

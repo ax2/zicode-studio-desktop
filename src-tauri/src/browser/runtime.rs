@@ -272,12 +272,21 @@ pub(super) fn execute_with_local_pdf(
                                 }
                             });
                         }
-                        if let super::engine::EngineEvent::Visited { url, title, transient: false, .. } = &event {
+                        let history_failure = || {
                             let error_app = app.clone(); let error_owner = owner.clone();
-                            let failed = move |_error: String| { let _ = error_app.emit_to(tauri::EventTarget::webview_window(&error_owner), "zicode:browser-event", json!({"kind":"historyFailed"})); };
-                            if super::history_worker::record(owner.clone(), url.clone(), title.clone(), failed).is_err() {
-                                let _ = app.emit_to(tauri::EventTarget::webview_window(&owner), "zicode:browser-event", json!({"kind":"historyFailed"}));
+                            move |_error: String| {
+                                let _ = error_app.emit_to(tauri::EventTarget::webview_window(&error_owner), "zicode:browser-event", json!({"kind":"historyFailed"}));
                             }
+                        };
+                        let queued = match &event {
+                            super::engine::EngineEvent::Visited { url, title, visit, transient: false, .. } =>
+                                super::history_worker::record(owner.clone(), url.clone(), title.clone(), visit.clone(), history_failure()),
+                            super::engine::EngineEvent::Title { title, visit: Some(id), .. } =>
+                                super::history_worker::retitle(owner.clone(), id.clone(), title.clone(), history_failure()),
+                            _ => Ok(()),
+                        };
+                        if let Err(error) = queued {
+                            history_failure()(error);
                         }
                         if let super::engine::EngineEvent::DownloadChanged { download } = &event {
                             let error_app = app.clone(); let error_owner = owner.clone();

@@ -47,6 +47,8 @@ use wry::{
     Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
 };
 
+pub(super) type VisitId = Arc<std::sync::OnceLock<i64>>;
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(super) enum EngineEvent {
@@ -72,10 +74,14 @@ pub(super) enum EngineEvent {
         same_document: bool,
         #[serde(skip)]
         transient: bool,
+        #[serde(skip)]
+        visit: Option<VisitId>,
     },
     Title {
         tab: String,
         title: String,
+        #[serde(skip)]
+        visit: Option<VisitId>,
     },
     Loading {
         tab: String,
@@ -281,8 +287,12 @@ impl NativeBrowserEngine {
         let pdf_navigation = local_pdf_url.clone();
         let transient = opener.is_some() || local_pdf_bytes > 0;
         let shared_emit = self.emit.clone();
+        let route = std::sync::Mutex::new(event_lifetime::RouteTitle::default());
         let (events, tab_emit) = event_lifetime::EventLifetime::new(Arc::new(move |mut event| {
             if let EngineEvent::Visited { transient: value, .. } = &mut event { *value = transient; }
+            if !transient {
+                if let Ok(mut route) = route.lock() { route.observe(&mut event); }
+            }
             shared_emit(event);
         }));
         let document = (uuid::Uuid::new_v4().to_string(), Arc::new(AtomicU64::new(0)));
@@ -337,6 +347,7 @@ impl NativeBrowserEngine {
             .with_document_title_changed_handler(move |title| {
                 title_emit(EngineEvent::Title {
                     tab: title_tab.clone(),
+                    visit: None,
                     title: title.chars().take(512).collect(),
                 })
             })

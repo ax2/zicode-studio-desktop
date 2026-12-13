@@ -24,6 +24,27 @@ fn add(store: &mut Store, owner: &str, title: &str) {
         .unwrap();
 }
 #[test]
+fn late_title_is_scoped_to_one_visit_and_never_restores_deleted_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    add(&mut store, "a", "old");
+    let id = list(&mut store, "a", "", None).entries[0].id;
+    add(&mut store, "a", "other tab");
+    store.update_visit_title("b", id, "wrong owner").unwrap();
+    assert_eq!(list(&mut store, "a", "", None).entries[1].title, "old");
+    store.update_visit_title("a", id, "正确标题").unwrap();
+    drop(store);
+    let mut store = Store::open(dir.path()).unwrap();
+    let visits = list(&mut store, "a", "", None).entries;
+    assert_eq!(visits.len(), 2);
+    assert_eq!(visits[0].title, "other tab");
+    assert_eq!(visits[1].title, "正确标题");
+    store.history("a", Request::Remove { id }).unwrap();
+    store.update_visit_title("a", id, "late").unwrap();
+    assert_eq!(list(&mut store, "a", "", None).entries.len(), 1);
+}
+
+#[test]
 fn restart_search_pagination_and_owner_isolation() {
     let root = root();
     let mut store = Store::open(&root).unwrap();

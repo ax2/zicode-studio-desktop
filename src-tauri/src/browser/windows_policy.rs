@@ -54,6 +54,7 @@ fn emit_visit(
             title: take_pwstr(title).chars().take(512).collect(),
             same_document,
             transient: false,
+            visit: None,
         });
     }
     Ok(())
