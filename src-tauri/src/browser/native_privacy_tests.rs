@@ -8,15 +8,15 @@ use std::{
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings4;
 use windows::{
+    core::{w, Interface},
     Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, DispatchMessageW, IsWindowVisible, MSG, PM_REMOVE,
-            PeekMessageW, TranslateMessage, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            CreateWindowExW, DestroyWindow, DispatchMessageW, IsWindowVisible, PeekMessageW,
+            TranslateMessage, MSG, PM_REMOVE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
             WS_OVERLAPPEDWINDOW,
         },
     },
-    core::{Interface, w},
 };
 
 pub(crate) struct HiddenOwner(HWND);
@@ -45,7 +45,7 @@ impl HiddenOwner {
 }
 impl HasWindowHandle for HiddenOwner {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        let hwnd = NonZeroIsize::new(self.0.0 as isize).ok_or(HandleError::Unavailable)?;
+        let hwnd = NonZeroIsize::new(self.0 .0 as isize).ok_or(HandleError::Unavailable)?;
         Ok(unsafe {
             WindowHandle::borrow_raw(RawWindowHandle::Win32(Win32WindowHandle::new(hwnd)))
         })
@@ -140,17 +140,21 @@ fn hidden_webview_general_autofill_is_disabled_without_disabling_form_editing() 
     // A fresh tab must reapply the default even if this temporary profile was
     // configured differently. This never reads or clears an existing profile.
     unsafe {
-        engine
+        let settings = engine
             .view(first)
             .unwrap()
             .webview()
             .Settings()
             .unwrap()
             .cast::<ICoreWebView2Settings4>()
-            .unwrap()
-            .SetIsGeneralAutofillEnabled(true)
             .unwrap();
+        settings.SetIsGeneralAutofillEnabled(true).unwrap();
+        settings.SetIsPasswordAutosaveEnabled(true).unwrap();
     }
+    assert_eq!(
+        read_flags(engine.view(first).unwrap())["passwordAutosave"],
+        true
+    );
     assert_eq!(
         read_flags(engine.view(first).unwrap())["generalAutofill"],
         true
@@ -159,6 +163,14 @@ fn hidden_webview_general_autofill_is_disabled_without_disabling_form_editing() 
         .create(&owner, second, "about:blank", bounds, 1.0, false)
         .unwrap();
     let second_flags = read_flags(engine.view(second).unwrap());
+    assert_eq!(second_flags["passwordAutosave"], false);
+    // Let WebView2 deliver profile updates to the existing controller while
+    // checking that ordinary input remains editable on the new page too.
+    assert_eq!(ordinary_form(engine.view(second).unwrap()), form);
+    assert_eq!(
+        read_flags(engine.view(first).unwrap())["passwordAutosave"],
+        false
+    );
     assert_eq!(second_flags["generalAutofill"], false);
     assert_eq!(
         read_flags(engine.view(first).unwrap())["generalAutofill"],

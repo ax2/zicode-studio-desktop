@@ -114,6 +114,9 @@ pub(super) fn install(
         let settings = native.Settings()?;
         settings.SetIsWebMessageEnabled(false)?;
         settings.SetAreHostObjectsAllowed(false)?;
+        // This preference is shared by tabs and may persist in an existing profile.
+        // Do not rely on the fresh-profile default or touch stored credentials.
+        settings.cast::<ICoreWebView2Settings4>()?.SetIsPasswordAutosaveEnabled(false)?;
         let mut token = 0;
         let history_emit = emit.clone();
         let history_tab = tab.clone();
