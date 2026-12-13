@@ -1,5 +1,7 @@
 //! Native acceptance with loopback pages and synthetic browser profiles.
 use super::*;
+#[path = "native_download_acceptance.rs"]
+mod native_download_acceptance;
 use crate::browser::{
     engine::{native_privacy_tests::HiddenOwner, Bounds, EngineEvent, NativeBrowserEngine},
     policy::BrowserPolicy,
@@ -38,6 +40,12 @@ fn site() -> TestSite {
 }
 
 fn site_with_page(page: &'static str) -> TestSite {
+    site_with_routes(axum::Router::new().route("/", axum::routing::get(move || async move {
+        ([("cache-control", "no-store")], axum::response::Html(page))
+    })))
+}
+
+fn site_with_routes(routes: axum::Router) -> TestSite {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -49,24 +57,26 @@ fn site_with_page(page: &'static str) -> TestSite {
         .unwrap();
     runtime.spawn(async move {
         let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-        let routes = axum::Router::new().route("/", axum::routing::get(move || async move {
-            ([("cache-control", "no-store")], axum::response::Html(page))
-        }));
         axum::serve(listener, routes).await.unwrap();
     });
     TestSite { origin: format!("http://{addr}"), _runtime: runtime }
 }
 
 #[track_caller]
-fn wait<T>(mut poll: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(15);
+fn wait<T>(poll: impl FnMut() -> Option<T>) -> T {
+    wait_for(Duration::from_secs(15), poll)
+}
+
+#[track_caller]
+fn wait_for<T>(timeout: Duration, mut poll: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + timeout;
     loop {
         if let Some(value) = poll() {
             return value;
         }
         assert!(
             Instant::now() < deadline,
-            "Native site permission callback timed out"
+            "Native WebView2 callback timed out after {timeout:?}"
         );
         unsafe {
             let mut msg = MSG::default();
