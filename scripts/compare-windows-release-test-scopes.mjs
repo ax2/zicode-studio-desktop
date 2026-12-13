@@ -185,12 +185,20 @@ export async function compareWindowsReleaseTestScopes(
   const passedFiles = new Set(receipt.fullRun.passedFileNames ?? []);
   const missingTargetedFiles = targetedFiles.filter(file => !passedFiles.has(file));
   // Unrelated suites must not mask missing assertions in the selected module.
+  const runs = { targetedFirst: receipt.targetedRuns[0], full: receipt.fullRun, targetedLast: receipt.targetedRuns[1] };
+  const missingOrInvalidCounts = Object.fromEntries(Object.entries(runs).map(([name, run]) => [
+    name, targetedFiles.filter(file => {
+      const count = run.passedTestsByFile?.[file];
+      return !Number.isSafeInteger(count) || count <= 0;
+    }),
+  ]));
+  const incompleteFiles = new Set(Object.values(missingOrInvalidCounts).flat());
   const selectedCounts = targetedFiles.map(file => receipt.fullRun.passedTestsByFile?.[file]);
-  const fullSelectedPassedTests = missingTargetedFiles.length === 0 && selectedCounts.every(count => Number.isSafeInteger(count) && count > 0)
+  const fullSelectedPassedTests = missingTargetedFiles.length === 0 && missingOrInvalidCounts.full.length === 0
     ? selectedCounts.reduce((sum, count) => sum + count, 0) : null;
-  const mismatchedFiles = targetedFiles.filter(file => [first, last].some(run =>
-    run.results?.[0]?.passedTestsByFile?.[file] !== receipt.fullRun.passedTestsByFile?.[file]));
-  const fullEvidence = mismatchedFiles.length === 0 && fullSelectedPassedTests !== null && fullSelectedPassedTests === first.results?.[0]?.passedTests &&
+  const mismatchedFiles = targetedFiles.filter(file => !incompleteFiles.has(file) && receipt.targetedRuns.some(run =>
+    run.passedTestsByFile[file] !== receipt.fullRun.passedTestsByFile[file]));
+  const fullEvidence = incompleteFiles.size === 0 && mismatchedFiles.length === 0 && fullSelectedPassedTests !== null && fullSelectedPassedTests === first.results?.[0]?.passedTests &&
     receipt.fullRun.passedTests >= fullSelectedPassedTests &&
     receipt.fullRun.status === "passed" && receipt.fullRun.reportSuccess === true &&
     receipt.fullRun.testFiles > 0 && receipt.fullRun.passedTests > 0 && receipt.fullRun.failedFileNames?.length === 0;
@@ -203,6 +211,7 @@ export async function compareWindowsReleaseTestScopes(
     targetedTestIds: plan.tests,
     targetedTestFiles: targetedFiles,
     missingTargetedFiles,
+    missingOrInvalidCounts,
     mismatchedFiles,
     fullTestFiles: receipt.fullRun.testFiles ?? null,
     fullPassedFiles: receipt.fullRun.passedFiles ?? null,
@@ -215,6 +224,9 @@ export async function compareWindowsReleaseTestScopes(
     sameCandidate: true,
     samePlan: stablePlan,
   };
+  if (incompleteFiles.size && Object.values(runs).every(run => run.status === "passed")) {
+    return finish("failed", "scope-comparison-file-counts-missing-or-invalid");
+  }
   if (!passed) return finish("failed", "scope-comparison-evidence-incomplete");
   // Hosted Windows runners can still provide timings, never standard-account evidence.
   if (receipt.accountContext.administratorGroupMember) return finish("diagnostic", "administrator-account-context");

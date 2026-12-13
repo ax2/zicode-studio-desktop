@@ -137,6 +137,8 @@ test("records two passing targeted runs and a passing full Vitest run for the ex
   assert.deepEqual(receipt.comparison.missingTargetedFiles, []);
 
   assert.equal(receipt.comparison.fullSelectedPassedTests, 334);
+  const saved = JSON.parse(JSON.stringify(receipt));
+  for (const run of [...saved.targetedRuns, saved.fullRun]) assert.deepEqual(run.passedTestsByFile, notesCounts());
   const full = deps.executeFull();
   for (const delta of [-1, 1]) {
     runs = 0;
@@ -162,6 +164,36 @@ test("records two passing targeted runs and a passing full Vitest run for the ex
   assert.equal(missing.comparison.samePlan, true);
   assert.equal(missing.comparison.targetedPassedTests, 334);
   assert.deepEqual(missing.comparison.missingTargetedFiles, [notesFrontendTestFiles[0]]);
+});
+
+test("identifies missing legacy counts and invalid individual runs without reporting false mismatches", async t => {
+  const context = fixture(t);
+  for (const legacy of [true, false]) {
+    const deps = dependencies(context);
+    const { executeTargeted, executeFull } = deps;
+    let index = 0;
+    deps.executeTargeted = input => {
+      const run = executeTargeted(input);
+      if (legacy) delete run.results[0].passedTestsByFile;
+      else run.results[0].passedTestsByFile[notesFrontendTestFiles[index++]] = 0;
+      return run;
+    };
+    deps.executeFull = () => {
+      const full = executeFull();
+      if (legacy) delete full.passedTestsByFile;
+      else delete full.passedTestsByFile[notesFrontendTestFiles[2]];
+      return full;
+    };
+    const receipt = await compareWindowsReleaseTestScopes(context, deps);
+    assert.equal(receipt.status, "failed");
+    assert.equal(receipt.reason, "scope-comparison-file-counts-missing-or-invalid");
+    assert.deepEqual(receipt.comparison.mismatchedFiles, []);
+    assert.deepEqual(receipt.comparison.missingOrInvalidCounts, {
+      targetedFirst: legacy ? notesFrontendTestFiles : [notesFrontendTestFiles[0]],
+      targetedLast: legacy ? notesFrontendTestFiles : [notesFrontendTestFiles[1]],
+      full: legacy ? notesFrontendTestFiles : [notesFrontendTestFiles[2]],
+    });
+  }
 });
 
 test("refuses a full or unsupported plan without running either comparison", async t => {
