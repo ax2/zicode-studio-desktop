@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,12 +12,20 @@ const binary = join(
   "pi",
   process.platform === "win32" ? "pi.exe" : "pi",
 );
-const extension = join(root, "extensions", "dist", "picot-bridge.mjs");
 const inbox = process.argv.includes("--inbox");
 const scene = inbox ? "development" : "finance";
-const extraExtensions = inbox ? ["--extension", join(root, "extensions", "dist", "pi-chat.mjs")] : [];
 const temp = await mkdtemp(join(tmpdir(), "zicode-finance-smoke-"));
-await writeFile(join(temp, "auth.json"), "{}");
+// Resolve imports from the staged files, not the checkout's development SDK.
+const bundles = ["picot-bridge.mjs", ...(inbox ? ["pi-chat.mjs"] : []), "plugin-broker.mjs"];
+try {
+  for (const name of bundles) {
+    await copyFile(join(root, "extensions", "dist", name), join(temp, name));
+  }
+  await writeFile(join(temp, "auth.json"), "{}");
+} catch (error) {
+  await rm(temp, { recursive: true, force: true });
+  throw error;
+}
 let validInvocations = 0;
 let rejectedInvocations = 0;
 let incompleteInvocations = 0;
@@ -42,7 +50,7 @@ const brokerServer = Bun.serve({
   },
 });
 const observer = join(temp, "observe-plugin.ts");
-const brokerModule = pathToFileURL(join(root, "extensions", "dist", "plugin-broker.mjs")).href;
+const brokerModule = pathToFileURL(join(temp, "plugin-broker.mjs")).href;
 await writeFile(observer, `import { setupPluginBroker } from ${JSON.stringify(brokerModule)};
 export default function (pi) {
   let captured;
@@ -76,8 +84,8 @@ export default function (pi) {
 
 const subprocess = Bun.spawn(
   [binary, "--mode", "rpc", "--no-session", "--no-extensions", "--no-skills",
-    "--no-prompt-templates", "--no-themes", "--extension", extension, ...extraExtensions,
-    "--extension", join(root, "extensions", "dist", "plugin-broker.mjs"), "--extension", observer],
+    "--no-prompt-templates", "--no-themes",
+    ...bundles.flatMap(name => ["--extension", join(temp, name)]), "--extension", observer],
   {
     cwd: temp,
     env: {
