@@ -314,6 +314,7 @@ export default {
   Agent: "智能体",
   "Auto-compaction": "自动压缩上下文",
   "Thinking effort": "思考强度",
+  "Open or create an AI session in Chat to change thinking effort.": "请先在「对话」中打开或新建 AI 会话，再调整思考强度。",
   "Reasoning depth": "推理深度",
   "Show thinking": "显示思考过程",
   Faster: "更快",

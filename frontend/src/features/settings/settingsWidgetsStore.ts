@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../../shared/i18n";
 import {
   fallbackSceneProfiles,
   getSelectedSceneId,
@@ -19,7 +20,7 @@ export interface SettingsWidgetsOptions {
       options?: { idempotencyKey?: string },
     ): Promise<unknown>;
   };
-  getTarget?: () => { sceneId?: string } | null;
+  getTarget?: () => { sceneId?: string; runtimeMode?: string } | null;
   invoke?: (command: string, params?: Record<string, unknown>) => Promise<unknown>;
   onError?: (error: unknown) => void;
   randomId?: () => string;
@@ -37,6 +38,7 @@ interface SceneEditorForm {
 interface SettingsWidgetsState {
   toggles: Record<string, boolean>;
   thinkingLevel: string;
+  toolsOnly: boolean;
   sceneProfiles: SceneProfile[];
   sceneSelectedId: string;
   sceneCurrentId: string;
@@ -50,7 +52,7 @@ interface SettingsWidgetsState {
   setAutoCompaction(enabled: boolean): Promise<void>;
   loadSceneProfiles(): Promise<void>;
   setSceneSelected(id: string): void;
-  setTarget(target: { sceneId?: string } | null): void;
+  setTarget(target: { sceneId?: string; runtimeMode?: string } | null): void;
   openSceneEditor(): void;
   closeSceneEditor(): void;
   setSceneForm(patch: Partial<SceneEditorForm>): void;
@@ -105,6 +107,7 @@ export function createSettingsWidgetsStore(options: SettingsWidgetsOptions = {})
   return create<SettingsWidgetsState>()((set, get) => ({
     toggles: initialToggles,
     thinkingLevel: "off",
+    toolsOnly: getTarget()?.runtimeMode === "tools",
     sceneProfiles: fallbackSceneProfiles,
     sceneSelectedId: getSelectedSceneId(),
     sceneCurrentId: normalizeSceneId(getTarget()?.sceneId),
@@ -147,8 +150,8 @@ export function createSettingsWidgetsStore(options: SettingsWidgetsOptions = {})
 
     async setThinkingLevel(level) {
       const target = getTarget();
-      if (!target || !options.runtime) {
-        onError(new Error("No active session"));
+      if (!target || !options.runtime || target.runtimeMode === "tools") {
+        onError(new Error(t("Open or create an AI session in Chat to change thinking effort.")));
         return;
       }
       const revision = ++thinkingRevision;
@@ -202,7 +205,7 @@ export function createSettingsWidgetsStore(options: SettingsWidgetsOptions = {})
     },
 
     setTarget(target) {
-      set({ sceneCurrentId: normalizeSceneId(target?.sceneId) });
+      set({ sceneCurrentId: normalizeSceneId(target?.sceneId), toolsOnly: target?.runtimeMode === "tools" });
     },
 
     openSceneEditor() {
