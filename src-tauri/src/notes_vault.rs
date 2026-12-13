@@ -345,10 +345,38 @@ fn snippet_for(content: &str, needle: &str) -> Option<String> {
     if needle.is_empty() {
         return None;
     }
+    let needle = needle.to_lowercase();
     let lower = content.to_lowercase();
-    let index = lower.find(&needle.to_lowercase())?;
-    let start = index.saturating_sub(40);
-    let end = (index + needle.len() + 80).min(content.len());
+    let index = lower.find(&needle)?;
+    // Lowercasing can change byte lengths and even expand one character (İ → i + dot).
+    // Map the first and last matched bytes back to whole original characters.
+    let (first, last) = if content.is_ascii() {
+        (index, index + needle.len())
+    } else {
+        let mut offset = 0;
+        let mut first = None;
+        let mut last = None;
+        for (pos, ch) in content.char_indices() {
+            offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+            if offset > index {
+                first.get_or_insert(pos);
+            }
+            if offset >= index + needle.len() {
+                last = Some(pos + ch.len_utf8());
+                break;
+            }
+        }
+        (first?, last?)
+    };
+    let start = content[..first]
+        .char_indices()
+        .rev()
+        .nth(39)
+        .map_or(0, |(pos, _)| pos);
+    let end = content[last..]
+        .char_indices()
+        .nth(80)
+        .map_or(content.len(), |(pos, _)| last + pos);
     let mut snippet = content[start..end].trim().to_string();
     if start > 0 {
         snippet.insert(0, '…');
@@ -834,6 +862,32 @@ mod tests {
         assert!(snippet.ends_with('…'));
         assert_eq!(snippet_for("", "needle"), None);
         assert_eq!(snippet_for("body", ""), None);
+    }
+
+    #[test]
+    fn unicode_snippets_keep_original_matches_after_reopen() {
+        let root = tempfile::tempdir().unwrap();
+        let plugins = root.path().join("plugins");
+        let vault = NotesVault::new(plugins.clone()).unwrap();
+        let book = vault.create_notebook("Unicode", None, None).unwrap();
+        let body = "中".repeat(60) + "🎨目标" + &"文".repeat(90);
+        vault
+            .create_note(&book.id, "混合", &body, vec![], None, None)
+            .unwrap();
+        drop(vault);
+        let vault = NotesVault::new(plugins).unwrap();
+        let result = vault
+            .list(Some(&book.id), Some("🎨目标"), None, false)
+            .unwrap();
+        assert_eq!(result.notes.len(), 1);
+        let expected = format!("…{}🎨目标{}…", "中".repeat(40), "文".repeat(80));
+        assert_eq!(result.notes[0].snippet.as_deref(), Some(expected.as_str()));
+        for prefix in ["İ", "K"] {
+            let text = prefix.repeat(150) + "Needle" + &"文".repeat(100);
+            let expected = format!("…{}Needle{}…", prefix.repeat(40), "文".repeat(80));
+            assert_eq!(snippet_for(&text, "NEEDLE"), Some(expected));
+        }
+        assert_eq!(snippet_for("İ", "i"), Some("İ".into()));
     }
 
     #[test]
