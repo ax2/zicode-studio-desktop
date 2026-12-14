@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 import { getByRole, queryByRole, waitFor } from "@testing-library/dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getLocale, setLocale } from "../../i18n.js";
@@ -486,8 +487,10 @@ it("extracts nested link text and relative destinations without copying HTML", (
   for (const element of content.body.querySelectorAll("*")) element.getClientRects = () => [{}];
   Object.defineProperty(content, "baseURI", { value: tab.url });
   const extractor = readFileSync(resolve("src-tauri/src/browser/reader.js"), "utf8");
-  const capture = new Function("document", "NodeFilter", "location", `return ${extractor}`);
-  const article = capture(content, NodeFilter, { href: tab.url });
+  // Run the same checked-in script as the native browser against this fixture DOM.
+  const article = runInNewContext(extractor, {
+    document: content, NodeFilter, URL, location: { href: tab.url },
+  }, { filename: "src-tauri/src/browser/reader.js", timeout: 500 });
   const block = article.blocks[0];
   expect(block.text).toBe("📘 中文 and English unsafe");
   expect(block.links.map(link => [block.text.slice(link.start, link.end), link.url])).toEqual([
