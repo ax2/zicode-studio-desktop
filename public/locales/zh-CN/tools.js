@@ -50,7 +50,9 @@ export default {
     "未能检查已打开的文件，可以手动选择文件工具筛选。",
   "The opened folder could not be checked. You can select the directory tool filter manually.":
     "未能检查已打开的文件夹，可以手动选择目录工具筛选。",
-  "Tool diagnostics summary": "工具诊断摘要",
+  "Tool timeout summary": "工具超时摘要",
+  "Tool cancellation summary": "工具取消摘要",
+  "Tool failure summary": "工具失败摘要",
   "Redacted tool diagnostics summary": "脱敏工具诊断摘要",
   "Copy diagnostics summary": "复制诊断摘要",
   "Diagnostics summary copied.": "已复制诊断摘要。",

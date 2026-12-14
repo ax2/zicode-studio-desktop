@@ -31,7 +31,8 @@ export function renderToolFailureSummary(container, summary) {
   if (!summary) return;
   const details = document.createElement("details");
   const label = document.createElement("summary");
-  label.dataset.i18nText = "Tool diagnostics summary";
+  label.dataset.i18nText = summary.outcome === "timeout" ? "Tool timeout summary"
+    : summary.outcome === "cancelled" ? "Tool cancellation summary" : "Tool failure summary";
   label.textContent = t(label.dataset.i18nText);
   const output = document.createElement("textarea");
   output.className = "ui-textarea tool-result";
@@ -40,7 +41,8 @@ export function renderToolFailureSummary(container, summary) {
   output.spellcheck = false;
   output.dataset.i18nAriaLabel = "Redacted tool diagnostics summary";
   output.setAttribute("aria-label", t(output.dataset.i18nAriaLabel));
-  output.value = JSON.stringify(summary, null, 2);
+  const safeText = JSON.stringify(summary, null, 2);
+  output.value = safeText;
 
   const button = document.createElement("button");
   button.type = "button";
@@ -52,7 +54,7 @@ export function renderToolFailureSummary(container, summary) {
   button.addEventListener("click", async () => {
     button.disabled = true;
     try {
-      await navigator.clipboard.writeText(output.value);
+      await navigator.clipboard.writeText(safeText);
       if (output.isConnected) status.textContent = t("Diagnostics summary copied.");
     } catch {
       if (!output.isConnected) return;
