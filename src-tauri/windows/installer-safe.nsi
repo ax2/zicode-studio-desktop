@@ -706,7 +706,7 @@ Section Uninstall
   ; Preserve a same-named Run value that does not launch this installation.
   ${If} $UpdateMode <> 1
     ReadRegStr $R7 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
-    ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --zicode-studio-login"
+    ${If} $R7 S== "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --zicode-studio-login"
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
     ${EndIf}
   ${EndIf}
