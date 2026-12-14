@@ -71,6 +71,7 @@ export function NotesImportPreview({ store }: { store: NotesStore }) {
                 <summary>{t("Conflicting notes")} ({book.conflicts.length})</summary>
                 <ul>
                   {book.conflicts.map((note, index) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: This immutable preview has no per-row controls and can contain identical conflict messages.
                     <li key={index}>
                       <strong>{note.title}</strong>
                       {note.sameTitle && <>{" · "}{t("Same note title in this notebook")}</>}

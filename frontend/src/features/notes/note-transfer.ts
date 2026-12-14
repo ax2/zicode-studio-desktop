@@ -131,7 +131,7 @@ export function createNoteTransfers({
     await get().load({ preserveSelection: preserveEditor });
     if (scope.isCurrent()) {
       notify(response.skippedNotes
-        ? t("Conflicting notes skipped") + " · " + response.skippedNotes
+        ? `${t("Conflicting notes skipped")} · ${response.skippedNotes}`
         : t(response.note ? "Note imported" : "Notebooks imported"));
     }
   }
