@@ -40,14 +40,14 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
   async function checkFile(record, observation) {
     if (closed || records.get(record.id)?.path !== record.path || fileChecks.get(record.id) !== observation) return;
     observation.state = "checking";
-    render();
+    if (observation.explicit) render();
     try {
       const available = await request({ kind: "downloadCheckFile", id: record.id });
       observation.state = available === true ? "available" : available === false ? "missing" : "unknown";
     } catch {
       observation.state = "unknown";
     }
-    if (!closed && fileChecks.get(record.id) === observation) render();
+    if (!closed && fileChecks.get(record.id) === observation && (observation.explicit || observation.state === "missing")) render();
   }
   function observeFiles(entries) {
     for (const record of entries) {
@@ -167,7 +167,7 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
       const missing = fileState === "missing";
       let feedback = record.error ? t(record.error) : guidance;
       if (missing) feedback = t("The downloaded file is no longer available");
-      if (fileState === "checking") feedback = t("Checking original file…");
+      if (fileState === "checking" && observation.explicit) feedback = t("Checking original file…");
       if (fileState === "unknown" && observation.explicit) feedback = t("Could not check the downloaded file");
       if (lostOperation) {
         feedback = t("This download can’t be resumed after Studio closes. Return to the page that started it, download again, and choose where to save when prompted.");
@@ -188,7 +188,7 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
       row.remove.hidden = !["completed", "cancelled", "failed", "interrupted"].includes(record.state);
       row.tools.hidden = row.cancel.hidden && row.reveal.hidden && row.remove.hidden;
       for (const control of [row.save, row.choose, row.pause, row.cancel, row.reveal, row.switchTab, row.remove]) control.disabled = !!acting;
-      row.check.disabled = Boolean(acting) || fileState === "checking";
+      row.check.disabled = Boolean(acting) || (fileState === "checking" && observation.explicit);
     }
     if (!acting && list.contains(focused) && mayRestore(focused) &&
         (!available(focused) || document.activeElement !== focused)) restoreRowFocus(focused);
