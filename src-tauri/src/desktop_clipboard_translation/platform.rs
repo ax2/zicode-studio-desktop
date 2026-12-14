@@ -19,6 +19,7 @@ const POPUP_PAGE: &str = "/translation-popup.html";
 const CHANGED: &str = "studio-clipboard-translation-changed";
 const HANDOFF: &str = "studio-clipboard-translation-handoff";
 const KEY: &str = "approval";
+const AUTO_TRANSLATE_KEY: &str = "autoTranslate";
 const UNAVAILABLE: &str = "Clipboard translation is unavailable";
 const CHOOSE_MODEL: &str = "Choose a service for clipboard translation in Studio";
 const LANGUAGES: &[&str] = &[
@@ -77,6 +78,7 @@ struct Handoff {
 
 struct State {
     approval: Option<Approval>,
+    auto_translate: bool,
     shortcut: Option<windows::Hotkey>,
     shortcut_error: Option<&'static str>,
     popup: Option<Popup>,
@@ -90,6 +92,14 @@ struct ClipboardTranslation {
     settings: SettingsStore,
 }
 
+fn auto_translate_preference(settings: &SettingsStore) -> Result<bool, String> {
+    Ok(settings
+        .effective(AUTO_TRANSLATE_KEY, json!(true))?
+        .value
+        .as_bool()
+        .unwrap_or(false))
+}
+
 pub(crate) fn install(app: &AppHandle) -> Result<(), String> {
     let settings = SettingsStore::new(
         crate::app_paths::system_root()?.join("desktop-clipboard-translation.json"),
@@ -99,6 +109,7 @@ pub(crate) fn install(app: &AppHandle) -> Result<(), String> {
     let approval: Option<Approval> =
         serde_json::from_value(settings.effective(KEY, Value::Null)?.value)
             .map_err(|_| "Clipboard translation settings are invalid")?;
+    let auto_translate = auto_translate_preference(&settings)?;
     let handle = app.clone();
     let hotkey = windows::Hotkey::register(move || {
         let clipboard = windows::read_text();
@@ -116,6 +127,7 @@ pub(crate) fn install(app: &AppHandle) -> Result<(), String> {
     app.manage(ClipboardTranslation {
         state: Mutex::new(State {
             approval,
+            auto_translate,
             shortcut,
             shortcut_error,
             popup: None,
@@ -304,7 +316,10 @@ fn open(app: &AppHandle, clipboard: Result<String, &'static str>) -> Result<(), 
             popup.status = "empty";
             popup.message = error.into();
         }
-        let automatic = (popup.status == "ready" && popup.message.is_empty()).then(|| {
+        let automatic = (state.auto_translate
+            && popup.status == "ready"
+            && popup.message.is_empty())
+        .then(|| {
             (
                 popup.revision,
                 popup.draft.source_lang.clone(),
@@ -563,7 +578,11 @@ pub(super) fn command(window: WebviewWindow, request: Request) -> Result<Value, 
     let app = window.app_handle();
     let data = app.try_state::<ClipboardTranslation>().ok_or(UNAVAILABLE)?;
     match request {
-        Request::Snapshot | Request::Retry { .. } | Request::Workbench { .. } | Request::Close => {
+        Request::Snapshot
+        | Request::SetAutomatic { .. }
+        | Request::Retry { .. }
+        | Request::Workbench { .. }
+        | Request::Close => {
             if window.label() != POPUP_LABEL || !window.url().is_ok_and(|url| is_popup(&url)) {
                 return Err(UNAVAILABLE.into());
             }
@@ -571,7 +590,7 @@ pub(super) fn command(window: WebviewWindow, request: Request) -> Result<Value, 
                 Request::Snapshot => {
                     let value = {
                         let state = data.state.lock().map_err(|_| UNAVAILABLE)?;
-                        json!({"popup": state.popup, "languages": LANGUAGES, "locale": crate::desktop_tray::translation_locale(app), "service": state.approval.as_ref().map(|approval| {
+                        json!({"popup": state.popup, "autoTranslate": state.auto_translate, "languages": LANGUAGES, "locale": crate::desktop_tray::translation_locale(app), "service": state.approval.as_ref().map(|approval| {
                             json!({"destination": approval.destination, "local": approval.local})
                         })})
                     };
@@ -582,6 +601,17 @@ pub(super) fn command(window: WebviewWindow, request: Request) -> Result<Value, 
                             .map_err(|_| UNAVAILABLE)?;
                     }
                     Ok(value)
+                }
+                Request::SetAutomatic { enabled } => {
+                    let mut state = data.state.lock().map_err(|_| UNAVAILABLE)?;
+                    if state.auto_translate != enabled {
+                        data.settings.merge(
+                            SettingScope::Global,
+                            &json!({(AUTO_TRANSLATE_KEY): enabled}),
+                        )?;
+                        state.auto_translate = enabled;
+                    }
+                    Ok(Value::Null)
                 }
                 Request::Retry {
                     revision,
@@ -685,7 +715,34 @@ pub(super) fn command(window: WebviewWindow, request: Request) -> Result<Value, 
 
 #[cfg(test)]
 mod tests {
-    use super::{is_popup, source_language};
+    use super::{
+        auto_translate_preference, is_popup, source_language, SettingScope, SettingsStore,
+        AUTO_TRANSLATE_KEY, KEY,
+    };
+    use serde_json::{json, Value};
+
+    #[test]
+    fn shortcut_default_and_preference_persist_without_changing_approval() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings_path = directory.path().join("desktop-clipboard-translation.json");
+        let store = || SettingsStore::new(settings_path.clone(), Default::default(), false);
+        let approval = json!({"identity": "fixture"});
+        store()
+            .merge(SettingScope::Global, &json!({(KEY): approval}))
+            .unwrap();
+        assert!(auto_translate_preference(&store()).unwrap());
+
+        for enabled in [false, true] {
+            store()
+                .merge(
+                    SettingScope::Global,
+                    &json!({(AUTO_TRANSLATE_KEY): enabled}),
+                )
+                .unwrap();
+            assert_eq!(auto_translate_preference(&store()).unwrap(), enabled);
+            assert_eq!(store().effective(KEY, Value::Null).unwrap().value, approval);
+        }
+    }
 
     #[test]
     fn only_allows_the_bundled_popup_document() {
