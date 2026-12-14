@@ -5,7 +5,8 @@ param(
   [Parameter(Mandatory)][long]$CandidateRunId,
   [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$SourceCommit,
   [Parameter(Mandatory)][string]$Receipt,
-  [switch]$ConfigMigration
+  [switch]$ConfigMigration,
+  [switch]$BundledPi
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -13,9 +14,11 @@ $PSNativeCommandUseErrorActionPreference = $true
 
 if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows' -or
     $env:STUDIO_RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'ax2/zicode-studio-desktop' -or
-    $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GH_TOKEN -or $env:GITHUB_TOKEN) {
+    $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GH_TOKEN -or $env:GITHUB_TOKEN -or $env:ACTIONS_RUNTIME_TOKEN) {
   throw 'Installed login smoke requires a disposable GitHub-hosted Windows runner without repository tokens'
 }
+
+if ($BundledPi -and $ConfigMigration) { throw 'Select a single installed acceptance scenario' }
 
 $entry = 'ZiCode Studio Desktop'
 $worker = 'ZiCode Studio Automation'
@@ -133,121 +136,128 @@ try {
   $report.executableSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
   Check-AbsentRegistration
 
-  $report.stage = 'normal-settings'
-  # Keep the actual disposable runner profile and the application's ordinary paths.
-  # Limit the child environment and leave WebView debugging disabled.
-  $environment = Get-NotesCandidateEnvironment $root
-  $normalEnvironment = @($environment | Where-Object { $_ -notmatch '^(USERPROFILE|APPDATA|LOCALAPPDATA|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS)=' })
-  foreach ($name in 'USERPROFILE','APPDATA','LOCALAPPDATA') {
-    $normalEnvironment += "$name=$([Environment]::GetEnvironmentVariable($name))"
-  }
-  if (Test-Path -LiteralPath $normalData) { throw 'The installed login profile already existed before Studio started' }
-  if ($ConfigMigration) {
-    $report.stage = 'seed-config'
-    . "$PSScriptRoot/windows-installed-config-fixture.ps1"
-    $cases = New-StudioMigrationFixture ([Environment]::GetFolderPath('UserProfile')) ([Environment]::GetFolderPath('LocalApplicationData'))
-    $report.stage = 'installed-startup'
-  }
-  $primary = [StudioNotesCandidateProcess]::StartInstalled($exe, $false, $installed, $desktopName, $normalEnvironment)
-  $client = New-NotesLoopbackClient
-  $process = [Diagnostics.Process]::GetProcessById($primary.Id)
-  if ([Issue64Gui]::Image($primary.Handle) -ine $exe -or !$primary.OwnsProcess([uint32]$process.Id)) {
-    throw 'Started a different or unowned installed Studio process'
-  }
-  $appStartedUtc = $process.StartTime.ToUniversalTime()
-  $deadline = [DateTime]::UtcNow.AddSeconds(65)
-  do {
-    if ($process.HasExited) { throw 'Normal Studio process exited before its main window was ready' }
-    $origin = Find-InstalledStartupHost $process $client
-    $windows = @([Issue64Gui]::Windows($desktop, $primary.Id) | Where-Object {
-      [Issue64Gui]::Text($_) -ceq 'ZiCode Studio Desktop' -and [StudioNotesCandidateProcess]::Restored($_)
-    })
-    if ($origin -and $windows.Count -eq 1) {
-      $webview = Find-StudioLoginWebView $normalData $appStartedUtc
-      if ($webview) { break }
-    }
-    Start-Sleep -Milliseconds 250
-  } while ([DateTime]::UtcNow -lt $deadline)
-  if (!$origin -or $windows.Count -ne 1 -or !$webview) { throw 'The installed Host, owned window and fresh WebView were not ready' }
-  $original = $windows[0]
-  $report.webview = [ordered]@{
-    processId = $webview.processId
-    jobMember = $primary.OwnsProcess($webview.processId)
-    freshProfileVerified = $true
-    exited = $false
-  }
-  function Invoke-LoginWindow([ValidateSet('enable','close','disable')][string]$Action) {
-    if ($process.HasExited -or (Find-InstalledStartupHost $process $client) -ne $origin -or
-        [Issue64Gui]::Windows($desktop, $primary.Id) -notcontains $original -or
-        ![StudioNotesCandidateProcess]::Restored($original)) {
-      throw 'The tested installed process no longer owns the normal window and verified Host'
-    }
-    # Release UI Automation's provider connections before hiding or stopping Studio.
-    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    foreach ($argument in '-NoProfile', '-NonInteractive', '-File', "$PSScriptRoot/windows-installed-login-uia.ps1",
-        '-DesktopName', $desktopName, '-WindowHandle', $original.ToInt64().ToString(),
-        '-TargetPid', $primary.Id.ToString(), '-Action', $Action) {
-      $start.ArgumentList.Add($argument)
-    }
-    $probe = [Diagnostics.Process]::Start($start)
-    try {
-      $stdout = $probe.StandardOutput.ReadToEndAsync()
-      $stderr = $probe.StandardError.ReadToEndAsync()
-      if (!$probe.WaitForExit(40000)) { throw 'The owned Settings UI Automation probe timed out' }
-      if ($probe.ExitCode) { throw "Settings UI Automation failed: $($stderr.GetAwaiter().GetResult().Trim())" }
-      $result = $stdout.GetAwaiter().GetResult().Trim()
-      $expected = if ($Action -ceq 'close') { @('close-request') } else { @('settings-navigation/toggle','toggle') }
-      if ($result -cnotin $expected) { throw 'Unexpected private window probe response' }
-      return $result
-    } finally {
-      try {
-        if (!$probe.HasExited) {
-          $probe.Kill()
-          if (!$probe.WaitForExit(3000)) { throw 'The owned private window probe did not exit' }
-        }
-      } finally { $probe.Dispose() }
-    }
-  }
-
-  if ($ConfigMigration) {
-    $report.stage = 'config-migration'
-    $report.migrations = Test-StudioMigrationFixture $cases
+  if ($BundledPi) {
+    . "$PSScriptRoot/windows-installed-pi-host.ps1"
+    Invoke-InstalledPiHost -Root $root -Executable $exe -Directory $installed -SourceCommit $SourceCommit `
+      -Desktop $desktop -DesktopName $desktopName -Report $report -Primary ([ref]$primary)
     Check-AbsentRegistration
   } else {
-    $report.uiAutomation = [ordered]@{ ownedWindow=$true; enabled=$null; disabled=$null }
-    $report.uiAutomation.enabled = Invoke-LoginWindow 'enable'
-    $report.defaultOff = $true
-    $command = Read-Value $userKey $runKey $entry
-    if ($command -cne $expectedCommand -or $null -ne (Read-Value $machineKey $runKey $entry) -or
-        $null -ne (Read-Value $userKey $runKey $worker)) { throw 'The user startup entry was not the exact independent Studio command' }
-    $report.registeredForTestUser = $true
-    $report.exactCommand = $true
-
-    $report.stage = 'existing-instance'
-    $report.uiAutomation.close = Invoke-LoginWindow 'close'
-    Wait-Window $original $false
-    if ((Read-Value $userKey $runKey $entry) -cne $expectedCommand) { throw 'Startup command changed before execution' }
-    # The exact reported command was checked above. Start only that installed exe
-    # and marker, by native process handle. No shell evaluation of registry text.
-    $secondary = [StudioNotesCandidateProcess]::StartInstalled($exe, $true, $installed, $desktopName, $normalEnvironment)
-    Wait-Window $original $true
-    [uint32]$secondaryExit = 1
-    if ([Issue64Gui]::WaitForSingleObject($secondary.Handle, 5000) -ne 0 -or
-        ![Issue64Gui]::GetExitCodeProcess($secondary.Handle, [ref]$secondaryExit) -or $secondaryExit -ne 0 -or
-        [Issue64Gui]::WaitForSingleObject($primary.Handle, 0) -ne 258 -or
-        [Issue64Gui]::Windows($desktop, $primary.Id) -notcontains $original) {
-      throw 'Login command did not return to the same running instance'
+    $report.stage = 'normal-settings'
+    # Keep the actual disposable runner profile and the application's ordinary paths.
+    # Limit the child environment and leave WebView debugging disabled.
+    $environment = Get-NotesCandidateEnvironment $root
+    $normalEnvironment = @($environment | Where-Object { $_ -notmatch '^(USERPROFILE|APPDATA|LOCALAPPDATA|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS)=' })
+    foreach ($name in 'USERPROFILE','APPDATA','LOCALAPPDATA') {
+      $normalEnvironment += "$name=$([Environment]::GetEnvironmentVariable($name))"
     }
-    $report.existingInstanceRestored = $true
+    if (Test-Path -LiteralPath $normalData) { throw 'The installed login profile already existed before Studio started' }
+    if ($ConfigMigration) {
+      $report.stage = 'seed-config'
+      . "$PSScriptRoot/windows-installed-config-fixture.ps1"
+      $cases = New-StudioMigrationFixture ([Environment]::GetFolderPath('UserProfile')) ([Environment]::GetFolderPath('LocalApplicationData'))
+      $report.stage = 'installed-startup'
+    }
+    $primary = [StudioNotesCandidateProcess]::StartInstalled($exe, $false, $installed, $desktopName, $normalEnvironment)
+    $client = New-NotesLoopbackClient
+    $process = [Diagnostics.Process]::GetProcessById($primary.Id)
+    if ([Issue64Gui]::Image($primary.Handle) -ine $exe -or !$primary.OwnsProcess([uint32]$process.Id)) {
+      throw 'Started a different or unowned installed Studio process'
+    }
+    $appStartedUtc = $process.StartTime.ToUniversalTime()
+    $deadline = [DateTime]::UtcNow.AddSeconds(65)
+    do {
+      if ($process.HasExited) { throw 'Normal Studio process exited before its main window was ready' }
+      $origin = Find-InstalledStartupHost $process $client
+      $windows = @([Issue64Gui]::Windows($desktop, $primary.Id) | Where-Object {
+        [Issue64Gui]::Text($_) -ceq 'ZiCode Studio Desktop' -and [StudioNotesCandidateProcess]::Restored($_)
+      })
+      if ($origin -and $windows.Count -eq 1) {
+        $webview = Find-StudioLoginWebView $normalData $appStartedUtc
+        if ($webview) { break }
+      }
+      Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if (!$origin -or $windows.Count -ne 1 -or !$webview) { throw 'The installed Host, owned window and fresh WebView were not ready' }
+    $original = $windows[0]
+    $report.webview = [ordered]@{
+      processId = $webview.processId
+      jobMember = $primary.OwnsProcess($webview.processId)
+      freshProfileVerified = $true
+      exited = $false
+    }
+    function Invoke-LoginWindow([ValidateSet('enable','close','disable')][string]$Action) {
+      if ($process.HasExited -or (Find-InstalledStartupHost $process $client) -ne $origin -or
+          [Issue64Gui]::Windows($desktop, $primary.Id) -notcontains $original -or
+          ![StudioNotesCandidateProcess]::Restored($original)) {
+        throw 'The tested installed process no longer owns the normal window and verified Host'
+      }
+      # Release UI Automation's provider connections before hiding or stopping Studio.
+      $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
+      $start.UseShellExecute = $false
+      $start.CreateNoWindow = $true
+      $start.RedirectStandardOutput = $true
+      $start.RedirectStandardError = $true
+      foreach ($argument in '-NoProfile', '-NonInteractive', '-File', "$PSScriptRoot/windows-installed-login-uia.ps1",
+          '-DesktopName', $desktopName, '-WindowHandle', $original.ToInt64().ToString(),
+          '-TargetPid', $primary.Id.ToString(), '-Action', $Action) {
+        $start.ArgumentList.Add($argument)
+      }
+      $probe = [Diagnostics.Process]::Start($start)
+      try {
+        $stdout = $probe.StandardOutput.ReadToEndAsync()
+        $stderr = $probe.StandardError.ReadToEndAsync()
+        if (!$probe.WaitForExit(40000)) { throw 'The owned Settings UI Automation probe timed out' }
+        if ($probe.ExitCode) { throw "Settings UI Automation failed: $($stderr.GetAwaiter().GetResult().Trim())" }
+        $result = $stdout.GetAwaiter().GetResult().Trim()
+        $expected = if ($Action -ceq 'close') { @('close-request') } else { @('settings-navigation/toggle','toggle') }
+        if ($result -cnotin $expected) { throw 'Unexpected private window probe response' }
+        return $result
+      } finally {
+        try {
+          if (!$probe.HasExited) {
+            $probe.Kill()
+            if (!$probe.WaitForExit(3000)) { throw 'The owned private window probe did not exit' }
+          }
+        } finally { $probe.Dispose() }
+      }
+    }
 
-    $report.stage = 'remove-entry'
-    $report.uiAutomation.disabled = Invoke-LoginWindow 'disable'
-    Check-AbsentRegistration
-    $report.removedNewEntry = $true
+    if ($ConfigMigration) {
+      $report.stage = 'config-migration'
+      $report.migrations = Test-StudioMigrationFixture $cases
+      Check-AbsentRegistration
+    } else {
+      $report.uiAutomation = [ordered]@{ ownedWindow=$true; enabled=$null; disabled=$null }
+      $report.uiAutomation.enabled = Invoke-LoginWindow 'enable'
+      $report.defaultOff = $true
+      $command = Read-Value $userKey $runKey $entry
+      if ($command -cne $expectedCommand -or $null -ne (Read-Value $machineKey $runKey $entry) -or
+          $null -ne (Read-Value $userKey $runKey $worker)) { throw 'The user startup entry was not the exact independent Studio command' }
+      $report.registeredForTestUser = $true
+      $report.exactCommand = $true
+
+      $report.stage = 'existing-instance'
+      $report.uiAutomation.close = Invoke-LoginWindow 'close'
+      Wait-Window $original $false
+      if ((Read-Value $userKey $runKey $entry) -cne $expectedCommand) { throw 'Startup command changed before execution' }
+      # The exact reported command was checked above. Start only that installed exe
+      # and marker, by native process handle. No shell evaluation of registry text.
+      $secondary = [StudioNotesCandidateProcess]::StartInstalled($exe, $true, $installed, $desktopName, $normalEnvironment)
+      Wait-Window $original $true
+      [uint32]$secondaryExit = 1
+      if ([Issue64Gui]::WaitForSingleObject($secondary.Handle, 5000) -ne 0 -or
+          ![Issue64Gui]::GetExitCodeProcess($secondary.Handle, [ref]$secondaryExit) -or $secondaryExit -ne 0 -or
+          [Issue64Gui]::WaitForSingleObject($primary.Handle, 0) -ne 258 -or
+          [Issue64Gui]::Windows($desktop, $primary.Id) -notcontains $original) {
+        throw 'Login command did not return to the same running instance'
+      }
+      $report.existingInstanceRestored = $true
+
+      $report.stage = 'remove-entry'
+      $report.uiAutomation.disabled = Invoke-LoginWindow 'disable'
+      Check-AbsentRegistration
+      $report.removedNewEntry = $true
+    }
   }
   $report.stage = 'cleanup'
   $report.status = 'passed'

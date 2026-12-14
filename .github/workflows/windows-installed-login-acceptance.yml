@@ -21,6 +21,7 @@ on:
           - config-migration
           - file-integration
           - clipboard-shortcut
+          - bundled-pi
 
 permissions:
   actions: read
@@ -63,8 +64,8 @@ jobs:
           ./scripts/receive-windows-candidate.ps1 -ApprovalPath $approval -CacheDirectory $cacheDirectory -Version $env:CANDIDATE_VERSION |
             Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') -Encoding utf8NoBOM
 
-      - name: Verify the selected installed startup scenario
-        if: (inputs.acceptance == 'login' || inputs.acceptance == 'config-migration')
+      - name: Verify the selected installed startup or bundled Pi scenario
+        if: (inputs.acceptance == 'login' || inputs.acceptance == 'config-migration' || inputs.acceptance == 'bundled-pi')
         shell: pwsh
         env:
           STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -77,11 +78,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $approved = $env:CANDIDATE_APPROVAL | ConvertFrom-Json
+          Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN, Env:ACTIONS_RUNTIME_TOKEN -ErrorAction SilentlyContinue
+          if ($env:ACCEPTANCE -ceq 'bundled-pi') {
+            git merge-base --is-ancestor 9a94356f193dd01322dc9900da6d0800ea50a699 $approved.sourceCommit
+            if ($LASTEXITCODE -ne 0) { throw 'Candidate does not include the Pi 1.10 runtime upgrade under verification' }
+          }
           ./scripts/verify-windows-login-start.ps1 -ReceiveReport (Join-Path $env:RUNNER_TEMP 'installed-login-receive.json') `
-            -ConfigMigration:($env:ACCEPTANCE -ceq 'config-migration') -CandidateRunId $approved.runId -SourceCommit $approved.sourceCommit -Receipt (Join-Path $env:RUNNER_TEMP 'installed-login-proof.json')
+            -BundledPi:($env:ACCEPTANCE -ceq 'bundled-pi') -ConfigMigration:($env:ACCEPTANCE -ceq 'config-migration') -CandidateRunId $approved.runId -SourceCommit $approved.sourceCommit -Receipt (Join-Path $env:RUNNER_TEMP 'installed-login-proof.json')
 
       - name: Retain the installed startup receipt
-        if: always() && (inputs.acceptance == 'login' || inputs.acceptance == 'config-migration')
+        if: always() && (inputs.acceptance == 'login' || inputs.acceptance == 'config-migration' || inputs.acceptance == 'bundled-pi')
         uses: actions/upload-artifact@v7
         with:
           name: windows-installed-${{ inputs.acceptance }}-receipt
