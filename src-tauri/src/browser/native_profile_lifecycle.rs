@@ -101,6 +101,10 @@ impl Drop for ViewLease {
 }
 
 /// Called on the UI thread after all browser controllers have been retired.
+#[allow(
+    dead_code,
+    reason = "The standalone engine probe does not include Studio runtime shutdown"
+)]
 pub(in super::super) fn shutdown() {
     let processes = PROFILES.with(|profiles| std::mem::take(&mut *profiles.borrow_mut()));
     // Unregistering a WebView2 event can dispatch native messages.
