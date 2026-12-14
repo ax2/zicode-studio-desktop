@@ -41,3 +41,19 @@
 .browser-reader-scroll article blockquote { border-inline-start: 2px solid var(--border); padding-inline-start: var(--space-3); }
 .browser-reader-scroll article pre { padding: var(--space-2); border: 1px solid var(--border); white-space: pre-wrap; }
 .browser-reader-source { color: var(--text-secondary); font-size: var(--font-size-sm); }
+
+.browser-reader-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--accent) 82%, var(--text-primary));
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.browser-reader-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.browser-reader-link-status { padding-inline: var(--space-3); }
+.browser-reader-header button[hidden] { display: none; }

@@ -11,6 +11,8 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, windows))]
+pub(crate) use tests::{local_endpoint, mock_server};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

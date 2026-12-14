@@ -209,6 +209,8 @@ export default {
   "Discuss the selected web text. I will add my question before sending.": "讨论所选的网页文字。我会在发送前添加问题。",
   "Summarize this captured web page and cite its source URL.": "总结这份网页内容，并引用其来源网址。",
   "Reading mode": "阅读模式",
+  "Back to reading position": "返回阅读位置",
+  "Could not open the article link.": "无法打开文章链接。",
   "Smaller reading text": "缩小阅读字号",
   "Larger reading text": "放大阅读字号",
   "No readable text on this page.": "此网页没有可阅读的正文。",

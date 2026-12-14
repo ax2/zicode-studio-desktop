@@ -41,7 +41,7 @@ impl Store {
         url: &str,
         title: &str,
         at: &str,
-    ) -> Result<(), String> {
+    ) -> Result<i64, String> {
         let parsed = reqwest::Url::parse(url).map_err(|_| "Invalid history URL")?;
         if url.len() > 16384
             || !matches!(parsed.scheme(), "http" | "https")
@@ -57,6 +57,17 @@ impl Store {
             .execute(
                 "INSERT INTO browser_history(owner,url,title,visited_at) VALUES(?1,?2,?3,?4)",
                 params![owner, url, title, at],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(self.0.last_insert_rowid())
+    }
+    #[cfg(any(windows, test))]
+    pub fn update_visit_title(&mut self, owner: &str, id: i64, title: &str) -> Result<(), String> {
+        let title: String = title.chars().take(512).collect();
+        self.0
+            .execute(
+                "UPDATE browser_history SET title=?1 WHERE owner=?2 AND id=?3",
+                params![title, owner, id],
             )
             .map_err(|e| e.to_string())?;
         Ok(())

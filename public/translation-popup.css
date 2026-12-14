@@ -18,12 +18,14 @@ main {
 }
 header { display: grid; gap: var(--space-1); padding-bottom: var(--space-3); border-bottom: 1px solid var(--outline); }
 #destination { font-size: var(--font-size-sm); }
-#status:empty { display: none; }
+.automatic-translation { display: flex; align-items: center; }
+.automatic-translation input { margin: 0; }
+#status:empty, #automatic-translation-error:empty { display: none; }
 #translation { padding: var(--space-3); border-radius: var(--radius-md); background: color-mix(in srgb, CanvasText 5%, Canvas); }
 .actions { padding-top: var(--space-3); border-top: 1px solid var(--outline); }
 #original textarea, #translation textarea { inline-size: 100%; }
 #retry { background: Highlight; border-color: Highlight; color: HighlightText; }
-:where(button, textarea, select):focus-visible { outline: var(--space-0-5) solid Highlight; outline-offset: var(--space-0-5); }
+:where(button, textarea, select, input):focus-visible { outline: var(--space-0-5) solid Highlight; outline-offset: var(--space-0-5); }
 h1 { margin: 0; font-size: var(--font-size-xl); }
 p { margin: 0; overflow-wrap: anywhere; }
 label { display: grid; min-width: 0; gap: var(--space-1); }

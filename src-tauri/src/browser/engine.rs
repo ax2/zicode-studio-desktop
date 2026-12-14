@@ -47,6 +47,8 @@ use wry::{
     Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
 };
 
+pub(super) type VisitId = Arc<std::sync::OnceLock<i64>>;
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(super) enum EngineEvent {
@@ -72,10 +74,14 @@ pub(super) enum EngineEvent {
         same_document: bool,
         #[serde(skip)]
         transient: bool,
+        #[serde(skip)]
+        visit: Option<VisitId>,
     },
     Title {
         tab: String,
         title: String,
+        #[serde(skip)]
+        visit: Option<VisitId>,
     },
     Loading {
         tab: String,
@@ -154,6 +160,7 @@ impl Bounds {
 
 enum ViewStart<'a> {
     Navigate(&'a str),
+    Restore(&'a str),
     LocalPdf(Arc<local_pdf::Document>),
     Popup(native_popups::Pending),
 }
@@ -216,6 +223,19 @@ impl NativeBrowserEngine {
     ) -> Result<(), String> {
         self.create_view(parent, tab, ViewStart::Navigate(url), bounds, zoom, muted)
     }
+    #[allow(dead_code)] // Standalone engine probes open fresh tabs.
+    pub(super) fn create_restored(
+        &mut self,
+        parent: &impl HasWindowHandle,
+        tab: &str,
+        url: &str,
+        bounds: Bounds,
+        zoom: f64,
+        muted: bool,
+    ) -> Result<(), String> {
+        self.create_view(parent, tab, ViewStart::Restore(url), bounds, zoom, muted)
+    }
+
     #[allow(dead_code)] // The standalone general browser probe does not show a file picker.
     pub(super) fn create_local_pdf(&mut self, parent: &impl HasWindowHandle, tab: &str, bounds: Bounds, document: local_pdf::Document) -> Result<(), String> {
         let retained: usize = self.views.values().map(|view| view.local_pdf_bytes).sum();
@@ -266,7 +286,7 @@ impl NativeBrowserEngine {
             error.to_string()
         };
         let opener = match &start {
-            ViewStart::Navigate(url) => {
+            ViewStart::Navigate(url) | ViewStart::Restore(url) => {
                 if !self.policy.permits(url) { return Err("Browser navigation blocked".into()); }
                 None
             }
@@ -281,8 +301,12 @@ impl NativeBrowserEngine {
         let pdf_navigation = local_pdf_url.clone();
         let transient = opener.is_some() || local_pdf_bytes > 0;
         let shared_emit = self.emit.clone();
+        let route = std::sync::Mutex::new(event_lifetime::RouteTitle::default());
         let (events, tab_emit) = event_lifetime::EventLifetime::new(Arc::new(move |mut event| {
             if let EngineEvent::Visited { transient: value, .. } = &mut event { *value = transient; }
+            if !transient {
+                if let Ok(mut route) = route.lock() { route.observe(&mut event); }
+            }
             shared_emit(event);
         }));
         let document = (uuid::Uuid::new_v4().to_string(), Arc::new(AtomicU64::new(0)));
@@ -337,6 +361,7 @@ impl NativeBrowserEngine {
             .with_document_title_changed_handler(move |title| {
                 title_emit(EngineEvent::Title {
                     tab: title_tab.clone(),
+                    visit: None,
                     title: title.chars().take(512).collect(),
                 })
             })
@@ -408,8 +433,11 @@ impl NativeBrowserEngine {
         page_controls::set_muted(&view.webview, muted).map_err(|error| startup_error("audio", &error))?;
         page_controls::observe_zoom(&view.webview, tab.to_string(), view.navigation.web_zoom.clone(), tab_emit.clone())
             .map_err(|error| startup_error("zoom events", &error))?;
+        if let ViewStart::Restore(url) = &start {
+            view.navigation.restore_visit(url);
+        }
         match &mut start {
-            ViewStart::Navigate(url) => {
+            ViewStart::Navigate(url) | ViewStart::Restore(url) => {
                 super::windows_policy::install_resources(&view.webview, self.policy.clone()).map_err(|error| startup_error("resource policy", &error))?;
                 view.webview.load_url(url).map_err(|error| startup_error("navigation", &error))?;
             }
@@ -545,6 +573,9 @@ impl NativeBrowserEngine {
             return Err("Browser navigation blocked".into());
         }
         let (view, _work) = self.begin_page_work(tab)?;
+        if let Some(native) = self.live_view(tab) {
+            native.navigation.cancel_unstarted_restore();
+        }
         view.load_url(url)
             .map_err(|error| error.to_string())
     }
@@ -556,6 +587,11 @@ impl NativeBrowserEngine {
                 .map_err(|error| error.to_string());
         }
         // Native history, never page-supplied replacements for history methods.
+        if matches!(action, "back" | "forward" | "reload" | "stop") {
+            if let Some(native) = self.live_view(tab) {
+                native.navigation.cancel_unstarted_restore();
+            }
+        }
         unsafe {
             let native = view.webview();
             match action {

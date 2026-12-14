@@ -24,6 +24,9 @@ pub(crate) enum Request {
     },
     Disable,
     Snapshot,
+    SetAutomatic {
+        enabled: bool,
+    },
     Retry {
         revision: u64,
         source: Option<String>,

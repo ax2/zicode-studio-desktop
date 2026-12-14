@@ -13,6 +13,11 @@
       <header>
         <h1 id="translation-popup-title" data-message="Clipboard translation"></h1>
         <p id="destination"></p>
+        <label class="automatic-translation">
+          <input type="checkbox" id="auto-translate" checked disabled>
+          <span data-message="Translate on shortcut"></span>
+        </label>
+        <p id="automatic-translation-error" role="status"></p>
       </header>
       <label id="original" hidden>
         <span data-message="Source text"></span>

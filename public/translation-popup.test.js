@@ -7,6 +7,56 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+it("keeps direct translation checked by default and saves the popup preference without retrying", async () => {
+  const markup = readFileSync("public/translation-popup.html", "utf8");
+  const fixture = new DOMParser().parseFromString(markup, "text/html");
+  document.body.replaceChildren(fixture.querySelector("main"));
+  const draft = { text: "fixture", sourceLang: "English", targetLang: "Chinese", result: null };
+  let autoTranslate;
+  let failWrite = false;
+  let receive;
+  const invoke = vi.fn(async (_command, { request }) => {
+    if (request.kind === "setAutomatic") {
+      if (failWrite) throw new Error("fixture write failure");
+      autoTranslate = request.enabled;
+      return;
+    }
+    return {
+      locale: "en", languages: ["English", "Chinese"], service: { destination: "fixture", local: true },
+      autoTranslate, popup: { revision: 17, status: "ready", message: "", draft },
+    };
+  });
+  vi.stubGlobal("__TAURI__", { core: { invoke }, window: { getCurrentWindow: () => ({
+    listen: async (_event, callback) => { receive = callback; },
+  }) } });
+  await import("./translation-popup.js");
+
+  const checkbox = document.getElementById("auto-translate");
+  expect(checkbox.checked).toBe(true);
+  expect(checkbox.disabled).toBe(false);
+  checkbox.focus();
+  checkbox.click();
+  await vi.waitFor(() => expect(autoTranslate).toBe(false));
+  expect(checkbox.checked).toBe(false);
+  expect(document.activeElement).toBe(checkbox);
+  receive();
+  await vi.waitFor(() => expect(checkbox.checked).toBe(false));
+  expect(invoke.mock.calls.map(([, { request }]) => request.kind)).not.toContain("retry");
+
+  failWrite = true;
+  checkbox.click();
+  await vi.waitFor(() => expect(document.getElementById("automatic-translation-error").textContent)
+    .toBe("Could not save the automatic translation setting"));
+  expect(checkbox.checked).toBe(false);
+  expect(autoTranslate).toBe(false);
+
+  failWrite = false;
+  checkbox.click();
+  await vi.waitFor(() => expect(autoTranslate).toBe(true));
+  expect(checkbox.checked).toBe(true);
+  expect(document.getElementById("automatic-translation-error").textContent).toBe("");
+});
+
 it("keeps the newest popup response and sends only its revision when opening the workbench", async () => {
   const markup = readFileSync("public/translation-popup.html", "utf8");
   const fixture = new DOMParser().parseFromString(markup, "text/html");
