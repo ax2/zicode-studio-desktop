@@ -113,7 +113,9 @@ impl HostServer {
 mod plugin_broker_tests;
 mod project_environment;
 mod project_task_operations;
+mod session_projection;
 mod session_routes;
+use session_projection::{annotate_live_sessions, messages_from_entries_response};
 #[cfg(test)]
 mod shutdown_tests;
 mod terminal;
@@ -141,7 +143,7 @@ use crate::plugin_registry::{PluginOrigin, PluginRegistry};
 use crate::relay_client::{page_origin_of, RelayAgentConfig, RelayAgentState, RelayAgentStatus};
 use crate::remote_auth::{PairingError, RemoteAuth};
 use crate::remote_tls::PreparedRemoteTlsListener;
-use crate::runtime_coordinator::{RuntimeStatus, RuntimeTarget};
+use crate::runtime_coordinator::RuntimeTarget;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Json, State};
 use axum::extract::Query;
@@ -2581,76 +2583,6 @@ async fn resolve_workspace(
         .find_map(|(id, root)| (root == &path).then(|| id.clone()))
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "project_not_found"))?;
     Ok(Json(json!({ "workspaceId": workspace_id })))
-}
-
-fn annotate_live_sessions(sessions: &mut Value, statuses: Vec<RuntimeStatus>) {
-    let Some(items) = sessions.as_array_mut() else {
-        return;
-    };
-    for session in items {
-        let Some(session_id) = session.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(status) = statuses
-            .iter()
-            .find(|status| status.target.session_id == session_id)
-        else {
-            continue;
-        };
-        session["target"] = json!(status.target);
-        session["status"] = json!(status.state);
-    }
-}
-
-fn messages_from_entries_response(response: &Value) -> Value {
-    let Some(entries) = response.pointer("/data/entries").and_then(Value::as_array) else {
-        return json!([]);
-    };
-    let leaf_id = response.pointer("/data/leafId").and_then(Value::as_str);
-    let mut id_to_index = HashMap::new();
-    for (index, entry) in entries.iter().enumerate() {
-        if let Some(id) = entry.get("id").and_then(Value::as_str) {
-            id_to_index.insert(id, index);
-        }
-    }
-
-    let mut branch = Vec::new();
-    let mut current = leaf_id.and_then(|id| id_to_index.get(id).copied());
-    let mut visited = HashSet::new();
-    while let Some(index) = current {
-        if !visited.insert(index) {
-            break;
-        }
-        let entry = &entries[index];
-        if entry.get("type").and_then(Value::as_str) == Some("message") {
-            if let Some(message) = entry.get("message") {
-                branch.push(message_with_entry_id(
-                    message.clone(),
-                    entry.get("id").and_then(Value::as_str),
-                ));
-            }
-        }
-        current = entry
-            .get("parentId")
-            .and_then(Value::as_str)
-            .and_then(|parent_id| id_to_index.get(parent_id).copied());
-    }
-
-    branch.reverse();
-    Value::Array(branch)
-}
-
-fn message_with_entry_id(mut message: Value, entry_id: Option<&str>) -> Value {
-    if message.get("role").and_then(Value::as_str) != Some("user") {
-        return message;
-    }
-    let Some(entry_id) = entry_id else {
-        return message;
-    };
-    if let Some(object) = message.as_object_mut() {
-        object.insert("entryId".to_owned(), Value::String(entry_id.to_owned()));
-    }
-    message
 }
 
 async fn dispatch(
