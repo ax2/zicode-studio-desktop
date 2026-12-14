@@ -90,7 +90,7 @@ export function DesktopClipboardTranslation({ invoke, selection }: {
     </button>}
     {sameSelection && <div>
       <p>{t(review.local ? "Local translation service" : "External translation service")} · {review.destination}</p>
-      <p>{t("Studio sends clipboard text to this service when you choose Translate, or when direct translation is enabled and Ctrl+Shift+F8 detects a language.")}</p>
+      <p>{t("Studio sends clipboard text to this service when you choose Translate, or when you press Ctrl+Shift+F8 with direct translation enabled.")}</p>
       <button type="button" className="ui-button ui-button--primary" disabled={busy || preferred === alternate} onClick={() => void save({
         kind: "enable", provider: selection.provider, model: selection.model, identity: review.identity, preferred, alternate,
       })}>

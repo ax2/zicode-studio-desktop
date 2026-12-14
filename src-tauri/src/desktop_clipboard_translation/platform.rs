@@ -69,6 +69,19 @@ struct Popup {
     message: String,
 }
 
+impl Popup {
+    fn automatic_request(&self, enabled: bool) -> Option<(u64, Option<String>, String)> {
+        (enabled && self.scope.is_some() && self.status == "ready" && !self.draft.text.is_empty())
+            .then(|| {
+                (
+                    self.revision,
+                    self.draft.source_lang.clone(),
+                    self.draft.target_lang.clone(),
+                )
+            })
+    }
+}
+
 struct Handoff {
     label: String,
     workspace: String,
@@ -274,26 +287,22 @@ fn switch_approval(
     Ok(state.settings())
 }
 
-fn open(app: &AppHandle, clipboard: Result<String, &'static str>) -> Result<(), String> {
-    let data = app.try_state::<ClipboardTranslation>().ok_or(UNAVAILABLE)?;
-    let automatic = {
-        let mut state = data.state.lock().map_err(|_| UNAVAILABLE)?;
-        state.cancel();
-        let mut popup = Popup {
-            scope: state
-                .approval
-                .as_ref()
-                .map(|approval| (approval.workspace.clone(), approval.scene.clone())),
-            revision: state.next_revision(),
-            draft: Draft::default(),
-            status: "ready",
-            message: String::new(),
-        };
-        if let Ok(text) = clipboard {
+fn shortcut_popup(
+    revision: u64,
+    clipboard: Result<String, &'static str>,
+    approval: Option<&Approval>,
+) -> Popup {
+    let mut popup = Popup {
+        scope: approval.map(|approval| (approval.workspace.clone(), approval.scene.clone())),
+        revision,
+        draft: Draft::default(),
+        status: "ready",
+        message: String::new(),
+    };
+    match clipboard {
+        Ok(text) => {
             let source = source_language(&text);
-            let (preferred, alternate) = state
-                .approval
-                .as_ref()
+            let (preferred, alternate) = approval
                 .map(|approval| (approval.preferred.as_str(), approval.alternate.as_str()))
                 .unwrap_or(("Chinese", "English"));
             popup.draft = Draft {
@@ -307,25 +316,25 @@ fn open(app: &AppHandle, clipboard: Result<String, &'static str>) -> Result<(), 
                 .into(),
                 result: None,
             };
-            if state.approval.is_none() {
+            if approval.is_none() {
                 popup.message = CHOOSE_MODEL.into();
-            } else if source.is_none() {
-                popup.message = "Choose the languages and try again".into();
             }
-        } else if let Err(error) = clipboard {
+        }
+        Err(error) => {
             popup.status = "empty";
             popup.message = error.into();
         }
-        let automatic = (state.auto_translate
-            && popup.status == "ready"
-            && popup.message.is_empty())
-        .then(|| {
-            (
-                popup.revision,
-                popup.draft.source_lang.clone(),
-                popup.draft.target_lang.clone(),
-            )
-        });
+    }
+    popup
+}
+
+fn open(app: &AppHandle, clipboard: Result<String, &'static str>) -> Result<(), String> {
+    let data = app.try_state::<ClipboardTranslation>().ok_or(UNAVAILABLE)?;
+    let automatic = {
+        let mut state = data.state.lock().map_err(|_| UNAVAILABLE)?;
+        state.cancel();
+        let popup = shortcut_popup(state.next_revision(), clipboard, state.approval.as_ref());
+        let automatic = popup.automatic_request(state.auto_translate);
         state.popup = Some(popup);
         automatic
     };
@@ -716,10 +725,51 @@ pub(super) fn command(window: WebviewWindow, request: Request) -> Result<Value, 
 #[cfg(test)]
 mod tests {
     use super::{
-        auto_translate_preference, is_popup, source_language, SettingScope, SettingsStore,
-        AUTO_TRANSLATE_KEY, KEY,
+        auto_translate_preference, is_popup, shortcut_popup, source_language, Approval,
+        SettingScope, SettingsStore, AUTO_TRANSLATE_KEY, CHOOSE_MODEL, KEY,
     };
     use serde_json::{json, Value};
+
+    #[test]
+    fn shortcut_auto_detects_short_and_mixed_text_only_with_approval_and_preference() {
+        let approval = Approval {
+            workspace: "fixture-workspace".into(),
+            scene: "fixture-scene".into(),
+            provider: "fixture-provider".into(),
+            model: "fixture-model".into(),
+            identity: "fixture-identity".into(),
+            destination: "http://127.0.0.1:1234".into(),
+            local: true,
+            preferred: "English".into(),
+            alternate: "Chinese".into(),
+        };
+        for text in [
+            "OK",
+            "今天测试 Windows clipboard translation and everything is working 非常顺利",
+        ] {
+            let popup = shortcut_popup(1, Ok(text.into()), Some(&approval));
+            assert_eq!(
+                popup.automatic_request(true),
+                Some((1, None, "English".into()))
+            );
+            assert_eq!(popup.automatic_request(false), None);
+            assert_eq!(popup.draft.text, text);
+
+            let unapproved = shortcut_popup(2, Ok(text.into()), None);
+            assert_eq!(unapproved.automatic_request(true), None);
+            assert_eq!(unapproved.message, CHOOSE_MODEL);
+            assert_eq!(unapproved.draft.text, text);
+        }
+        for error in [
+            "Clipboard contains no text",
+            "Clipboard text exceeds the 50,000-character translation limit",
+        ] {
+            let popup = shortcut_popup(3, Err(error), Some(&approval));
+            assert_eq!(popup.automatic_request(true), None);
+            assert!(popup.draft.text.is_empty());
+            assert_eq!(popup.message, error);
+        }
+    }
 
     #[test]
     fn shortcut_default_and_preference_persist_without_changing_approval() {
@@ -761,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn identifies_reliable_samples_and_leaves_ambiguous_samples_for_the_picker() {
+    fn identifies_reliable_samples_and_leaves_ambiguous_sources_unspecified() {
         assert_eq!(
             source_language(
                 "I am testing a Windows application that translates text from the clipboard."
