@@ -86,15 +86,15 @@ export function DesktopClipboardTranslation({ invoke, selection }: {
       {t("Review clipboard translation service")}
     </button>
     {approval && <button type="button" className="ui-button ui-button--ghost" disabled={busy} onClick={() => void save({ kind: "disable" })}>
-      {t("Turn off automatic clipboard translation")}
+      {t("Revoke clipboard translation permission")}
     </button>}
     {sameSelection && <div>
       <p>{t(review.local ? "Local translation service" : "External translation service")} · {review.destination}</p>
-      <p>{t("Pressing Ctrl+Shift+F8 sends clipboard text to this service when Studio detects a language.")}</p>
+      <p>{t("Studio sends clipboard text to this service when you choose Translate, or when you press Ctrl+Shift+F8 with direct translation enabled.")}</p>
       <button type="button" className="ui-button ui-button--primary" disabled={busy || preferred === alternate} onClick={() => void save({
         kind: "enable", provider: selection.provider, model: selection.model, identity: review.identity, preferred, alternate,
       })}>
-        {t("Allow automatic clipboard translation")}
+        {t("Allow clipboard translation")}
       </button>
     </div>}
     {error && <p role="alert">{t(error)}</p>}

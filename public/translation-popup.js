@@ -7,6 +7,8 @@ let snapshot;
 let requestNumber = 0;
 let lastRevision;
 let retryRevision;
+let automatic = true;
+let pendingAutomatic;
 
 function message(value) {
   return t(value, locale);
@@ -39,6 +41,12 @@ async function refresh() {
   });
   if (current !== requestNumber || !updated?.popup) return;
   const { popup, service, languages, locale: language } = updated;
+  const automaticControl = field("auto-translate");
+  if (pendingAutomatic === undefined) {
+    automatic = updated.autoTranslate ?? true;
+    automaticControl.checked = automatic;
+  }
+  automaticControl.disabled = false;
   locale = language;
   document.documentElement.lang = language;
   for (const element of document.querySelectorAll("[data-message]")) {
@@ -76,6 +84,27 @@ async function refresh() {
 function report(error) {
   status(typeof error === "string" ? error : error?.message || "Clipboard translation is unavailable");
 }
+
+field("auto-translate").addEventListener("change", async event => {
+  const control = event.currentTarget;
+  if (pendingAutomatic !== undefined) {
+    control.checked = pendingAutomatic;
+    return;
+  }
+  const error = field("automatic-translation-error");
+  error.textContent = "";
+  pendingAutomatic = control.checked;
+  try {
+    await invoke({ kind: "setAutomatic", enabled: pendingAutomatic });
+    automatic = pendingAutomatic;
+  } catch {
+    control.checked = automatic;
+    error.textContent = message("Could not save the automatic translation setting");
+  } finally {
+    pendingAutomatic = undefined;
+    void refresh().catch(report);
+  }
+});
 
 field("retry").addEventListener("click", () => {
   if (!snapshot || snapshot.status === "running" || retryRevision !== undefined) return;
