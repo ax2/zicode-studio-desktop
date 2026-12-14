@@ -73,8 +73,7 @@ it("shows the ZiDevTools source beside the short card title and keeps the chosen
   expect(container.querySelector(".tool-center-source .ui-badge")?.textContent).toBe("ZiDevTools");
   const source = container.querySelector<HTMLSelectElement>('select[aria-label="Tool source"]');
   const pluginOption = Array.from(source?.options ?? []).find(option => option.value === entry.pluginId);
-  expect(pluginOption?.textContent).toBe("插件清单预览 · ZiDevTools · 1");
-
+  expect(pluginOption?.textContent).toBe(`插件清单预览 · ZiDevTools · ${entry.pluginId} · 1`);
   expect(container.querySelector("article button")?.getAttribute("aria-label")).toBe("Open tool: 插件清单预览");
   await click(container, "Open tool");
   expect(container.querySelector(".tool-detail h2")?.textContent).toBe("插件清单预览");
@@ -82,6 +81,26 @@ it("shows the ZiDevTools source beside the short card title and keeps the chosen
   expect(container.querySelector(".tool-tab-close")?.getAttribute("aria-label")).toBe("Close tool: 插件清单预览");
   expect(gateway.loadTool).toHaveBeenCalledWith(scope.sceneId, expect.objectContaining({ pluginId: entry.pluginId,
     capabilityId: entry.capabilityId, revision: "revision" }));
+  expect(gateway.invoke).not.toHaveBeenCalled();
+});
+
+it("identifies and opens identical directory titles from different plugins", async () => {
+  const gateway = api();
+  const first = { ...tool(0), title: "Text format", pluginId: "org.first.format" };
+  const second = { ...tool(1), title: first.title, pluginId: "org.second.format" };
+  gateway.searchTools.mockResolvedValue({ items: [first, second], total: 2, revision: "revision", nextOffset: null });
+  const container = await mount(gateway);
+  const cards = [...container.querySelectorAll("article")];
+  expect(cards.map(card => card.querySelector("h2")?.textContent)).toEqual([first.title, second.title]);
+  for (const [card, item] of [[cards[0], first], [cards[1], second]] as const) {
+    const open = card.querySelector<HTMLButtonElement>("button");
+    if (!open) throw new Error("Missing tool action");
+    const source = open.getAttribute("aria-describedby");
+    expect(document.getElementById(source ?? "")?.textContent).toContain(item.pluginId);
+    await act(async () => open.click());
+    expect(gateway.loadTool).toHaveBeenLastCalledWith(scope.sceneId, { pluginId: item.pluginId, capabilityId: item.capabilityId, revision: "revision" });
+    await click(container, "Tool directory");
+  }
   expect(gateway.invoke).not.toHaveBeenCalled();
 });
 
@@ -643,7 +662,7 @@ it("keeps filtered totals and facet counts current when the shell translates aga
   translateDocument(container);
   expect(container.textContent).toContain("1 tools");
   expect(container.textContent).not.toContain("1000");
-  expect(container.querySelectorAll("select")[0].textContent).toContain("Fixture · 1");
+  expect(container.querySelectorAll("select")[0].textContent).toContain("Fixture · fixture · 1");
   expect(category.textContent).toContain("Text tools · 1");
 });
 
@@ -866,8 +885,8 @@ it("filters by the whole catalog source and resets pagination without loading to
   gateway.searchTools.mockResolvedValue({ items: [tool(0)], total: 205, revision: "revision", nextOffset: 40,
     sources: [{ pluginId: "fixture", title: "Fixture", count: 205, enabled: true }, { pluginId: "other", title: "Other", count: 90, enabled: false }] });
   const container = await mount(gateway);
-  expect(container.textContent).toContain("Fixture · 205");
-  expect(container.textContent).toContain("Other · 90 · Plugin is disabled");
+  expect(container.textContent).toContain("Fixture · fixture · 205");
+  expect(container.textContent).toContain("Other · other · 90 · Plugin is disabled");
   await click(container, "Next"); await act(async () => { await vi.advanceTimersByTimeAsync(201); });
   const select = container.querySelector("select") as HTMLSelectElement;
   await act(async () => { select.value = "other"; select.dispatchEvent(new Event("change", { bubbles: true })); });

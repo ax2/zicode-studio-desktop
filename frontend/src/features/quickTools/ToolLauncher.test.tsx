@@ -72,6 +72,23 @@ it("focuses a short-labeled sourced favorite in the compact launcher and opens i
   expect(document.activeElement).toBe(summary);
 });
 
+it("keeps same-name favorites visually distinct and invokes their own entries", async () => {
+  const api = fixture();
+  const { details } = await launcher(api);
+  const first = { id: "manual.tool:first", title: "Text format", sourceId: "org.first.format" };
+  const second = { ...first, id: "manual.tool:second", sourceId: "org.second.format" };
+  act(() => { window.dispatchEvent(new CustomEvent("zicode:quick-tools-changed", { detail: { items: [first, second] } })); });
+  vi.mocked(api.openFavorite).mockResolvedValue(false);
+  for (const tool of [first, second]) {
+    const button = screen.getByRole("button", { name: new RegExp(tool.sourceId.replaceAll(".", "\\.")) });
+    expect(button.title).toBe(`${tool.title} · ${tool.sourceId}`);
+    fireEvent.click(button);
+    await waitFor(() => expect(api.openFavorite).toHaveBeenLastCalledWith(tool.id));
+  }
+  expect(details.open).toBe(true);
+  expect(api.openFavorite).toHaveBeenCalledTimes(2);
+});
+
 it("keeps favorites open after one destination fails and closes on successful navigation", async () => {
   const api = fixture();
   const { details, summary } = await launcher(api);
@@ -137,7 +154,7 @@ it("pages through Host results, pins an exact identity, and opens the selected f
   await waitFor(() => expect(api.search).toHaveBeenLastCalledWith("all", "", { offset: 40, revision: "rev", accessRevision: 3 }, expect.any(AbortSignal)));
   fireEvent.click(await screen.findByRole("button", { name: `${t("Favorite")}: Base64 Encoder` }));
   expect(api.setFavorite).toHaveBeenCalledWith(encoder.accessId, true, second);
-  fireEvent.click(screen.getByRole("button", { name: "Base64 Encoder DevTools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Base64 Encoder DevTools provider" }));
   expect(api.open).toHaveBeenCalledWith(encoder, second);
 });
 
@@ -206,13 +223,13 @@ it("traverses a 125-entry directory without losing page identities or reopening 
   const { input } = await launcher(api);
   fireEvent.change(input, { target: { value: "Tool" } });
   for (const offset of [0, 40, 80, 120]) {
-    await screen.findByRole("button", { name: "Tool " + offset + " DevTools" });
+    await screen.findByRole("button", { name: "Tool " + offset + " DevTools provider" });
     const current = document.querySelectorAll('.tool-launcher-tile [data-tool-launcher-open]');
     expect(current).toHaveLength(Math.min(40, entries.length - offset));
     if (offset < 120) fireEvent.click(screen.getByRole("button", { name: t("Next page") }));
   }
   expect(screen.getByRole<HTMLButtonElement>("button", { name: t("Next page") }).disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Tool 124 DevTools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Tool 124 DevTools provider" }));
   expect(api.open).toHaveBeenCalledWith(entries[124], expect.objectContaining({
     page: expect.objectContaining({ items: entries.slice(120) }),
   }));

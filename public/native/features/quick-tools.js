@@ -2,6 +2,22 @@ import { loadQuickToolFavorites } from "./quick-tool-favorites.js";
 import { createToolLauncher, launcherInvalidations } from "./tool-launcher.js";
 import { toolDirectoryDisplay } from "../plugins/tool-directory-display.js";
 
+const labelBytes = new TextEncoder();
+function shortcutTitle({ id, title, sourceLabel, sourceId }) {
+  const source = [sourceLabel, sourceId].filter(Boolean).join(" · ");
+  const suffix = source.length > 180 ? ` · ${source.slice(0, 94)}… ${id.slice(-64)}` : source ? ` · ${source}` : "";
+  if (labelBytes.encode(title + suffix).length <= 256) return title + suffix;
+  // Keep the source complete when shortening a long translated title.
+  const bytesAvailable = 256 - labelBytes.encode(`…${suffix}`).length;
+  let shortTitle = "", bytesUsed = 0;
+  for (const character of title) {
+    bytesUsed += labelBytes.encode(character).length;
+    if (bytesUsed > bytesAvailable) break;
+    shortTitle += character;
+  }
+  return `${shortTitle}…${suffix}`;
+}
+
 // Projection of Host-owned favorites. Opening never executes a tool or reads a file.
 export function setupQuickTools({ api, accessStore, getTarget, openTool, manage, invoke, applications = () => [], onError = () => {}, onOpenError = onError }) {
   let snapshot = { items: [], error: false, loading: true };
@@ -16,10 +32,7 @@ export function setupQuickTools({ api, accessStore, getTarget, openTool, manage,
     const revision = ++nativeRevision;
     nativeWrites = nativeWrites.then(async () => {
       if (disposed || revision !== nativeRevision || !invoke) return;
-      const shortcuts = items.map(({ id, title, sourceLabel }) => {
-        const label = sourceLabel ? `${title} · ${sourceLabel}` : title;
-        return { id, title: new TextEncoder().encode(label).length <= 256 ? label : title };
-      });
+      const shortcuts = items.map(item => ({ id: item.id, title: shortcutTitle(item) }));
       try { await invoke("set_desktop_tool_shortcuts", { shortcuts }); }
       catch (error) { if (!disposed) onError(error); }
     });
@@ -44,8 +57,8 @@ export function setupQuickTools({ api, accessStore, getTarget, openTool, manage,
       if (!page || request !== sequence || !current(owner)) return;
       tools = page.items;
       const items = tools.map(tool => {
-        const { title, sourceLabel } = toolDirectoryDisplay(tool);
-        return { id: tool.accessId, title, ...(sourceLabel ? { sourceLabel } : {}) };
+        const { title, sourceLabel, sourceId } = toolDirectoryDisplay(tool);
+        return { id: tool.accessId, title, ...(sourceLabel ? { sourceLabel } : {}), ...(sourceId ? { sourceId } : {}) };
       });
       snapshot = { items, error: false, loading: false };
       publish();

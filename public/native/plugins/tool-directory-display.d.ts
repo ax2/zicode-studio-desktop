@@ -7,4 +7,5 @@ export function toolDirectoryDisplay(tool: {
   title: string;
   applicationName?: string;
   sourceLabel?: string;
+  sourceId?: string;
 };

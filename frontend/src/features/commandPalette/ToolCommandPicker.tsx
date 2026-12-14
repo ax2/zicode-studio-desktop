@@ -96,9 +96,9 @@ export function ToolCommandPicker({ api, scope, onOpen }: ToolCommandSource) {
         <option value="">{t("All tool sources")}</option>
         {source && !page.sources.some(item => item.pluginId === source) && <option value={source}>{t("Source unavailable in this list")}</option>}
         {page.sources.map(item => {
-          const { title, sourceLabel } = toolDirectoryDisplay(item);
+          const { title, sourceLabel, sourceId } = toolDirectoryDisplay(item);
           return <option key={item.pluginId} value={item.pluginId}>
-            {title}{sourceLabel ? ` · ${sourceLabel}` : ""} · {item.count}{item.enabled ? "" : ` · ${t("Plugin is disabled")}`}
+            {title}{sourceLabel ? ` · ${sourceLabel}` : ""}{sourceId ? ` · ${sourceId}` : ""} · {item.count}{item.enabled ? "" : ` · ${t("Plugin is disabled")}`}
           </option>;
         })}
       </select>}
@@ -114,7 +114,7 @@ export function ToolCommandPicker({ api, scope, onOpen }: ToolCommandSource) {
     {error && <div role="alert">{t(error)} <button type="button" className="ui-button ui-button--secondary" onClick={reset}>{t("Reload tools")}</button></div>}
     <div id="tool-command-results" className="command-palette-results" role="listbox" tabIndex={-1} aria-label={t("Individual tools")} aria-busy={loading}>
       {!loading && page?.items.map((tool, index) => {
-        const { title, applicationName, sourceLabel } = toolDirectoryDisplay(tool);
+        const { title, applicationName, sourceLabel, sourceId } = toolDirectoryDisplay(tool);
         return <button key={tool.toolId} type="button" role="option" tabIndex={-1} id={`tool-command-${index}`}
         disabled={options[index].disabled}
         aria-selected={active === index} aria-posinset={cursor.offset + index + 1} aria-setsize={page.total}
@@ -122,6 +122,7 @@ export function ToolCommandPicker({ api, scope, onOpen }: ToolCommandSource) {
         <span className="command-icon" aria-hidden="true">⌘</span><span className="command-copy">
           <span className="command-label">{title}</span>
           <span className="command-desc">{sourceLabel ? `${sourceLabel} · ` : ""}{applicationName} · {tool.version}{tool.kind === "view-operation" ? ` · ${t("Opens in application")}` : ""}{tool.enabled ? "" : ` · ${t("Plugin is disabled")}`}</span>
+          {sourceId && <span className="command-desc command-tool-source">{sourceId}</span>}
         </span>
       </button>;
       })}
