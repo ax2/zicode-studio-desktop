@@ -367,6 +367,7 @@ pub(super) fn execute_with_local_pdf(
             Request::DownloadPause { id } => browser.engine.downloads.set_paused(&id, true)?,
             Request::DownloadResume { id } => browser.engine.downloads.set_paused(&id, false)?,
             Request::Downloads { .. } | Request::DownloadChoose { .. } | Request::DownloadRemove { .. }
+            | Request::DownloadCheckFile { .. }
             | Request::DownloadReveal { .. } => unreachable!(),
             Request::CancelPopup { request } => browser.engine.cancel_popup(&request),
             Request::MenuLanguage { chinese } => browser.engine.menu_chinese.store(chinese, std::sync::atomic::Ordering::Relaxed),

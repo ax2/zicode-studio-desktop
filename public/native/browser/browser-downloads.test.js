@@ -163,7 +163,7 @@ it("shows pending save confirmation when a stalled download has received every b
   await vi.advanceTimersByTimeAsync(500);
   expect(row.textContent).not.toContain(t(guidance));
   expect(getByRole(row, "button", { name: t("Show in File Explorer") })).toBeTruthy();
-  expect(invoke.mock.calls.map(([, { request }]) => request.kind)).toEqual(["downloads", "downloads"]);
+  expect(invoke.mock.calls.map(([, { request }]) => request.kind)).toEqual(["downloads", "downloads", "downloadCheckFile"]);
 });
 
 it("keeps an unconfirmed cancellation actionable until the original operation stops", async () => {
@@ -173,6 +173,7 @@ it("keeps an unconfirmed cancellation actionable until the original operation st
   const calls = [];
   const dialog = showBrowserDownloads({ invoke: async (_, { request }) => {
     if (request.kind === "downloads") return page([original, replacement]);
+    if (request.kind === "downloadCheckFile") return true;
     calls.push(request);
     if (calls.length === 1) throw Error("Could not cancel download");
     original = { ...original, error: warning };
@@ -318,13 +319,16 @@ it("explains how to start a new download after restart while keeping approval on
   for (const id of ["failed-before-restart", "cancelled", "completed"]) {
     expect(row(id).textContent).not.toContain(t(guidance));
   }
-  expect(invoke.mock.calls.map(([, options]) => options.request)).toEqual([{ kind: "downloads", before: null }]);
+  expect(invoke.mock.calls.map(([, options]) => options.request)).toEqual([
+    { kind: "downloads", before: null },
+    { kind: "downloadCheckFile", id: "completed" },
+  ]);
 
   entries = [item("new"), ...entries];
   await vi.advanceTimersByTimeAsync(500);
   expect(row("new").textContent).not.toContain(t(guidance));
   getByRole(row("new"), "button", { name: t("Save to Downloads") }).click(); await tick();
-  expect(invoke.mock.calls.map(([, options]) => options.request).filter(request => request.kind !== "downloads"))
+  expect(invoke.mock.calls.map(([, options]) => options.request).filter(request => !["downloads", "downloadCheckFile"].includes(request.kind)))
     .toEqual([{ kind: "downloadSave", id: "new" }]);
 });
 it("retains errors and permits retry/cancel after a rejected save", async () => {
@@ -776,4 +780,32 @@ it("keeps the recovery guide visible if the selected download tab is no longer a
   expect(button.hidden).toBe(true);
   expect(dialog.textContent).toContain(t("This download can’t be resumed after Studio closes. Return to the page that started it, download again, and choose where to save when prompted."));
   expect(invoke.mock.calls.every(([, { request }]) => request.kind === "downloads")).toBe(true);
+});
+
+it("shows a missing original file and restores the same row after an explicit check", async () => {
+  const original = { ...item("moved", "completed", 100), path: "C:\\Downloads\\moved.txt" };
+  const sibling = { ...item("other", "completed", 100), path: "C:\\Downloads\\other.txt" };
+  let originalAvailable = false;
+  const invoke = vi.fn(async (_, { request }) => {
+    if (request.kind === "downloadCheckFile") return request.id === original.id ? originalAvailable : true;
+    return page([original, sibling]);
+  });
+  const dialog = showBrowserDownloads({ invoke });
+  await tick();
+  const moved = dialog.querySelector('[data-download-id="moved"]');
+  const other = dialog.querySelector('[data-download-id="other"]');
+  expect(moved.textContent).toContain(t("The downloaded file is no longer available"));
+  expect(moved.textContent).toContain(original.path);
+  expect(queryByRole(moved, "button", { name: t("Show in File Explorer") })).toBeNull();
+  expect(getByRole(other, "button", { name: t("Show in File Explorer") })).toBeTruthy();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(invoke.mock.calls.filter(([, { request }]) => request.kind === "downloadCheckFile")).toHaveLength(2);
+
+  originalAvailable = true;
+  getByRole(moved, "button", { name: t("Check original file") }).click();
+  await tick();
+  expect(getByRole(moved, "button", { name: t("Show in File Explorer") })).toBeTruthy();
+  expect(moved.textContent).not.toContain(t("The downloaded file is no longer available"));
+  expect(dialog.querySelector('[data-download-id="other"]')).toBe(other);
+  expect(invoke).toHaveBeenLastCalledWith("browser_control", { request: { kind: "downloadCheckFile", id: "moved" } });
 });

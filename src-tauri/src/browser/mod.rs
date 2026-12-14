@@ -94,6 +94,7 @@ pub enum Request {
     DownloadResume { id: String },
     DownloadRemove { id: String },
     DownloadReveal { id: String },
+    DownloadCheckFile { id: String },
     #[serde(skip)]
     DownloadLive,
     #[serde(skip)]
@@ -276,6 +277,7 @@ pub(crate) async fn browser_control(
             Request::Downloads { before, query } => return download_commands::list(window, before, query).await,
             Request::DownloadChoose { id } => return download_commands::choose(window, id).await,
             Request::DownloadRemove { id } => return download_commands::remove(window, id).await,
+            Request::DownloadCheckFile { id } => return download_reveal::check(window, id).await,
             Request::DownloadReveal { id } => {
                 return download_reveal::reveal(window, id).await;
             }

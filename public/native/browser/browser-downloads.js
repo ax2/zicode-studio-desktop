@@ -12,7 +12,8 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
   let closed = false, generation = 0, timer, nextBefore = null, acting = null;
   let loadingBefore, pendingOlder = false, switchedTab;
   let records = new Map(), loadedOlder = false, query = "", awaitingFirstPage = true;
-  const rows = new Map(), liveUpdates = new Map();
+  const rows = new Map(), liveUpdates = new Map(), fileChecks = new Map();
+  let automaticChecks = Promise.resolve();
   const el = (tag, className = "", text) => {
     const node = document.createElement(tag); node.className = className;
     if (text !== undefined) node.textContent = text; return node;
@@ -36,6 +37,33 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
     const next = available(control) ? control : dialog.contains(row) && [...row.querySelectorAll("button")].find(available);
     (next || close).focus({ preventScroll: true });
   }
+  async function checkFile(record, observation) {
+    if (closed || records.get(record.id)?.path !== record.path || fileChecks.get(record.id) !== observation) return;
+    observation.state = "checking";
+    render();
+    try {
+      const available = await request({ kind: "downloadCheckFile", id: record.id });
+      observation.state = available === true ? "available" : available === false ? "missing" : "unknown";
+    } catch {
+      observation.state = "unknown";
+    }
+    if (!closed && fileChecks.get(record.id) === observation) render();
+  }
+  function observeFiles(entries) {
+    for (const record of entries) {
+      if (record.state !== "completed" || !record.path || fileChecks.get(record.id)?.path === record.path) continue;
+      const observation = { path: record.path, state: "queued" };
+      fileChecks.set(record.id, observation);
+      automaticChecks = automaticChecks.then(() => checkFile(record, observation));
+    }
+  }
+  function recheckFile(id) {
+    const record = records.get(id);
+    if (record?.state !== "completed" || !record.path) return;
+    const observation = { path: record.path, state: "queued", explicit: true };
+    fileChecks.set(id, observation);
+    return checkFile(record, observation);
+  }
   async function action(kind, id) {
     if (closed || acting) return;
     const row = rows.get(id);
@@ -55,7 +83,7 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
       await request({ kind, id });
       if (!closed && kind === "downloadRemove") {
         const row = rows.get(id), focused = row?.element.contains(document.activeElement);
-        records.delete(id); row?.element.remove(); rows.delete(id);
+        records.delete(id); fileChecks.delete(id); row?.element.remove(); rows.delete(id);
         if (focused) close.focus();
       }
     }
@@ -87,12 +115,13 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
     });
     const cancel = button("Cancel download", () => action("downloadCancel", id));
     const reveal = button("Show in File Explorer", () => action("downloadReveal", id));
+    const check = button("Check original file", () => recheckFile(id));
     const switchTab = button("Switch to download tab", () => action("switchTab", id));
     const remove = button("Remove from list", () => action("downloadRemove", id));
     remove.title = t("Remove this record; keep the downloaded file");
-    tools.append(save, choose, pause, cancel, reveal, switchTab, remove); element.append(title, url, status, progress, path, feedback, tools);
+    tools.append(save, choose, pause, cancel, reveal, check, switchTab, remove); element.append(title, url, status, progress, path, feedback, tools);
     list.append(element);
-    const row = { element, title, url, status, progress, path, feedback, tools, save, choose, pause, cancel, reveal, switchTab, remove }; rows.set(id, row); return row;
+    const row = { element, title, url, status, progress, path, feedback, tools, save, choose, pause, cancel, reveal, check, switchTab, remove }; rows.set(id, row); return row;
   }
   function render() {
     // A host-confirmed cancellation can arrive before the command rejects or in a later refresh.
@@ -132,7 +161,14 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
       const lostOperation = record.state === "interrupted" && record.error === "Studio closed before this download finished";
       const cancelUnconfirmed = transferring && record.error === "The browser has not confirmed that the download stopped. You can try cancelling again.";
       row.downloadTab = (lostOperation || stalled || cancelUnconfirmed) && onSwitchTab ? getDownloadTab?.(record.tab) : undefined;
+      const completed = record.state === "completed" && Boolean(record.path);
+      const observation = fileChecks.get(record.id);
+      const fileState = completed && observation?.path === record.path ? observation.state : undefined;
+      const missing = fileState === "missing";
       let feedback = record.error ? t(record.error) : guidance;
+      if (missing) feedback = t("The downloaded file is no longer available");
+      if (fileState === "checking") feedback = t("Checking original file…");
+      if (fileState === "unknown" && observation.explicit) feedback = t("Could not check the downloaded file");
       if (lostOperation) {
         feedback = t("This download can’t be resumed after Studio closes. Return to the page that started it, download again, and choose where to save when prompted.");
       }
@@ -140,17 +176,19 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
         feedback = `${feedback} ${t("If it still won’t stop, switch to the download tab and close it.")}`;
       }
       row.feedback.textContent = feedback;
-      row.feedback.className = record.error ? "browser-downloads-error" : "browser-downloads-meta";
+      row.feedback.className = record.error || missing ? "browser-downloads-error" : "browser-downloads-meta";
       row.feedback.hidden = !feedback;
       row.save.hidden = row.choose.hidden = record.state !== "waiting";
       row.pause.hidden = !transferring || (paused && !record.canResume);
       row.pause.textContent = t(paused ? "Continue download" : "Pause download");
       row.cancel.hidden = !transferring && record.state !== "waiting";
-      row.reveal.hidden = record.state !== "completed" || !record.path;
+      row.reveal.hidden = !completed || missing;
+      row.check.hidden = !completed;
       row.switchTab.hidden = !row.downloadTab;
       row.remove.hidden = !["completed", "cancelled", "failed", "interrupted"].includes(record.state);
       row.tools.hidden = row.cancel.hidden && row.reveal.hidden && row.remove.hidden;
       for (const control of [row.save, row.choose, row.pause, row.cancel, row.reveal, row.switchTab, row.remove]) control.disabled = !!acting;
+      row.check.disabled = Boolean(acting) || fileState === "checking";
     }
     if (!acting && list.contains(focused) && mayRestore(focused) &&
         (!available(focused) || document.activeElement !== focused)) restoreRowFocus(focused);
@@ -190,6 +228,7 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
         nextBefore = page.nextBefore;
       }
       render();
+      observeFiles(entries);
       if (focusOlder) {
         const row = rows.get(firstAdded)?.element;
         if (row) {
@@ -234,6 +273,7 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
     generation++;
     pendingOlder = false;
     records.clear();
+    fileChecks.clear();
     rows.clear();
     list.replaceChildren(empty);
     awaitingFirstPage = true;
@@ -262,6 +302,7 @@ export function showBrowserDownloads({ invoke, onClose, subscribe, getDownloadTa
     // Only a requested page can add rows to the current search.
     if (!records.has(download.id)) return;
     records.set(download.id, download);
+    observeFiles([download]);
     render();
   });
   dialog.addEventListener("close", () => { closed = true; unsubscribe?.(); generation++; clearTimeout(timer); dialog.remove(); onClose?.(switchedTab); }, { once: true });
