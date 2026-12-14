@@ -100,6 +100,13 @@ impl Drop for ViewLease {
     }
 }
 
+/// Called on the UI thread after all browser controllers have been retired.
+pub(in super::super) fn shutdown() {
+    let processes = PROFILES.with(|profiles| std::mem::take(&mut *profiles.borrow_mut()));
+    // Unregistering a WebView2 event can dispatch native messages.
+    drop(processes);
+}
+
 /// Only the final controller of this user data directory can make creation wait.
 pub(in super::super) fn pending_exit(directory: &Path) -> Option<watch::Receiver<bool>> {
     let directory = dunce::simplified(directory);
