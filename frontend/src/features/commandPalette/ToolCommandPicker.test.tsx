@@ -64,6 +64,20 @@ it("marks a View operation as application navigation in the command picker", asy
   expect(api.loadTool).not.toHaveBeenCalled();
   expect(api.invoke).not.toHaveBeenCalled();
 });
+
+it("shows a stable plugin source and opens the selected same-name result", async () => {
+  const api = gateway();
+  const first = { ...tool(0), title: "Text format", pluginId: "org.first.format" };
+  const second = { ...tool(1), title: first.title, pluginId: "org.second.format" };
+  api.searchTools.mockResolvedValue({ items: [first, second], total: 2, revision: "rev", nextOffset: null });
+  const { container, onOpen } = await mount(api);
+  await settle();
+  const entries = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+  expect(entries.map(entry => entry.querySelector(".command-tool-source")?.textContent)).toEqual([first.pluginId, second.pluginId]);
+  for (const entry of entries) await act(async () => entry.click());
+  expect(onOpen.mock.calls).toEqual([[first, "rev"], [second, "rev"]]);
+  expect(api.invoke).not.toHaveBeenCalled();
+});
 const fixtureView = (index: number, enabled: boolean): ViewOperation => ({
   kind: "view-operation", toolId: "view-".concat(String(index)), accessId: "view.operation:".concat(String(index)),
   pluginId: "fixture", operationId: "example.operation", viewId: "example.main", title: "Fixture view ".concat(String(index)),

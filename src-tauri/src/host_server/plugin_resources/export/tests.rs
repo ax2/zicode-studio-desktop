@@ -91,3 +91,26 @@ fn resource_export_grants_bind_exact_window_route_owner_content_and_expiry() {
     grants.invalidate_runtime("r");
     assert!(grants.0.is_empty());
 }
+
+#[test]
+fn resource_export_discards_only_unsaved_grants_for_known_destination_changes() {
+    let (context, source, mut store) = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().canonicalize().unwrap().join("result.html");
+    let preview = store.exports.prepare(
+        context.clone(), source.clone(), "proof".into(),
+        export_files::Destination::prepare(target).unwrap(),
+        json!({"mimeType":"text/html","byteLength":0}),
+    ).unwrap();
+    let id = preview["grantId"].as_str().unwrap();
+
+    store.exports.invalidate_destination(id, &rejected("resource_export_write_failed"));
+    assert!(store.exports.get(&context, &source, id).is_ok());
+    store.exports.0.get_mut(id).unwrap().saved = true;
+    store.exports.invalidate_destination(id, &rejected("resource_export_destination_changed"));
+    assert!(store.exports.get(&context, &source, id).unwrap().saved);
+
+    store.exports.0.get_mut(id).unwrap().saved = false;
+    store.exports.invalidate_destination(id, &rejected("resource_export_destination_changed"));
+    assert!(store.exports.get(&context, &source, id).is_err());
+}

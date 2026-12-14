@@ -45,6 +45,31 @@ fn resource_export_preserves_existing_and_racing_destination() {
     assert_eq!(fs::read_dir(&f.0).unwrap().count(), 1);
 }
 #[test]
+fn resource_export_requires_a_new_preview_for_a_destination_created_before_staging() {
+    let fixture = Fixture::new();
+    let original_path = fixture.0.join("chosen.html");
+    let destination = Destination::prepare(original_path.clone()).unwrap();
+    fs::write(&original_path, b"existing bytes").unwrap();
+    let bytes = b"export bytes";
+    let chunks = [Arc::from(&bytes[..])];
+    let version = sha256_hex(bytes);
+
+    let error = Staged::new(&destination, &chunks, bytes.len(), &version)
+        .err().unwrap();
+    assert_eq!(error.1.0["error"]["code"], "resource_export_conflict");
+    assert!(destination_requires_preview(&error));
+    assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 1);
+
+    let renamed = Destination::prepare(fixture.0.join("copy.html")).unwrap();
+    let preview = Staged::new(&renamed, &chunks, bytes.len(), &version).unwrap();
+    drop(preview);
+    assert!(!renamed.path.exists());
+    Staged::new(&renamed, &chunks, bytes.len(), &version).unwrap().publish().unwrap();
+    assert_eq!(fs::read(&renamed.path).unwrap(), bytes);
+    assert_eq!(fs::read(original_path).unwrap(), b"existing bytes");
+}
+
+#[test]
 fn resource_export_bad_digest_and_cancel_leave_no_partial_file() {
     let f = Fixture::new();
     let d = Destination::prepare(f.0.join("draft.html")).unwrap();

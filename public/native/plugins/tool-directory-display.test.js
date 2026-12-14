@@ -18,7 +18,7 @@ it("shows a separate ZiDevTools source for a branded capability and an already s
     const plugin = manifest(path);
     const capability = plugin.contributes.capabilities[0];
     const tool = Object.freeze({ pluginId: plugin.id, publisher: plugin.publisher, title: capability.title, applicationName: plugin.displayName });
-    expect(toolDirectoryDisplay(tool)).toEqual({ title, applicationName: application, sourceLabel: "ZiDevTools" });
+    expect(toolDirectoryDisplay(tool)).toEqual({ title, applicationName: application, sourceLabel: "ZiDevTools", sourceId: plugin.id });
     expect(tool.title).toBe(capability.title);
     expect(tool.applicationName).toBe(plugin.displayName);
   }
@@ -31,6 +31,6 @@ it("keeps an unconfirmed source and a non-prefix mention unchanged", () => {
   expect(toolDirectoryDisplay({ ...known, title: "Use ZiDevTools to format" }).title).toBe("Use ZiDevTools to format");
   expect(toolDirectoryDisplay({ ...known, title: "ZiDevTools" }).title).toBe("ZiDevTools");
   for (const other of [{ ...known, publisher: "Other" }, { ...known, pluginId: "com.other.devtools" }, { title }]) {
-    expect(toolDirectoryDisplay(other)).toEqual({ title, applicationName: undefined, sourceLabel: undefined });
+    expect(toolDirectoryDisplay(other)).toEqual({ title, applicationName: undefined, sourceLabel: undefined, sourceId: other.pluginId });
   }
 });

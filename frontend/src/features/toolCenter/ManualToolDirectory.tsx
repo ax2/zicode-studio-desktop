@@ -381,9 +381,9 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         <option value="@external">{t("External plugin tools")}</option>
         {source && !source.startsWith("@") && !page.sources.some(item => item.pluginId === source) && <option value={source}>{t("Source unavailable in this list")}</option>}
         {page.sources.map(item => {
-          const { title, sourceLabel } = toolDirectoryDisplay(item);
+          const { title, sourceLabel, sourceId } = toolDirectoryDisplay(item);
           return <option key={JSON.stringify([item.pluginId, item.count, item.enabled])} value={item.pluginId}>
-            {title}{sourceLabel ? ` · ${sourceLabel}` : ""} · {item.count}{item.enabled ? "" : ` · ${t("Plugin is disabled")}`}
+            {title}{sourceLabel ? ` · ${sourceLabel}` : ""}{sourceId ? ` · ${sourceId}` : ""} · {item.count}{item.enabled ? "" : ` · ${t("Plugin is disabled")}`}
           </option>;
         })}
       </select>
@@ -450,13 +450,14 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       {pager("top")}
       <div className="tool-center-grid" aria-busy={loading}>
         {page.items.map(tool => {
-          const { title, applicationName, sourceLabel } = toolDirectoryDisplay(tool);
+          const { title, applicationName, sourceLabel, sourceId } = toolDirectoryDisplay(tool);
+          const sourceDescription = `tool-source-${tool.accessId}`;
           const receiver = !loading && tool.kind !== "view-operation" && tool.enabled && tool.runtime === "wasi"
             ? { tool, revision: page.revision } : undefined;
           return <article key={tool.toolId} className="ui-card tool-center-card"
             onDragOver={receiver ? acceptFileDrag : undefined}
             onDrop={receiver ? event => dropFiles(event, receiver) : undefined}>
-          <h2>{title}</h2><p className="tool-center-source">{applicationName} · {tool.publisher} · {tool.version}{sourceLabel && <> · <span className="ui-badge">{sourceLabel}</span></>}</p>
+          <h2>{title}</h2><p className="tool-center-source" id={sourceDescription}>{applicationName} · {tool.publisher} · {tool.version}{sourceLabel && <> · <span className="ui-badge">{sourceLabel}</span></>}{sourceId && <> · <bdi>{sourceId}</bdi></>}</p>
           {tool.description && <p>{tool.description}</p>}
           {tool.kind !== "view-operation" && fileToolsOnly && (fileName || fileNames) && <span className="ui-badge">{t(tool.fileInputMatch === "declared"
             ? fileNames ? "Plugin declares support for every selected filename" : "Plugin declares a matching filename suffix"
@@ -466,6 +467,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
           <div className="ui-toolbar"><button type="button" className="ui-button ui-button--primary" disabled={loading || (tool.kind === "view-operation" && (!openViewOperation || !tool.enabled)) ||
               (intake !== null && (!tool.enabled || tool.runtime !== "wasi"))}
             aria-label={`${t(tool.kind === "view-operation" ? "Open in application" : "Open tool")}: ${title}`}
+            aria-describedby={sourceDescription}
             aria-disabled={intake !== null && checkingFileTool === intake ? true : undefined}
             onClick={event => {
               if (intake && tool.kind !== "view-operation") {

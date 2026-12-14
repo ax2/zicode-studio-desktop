@@ -675,7 +675,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
         onBusy={setActionBusy} />}
       sectionRef={resultRef} onBackToInputs={supported ? () => jumpTo(formRef.current) : undefined} />}
     </div>
-    <ToolCallDiagnostics trace={call.trace} tool={tool} />
+    <ToolCallDiagnostics trace={call.trace} phase={call.phase} tool={tool} />
   </section>;
 }
 

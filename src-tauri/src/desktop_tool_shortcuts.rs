@@ -7,6 +7,8 @@ use tauri::{
     AppHandle, Manager, WebviewWindow,
 };
 
+const TOOL_MENU_PREFIX: &str = "studio.quick.tool.";
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Shortcut {
@@ -19,6 +21,14 @@ struct QuickTools {
     manage: MenuItem<tauri::Wry>,
     source: Mutex<Option<String>>,
     items: Mutex<Vec<Shortcut>>,
+}
+
+fn current_tool_id<'a>(items: &'a [Shortcut], menu_id: &str) -> Option<&'a str> {
+    let access_id = menu_id.strip_prefix(TOOL_MENU_PREFIX)?;
+    items
+        .iter()
+        .find(|item| item.id == access_id)
+        .map(|item| item.id.as_str())
 }
 
 fn validate(items: &[Shortcut]) -> Result<(), String> {
@@ -68,7 +78,10 @@ pub(crate) fn set_desktop_tool_shortcuts(
 ) -> Result<(), String> {
     crate::require_workspace_window(&window)?;
     validate(&shortcuts)?;
-    let shortcuts: Vec<_> = shortcuts.into_iter().filter(|item| crate::workspace_mode::application_visible(&item.id)).collect();
+    let shortcuts: Vec<_> = shortcuts
+        .into_iter()
+        .filter(|item| crate::workspace_mode::application_visible(&item.id))
+        .collect();
     let Some(state) = window.try_state::<QuickTools>() else {
         return Ok(());
     };
@@ -91,11 +104,10 @@ pub(crate) fn set_desktop_tool_shortcuts(
         let app = window.app_handle();
         let entries = shortcuts
             .iter()
-            .enumerate()
-            .map(|(index, item)| {
+            .map(|item| {
                 MenuItem::with_id(
                     app,
-                    format!("studio.quick.tool.{index}"),
+                    format!("{TOOL_MENU_PREFIX}{}", item.id),
                     item.title.replace('&', "&&"),
                     true,
                     None::<&str>,
@@ -151,14 +163,15 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) -> bool {
     let event = if id == "studio.quick.manage" {
         "window.dispatchEvent(new Event('zicode:manage-quick-tools'))".to_string()
     } else {
-        let item = id
-            .strip_prefix("studio.quick.tool.")
-            .and_then(|value| value.parse::<usize>().ok())
-            .and_then(|index| state.items.lock().ok()?.get(index).cloned());
-        let Some(item) = item else {
+        let item_id = state
+            .items
+            .lock()
+            .ok()
+            .and_then(|items| current_tool_id(&items, id).map(str::to_owned));
+        let Some(item_id) = item_id else {
             return true;
         };
-        let detail = serde_json::to_string(&item.id).unwrap_or_default();
+        let detail = serde_json::to_string(&item_id).unwrap_or_default();
         format!(
             "window.dispatchEvent(new CustomEvent('zicode:open-quick-tool',{{detail:{detail}}}))"
         )
@@ -177,6 +190,28 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stale_menu_identity_never_targets_a_same_name_replacement() {
+        let item = |id: &str| Shortcut {
+            id: id.into(),
+            title: "Text format".into(),
+        };
+        let first = item("manual.tool:first");
+        let second = item("manual.tool:second");
+        let menu_id = |item: &Shortcut| format!("{TOOL_MENU_PREFIX}{}", item.id);
+        let reordered = [second.clone(), first.clone()];
+        assert_eq!(
+            current_tool_id(&reordered, &menu_id(&first)),
+            Some(first.id.as_str())
+        );
+        let remaining = [second.clone()];
+        assert_eq!(current_tool_id(&remaining, &menu_id(&first)), None);
+        assert_eq!(
+            current_tool_id(&remaining, &menu_id(&second)),
+            Some(second.id.as_str())
+        );
+    }
+
     #[test]
     fn quick_tools_are_bounded_navigation_metadata() {
         let item = Shortcut {

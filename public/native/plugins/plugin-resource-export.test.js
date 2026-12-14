@@ -162,6 +162,26 @@ it("requires a new grant and confirmation when the destination appears before co
   expect(f.api.commit).toHaveBeenLastCalledWith("w", source, nextId);
   expect(f.onSaved).toHaveBeenCalledExactlyOnceWith(nextReceipt);
 });
+it("shows a changed replacement and never confirms it again when the new picker is canceled", async () => {
+  const output = { ...resource, mimeType: "application/json" };
+  const replacement = { ...receipt, ...output, operation: "replace_existing_file", destination: "edited-output.json" };
+  const f = fixture(output);
+  f.api.choose.mockResolvedValueOnce({ ...preview(), operation: replacement.operation, preview: replacement })
+    .mockResolvedValueOnce(null);
+  f.api.commit.mockRejectedValueOnce("resource_export_destination_changed");
+  await f.open();
+  await f.click("Confirm replace file");
+  expect(f.container.textContent).toContain("The selected destination changed. Choose it again before saving.");
+  expect(f.container.textContent).not.toContain("Confirm replace file");
+  expect(f.container.textContent).not.toContain("Check saved file");
+  await f.click("Choose another location…");
+  expect(f.api.cancel).toHaveBeenCalledExactlyOnceWith("w", source, id);
+  expect(f.api.commit).toHaveBeenCalledExactlyOnceWith("w", source, id);
+  expect(f.api.verify).not.toHaveBeenCalled();
+  expect(f.onSaved).not.toHaveBeenCalled();
+  expect(f.container.children).toHaveLength(0);
+});
+
 it("other-location choice remains available even when managed project save is unavailable", async () => {
   const f = fixture(); const save = createResourceSave({ gateway: { exports: f.api, prepareResourceSave: async () => { throw Error("permission_denied"); } }, getTarget: () => ({ workspaceId: "w" }), isCurrent: () => true });
   save.open(resource, owner, f.container, f.onSaved); await flush(); await f.click("Choose another location…");

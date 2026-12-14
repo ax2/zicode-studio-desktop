@@ -1,3 +1,4 @@
+import { renderToolFailureSummary, toolFailureSummary } from "./tool-failure-summary.js";
 import { t } from "../../i18n.js";
 import { createPluginResourceSelection } from "./plugin-resource-selection.js";
 import { createMultiResourceSelection } from "./plugin-multi-resource-selection.js";
@@ -45,6 +46,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
   let streamedReport = null, liveStream = null, openingReport = null;
   const valid = () => active && original === resourceViewTarget(getTarget?.());
   const status = node("p"); status.setAttribute("role", "status");
+  const diagnostics = node("div", null, "tool-call-diagnostics");
   const diskInspector = isDiskInspector(tool.pluginId, tool.capabilityId);
   const duplicates = isDuplicateFiles(tool.pluginId, tool.capabilityId);
   const compare = isDirectoryCompare(tool.pluginId, tool.capabilityId);
@@ -54,7 +56,7 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
   const run = button(jsonWorkflow?.action ?? "Execute tool", () => void execute()), cancel = button("Cancel tool", () => void stop());
   run.className = "ui-button ui-button--primary";
   const check = button("Stop and recover call", () => void checkStatus()); check.hidden = true;
-  run.disabled = true; cancel.disabled = true; controls.append(run, cancel, check); container.append(parameters, controls, status, result, outputs);
+  run.disabled = true; cancel.disabled = true; controls.append(run, cancel, check); container.append(parameters, controls, status, diagnostics, result, outputs);
   const required = ["loadTool", "prepareResource", "appendResource", "commitResource", "revokeResource", "invokeResource", "cancelResource", "readResource"];
   const hostResourceProfile = hostResourceReceivers.get(`${tool.pluginId}/${tool.capabilityId}`);
   const supportedResourceTool = (detail.resourceInputProfile === "resource.wasi.input.draft2" && tool.runtime === "wasi") ||
@@ -307,13 +309,15 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
   async function executeStream(access, input) {
     const chosen = access.digestStream;
     if (chosen.used) return;
+    const started = performance.now();
+    renderToolFailureSummary(diagnostics, null);
     chosen.used = true; liveStream = chosen; running = true; cancelRequested = false;
     clearTimeout(timer); releaseStreamReport(); result.textContent = ""; metadataResult?.clear(); manifestReview?.clear(); preview.clear();
     cancel.disabled = false; refreshReviewControls(); status.textContent = t("Running…");
     const current = () => valid() && reference === access;
     const stopProgress = streamProgress(outputs,
       () => nativeStream.progress(target.workspaceId, chosen.owner, chosen.grantId), chosen, current);
-    let reply;
+    let reply, streamCode;
     try {
       reply = await nativeStream.run(target.workspaceId, chosen.owner, chosen.grantId, input.expected ?? "");
       if (!current() || cancelRequested) return;
@@ -342,14 +346,26 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
       };
       if (current()) timer = setTimeout(verify, 5000);
     } catch (error) {
-      if (current()) status.textContent = t(cancelRequested || error === "worker_cancelled"
+      streamCode = typeof error === "string" ? error : error?.code;
+      if (current() && !cancelRequested) renderToolFailureSummary(diagnostics, toolFailureSummary(tool, {
+        code: streamCode, stage: streamCode === "worker_cancelled" ? "cancellation" : "execution",
+        elapsedMs: performance.now() - started, unconfirmed: false,
+      }));
+      if (current()) status.textContent = t(streamCode === "worker_cancelled"
         ? "Tool execution was cancelled. Choose the files again to run."
         : "File checks could not complete. Check access and select the files again.");
     } finally {
       const unclaimed = streamReportAccess(reply, chosen.owner);
       if (unclaimed && unclaimed.resourceId !== streamedReport?.access.resourceId)
         void gateway.revokeResource(unclaimed).catch(() => {});
-      if (current() && cancelRequested) status.textContent = t("Tool execution was cancelled. Choose the files again to run.");
+      if (current() && cancelRequested) {
+        const cancelled = streamCode === "worker_cancelled";
+        status.textContent = t(cancelled ? "Tool execution was cancelled. Choose the files again to run."
+          : "Cancellation could not be confirmed. The tool may still be running.");
+        renderToolFailureSummary(diagnostics, toolFailureSummary(tool, {
+          code: streamCode, stage: "cancellation", elapsedMs: performance.now() - started, unconfirmed: !cancelled,
+        }));
+      }
       stopProgress(); liveStream = null; running = false; cancel.disabled = true; refreshReviewControls();
     }
   }
@@ -358,6 +374,8 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
     const prepared = form.prepare(); if (prepared.error) { status.textContent = t(prepared.error); return; }
     const input = directoryAnalysis ? {} : { ...prepared.input, ...selection.getInputOptions?.() };
     if (reference.digestStream) return executeStream(reference, input);
+    const started = performance.now();
+    renderToolFailureSummary(diagnostics, null);
     const access = reference; executionAccess = access;
     // Names remain in the trusted parent; they are never added to the Worker request.
     const displayNames = selection.getDisplayNames?.() ?? [];
@@ -419,7 +437,11 @@ export function createDirectoryResourceRunner({ container, tool, detail, gateway
         const uncertain = computation.unresolved(callId);
         // Computation exposes only fixed public error codes. Never render a raw
         // Host message, input, or plugin exception in this trusted parent UI.
-        const publicCode = /^\[(resource_[a-z_]+|worker_[a-z_]+|invalid_parameters|permission_denied|runtime_stopped|result_too_large|invalid_output)\]$/.exec(failure?.message ?? "")?.[1];
+        const publicCode = /^\[(resource_[a-z_]+|worker_[a-z_]+|plugin_capability_timeout|invalid_parameters|permission_denied|runtime_stopped|result_too_large|invalid_output)\]$/.exec(failure?.message ?? "")?.[1];
+        renderToolFailureSummary(diagnostics, toolFailureSummary(tool, {
+          code: publicCode, stage: publicCode === "worker_cancelled" ? "cancellation" : invoking ? "execution" : "preparation",
+          elapsedMs: performance.now() - started, unconfirmed: uncertain,
+        }));
         const typeMismatch = publicCode === "resource_input_type_unsupported";
         const invalidInput = publicCode === "resource_input_invalid";
         const tableMergeFile = tool.pluginId === "com.zicode.devtools.table-merge-file" &&

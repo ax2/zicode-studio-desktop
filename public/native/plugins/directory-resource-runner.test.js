@@ -1035,3 +1035,25 @@ describe("directory-owned resource execution", () => {
     expect(f.onSuccess).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ["worker_timeout", "timeout"],
+  ["worker_cancelled", "cancelled"],
+  ["worker_trapped", "error"],
+])("shows a redacted %s resource-runner summary without a second execution", async (code, outcome) => {
+  const runner = fixture({
+    invokeResource: vi.fn(async () => { throw Object.assign(new Error("private D:/sample.txt result"), { code }); }),
+  });
+  await runner.share();
+  runner.button("Execute tool").click();
+  await vi.waitFor(() => {
+    const summary = document.querySelector('[aria-label="Redacted tool diagnostics summary"]');
+    expect(summary).not.toBeNull();
+    expect(JSON.parse(summary.value)).toMatchObject({
+      pluginId: "receiver", capabilityId: "consume", packageVersion: "1", outcome, code, elapsedMs: expect.any(Number),
+    });
+    expect(summary.value).not.toContain("private");
+    expect(summary.value).not.toContain("sample.txt");
+  });
+  expect(runner.gateway.invokeResource).toHaveBeenCalledTimes(1);
+});

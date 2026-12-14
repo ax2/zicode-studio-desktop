@@ -1,7 +1,7 @@
 //! Native-only export of exact Host-captured results. No HTTP paths.
 use super::super::plugin_resources::{
     export::Context,
-    export_files::{Destination, Staged},
+    export_files::{destination_requires_preview, Destination, Staged},
 };
 use super::*;
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -97,6 +97,14 @@ struct Grant {
 #[derive(Default)]
 pub(super) struct Grants(HashMap<String, Grant>);
 impl Grants {
+    fn invalidate_destination(&mut self, id: &str, error: &ApiError) {
+        if destination_requires_preview(error)
+            && self.0.get(id).is_some_and(|grant| !grant.saved)
+        {
+            self.0.remove(id);
+        }
+    }
+
     pub(super) fn invalidate_workspace(&mut self, workspace: &str) {
         self.0
             .retain(|_, grant| grant.context.workspace != workspace);
@@ -299,7 +307,12 @@ impl HostServer {
                 (grant.destination.clone(), grant.version.clone())
             };
             let chunks = [Arc::from(bytes)];
-            let staged = Staged::new(&destination,&chunks,bytes.len(),&version)?;
+            let staged = Staged::new(&destination,&chunks,bytes.len(),&version)
+                .inspect_err(|error| {
+                    if let Ok(mut store) = self.state.plugin_results.lock() {
+                        store.exports.invalidate_destination(&id, error);
+                    }
+                })?;
             // Hold the registry and result store through publication so a disable,
             // result expiry, foreign grant or second commit cannot race the write.
             let registry = self.state.plugins.lock().map_err(|_| rejected("registry_unavailable"))?;
@@ -308,7 +321,7 @@ impl HostServer {
             let current = store.record(&source.scope,&source.result_id)?;
             let grant = store.exports.get(&context,&source,&id)?;
             if grant.saved || current.proof != grant.proof || sha256_hex(source.format.bytes(&current)?) != grant.version { return Err(rejected("result_source_changed")); }
-            staged.publish()?;
+            staged.publish().inspect_err(|error| store.exports.invalidate_destination(&id, error))?;
             let grant = store.exports.0.get_mut(&id).unwrap(); grant.saved = true; grant.expires = Instant::now()+Duration::from_secs(900);
             Ok(json!({"schemaVersion":1,"profile":source.format.profile(),"saved":true,"status":"saved","receipt":grant.preview}))
         })().map_err(text)

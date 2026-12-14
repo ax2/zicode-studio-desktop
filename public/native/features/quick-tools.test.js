@@ -32,14 +32,38 @@ it("projects a verified package's shorter favorite label and still opens the ori
     pluginId: "com.zicode.devtools.plugin-manifest-preview", publisher: "zicode", capabilityId: "devtools.plugin-manifest.preview", enabled: true };
   api.searchTools.mockResolvedValue({ items: [tool], revision: "r2" });
   await handle.refresh();
-  expect(invoke).toHaveBeenLastCalledWith("set_desktop_tool_shortcuts", { shortcuts: [{ id: tool.accessId, title: "插件清单预览 · ZiDevTools" }] });
+  expect(invoke).toHaveBeenLastCalledWith("set_desktop_tool_shortcuts", { shortcuts: [{ id: tool.accessId, title: `插件清单预览 · ZiDevTools · ${tool.pluginId}` }] });
   const update = vi.fn();
   window.addEventListener("zicode:quick-tools-changed", update, { once: true });
   window.dispatchEvent(new Event("zicode:quick-tools-request"));
-  expect(update.mock.calls[0][0].detail.items).toEqual([{ id: tool.accessId, title: "插件清单预览", sourceLabel: "ZiDevTools" }]);
+  expect(update.mock.calls[0][0].detail.items).toEqual([{ id: tool.accessId, title: "插件清单预览", sourceLabel: "ZiDevTools", sourceId: tool.pluginId }]);
   expect(await handle.launcher.openFavorite(tool.accessId)).toBe(true);
   expect(openTool).toHaveBeenLastCalledWith(tool, "r2", { sceneId: "programming", workspaceId: "project" });
   expect(api.invoke).not.toHaveBeenCalled();
+});
+
+it("keeps same-name tray favorites distinct after disabling the first source", async () => {
+  const { api, handle, invoke, openTool } = setup();
+  const first = { accessId: "manual.tool:first", pluginId: "org.first.format", title: "格式化".repeat(52), enabled: true };
+  const second = { ...first, accessId: "manual.tool:second", pluginId: "org.second.format" };
+  api.searchTools.mockResolvedValue({ items: [first, second], revision: "r2" });
+  await handle.refresh();
+  const shortcuts = invoke.mock.lastCall[1].shortcuts;
+  expect(shortcuts.map(item => item.id)).toEqual([first.accessId, second.accessId]);
+  for (const [item, tool] of [[shortcuts[0], first], [shortcuts[1], second]]) {
+    expect(item.title.endsWith(`… · ${tool.pluginId}`)).toBe(true);
+    expect(new TextEncoder().encode(item.title).length).toBeLessThanOrEqual(256);
+    window.dispatchEvent(new CustomEvent("zicode:open-quick-tool", { detail: item.id }));
+    await settle();
+    expect(openTool).toHaveBeenLastCalledWith(tool, "r2", expect.any(Object));
+  }
+  api.searchTools.mockResolvedValue({ items: [{ ...first, enabled: false }, second], revision: "r3" });
+  window.dispatchEvent(new CustomEvent("zicode:open-quick-tool", { detail: first.accessId }));
+  await settle();
+  expect(openTool).toHaveBeenCalledTimes(2);
+  expect(invoke.mock.lastCall[1].shortcuts.map(item => item.id)).toEqual([second.accessId]);
+  expect(await handle.launcher.openFavorite(first.accessId)).toBe(false);
+  expect(openTool).toHaveBeenCalledTimes(2);
 });
 
 it("ignores arbitrary IDs and tools unfavorited since the menu was drawn", async () => {

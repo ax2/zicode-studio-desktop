@@ -16,5 +16,6 @@ export function toolDirectoryDisplay(tool) {
     title: sourceLabel ? withoutBrand(tool.title) : tool.title,
     applicationName: sourceLabel && tool.applicationName ? withoutBrand(tool.applicationName) : tool.applicationName,
     sourceLabel,
+    sourceId: tool.pluginId,
   };
 }

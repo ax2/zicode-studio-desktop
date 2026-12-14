@@ -194,6 +194,20 @@ async fn json_file_transform_frozen_host_http_and_explicit_export() {
             let replaced = host.commit_resource_export(context.clone(), derived.clone(), replace_id, true).unwrap();
             assert_eq!(replaced["receipt"]["operation"], "replace_existing_file");
             assert_eq!(std::fs::read(&unrelated).unwrap(), expected);
+            let stale = host.prepare_resource_export(context.clone(), derived.clone(), unrelated.clone()).unwrap();
+            assert_eq!(stale["operation"], "replace_existing_file");
+            let stale_id = stale["grantId"].as_str().unwrap().to_owned();
+            let user_edit = br#"{"edited":true}"#;
+            std::fs::write(&unrelated, user_edit).unwrap();
+            assert_eq!(
+                host.commit_resource_export(context.clone(), derived.clone(), stale_id.clone(), true).unwrap_err(),
+                "resource_export_destination_changed"
+            );
+            assert_eq!(
+                host.commit_resource_export(context.clone(), derived.clone(), stale_id, true).unwrap_err(),
+                "resource_export_grant_invalid"
+            );
+            assert_eq!(std::fs::read(&unrelated).unwrap(), user_edit);
             let fresh = workspace.join("native-copy.json");
             let grant = host.prepare_resource_export(context.clone(), derived.clone(), fresh.clone()).unwrap();
             assert_eq!(grant["operation"], "create_new_file");

@@ -233,3 +233,49 @@ it("requires advertised reconciliation and a Host-issued instance identity", asy
     expect(options.reconcileCall).not.toHaveBeenCalled(); expect(busy).toHaveBeenLastCalledWith(true);
   }
 });
+
+it.each([
+  ["worker_timeout", "timeout", "execution", true],
+  ["worker_cancelled", "cancelled", "cancellation", false],
+  ["worker_failed", "error", "execution", true],
+])("copies a redacted %s diagnostic after the real invocation rejects", async (code, outcome, stage, completionUnconfirmed) => {
+  const { element, pending, submit, click, api } = await mount();
+  const writeText = vi.fn(async () => {});
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    await submit();
+    if (code === "worker_cancelled") await click("Cancel tool");
+    await act(async () => pending.reject({ code, message: "secret input D:/user/private.txt and raw result" }));
+    const summary = element.querySelector<HTMLTextAreaElement>('[aria-label="Redacted tool diagnostics summary"]');
+    if (!summary) throw new Error("Missing tool diagnostics summary");
+    expect(writeText).not.toHaveBeenCalled();
+    expect(JSON.parse(summary.value)).toEqual({
+      schemaVersion: 1, pluginId: "fixture", capabilityId: "run", packageVersion: "0.1.0",
+      stage, elapsedMs: expect.any(Number), outcome, code, completionUnconfirmed,
+    });
+    await act(async () => summary.closest("details")?.querySelector("summary")?.click());
+    await click("Copy diagnostics summary");
+    expect(writeText).toHaveBeenCalledWith(summary.value);
+    expect(summary.value).not.toContain("private.txt");
+    expect(summary.value).not.toContain("raw result");
+    expect(api.invoke).toHaveBeenCalledTimes(1);
+  } finally {
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+it("keeps another tool responsive while a timed-out invocation awaits status confirmation", async () => {
+  const first = await mount();
+  const second = await mount();
+  await first.submit();
+  await second.submit();
+  await act(async () => first.pending.reject({ code: "worker_timeout" }));
+  expect(first.busy).toHaveBeenLastCalledWith(true);
+  expect(first.element.querySelector('[aria-label="Redacted tool diagnostics summary"]')).not.toBeNull();
+  await act(async () => second.pending.resolve({ result: { text: "independent result" } }));
+  expect(second.busy).toHaveBeenLastCalledWith(false);
+  expect(second.element.querySelector<HTMLTextAreaElement>("[data-tool-result]")?.value).toContain("independent result");
+  expect(second.element.querySelector('[aria-label="Redacted tool diagnostics summary"]')).toBeNull();
+});

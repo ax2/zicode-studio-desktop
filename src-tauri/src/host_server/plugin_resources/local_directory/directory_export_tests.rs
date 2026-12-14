@@ -92,17 +92,33 @@ pub(super) fn assert_directory_export_cancel_and_conflict(
         .is_err());
     assert!(!cancelled_path.exists());
 
-    let racing_path = destination.join("racing.json");
-    let racing = host
-        .prepare_resource_export(context.clone(), access.clone(), racing_path.clone())
+    let chosen = destination.join("chosen.json");
+    let preview = host
+        .prepare_resource_export(context.clone(), access.clone(), chosen.clone())
         .unwrap();
-    let id = racing["grantId"].as_str().unwrap();
-    std::fs::write(&racing_path, b"other program wrote first").unwrap();
-    assert!(host
-        .commit_resource_export(context.clone(), access.clone(), id.into(), true)
-        .is_err());
+    let id = preview["grantId"].as_str().unwrap();
+    std::fs::write(&chosen, b"existing content").unwrap();
     assert_eq!(
-        std::fs::read(racing_path).unwrap(),
-        b"other program wrote first"
+        host.commit_resource_export(context.clone(), access.clone(), id.into(), true)
+            .unwrap_err(),
+        "resource_export_conflict"
     );
+    assert_eq!(
+        host.commit_resource_export(context.clone(), access.clone(), id.into(), true)
+            .unwrap_err(),
+        "resource_export_grant_invalid"
+    );
+    assert_eq!(std::fs::read(&chosen).unwrap(), b"existing content");
+
+    let renamed = destination.join("renamed-copy.json");
+    let fresh = host
+        .prepare_resource_export(context.clone(), access.clone(), renamed.clone())
+        .unwrap();
+    let fresh_id = fresh["grantId"].as_str().unwrap();
+    assert_ne!(fresh_id, id);
+    assert!(!renamed.exists());
+    host.commit_resource_export(context.clone(), access.clone(), fresh_id.into(), true)
+        .unwrap();
+    assert_eq!(sha256_hex(&std::fs::read(&renamed).unwrap()), access["contentVersion"]);
+    assert_eq!(std::fs::read(chosen).unwrap(), b"existing content");
 }

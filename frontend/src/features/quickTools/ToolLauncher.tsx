@@ -19,7 +19,7 @@ export interface ToolLauncherApi {
   setFavorite(id: string, enabled: boolean, result: LauncherResult): Promise<unknown>;
 }
 
-export interface QuickTool { id: string; title: string; sourceLabel?: string }
+export interface QuickTool { id: string; title: string; sourceLabel?: string; sourceId?: string }
 const firstPage: LauncherCursor = { offset: 0, revision: null };
 const translatorId = "com.zicode.translate:open";
 const invalidates = ["zicode:tool-access-changed", "zicode:tool-target-changed", "zicode:plugin-catalog-changed", "zicode:locale-changed"];
@@ -32,14 +32,14 @@ function LauncherIcon({ kind }: { kind: "translate" | "app" | "tool" }) {
   </svg>;
 }
 
-function LaunchButton({ title, subtitle, sourceLabel, kind, id, onClick }: {
-  title: string; subtitle?: string; sourceLabel?: string; kind: "translate" | "app" | "tool"; id: string; onClick(): void;
+function LaunchButton({ title, subtitle, sourceLabel, sourceId, kind, id, onClick }: {
+  title: string; subtitle?: string; sourceLabel?: string; sourceId?: string; kind: "translate" | "app" | "tool"; id: string; onClick(): void;
 }) {
   const metadata = [sourceLabel, subtitle].filter(Boolean).join(" · ");
   return <button type="button" className="ui-button ui-button--ghost tool-launcher-entry"
-    data-tool-launcher-open={id} title={kind === "translate" ? t("Translate (Ctrl+Shift+Y)") : metadata ? `${title} · ${metadata}` : title}
+    data-tool-launcher-open={id} title={kind === "translate" ? t("Translate (Ctrl+Shift+Y)") : [title, metadata, sourceId].filter(Boolean).join(" · ")}
     aria-keyshortcuts={kind === "translate" ? "Control+Shift+Y Meta+Shift+Y" : undefined} onClick={onClick}>
-    <LauncherIcon kind={kind} /><span><strong>{title}</strong>{metadata && <small>{metadata}</small>}</span>
+    <LauncherIcon kind={kind} /><span><strong>{title}</strong>{metadata && <small>{metadata}</small>}{sourceId && <small className="tool-launcher-source">{sourceId}</small>}</span>
   </button>;
 }
 
@@ -180,7 +180,7 @@ export function ToolLauncher({ api, favorites, loadingFavorites, errorFavorites,
     </div>
     {list === "favorites" ? <>
       <div className="tool-launcher-grid">{translation()}
-        {favorites.filter(tool => tool.id !== translatorId).map(tool => <LaunchButton key={tool.id} id={tool.id} title={tool.title} sourceLabel={tool.sourceLabel} kind="tool"
+        {favorites.filter(tool => tool.id !== translatorId).map(tool => <LaunchButton key={tool.id} id={tool.id} title={tool.title} sourceLabel={tool.sourceLabel} sourceId={tool.sourceId} kind="tool"
           onClick={() => { void launch(() => api.openFavorite(tool.id)); }} />)}
       </div>
       {loadingFavorites && <p role="status" className="ui-muted">{t("Loading tools…")}</p>}
@@ -199,10 +199,10 @@ export function ToolLauncher({ api, favorites, loadingFavorites, errorFavorites,
             <button type="button" className="ui-button ui-button--secondary" onClick={restart}>{t("Retry")}</button></div>
             : tools.length ? <><h2>{t("Tools")}</h2><div className="tool-launcher-grid">
               {tools.map(item => {
-                const { title, applicationName, sourceLabel } = toolDirectoryDisplay(item);
+                const { title, applicationName, sourceLabel, sourceId } = toolDirectoryDisplay(item);
                 const pinned = page?.favoriteIds?.includes(item.accessId) ?? false;
                 return <div className="tool-launcher-tile" key={item.accessId}>
-                  <LaunchButton id={item.accessId} title={title} sourceLabel={sourceLabel}
+                  <LaunchButton id={item.accessId} title={title} sourceLabel={sourceLabel} sourceId={sourceId}
                     subtitle={sourceLabel && applicationName === title ? undefined : applicationName || toolCategoryTitle(item.categoryId ?? "uncategorized")} kind="tool"
                     onClick={() => { if (page) void launch(() => api.open(item, page)); }} />
                   <button type="button" className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost"

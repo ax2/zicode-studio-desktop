@@ -19,6 +19,14 @@ struct Grant {
 #[derive(Default)]
 pub(super) struct Grants(HashMap<String, Grant>);
 impl Grants {
+    fn invalidate_destination(&mut self, id: &str, error: &ApiError) {
+        if export_files::destination_requires_preview(error)
+            && self.0.get(id).is_some_and(|grant| !grant.saved)
+        {
+            self.0.remove(id);
+        }
+    }
+
     pub(super) fn invalidate_runtime(&mut self, id: &str) {
         self.0.retain(|_, g| g.source.owner.runtime_id != id);
     }
@@ -188,13 +196,19 @@ impl HostServer {
                 let chunks = store.save_chunks(&access, &proof)?;
                 (destination, preview, chunks)
             };
-            let staged = destination.stage(&chunks, preview["byteLength"].as_u64().unwrap() as usize, &access.content_version)?;
+            let staged = destination
+                .stage(&chunks, preview["byteLength"].as_u64().unwrap() as usize, &access.content_version)
+                .inspect_err(|error| {
+                    if let Ok(mut store) = self.state.plugin_resources.lock() {
+                        store.exports.invalidate_destination(&id, error);
+                    }
+                })?;
             let current = authority(&self.state, &context, &access)?;
             let mut store = self.state.plugin_resources.lock().map_err(|_| rejected("resource_store_unavailable"))?;
             store.check(&access, &current)?;
             let grant = store.exports.get(&context, &access, &id)?;
             if grant.proof != current || grant.saved { return Err(rejected("resource_authorization_changed")); }
-            staged.publish()?;
+            staged.publish().inspect_err(|error| store.exports.invalidate_destination(&id, error))?;
             let grant = store.exports.0.get_mut(&id).unwrap();
             grant.saved = true;
             grant.expires = Instant::now() + Duration::from_secs(900);

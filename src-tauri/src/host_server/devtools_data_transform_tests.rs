@@ -701,17 +701,28 @@ fn verify_result_export(
 
     let collision_name = format!("collision.{extension}");
     let collision = prepare(&collision_name);
-    std::fs::write(folder.join(&collision_name), b"existing").unwrap();
-    assert!(host
-        .commit_result_text_export(context.clone(), source.clone(), collision.clone(), true)
-        .is_err());
+    let existing = folder.join(&collision_name);
+    std::fs::write(&existing, b"existing").unwrap();
     assert_eq!(
-        std::fs::read(folder.join(&collision_name)).unwrap(),
-        b"existing"
+        host.commit_result_text_export(context.clone(), source.clone(), collision.clone(), true)
+            .unwrap_err(),
+        "resource_export_conflict"
     );
-    // The dialog cancels its unused grant when closed after a rejected write.
+    assert_eq!(
+        host.commit_result_text_export(context.clone(), source.clone(), collision.clone(), true)
+            .unwrap_err(),
+        "result_export_grant_invalid"
+    );
+    // Closing the dialog after the rejected confirmation is safe and idempotent.
     host.cancel_result_text_export(context.clone(), source.clone(), collision)
         .unwrap();
+    let renamed = format!("new-name.{extension}");
+    let grant = prepare(&renamed);
+    assert!(!folder.join(&renamed).exists());
+    host.commit_result_text_export(context.clone(), source.clone(), grant, true)
+        .unwrap();
+    assert_eq!(std::fs::read(folder.join(renamed)).unwrap(), expected.as_bytes());
+    assert_eq!(std::fs::read(existing).unwrap(), b"existing");
     if revoke {
         let revoked = prepare(&format!("revoked.{extension}"));
         host.state
