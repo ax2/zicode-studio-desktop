@@ -34,6 +34,27 @@ fn result_text_export_reuses_atomic_no_overwrite_destination_and_full_verificati
     let destination=Destination::prepare(path.clone()).unwrap();let version=sha256_hex(record.text.as_bytes());let chunks:Vec<Arc<[u8]>>=vec![Arc::from(record.text.as_bytes())];
     Staged::new(&destination,&chunks,record.text.len(),&version).unwrap().publish().unwrap();
     assert_eq!(std::fs::read(&path).unwrap(),record.text.as_bytes());destination.verify(record.text.len(),&version).unwrap();
-    assert!(Destination::prepare(path.clone()).is_err());assert!(Staged::new(&destination,&chunks,record.text.len(),&version).unwrap().publish().is_err());
+    assert!(Destination::prepare(path.clone()).is_err());assert!(Staged::new(&destination,&chunks,record.text.len(),&version).is_err());
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn result_text_export_discards_conflicting_preview_but_retains_unverified_receipt() {
+    let (context, source, record, mut store) = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().canonicalize().unwrap().join("result.txt");
+    let preview = store.exports.prepare(
+        context.clone(), source.clone(), &record, Destination::prepare(path).unwrap(),
+    ).unwrap();
+    let id = preview["grantId"].as_str().unwrap();
+
+    store.exports.invalidate_destination(id, &rejected("resource_export_write_failed"));
+    assert!(store.exports.get(&context, &source, id).is_ok());
+    store.exports.0.get_mut(id).unwrap().saved = true;
+    store.exports.invalidate_destination(id, &rejected("resource_export_conflict"));
+    assert!(store.exports.get(&context, &source, id).unwrap().saved);
+
+    store.exports.0.get_mut(id).unwrap().saved = false;
+    store.exports.invalidate_destination(id, &rejected("resource_export_conflict"));
+    assert!(store.exports.get(&context, &source, id).is_err());
 }

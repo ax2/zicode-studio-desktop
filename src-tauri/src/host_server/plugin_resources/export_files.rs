@@ -110,6 +110,20 @@ fn existing_object_id(path: &Path) -> Option<local_file::files::FileObjectId> {
     }
 }
 
+/// These outcomes prove publication did not complete and the displayed
+/// destination is no longer the one available to this confirmation.
+pub(in crate::host_server) fn destination_requires_preview(error: &ApiError) -> bool {
+    matches!(
+        error.1.0["error"]["code"].as_str(),
+        Some(
+            "resource_export_conflict"
+                | "resource_export_destination_changed"
+                | "resource_export_replace_unavailable"
+        )
+    )
+}
+
+
 impl Destination {
     pub(in crate::host_server) fn prepare(path: PathBuf) -> Result<Self, ApiError> {
         Self::prepare_with_sources(path, &[], false)
@@ -170,7 +184,7 @@ impl Destination {
         Staged::new(self, chunks, size, version).map(PreparedExport::New)
     }
     fn lock(&self) -> Result<Parent, ApiError> {
-        let p = parent(&self.path)?;
+        let p = parent(&self.path).map_err(|_| rejected("resource_export_destination_changed"))?;
         if p.identity != self.identity {
             return Err(rejected("resource_export_destination_changed"));
         }
@@ -277,6 +291,11 @@ impl Staged {
         version: &str,
     ) -> Result<Self, ApiError> {
         let locked = destination.lock()?;
+        match fs::symlink_metadata(&destination.path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) => return Err(rejected("resource_export_conflict")),
+            Err(_) => return Err(rejected("resource_export_write_failed")),
+        }
         let temporary = destination
             .path
             .parent()
