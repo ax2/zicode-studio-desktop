@@ -48,7 +48,7 @@ function createCustomSearch({ save, report }) {
   let generation = 0;
   const render = () => {
     const draft = input.value.trim();
-    const url = formatBrowserSearchTemplate(draft, "Studio 笔记 + PDF");
+    const url = formatBrowserSearchTemplate(draft, t("Studio notes + PDF"));
     preview.textContent = url ?? "";
     preview.hidden = !url;
     input.disabled = !ready || pending;

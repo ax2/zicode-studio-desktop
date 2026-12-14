@@ -67,6 +67,7 @@ export default {
   "Custom search address": "自定义搜索地址",
   "HTTPS search template": "HTTPS 搜索模板",
   "Use {query} in a query parameter value. Built-in search is used after removal.": "在查询参数的值中使用 {query} 代表关键词。移除后会恢复内置搜索。",
+  "Studio notes + PDF": "Studio 笔记 + PDF",
   "Search address preview": "搜索地址预览",
   "Save custom search": "保存自定义搜索",
   "Remove custom search": "移除自定义搜索",
