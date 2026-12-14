@@ -124,6 +124,20 @@ async fn previews_and_confirms_notes_imports_through_the_host_api() {
         .unwrap();
     assert_eq!(after["snapshot"]["notes"].as_array().unwrap().len(), 2);
 
+    let repeat: Value = request(&original, None)
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    for book in repeat["preview"].as_array().unwrap() {
+        let conflict = &book["conflicts"][0];
+        assert_eq!(conflict["sameTitle"], true);
+        assert_eq!(conflict["sameContent"], true);
+    }
+    let skipped: Value = request(&original, repeat["digest"].as_str())
+        .query(&[("duplicateStrategy", "skip")])
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(skipped["skippedNotes"], 2);
+    assert_eq!(skipped["notebooks"], json!([]));
+
+
     let external_request = |name: &str| {
         client
             .post(format!("{base}/v2/notes/import-external"))

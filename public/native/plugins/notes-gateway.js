@@ -277,22 +277,24 @@ export class NotesGateway {
     });
   }
 
-  importFolder(sceneId, workspaceId, files, confirmedDigest) {
+  importFolder(sceneId, workspaceId, files, confirmedDigest, strategy) {
     const url = this.#url("/v2/notes/import-folder");
     url.searchParams.set("sceneId", sceneId);
     url.searchParams.set("workspaceId", workspaceId);
     if (confirmedDigest) url.searchParams.set("confirmedDigest", confirmedDigest);
+    if (strategy) url.searchParams.set("duplicateStrategy", strategy);
     const body = new FormData();
     for (const file of files) body.append(file.webkitRelativePath, file, file.name);
     return this.#request(url, { method: "POST", body });
   }
 
-  importExternal(sceneId, workspaceId, file, confirmedDigest, targetNotebookId) {
+  importExternal(sceneId, workspaceId, file, confirmedDigest, targetNotebookId, strategy) {
     const url = this.#url("/v2/notes/import-external");
     url.searchParams.set("fileName", file.name);
     url.searchParams.set("sceneId", sceneId);
     url.searchParams.set("workspaceId", workspaceId);
     if (confirmedDigest) url.searchParams.set("confirmedDigest", confirmedDigest);
+    if (strategy) url.searchParams.set("duplicateStrategy", strategy);
     if (targetNotebookId) url.searchParams.set("targetNotebookId", targetNotebookId);
     return this.#request(url, {
       method: "POST",

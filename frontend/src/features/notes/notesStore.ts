@@ -46,8 +46,16 @@ export interface ExternalNotesPreview {
     noteCount: number;
     attachmentCount: number;
     titleExists: boolean;
+    conflicts?: Array<{
+      title: string;
+      sameTitle: boolean;
+      sameContent: boolean;
+      existingNotebook: string;
+      existingTitle: string;
+    }> | null;
   }>;
   warnings: string[];
+  duplicateReviewIncomplete?: boolean;
   targetNotebooks?: Pick<Notebook, "id" | "title">[];
 }
 
@@ -115,14 +123,15 @@ export interface NotesGatewayLike {
   exportBackup(sceneId: string, workspaceId: string, notebookId: string): Promise<{ backup: unknown }>;
   exportAllBackup(sceneId: string, workspaceId: string): Promise<{ backup: unknown }>;
   importBackup(sceneId: string, workspaceId: string, backup: unknown): Promise<{ notebook: Notebook }>;
-  importFolder?(sceneId: string, workspaceId: string, files: File[], confirmedDigest?: string): Promise<ExternalNotesPreview & { notebooks?: Notebook[] }>;
+  importFolder?(sceneId: string, workspaceId: string, files: File[], confirmedDigest?: string, strategy?: "skip"): Promise<ExternalNotesPreview & { notebooks?: Notebook[]; skippedNotes?: number }>;
   importExternal?(
     sceneId: string,
     workspaceId: string,
     file: File,
     confirmedDigest?: string,
     targetNotebookId?: string,
-  ): Promise<ExternalNotesPreview & { notebooks?: Notebook[]; note?: Note }>;
+    strategy?: "skip",
+  ): Promise<ExternalNotesPreview & { notebooks?: Notebook[]; note?: Note; skippedNotes?: number }>;
   importAllBackup(sceneId: string, workspaceId: string, backup: unknown): Promise<{ notebooks: Notebook[] }>;
   rebuild(sceneId: string, workspaceId: string, notebookId: string): Promise<{ report: { validNotes: number; invalidFiles: unknown[] } }>;
   listTrash(sceneId: string, workspaceId: string, notebookId?: string): Promise<{ trash?: TrashEntry[] }>;
@@ -292,7 +301,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   selectExternalImport(): Promise<void>;
   openAssociatedFile(file: File): Promise<void>;
   selectFolderImport(): Promise<void>;
-  commitExternalImport(targetNotebookId?: string): Promise<void>;
+  commitExternalImport(targetNotebookId?: string, strategy?: "skip"): Promise<void>;
   cancelExternalImport(): void;
   downloadNote(): Promise<void>;
   copyNote(): Promise<void>;

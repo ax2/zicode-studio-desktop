@@ -38,6 +38,7 @@ export function NotesImportPreview({ store }: { store: NotesStore }) {
   const [destination, setDestination] = useState<{ report: ExternalNotesPreview; notebookId: string }>();
   if (!external) return null;
   const targetNotebookId = destination?.report === external.report ? destination.notebookId : "";
+  const conflictCount = external.report.preview.reduce((count, book) => count + (book.conflicts?.length ?? 0), 0);
   return (
     <section className="notes-state-panel ui-card" aria-label={t("Notes import preview")} aria-busy={busy}>
       <h1>{t("Notes import preview")}</h1>
@@ -65,6 +66,21 @@ export function NotesImportPreview({ store }: { store: NotesStore }) {
             {" · "}{t("Notes")} {book.noteCount}
             {" · "}{t("Attachments")} {book.attachmentCount}
             {book.titleExists && <span>{" · "}{t("Same title exists")}</span>}
+            {!!book.conflicts?.length && (
+              <details open={conflictCount <= 8}>
+                <summary>{t("Conflicting notes")} ({book.conflicts.length})</summary>
+                <ul>
+                  {book.conflicts.map((note, index) => (
+                    <li key={index}>
+                      <strong>{note.title}</strong>
+                      {note.sameTitle && <>{" · "}{t("Same note title in this notebook")}</>}
+                      {note.sameContent && <>{" · "}{t("Same content and linked attachments")}</>}
+                      <span>{" · "}{note.existingNotebook} / {note.existingTitle}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
           </li>
         ))}
       </ul>}
@@ -76,8 +92,16 @@ export function NotesImportPreview({ store }: { store: NotesStore }) {
           </ul>
         </details>
       )}
+      {external.report.duplicateReviewIncomplete && (
+        <p role="status">{t("The duplicate scan is incomplete. You can still import copies.")}</p>
+      )}
+      {!targetNotebookId && conflictCount > 0 && !external.report.duplicateReviewIncomplete && (
+        <button type="button" disabled={busy} onClick={() => void store.getState().commitExternalImport(undefined, "skip")}>
+          {t("Skip conflicting notes")}
+        </button>
+      )}
       <button type="button" disabled={busy} onClick={() => void store.getState().commitExternalImport(targetNotebookId || undefined)}>
-        {t("Import the selected notes")}
+        {t(!targetNotebookId && (conflictCount > 0 || external.report.duplicateReviewIncomplete) ? "Import new copies" : "Import the selected notes")}
       </button>
       <button type="button" disabled={busy} onClick={() => store.getState().cancelExternalImport()}>
         {t("Cancel")}

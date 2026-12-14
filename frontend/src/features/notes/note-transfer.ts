@@ -104,7 +104,7 @@ export function createNoteTransfers({
     if (scope.isCurrent()) set({ externalImport: { source: files, name, report } });
   }
 
-  async function commitExternal(scope: NotesOperationScope, targetNotebookId?: string) {
+  async function commitExternal(scope: NotesOperationScope, targetNotebookId?: string, strategy?: "skip") {
     const selection = get().externalImport;
     if (!selection) return;
     if (targetNotebookId && (Array.isArray(selection.source) ||
@@ -113,14 +113,15 @@ export function createNoteTransfers({
     }
     if (!(await saved(scope))) return;
     const editor = editorFingerprint(get());
-    const response: { notebooks?: { id: string }[]; note?: { notebookId: string } } | undefined = Array.isArray(selection.source)
-      ? await gateway.importFolder?.(scope.sceneId, scope.workspaceId, selection.source, selection.report.digest)
-      : await gateway.importExternal?.(scope.sceneId, scope.workspaceId, selection.source, selection.report.digest, targetNotebookId);
+    const duplicateStrategy: [] | ["skip"] = strategy ? [strategy] : [];
+    const response: { notebooks?: { id: string }[]; note?: { notebookId: string }; skippedNotes?: number } | undefined = Array.isArray(selection.source)
+      ? await gateway.importFolder?.(scope.sceneId, scope.workspaceId, selection.source, selection.report.digest, ...duplicateStrategy)
+      : await gateway.importExternal?.(scope.sceneId, scope.workspaceId, selection.source, selection.report.digest, targetNotebookId, ...duplicateStrategy);
     if (!response) return;
     if (!scope.isCurrent()) return;
     const preserveEditor = get().dirty || editorFingerprint(get()) !== editor;
     set({ externalImport: null });
-    if (!preserveEditor) {
+    if (!preserveEditor && (response.note || response.notebooks?.length)) {
       set({
         selectedNotebookId: response.note?.notebookId ?? response.notebooks?.[0]?.id ?? null,
         selectedNote: null,
@@ -128,7 +129,11 @@ export function createNoteTransfers({
       });
     }
     await get().load({ preserveSelection: preserveEditor });
-    if (scope.isCurrent()) notify(t(response.note ? "Note imported" : "Notebooks imported"));
+    if (scope.isCurrent()) {
+      notify(response.skippedNotes
+        ? t("Conflicting notes skipped") + " · " + response.skippedNotes
+        : t(response.note ? "Note imported" : "Notebooks imported"));
+    }
   }
 
   async function exportBackup(all: boolean, scope: NotesOperationScope) {
@@ -174,7 +179,7 @@ export function createNoteTransfers({
     }),
     openAssociatedFile: (file: File) => run((scope) => previewExternal(scope, file)),
     selectFolderImport: () => run(selectFolder),
-    commitExternalImport: (targetNotebookId?: string) => run((scope) => commitExternal(scope, targetNotebookId)),
+    commitExternalImport: (targetNotebookId?: string, strategy?: "skip") => run((scope) => commitExternal(scope, targetNotebookId, strategy)),
     cancelExternalImport: () => set({ externalImport: null }),
     importBackup: () => run((scope) => importBackup(false, scope)),
     importAllBackup: () => run((scope) => importBackup(true, scope)),
