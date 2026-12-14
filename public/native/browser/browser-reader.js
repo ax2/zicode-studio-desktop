@@ -88,12 +88,19 @@ export function showBrowserReader(page, onClose, position = {}, onOpenLink) {
   function storedReflowAnchor() {
     if (!reflowAnchor) return;
     const { block, offset, height, range, lineOffset } = reflowAnchor;
+    let textOffset;
+    if (range) {
+      const prefix = document.createRange();
+      prefix.selectNodeContents(block);
+      prefix.setEnd(range.startContainer, range.startOffset);
+      textOffset = prefix.toString().length;
+    }
     return {
       index: readingBlocks.indexOf(block),
       text: block.textContent,
       offset,
       height,
-      textOffset: range?.startOffset,
+      textOffset,
       lineOffset,
     };
   }
@@ -103,10 +110,17 @@ export function showBrowserReader(page, onClose, position = {}, onOpenLink) {
     const block = readingBlocks[index];
     if (!block || block.textContent !== text) return;
     let range;
-    const node = block.firstChild;
-    if (textOffset !== undefined && node?.nodeType === Node.TEXT_NODE && textOffset <= node.length) {
-      range = document.createRange();
-      range.setStart(node, textOffset);
+    if (textOffset !== undefined) {
+      const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+      let remaining = textOffset;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (remaining <= node.length) {
+          range = document.createRange();
+          range.setStart(node, remaining);
+          break;
+        }
+        remaining -= node.length;
+      }
     }
     return { block, offset, height, range, lineOffset };
   }
