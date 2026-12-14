@@ -72,8 +72,9 @@ it("shows the ZiDevTools source beside the short card title and keeps the chosen
   expect(container.querySelector("article h2")?.textContent).toBe("插件清单预览");
   expect(container.querySelector(".tool-center-source .ui-badge")?.textContent).toBe("ZiDevTools");
   const source = container.querySelector<HTMLSelectElement>('select[aria-label="Tool source"]');
-  expect(source?.options[1].textContent).toBe("插件清单预览 · ZiDevTools · 1");
-  expect(source?.options[1].value).toBe(entry.pluginId);
+  const pluginOption = Array.from(source?.options ?? []).find(option => option.value === entry.pluginId);
+  expect(pluginOption?.textContent).toBe("插件清单预览 · ZiDevTools · 1");
+
   expect(container.querySelector("article button")?.getAttribute("aria-label")).toBe("Open tool: 插件清单预览");
   await click(container, "Open tool");
   expect(container.querySelector(".tool-detail h2")?.textContent).toBe("插件清单预览");
@@ -615,7 +616,8 @@ it("combines categories with source, search and favorites before paging without 
   const store = { read: vi.fn(async () => ({ ...emptyAccess(), revision: 3 })), mutate: vi.fn(async () => emptyAccess()) };
   const container = await mount(gateway, store);
   expect(container.textContent).toContain("<img onerror=alert(1)>"); expect(container.querySelector("img")).toBeNull();
-  const category = container.querySelectorAll("select")[1];
+  const category = container.querySelector<HTMLSelectElement>('select[aria-label="Tool category"]');
+  if (!category) throw Error("Missing tool category filter");
   await act(async () => { category.value = "text"; category.dispatchEvent(new Event("change", { bubbles: true })); await vi.advanceTimersByTimeAsync(201); });
   await click(container, "Next"); await act(async () => { await vi.advanceTimersByTimeAsync(201); });
   expect(gateway.searchTools).toHaveBeenLastCalledWith("programming", { query: "", categoryId: "text", offset: 40, revision: "revision" }, expect.any(AbortSignal));
@@ -635,7 +637,8 @@ it("keeps filtered totals and facet counts current when the shell translates aga
   translateDocument(container);
   gateway.searchTools.mockResolvedValue({ items: [tool(0)], total: 1, revision: "r", nextOffset: null,
     sources: [{ pluginId: "fixture", title: "Fixture", count: 1, enabled: true }], categories: [{ id: "text", count: 1 }] });
-  const category = container.querySelectorAll("select")[1];
+  const category = container.querySelector<HTMLSelectElement>('select[aria-label="Tool category"]');
+  if (!category) throw Error("Missing tool category filter");
   await act(async () => { category.value = "text"; category.dispatchEvent(new Event("change", { bubbles: true })); await vi.advanceTimersByTimeAsync(201); });
   translateDocument(container);
   expect(container.textContent).toContain("1 tools");
@@ -917,7 +920,7 @@ it("clears combined search, source and favorites without closing an opened draft
     search.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () => { await vi.advanceTimersByTimeAsync(201); });
-  expect(container.textContent).toContain("No matching tools");
+  expect(container.textContent).toContain("No tools match the selected filters.");
   gateway.searchTools.mockResolvedValue(page);
   await click(container, "Clear filters and show all tools");
   await act(async () => { await vi.advanceTimersByTimeAsync(201); });
@@ -962,5 +965,38 @@ it("waits until Chinese composition commits, then restores the selected category
   await act(async () => { input("", false); });
   await act(async () => { await vi.advanceTimersByTimeAsync(201); });
   expect(gateway.searchTools.mock.lastCall?.[1]).toMatchObject({ query: "", categoryId: "text", offset: 0 });
+  expect(gateway.invoke).not.toHaveBeenCalled();
+});
+
+it("combines source, category, and availability and resets without loading a tool", async () => {
+  const gateway = api();
+  gateway.searchTools.mockImplementation(async (_scene, options) => ({
+    items: options.availability ? [] : [tool(1)],
+    total: options.availability ? 0 : 1,
+    revision: "revision",
+    nextOffset: null,
+    sources: [{ pluginId: "fixture", title: "Fixture", count: 1, enabled: true }],
+    categories: [{ id: "text", count: 1 }],
+  }));
+  const container = await mount(gateway);
+  await act(async () => {
+    for (const [label, value] of [["Tool source", "@external"], ["Tool category", "text"], ["Tool availability", "needsPermission"]]) {
+      const filter = container.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]');
+      if (!filter) throw Error("Missing filter " + label);
+      filter.value = value;
+      filter.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  const query = gateway.searchTools.mock.lastCall?.[1];
+  expect(query).toMatchObject({ sourceKind: "external", categoryId: "text", availability: "needsPermission", offset: 0 });
+  expect(query?.pluginId).toBeUndefined();
+  expect(container.textContent).toContain("0 tools");
+  expect(container.textContent).toContain("No tools match the selected filters.");
+  await click(container, "Clear filters and show all tools");
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  expect(gateway.searchTools.mock.lastCall?.[1]).toEqual({ query: "", offset: 0, revision: null });
+  expect(container.textContent).toContain("Text 1");
+  expect(gateway.loadTool).not.toHaveBeenCalled();
   expect(gateway.invoke).not.toHaveBeenCalled();
 });

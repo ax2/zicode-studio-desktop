@@ -285,14 +285,18 @@ describe("PluginCapabilityGateway", () => {
     expect(fetchImpl.mock.calls[4][0].pathname).toBe("/v2/plugin-resources/commit-transfer");
     expect(JSON.parse(fetchImpl.mock.calls[4][1].body)).toEqual({ schemaVersion: 1, source, grantId: "grant", confirmed: true });
   });
-  it("passes category selection to Host and keeps old directory requests compatible", async () => {
+  it("passes combined directory filters to Host and keeps old requests compatible", async () => {
     const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({ items: [] }) }));
     const gateway = new PluginCapabilityGateway({ fetchImpl, location: { origin: "http://127.0.0.1:57620" } });
-    await gateway.searchTools("programming", { categoryId: "text", pluginId: "provider", query: "alias" });
+    await gateway.searchTools("programming", { categoryId: "text", pluginId: "provider", sourceKind: "external", availability: "needsPermission", query: "alias" });
     expect(fetchImpl.mock.calls[0][0].searchParams.get("categoryId")).toBe("text");
     expect(fetchImpl.mock.calls[0][0].searchParams.get("pluginId")).toBe("provider");
+    expect(fetchImpl.mock.calls[0][0].searchParams.get("sourceKind")).toBe("external");
+    expect(fetchImpl.mock.calls[0][0].searchParams.get("availability")).toBe("needsPermission");
     await gateway.searchTools("programming");
-    expect(fetchImpl.mock.calls[1][0].searchParams.has("categoryId")).toBe(false);
+    for (const filter of ["categoryId", "sourceKind", "availability"]) {
+      expect(fetchImpl.mock.calls[1][0].searchParams.has(filter)).toBe(false);
+    }
   });
   it("routes the Host call handshake and control separately from resource cancellation", async () => {
     const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({}) }));

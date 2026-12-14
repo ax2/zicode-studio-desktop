@@ -3,18 +3,21 @@ import type { CapturedToolResponse, ResultActionsGateway } from "../../../../pub
 import type { ManualCallApi } from "./manual-call-protocol";
 import type { ToolInputValue } from "./tool-json-input";
 
+export type ToolAvailability = "available" | "needsPermission" | "disabled";
+export type ToolSourceKind = "builtIn" | "external";
+
 export interface ManualTool {
   kind?: "capability";
   toolId: string; accessId: string; pluginId: string; capabilityId: string; title: string;
   applicationName: string; publisher: string; version: string; enabled: boolean; runtime: string;
-  categoryId?: string; description?: string;
+  categoryId?: string; description?: string; availability?: ToolAvailability;
   fileInputMatch?: "declared" | "unknown" | null;
 }
 export interface ViewOperation {
   kind: "view-operation";
   toolId: string; accessId: string; pluginId: string; operationId: string; viewId: string; title: string;
   applicationName: string; publisher: string; version: string; enabled: boolean; runtime: "view";
-  categoryId?: string; description?: string;
+  categoryId?: string; description?: string; availability?: ToolAvailability;
 }
 export type DirectoryItem = ManualTool | ViewOperation;
 export type ToolDirectoryView = "all" | "favorites" | "recent";
@@ -41,7 +44,7 @@ export interface ManualToolApi extends Partial<ResultActionsGateway>, Partial<Ma
   resourceCalls?: { list(scope: { sceneId: string; workspaceId: string }): Promise<unknown[]> };
   reconcileResourceCall?: (...args: unknown[]) => Promise<unknown>;
   searchTools(sceneId: string, options: { query: string; offset: number; revision: string | null;
-    view?: ToolDirectoryView; workspaceId?: string; accessRevision?: number | null; pluginId?: string; categoryId?: string; resourceOnly?: boolean; directoryOnly?: boolean; includeViewOperations?: boolean; fileName?: string; selectedFileCount?: number; fileNames?: string[] }, signal?: AbortSignal): Promise<ToolPage>;
+    view?: ToolDirectoryView; workspaceId?: string; accessRevision?: number | null; pluginId?: string; categoryId?: string; availability?: ToolAvailability; sourceKind?: ToolSourceKind; resourceOnly?: boolean; directoryOnly?: boolean; includeViewOperations?: boolean; fileName?: string; selectedFileCount?: number; fileNames?: string[] }, signal?: AbortSignal): Promise<ToolPage>;
   loadTool(sceneId: string, tool: { pluginId: string; capabilityId: string; revision: string }): Promise<ToolDetail>;
   invoke(sceneId: string, workspaceId: string, pluginId: string, capabilityId: string,
     input: Record<string, ToolInputValue>, options: { catalogRevision: string; captureResult?: boolean; callId?: string }): Promise<CapturedToolResponse>;

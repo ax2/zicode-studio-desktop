@@ -157,7 +157,7 @@ export class PluginCapabilityGateway {
     });
   }
 
-  searchTools(sceneId, { query = "", offset = 0, revision = null, view = "all", workspaceId, accessRevision = null, pluginId, categoryId, resourceOnly = false, resourceMimeType, excludePluginId, excludeCapabilityId, directoryOnly = false, includeViewOperations = false, fileName, selectedFileCount, fileNames } = {}, signal) {
+  searchTools(sceneId, { query = "", offset = 0, revision = null, view = "all", workspaceId, accessRevision = null, pluginId, categoryId, availability, sourceKind, resourceOnly = false, resourceMimeType, excludePluginId, excludeCapabilityId, directoryOnly = false, includeViewOperations = false, fileName, selectedFileCount, fileNames } = {}, signal) {
     const url = this.#url("/v2/plugin-tool-directory");
     url.searchParams.set("sceneId", sceneId);
     url.searchParams.set("query", query);
@@ -165,6 +165,8 @@ export class PluginCapabilityGateway {
     if (revision !== null) url.searchParams.set("revision", revision);
     if (pluginId) url.searchParams.set("pluginId", pluginId);
     if (categoryId) url.searchParams.set("categoryId", categoryId);
+    if (availability) url.searchParams.set("availability", availability);
+    if (sourceKind) url.searchParams.set("sourceKind", sourceKind);
     if (resourceOnly) url.searchParams.set("resourceOnly", "true");
     if (resourceOnly && resourceMimeType) url.searchParams.set("resourceMimeType", resourceMimeType);
     if (excludePluginId !== undefined) url.searchParams.set("excludePluginId", excludePluginId);

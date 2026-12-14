@@ -43,6 +43,22 @@ pub(crate) enum CatalogView {
     Recent,
 }
 
+
+#[derive(Clone, Copy, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CatalogAvailability {
+    Available,
+    NeedsPermission,
+    Disabled,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CatalogSource {
+    BuiltIn,
+    External,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CatalogQuery {
@@ -58,6 +74,8 @@ pub(crate) struct CatalogQuery {
     pub access_revision: Option<u64>,
     pub plugin_id: Option<String>,
     pub category_id: Option<String>,
+    pub availability: Option<CatalogAvailability>,
+    pub source_kind: Option<CatalogSource>,
     /// Until the UI has a separate View navigation path, legacy callers receive executable tools only.
     #[serde(default)]
     pub include_view_operations: bool,
@@ -209,6 +227,24 @@ impl PluginRegistry {
         for plugin in self.plugins.values() {
             let manifest = &plugin.manifest;
             let enabled = self.plugin_enabled(&request.scene_id, plugin);
+            let origin = if plugin.origin == PluginOrigin::BuiltIn {
+                CatalogSource::BuiltIn
+            } else {
+                CatalogSource::External
+            };
+            let missing_permission = !enabled && origin == CatalogSource::External
+                && manifest.permissions.required.iter().any(|permission| {
+                    !self.plugin_permission_granted(&request.scene_id, plugin, &permission.name)
+                });
+            let availability = if enabled {
+                CatalogAvailability::Available
+            } else if missing_permission {
+                CatalogAvailability::NeedsPermission
+            } else {
+                CatalogAvailability::Disabled
+            };
+            let matches_facets = request.source_kind.is_none_or(|selected| selected == origin)
+                && request.availability.is_none_or(|selected| selected == availability);
             let source_text = format!("{} {} {} {} {}", manifest.id, manifest.name,
                 manifest.display_name.as_deref().unwrap_or(""), manifest.description, manifest.publisher);
             if request.include_view_operations && !request.resource_only && !request.directory_only && request.file_name.is_none()
@@ -235,7 +271,7 @@ impl PluginRegistry {
                         "count":0,"enabled":enabled
                     }));
                     source["count"] = json!(source["count"].as_u64().unwrap_or(0) + 1);
-                    if request.plugin_id.as_ref().is_some_and(|selected| !selected.is_empty() && selected != &manifest.id)
+                    if !matches_facets || request.plugin_id.as_ref().is_some_and(|selected| !selected.is_empty() && selected != &manifest.id)
                         || request.category_id.as_ref().is_some_and(|selected| !selected.is_empty() && selected != category) {
                         continue;
                     }
@@ -253,7 +289,7 @@ impl PluginRegistry {
                         "title":title,"categoryId":category,"description":description,
                         "applicationName":manifest.display_name.as_deref().unwrap_or(&manifest.name),
                         "publisher":manifest.publisher,"version":manifest.version,
-                        "enabled":enabled,"status":if enabled {"available_to_open"} else {"plugin_disabled"},
+                        "enabled":enabled,"availability":availability,"status":if enabled {"available_to_open"} else {"plugin_disabled"},
                         "runtime":"view"
                     })));
                 }
@@ -371,7 +407,7 @@ impl PluginRegistry {
                     "count":0,"enabled":enabled
                 }));
                 source["count"] = json!(source["count"].as_u64().unwrap_or(0) + 1);
-                if request.plugin_id.as_ref().is_some_and(|selected| !selected.is_empty() && selected != &manifest.id) {
+                if !matches_facets || request.plugin_id.as_ref().is_some_and(|selected| !selected.is_empty() && selected != &manifest.id) {
                     continue;
                 }
                 if request.category_id.as_ref().is_some_and(|selected| !selected.is_empty() && selected != category) {
@@ -395,7 +431,7 @@ impl PluginRegistry {
                     "resourceInputMimeTypes":input_mime_types,
                     "applicationName":manifest.display_name.as_deref().unwrap_or(&manifest.name),
                     "publisher":manifest.publisher,"version":manifest.version,
-                    "enabled":enabled,"status":if enabled {"available_to_request"} else {"plugin_disabled"},
+                    "enabled":enabled,"availability":availability,"status":if enabled {"available_to_request"} else {"plugin_disabled"},
                     "runtime":if plugin.origin == PluginOrigin::BuiltIn {"builtin"}
                         else if manifest.runtime.get("wasi").is_some() {"wasi"} else {"javascript"}
                 })));

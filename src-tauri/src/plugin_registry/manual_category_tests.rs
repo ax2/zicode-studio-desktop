@@ -238,3 +238,77 @@ fn catalog_searches_past_first_page_by_chinese_alias_pinyin_and_english_name() {
         "text.000"
     );
 }
+
+#[test]
+fn source_and_availability_filter_the_full_catalog_before_paging() {
+    let mut registry = tests::registry();
+    let mut template = registry.plugins.pop_first().unwrap().1;
+    for (index, cap) in template.manifest.contributes["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        cap["directory"] = json!({"categoryId": if index % 2 == 0 { "text" } else { "data" }});
+    }
+    for (id, origin, enabled, required) in [
+        ("com.zicode.internal", PluginOrigin::BuiltIn, true, false),
+        ("com.zicode.granted", PluginOrigin::Developer, true, false),
+        ("com.zicode.disabled", PluginOrigin::Developer, false, false),
+        ("com.zicode.unapproved", PluginOrigin::Developer, true, true),
+    ] {
+        let mut plugin = template.clone();
+        plugin.manifest.id = id.into();
+        plugin.origin = origin;
+        plugin.enabled_by_default = enabled;
+        if required {
+            plugin.manifest.permissions.required =
+                serde_json::from_value(json!([{"name":"resource.read","reason":"Read input"}]))
+                    .unwrap();
+        }
+        registry.plugins.insert(id.into(), plugin);
+    }
+    registry
+        .scene_plugin_state_mut("programming", "com.zicode.unapproved")
+        .enabled = Some(false);
+    let mut query = CatalogQuery {
+        scene_id: "programming".into(),
+        category_id: Some("text".into()),
+        source_kind: Some(CatalogSource::External),
+        availability: Some(CatalogAvailability::NeedsPermission),
+        ..Default::default()
+    };
+    let first = registry.manual_catalog(&query).unwrap();
+    assert_eq!(first["total"], 103);
+    assert_eq!(first["items"].as_array().unwrap().len(), 40);
+    assert!(first["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["pluginId"] == "com.zicode.unapproved"
+            && item["availability"] == "needsPermission"
+            && item["enabled"] == false));
+    query.revision = Some(first["revision"].as_str().unwrap().into());
+    query.offset = 40;
+    assert_eq!(
+        registry.manual_catalog(&query).unwrap()["items"][0]["capabilityId"],
+        "text.080"
+    );
+    query.offset = 0;
+    query.availability = Some(CatalogAvailability::Disabled);
+    assert_eq!(
+        registry.manual_catalog(&query).unwrap()["items"][0]["pluginId"],
+        "com.zicode.disabled"
+    );
+    query.source_kind = Some(CatalogSource::BuiltIn);
+    assert_eq!(registry.manual_catalog(&query).unwrap()["total"], 0);
+    query.availability = Some(CatalogAvailability::Available);
+    assert_eq!(
+        registry.manual_catalog(&query).unwrap()["items"][0]["pluginId"],
+        "com.zicode.internal"
+    );
+    query.source_kind = None;
+    query.availability = None;
+    query.category_id = None;
+    assert_eq!(registry.manual_catalog(&query).unwrap()["total"], 820);
+}
