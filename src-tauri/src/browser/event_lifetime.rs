@@ -7,7 +7,7 @@ use std::sync::{
 pub(super) type Emit = Arc<dyn Fn(EngineEvent) + Send + Sync>;
 
 // SourceChanged may precede DocumentTitleChanged on a same-document traversal.
-// Bind just the next title to this controller's visit, never to the latest URL.
+// Bind just the next nonblank title to this controller's visit, never to the latest URL.
 #[derive(Default)]
 pub(super) struct RouteTitle(Option<(std::time::Instant, super::VisitId)>);
 
@@ -23,7 +23,7 @@ impl RouteTitle {
                 self.0 = Some((std::time::Instant::now(), id.clone()));
                 *visit = Some(id);
             }
-            EngineEvent::Title { visit, .. } => {
+            EngineEvent::Title { visit, title, .. } if !title.trim().is_empty() => {
                 // Later changes such as notification badges aren't navigation titles.
                 if let Some((at, id)) = self.0.take() {
                     if at.elapsed() < std::time::Duration::from_secs(1) {
@@ -109,6 +109,11 @@ mod tests {
             visit: None,
         };
         route.observe(&mut visit);
+        for value in ["", "  "] {
+            let mut empty = title(value);
+            route.observe(&mut empty);
+            assert!(matches!(empty, EngineEvent::Title { visit: None, .. }));
+        }
         let mut first = title("new");
         route.observe(&mut first);
         assert!(matches!(first, EngineEvent::Title { visit: Some(_), .. }));
