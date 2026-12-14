@@ -434,6 +434,12 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       if (!background) {
         await find.close();
         await syncSurface();
+        const reader = changed && readerPositions.get(id);
+        if (reader?.resume && !blocked()) {
+          reader.resume = false;
+          const source = readerSource();
+          void run(() => openReader(source));
+        }
       }
     },
     discard: discardTabView,
@@ -1600,7 +1606,18 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
           if (returnControl?.isConnected) returnControl.focus({ preventScroll: true });
           else await control({ kind: "focusPage", tab: id });
         });
-      }, saved?.documentRevision === documentRevision ? saved.position : undefined);
+      }, saved?.documentRevision === documentRevision ? saved.position : undefined, async (destination, position) => {
+        const ownsReader = () => readerPanel === reader && sameActivation() && sameDocument() && !surfaceUnavailable();
+        if (!ownsReader()) return;
+        try {
+          await openSavedPage({ url: destination, title: new URL(destination).host }, { after: id, current: ownsReader });
+        } finally {
+          if (active !== id && readerPanel === reader && sameActivation()) {
+            readerPositions.set(id, { documentRevision, position, resume: true });
+            reader.close();
+          }
+        }
+      });
       readerPanel = reader;
     } catch (error) {
       if (!sameActivation()) return;

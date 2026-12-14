@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { getByRole, queryByRole, waitFor } from "@testing-library/dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getLocale, setLocale } from "../../i18n.js";
@@ -42,15 +44,16 @@ afterEach(async () => {
   setLocale(locale);
 });
 
-async function setup() {
+async function setup({ blocks = [{ kind: "paragraph", text: "Synthetic article" }], blockedUrl } = {}) {
   let emit, documentRevision = "1";
-  const page = { url: tab.url, title: tab.title, blocks: [{ kind: "paragraph", text: "Synthetic article" }] };
+  const page = { url: tab.url, title: tab.title, blocks };
   const present = vi.fn(async () => {});
   const snapshot = vi.fn(async () => "data:image/jpeg;base64,AA==");
   const readArticle = vi.fn(async () => ({ tab: tab.id, documentRevision, page }));
   const invoke = vi.fn(async (command, args) => {
     if (command === "browser_get_state") return { startupMode: "browser", session: { revision: 0, activeTab: tab.id, tabs: [tab] } };
     if (command === "browser_read_article") return readArticle();
+    if (blockedUrl && args?.request?.kind === "create" && args.request.url === blockedUrl) throw new Error("Navigation rejected");
     if (args?.request?.kind === "status") return { surfaceRevision: 0, tabs: [{ ...tab, documentRevision }] };
     if (args?.request?.kind === "snapshot") return snapshot();
     if (args?.request?.kind === "present") return present();
@@ -417,4 +420,79 @@ it("keeps new chrome focus while the webview is still being presented", async ()
   await waitFor(() => expect(completed).toBe(true));
   expect(document.activeElement).toBe(h.address);
   expect(h.invoke).not.toHaveBeenCalledWith("browser_control", focusPage);
+});
+
+it("jumps to an article section and restores the previous reading location and focus", async () => {
+  const h = await setup({ blocks: [
+    { kind: "paragraph", text: "Read details first", links: [{ start: 5, end: 12, url: tab.url + "#details" }] },
+    { kind: "h2", text: "Details", fragment: "details" },
+  ] });
+  const dialog = await h.openFromMenu();
+  const link = getByRole(dialog, "button", { name: "details" });
+  const heading = getByRole(dialog, "heading", { name: "Details" });
+  const region = getByRole(dialog, "region");
+  region.getBoundingClientRect = () => ({ top: 15 });
+  heading.getBoundingClientRect = () => ({ top: 75, bottom: 100 });
+  region.scrollTop = 100;
+  link.focus();
+  link.click();
+  expect(document.activeElement).toBe(heading);
+  expect(region.scrollTop).toBe(160);
+  getByRole(dialog, "button", { name: "Back to reading position" }).click();
+  expect(region.scrollTop).toBe(100);
+  expect(document.activeElement).toBe(link);
+  expect(h.invoke.mock.calls.filter(([, value]) => value?.request?.kind === "create")).toHaveLength(0);
+});
+
+it("opens a reference through normal browser navigation and resumes the source reader", async () => {
+  const destination = "https://example.invalid/reference";
+  const h = await setup({ blocks: [
+    { kind: "paragraph", text: "来源 reference", links: [{ start: 3, end: 12, url: destination }] },
+  ] });
+  const dialog = await h.openFromMenu();
+  const link = getByRole(dialog, "button", { name: "reference" });
+  getByRole(dialog, "region").scrollTop = 120;
+  link.focus();
+  link.click();
+  await waitFor(() => expect(dialog.isConnected).toBe(false));
+  expect(h.invoke).toHaveBeenCalledWith("browser_control", { request: expect.objectContaining({ kind: "create", url: destination }) });
+
+  const sourceTab = document.querySelector('[data-browser-tab-id="article"] [role="tab"]');
+  expect(sourceTab).toBeTruthy();
+  sourceTab.click();
+  const resumed = await waitFor(() => getByRole(document.body, "dialog", { name: "Reading mode" }));
+  expect(getByRole(resumed, "region").scrollTop).toBe(120);
+  expect(document.activeElement).toBe(getByRole(resumed, "button", { name: "reference" }));
+});
+
+it("keeps reading open when browser navigation rejects a reference", async () => {
+  const destination = "https://example.invalid/blocked";
+  const h = await setup({ blocks: [
+    { kind: "paragraph", text: "Blocked Unsafe", links: [
+      { start: 0, end: 7, url: destination },
+      { start: 8, end: 14, url: "javascript:void(0)" },
+    ] },
+  ], blockedUrl: destination });
+  const dialog = await h.openFromMenu();
+  expect(queryByRole(dialog, "button", { name: "Unsafe" })).toBeNull();
+  getByRole(dialog, "button", { name: "Blocked" }).click();
+  await waitFor(() => expect(getByRole(dialog, "status").textContent).toBe("Could not open the article link."));
+  expect(dialog.open).toBe(true);
+});
+
+it("extracts nested link text and relative destinations without copying HTML", () => {
+  const content = document.implementation.createHTMLDocument("Test Article");
+  content.body.innerHTML = '<main><p>  📘 <a href="#details">中<span>文</span></a> and <a href="/reference">English</a> <a href="javascript:void(0)">unsafe</a> </p><h2 id="details">Details</h2></main>';
+  for (const element of content.body.querySelectorAll("*")) element.getClientRects = () => [{}];
+  Object.defineProperty(content, "baseURI", { value: tab.url });
+  const extractor = readFileSync(resolve("src-tauri/src/browser/reader.js"), "utf8");
+  const capture = new Function("document", "NodeFilter", "location", `return ${extractor}`);
+  const article = capture(content, NodeFilter, { href: tab.url });
+  const block = article.blocks[0];
+  expect(block.text).toBe("📘 中文 and English unsafe");
+  expect(block.links.map(link => [block.text.slice(link.start, link.end), link.url])).toEqual([
+    ["中文", tab.url + "#details"],
+    ["English", "https://example.invalid/reference"],
+  ]);
+  expect(article.blocks[1].fragment).toBe("details");
 });
