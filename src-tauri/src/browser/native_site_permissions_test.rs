@@ -527,3 +527,34 @@ fn site_data_cleanup_requires_new_confirmation_after_same_url_reload() {
     assert_eq!(run_page(snapshot), json!([null, false]));
     close_profile(engine, &tab);
 }
+
+#[test]
+#[ignore = "Explicit Windows WebView2 reader acceptance, loopback only"]
+fn reading_extracts_inline_links_and_keeps_unsafe_destinations_as_text() {
+    let profile = tempfile::tempdir().unwrap();
+    let owner = HiddenOwner::new();
+    let origin = site_with_page(
+        r##"<meta charset="utf-8"><main><p>📘 <a href="#part">中<span>文</span></a> <a href="/reference">English</a> <a href="javascript:void(0)">Unsafe</a></p><h2 id="part">Details</h2></main>"##,
+    );
+    let (engine, tab) = open(&owner, profile.path(), &origin, |_| {});
+    let (send, receive) = mpsc::channel();
+    engine
+        .view(&tab)
+        .unwrap()
+        .evaluate_script_with_callback(include_str!("reader.js"), move |result| {
+            let _ = send.send(result);
+        })
+        .unwrap();
+    let article: Value = serde_json::from_str(&wait(|| receive.try_recv().ok())).unwrap();
+    let paragraph = &article["blocks"][0];
+    assert_eq!(paragraph["text"], "📘 中文 English Unsafe");
+    assert_eq!(
+        paragraph["links"],
+        json!([
+            {"start":3,"end":5,"url":format!("{}/#part", &*origin)},
+            {"start":6,"end":13,"url":format!("{}/reference", &*origin)}
+        ])
+    );
+    assert_eq!(article["blocks"][1]["fragment"], "part");
+    close_profile(engine, &tab);
+}

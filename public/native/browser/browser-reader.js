@@ -6,7 +6,7 @@ const textElement = (tag, text) => {
   return node;
 };
 
-export function showBrowserReader(page, onClose, position = {}) {
+export function showBrowserReader(page, onClose, position = {}, onOpenLink) {
   const dialog = document.createElement("dialog");
   dialog.className = "browser-reader-dialog ui-panel";
   dialog.setAttribute("aria-label", t("Reading mode"));
@@ -27,6 +27,9 @@ export function showBrowserReader(page, onClose, position = {}) {
   const smaller = button("Smaller reading text", "A−", () => resize(-1));
   const larger = button("Larger reading text", "A+", () => resize(1));
   const close = button("Close", t("Close"), closeReader);
+  const back = button("Back to reading position", "←", returnToReadingPosition);
+  const positions = [];
+  back.hidden = true;
   function paintSize() {
     dialog.dataset.readerSize = String(size);
     smaller.setAttribute("aria-disabled", String(size === 0));
@@ -108,7 +111,7 @@ export function showBrowserReader(page, onClose, position = {}) {
     return { block, offset, height, range, lineOffset };
   }
   paintSize();
-  controls.append(smaller, larger, close);
+  controls.append(back, smaller, larger, close);
   header.append(textElement("span", t("Reading mode")), controls);
   const scroll = document.createElement("div");
   scroll.className = "browser-reader-scroll";
@@ -119,22 +122,99 @@ export function showBrowserReader(page, onClose, position = {}) {
   const source = textElement("p", page.url);
   source.className = "browser-reader-source";
   article.append(textElement("h1", page.title || t("Page content")), source);
+  const targets = new Map(), linkControls = [];
+  const message = textElement("p", "");
+  message.className = "browser-reader-link-status";
+  message.setAttribute("role", "status");
+  message.hidden = true;
+  let openingLink = false;
+  function snapshot(link) {
+    rememberBeforeClose();
+    return { scrollTop, size, width: observedWidth, anchor: storedReflowAnchor(), link };
+  }
+  function returnToReadingPosition() {
+    const previous = positions.pop();
+    if (!previous) return;
+    scroll.scrollTop = previous.scrollTop;
+    previous.control.focus({ preventScroll: true });
+    rememberReflowPosition();
+    back.hidden = !positions.length;
+  }
+  function localTarget(destination) {
+    if (!destination.hash) return;
+    const sourceUrl = new URL(page.url);
+    const fragment = decodeURIComponent(destination.hash.slice(1));
+    sourceUrl.hash = "";
+    const targetUrl = new URL(destination.href);
+    targetUrl.hash = "";
+    if (sourceUrl.href === targetUrl.href) return targets.get(fragment);
+  }
+  async function openLink(control, destination, index) {
+    if (openingLink) return;
+    message.hidden = true;
+    let target;
+    try { target = localTarget(destination); } catch { /* Keep malformed fragments in normal browser navigation. */ }
+    if (target) {
+      positions.push({ scrollTop: scroll.scrollTop, control });
+      back.hidden = false;
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      scroll.scrollTop += target.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+      rememberReflowPosition();
+      return;
+    }
+    openingLink = true;
+    control.setAttribute("aria-disabled", "true");
+    try {
+      await onOpenLink(destination.href, snapshot(index));
+    } catch {
+      message.textContent = t("Could not open the article link.");
+      message.hidden = false;
+    } finally {
+      openingLink = false;
+      control.removeAttribute("aria-disabled");
+    }
+  }
+  function renderBlock(tag, { text, links, fragment }) {
+    const node = document.createElement(tag);
+    if (typeof fragment === "string" && !targets.has(fragment)) targets.set(fragment, node);
+    let offset = 0;
+    for (const link of onOpenLink && Array.isArray(links) ? links : []) {
+      const { start, end, url } = link;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < offset || end <= start || end > text.length) continue;
+      let destination;
+      try { destination = new URL(url); } catch { continue; }
+      if (!["http:", "https:"].includes(destination.protocol) || destination.username || destination.password) continue;
+      node.append(document.createTextNode(text.slice(offset, start)));
+      const control = textElement("button", text.slice(start, end));
+      control.type = "button";
+      control.className = "browser-reader-link";
+      control.title = destination.href;
+      const index = linkControls.push(control) - 1;
+      control.addEventListener("click", () => void openLink(control, destination, index));
+      node.append(control);
+      offset = end;
+    }
+    node.append(document.createTextNode(text.slice(offset)));
+    return node;
+  }
   let list;
-  for (const { kind, text } of page.blocks) {
+  for (const block of page.blocks) {
+    const { kind } = block;
     if (kind === "ordered" || kind === "bullet") {
       const tag = kind === "ordered" ? "ol" : "ul";
       if (list?.localName !== tag) { list = document.createElement(tag); article.append(list); }
-      list.append(textElement("li", text));
+      list.append(renderBlock("li", block));
       continue;
     }
     list = null;
     const tag = { h1: "h2", h2: "h2", h3: "h3", h4: "h4", h5: "h5", h6: "h6", code: "pre", quote: "blockquote" }[kind] ?? "p";
-    article.append(textElement(tag, text));
+    article.append(renderBlock(tag, block));
   }
   if (page.truncated) article.append(textElement("p", t("Page content was shortened")));
   const readingBlocks = Array.from(article.querySelectorAll(":scope > :not(ol, ul), :scope > :is(ol, ul) > li"));
   scroll.append(article);
-  dialog.append(header, scroll);
+  dialog.append(header, message, scroll);
   const rememberPosition = () => { scrollTop = scroll.scrollTop; };
   let observedWidth, reflowAnchor;
   function rememberReflowPosition() {
@@ -189,5 +269,6 @@ export function showBrowserReader(page, onClose, position = {}) {
     rememberReflowPosition();
   }
   observer?.observe(scroll);
+  linkControls[position.link]?.focus({ preventScroll: true });
   return { close: closeReader };
 }
