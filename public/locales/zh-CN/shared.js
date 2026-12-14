@@ -699,6 +699,7 @@ export default {
   "Category unavailable in this list": "当前列表中无此分类",
   "Filter counts cover all compatible mappings in this view; the result list applies every selected filter.":
     "筛选项数字统计当前视图的全部兼容字段；结果列表会同时应用所选条件。",
+  "Search tools by name, use, alias, or pinyin initials": "按名称、用途、别名或拼音首字母搜索工具",
   "Search tool names or uses": "搜索工具名称或用途",
   "Browsing loads metadata only. Choose a tool to load its input form.":
     "浏览目录仅加载工具信息，选择工具后再加载输入表单。",

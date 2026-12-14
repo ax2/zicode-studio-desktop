@@ -925,3 +925,40 @@ it("clears combined search, source and favorites without closing an opened draft
   expect(search.value).toBe("");expect(source.value).toBe("");
   expect(draft.value).toBe("keep my input");expect(gateway.invoke).not.toHaveBeenCalled();
 });
+
+it("waits until Chinese composition commits, then restores the selected category when search is cleared", async () => {
+  const gateway = api();
+  gateway.searchTools.mockResolvedValue({
+    items: [tool(0)], total: 1, revision: "revision", nextOffset: null,
+    categories: [{ id: "text", count: 1 }],
+  });
+  const container = await mount(gateway);
+  const category = container.querySelector<HTMLSelectElement>('select[aria-label="Tool category"]')!;
+  await act(async () => {
+    category.value = "text";
+    category.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const input = (value: string, isComposing: boolean) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, value);
+    search.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing }));
+  };
+  const searches = gateway.searchTools.mock.calls.length;
+  await act(async () => { search.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+  await act(async () => { input("gs", true); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  expect(search.value).toBe("gs");
+  expect(gateway.searchTools).toHaveBeenCalledTimes(searches);
+  const chinese = "\u683c\u5f0f\u5316";
+  await act(async () => {
+    input(chinese, true);
+    search.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: chinese }));
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  expect(gateway.searchTools.mock.lastCall?.[1]).toMatchObject({ query: chinese, categoryId: "text", offset: 0 });
+  await act(async () => { input("", false); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  expect(gateway.searchTools.mock.lastCall?.[1]).toMatchObject({ query: "", categoryId: "text", offset: 0 });
+  expect(gateway.invoke).not.toHaveBeenCalled();
+});
