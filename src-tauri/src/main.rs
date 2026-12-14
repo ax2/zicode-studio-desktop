@@ -26,6 +26,10 @@ mod artifact_store;
 mod automation_inventory;
 mod automation_login_start;
 mod desktop_login_start;
+mod windows_file_integration_commands;
+use windows_file_integration_commands::{desktop_file_association, desktop_open_default_apps};
+#[cfg(windows)]
+mod windows_file_integration;
 use desktop_login_start::desktop_login_start;
 #[cfg(windows)]
 mod windows_startup;
@@ -736,6 +740,12 @@ fn main() {
         }
     };
     if let Some(action) = explorer_action {
+        #[cfg(windows)]
+        if action == explorer_entry::MenuAction::RemoveCurrent && !desktop_profile::is_isolated() {
+            if let Err(error) = windows_file_integration::remove_current() {
+                eprintln!("[file-integration] {error}");
+            }
+        }
         match explorer_menu::execute(action) {
             Ok(status) => {
                 println!("{status}");
@@ -776,6 +786,8 @@ fn main() {
             mail_gmail,
             clipboard_translation,
             desktop_explorer_menu,
+            desktop_file_association,
+            desktop_open_default_apps,
             desktop_login_start,
             select_project_resource_file,
             select_result_text_export,
