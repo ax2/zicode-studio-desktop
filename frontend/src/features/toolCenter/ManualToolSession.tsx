@@ -29,7 +29,7 @@ export function ManualToolSession({ onDirectory, onBusy, ...props }: ManualToolD
   return <ToolFailureBoundary onFailure={() => setFailed(true)} onDirectory={onDirectory}
     recovery={<>
       {notice && <p role="status" key={notice}>{t(notice)}</p>}
-      <ToolCallDiagnostics trace={call.trace} tool={props.tool} />
+      <ToolCallDiagnostics trace={call.trace} phase={call.phase} tool={props.tool} />
       <div ref={view => resourceSession.showFallback(view)} />
       {call.supported && call.busy && <div className="ui-toolbar">
         <button type="button" className="ui-button ui-button--danger" disabled={call.phase === "preparing" || call.phase === "cancelling"}
