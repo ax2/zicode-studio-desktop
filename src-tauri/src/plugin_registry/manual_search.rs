@@ -56,7 +56,7 @@ pub(crate) fn relevance(
             } else if value.starts_with(term) {
                 Some(3)
             } else if value.contains(term) {
-                Some(5)
+                Some(6)
             } else {
                 None
             }
@@ -70,12 +70,12 @@ pub(crate) fn relevance(
                     .filter_map(|alias| score(alias).map(|rank| rank + 1)),
             )
             .min()
-            .or_else(|| description.contains(term).then_some(7))
-            .or_else(|| source.contains(term).then_some(8));
-        let rank = direct.or_else(|| {
-            if term.len() < 2 || !term.bytes().all(|byte| byte.is_ascii_alphabetic()) {
-                return None;
-            }
+            .or_else(|| description.contains(term).then_some(9))
+            .or_else(|| source.contains(term).then_some(10));
+        let phonetic = if direct.is_none_or(|rank| rank > 4)
+            && term.len() >= 2
+            && term.bytes().all(|byte| byte.is_ascii_alphabetic())
+        {
             initials
                 .get_or_insert_with(|| {
                     std::iter::once(&primary[1])
@@ -86,9 +86,19 @@ pub(crate) fn relevance(
                         .collect::<Vec<_>>()
                 })
                 .iter()
-                .any(|(han, mixed)| han.starts_with(term) || mixed.starts_with(term))
-                .then_some(9)
-        })?;
+                .flat_map(|(han, mixed)| [han, mixed])
+                .filter_map(|key| {
+                    if key == term {
+                        Some(5)
+                    } else {
+                        key.starts_with(term).then_some(8)
+                    }
+                })
+                .min()
+        } else {
+            None
+        };
+        let rank = direct.into_iter().chain(phonetic).min()?;
         Some(total.saturating_add(rank))
     })
 }
