@@ -104,22 +104,31 @@ export function createNoteTransfers({
     if (scope.isCurrent()) set({ externalImport: { source: files, name, report } });
   }
 
-  async function commitExternal(scope: NotesOperationScope) {
+  async function commitExternal(scope: NotesOperationScope, targetNotebookId?: string) {
     const selection = get().externalImport;
-    if (!selection || !(await saved(scope))) return;
+    if (!selection) return;
+    if (targetNotebookId && (Array.isArray(selection.source) ||
+        !selection.report.targetNotebooks?.some(({ id }) => id === targetNotebookId))) {
+      throw new Error(t("The import destination is no longer available"));
+    }
+    if (!(await saved(scope))) return;
     const editor = editorFingerprint(get());
-    const response = Array.isArray(selection.source)
+    const response: { notebooks?: { id: string }[]; note?: { notebookId: string } } | undefined = Array.isArray(selection.source)
       ? await gateway.importFolder?.(scope.sceneId, scope.workspaceId, selection.source, selection.report.digest)
-      : await gateway.importExternal?.(scope.sceneId, scope.workspaceId, selection.source, selection.report.digest);
+      : await gateway.importExternal?.(scope.sceneId, scope.workspaceId, selection.source, selection.report.digest, targetNotebookId);
     if (!response) return;
     if (!scope.isCurrent()) return;
     const preserveEditor = get().dirty || editorFingerprint(get()) !== editor;
     set({ externalImport: null });
     if (!preserveEditor) {
-      set({ selectedNotebookId: response.notebooks?.[0]?.id ?? null, selectedNote: null, dirty: false });
+      set({
+        selectedNotebookId: response.note?.notebookId ?? response.notebooks?.[0]?.id ?? null,
+        selectedNote: null,
+        dirty: false,
+      });
     }
     await get().load({ preserveSelection: preserveEditor });
-    if (scope.isCurrent()) notify(t("Notebooks imported"));
+    if (scope.isCurrent()) notify(t(response.note ? "Note imported" : "Notebooks imported"));
   }
 
   async function exportBackup(all: boolean, scope: NotesOperationScope) {
@@ -165,7 +174,7 @@ export function createNoteTransfers({
     }),
     openAssociatedFile: (file: File) => run((scope) => previewExternal(scope, file)),
     selectFolderImport: () => run(selectFolder),
-    commitExternalImport: () => run(commitExternal),
+    commitExternalImport: (targetNotebookId?: string) => run((scope) => commitExternal(scope, targetNotebookId)),
     cancelExternalImport: () => set({ externalImport: null }),
     importBackup: () => run((scope) => importBackup(false, scope)),
     importAllBackup: () => run((scope) => importBackup(true, scope)),

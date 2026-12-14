@@ -287,12 +287,13 @@ export class NotesGateway {
     return this.#request(url, { method: "POST", body });
   }
 
-  importExternal(sceneId, workspaceId, file, confirmedDigest) {
+  importExternal(sceneId, workspaceId, file, confirmedDigest, targetNotebookId) {
     const url = this.#url("/v2/notes/import-external");
     url.searchParams.set("fileName", file.name);
     url.searchParams.set("sceneId", sceneId);
     url.searchParams.set("workspaceId", workspaceId);
     if (confirmedDigest) url.searchParams.set("confirmedDigest", confirmedDigest);
+    if (targetNotebookId) url.searchParams.set("targetNotebookId", targetNotebookId);
     return this.#request(url, {
       method: "POST",
       headers: { "content-type": "application/octet-stream" },

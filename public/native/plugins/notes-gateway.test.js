@@ -29,6 +29,21 @@ describe("NotesGateway", () => {
     expect(options.body.get("资料/子目录/笔记.md").name).toBe("笔记.md");
   });
 
+  it("sends the existing notebook only with the confirmed text file", async () => {
+    const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
+    const gateway = new NotesGateway({ fetchImpl, location: { origin: "http://localhost" } });
+    const file = new File(["fixture"], "project notes.txt");
+    await gateway.importExternal("programming", "workspace-1", file);
+    await gateway.importExternal("programming", "workspace-1", file, "digest", "existing-book");
+    const [preview, confirmation] = fetchImpl.mock.calls.map(([url]) => url);
+    expect(preview.searchParams.get("targetNotebookId")).toBeNull();
+    expect(preview.searchParams.get("confirmedDigest")).toBeNull();
+    expect(confirmation.pathname).toBe("/v2/notes/import-external");
+    expect(confirmation.searchParams.get("fileName")).toBe(file.name);
+    expect(confirmation.searchParams.get("targetNotebookId")).toBe("existing-book");
+    expect(confirmation.searchParams.get("confirmedDigest")).toBe("digest");
+    expect(fetchImpl.mock.calls[1][1].body).toBe(file);
+  });
 
   it("lists scene model choices and forwards the explicitly selected provider", async () => {
     const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => ({ models: [] }) }));

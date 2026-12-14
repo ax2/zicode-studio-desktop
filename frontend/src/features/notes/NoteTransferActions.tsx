@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { t } from "../../shared/i18n";
-import type { NotesStore } from "./notesStore";
+import type { ExternalNotesPreview, NotesStore } from "./notesStore";
 
 export function NoteTransferActions({ store }: { store: NotesStore }) {
   const busy = store((state) => state.transferBusy);
@@ -34,13 +35,29 @@ export function NotesImportPreview({ store }: { store: NotesStore }) {
   const external = store((state) => state.externalImport);
   const busy = store((state) => state.transferBusy);
   const error = store((state) => state.error);
+  const [destination, setDestination] = useState<{ report: ExternalNotesPreview; notebookId: string }>();
   if (!external) return null;
+  const targetNotebookId = destination?.report === external.report ? destination.notebookId : "";
   return (
     <section className="notes-state-panel ui-card" aria-label={t("Notes import preview")} aria-busy={busy}>
       <h1>{t("Notes import preview")}</h1>
       <p>{external.name}</p>
-      <p>{t("Import creates new copies. Existing notebooks keep their content.")}</p>
-      <ul>
+      {Boolean(external.report.targetNotebooks?.length) && (
+        <label>
+          {t("Import into notebook")}{" "}
+          <select
+            className="ui-input"
+            disabled={busy}
+            value={targetNotebookId}
+            onChange={(event) => setDestination({ report: external.report, notebookId: event.target.value })}
+          >
+            <option value="">{t("Create a new notebook")}</option>
+            {external.report.targetNotebooks?.map(({ id, title }) => <option value={id} key={id}>{title}</option>)}
+          </select>
+        </label>
+      )}
+      <p>{t(targetNotebookId ? "A new note will be added to the selected notebook." : "Import creates new copies. Existing notebooks keep their content.")}</p>
+      {!targetNotebookId && <ul>
         {external.report.preview.map((book) => (
           <li key={book.id}>
             <strong>{book.title}</strong>
@@ -50,7 +67,7 @@ export function NotesImportPreview({ store }: { store: NotesStore }) {
             {book.titleExists && <span>{" · "}{t("Same title exists")}</span>}
           </li>
         ))}
-      </ul>
+      </ul>}
       {external.report.warnings.length > 0 && (
         <details>
           <summary>{t("Items requiring review")} ({external.report.warnings.length})</summary>
@@ -59,7 +76,7 @@ export function NotesImportPreview({ store }: { store: NotesStore }) {
           </ul>
         </details>
       )}
-      <button type="button" disabled={busy} onClick={() => void store.getState().commitExternalImport()}>
+      <button type="button" disabled={busy} onClick={() => void store.getState().commitExternalImport(targetNotebookId || undefined)}>
         {t("Import the selected notes")}
       </button>
       <button type="button" disabled={busy} onClick={() => store.getState().cancelExternalImport()}>

@@ -2,15 +2,23 @@ use super::markdown_import::{self, MarkdownNote};
 use super::*;
 use std::borrow::Cow;
 
+fn extension(file_name: &str) -> String {
+    Path::new(file_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+pub(crate) fn supports_existing_notebook(file_name: &str) -> bool {
+    matches!(extension(file_name).as_str(), "txt" | "md" | "markdown")
+}
+
 pub(crate) fn prepare(
     file_name: &str,
     bytes: &[u8],
 ) -> Result<(VaultExportBundle, Vec<String>), NotesError> {
-    let extension = Path::new(file_name)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let extension = extension(file_name);
     match extension.as_str() {
         "jex" => super::jex_import::prepare(bytes),
         "enex" => super::enex::prepare(file_name, bytes),
