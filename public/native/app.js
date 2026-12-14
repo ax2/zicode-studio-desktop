@@ -1307,6 +1307,10 @@ pluginShell = setupPluginShell({
         request => globalThis.__TAURI__.core.invoke("mail_local", { request }),
         request => globalThis.__TAURI__.core.invoke("mail_alibaba", { workspaceId: target.workspaceId, request }),
         ({ accountId, ...request }) => globalThis.__TAURI__.core.invoke("mail_gmail", { accountId, request }),
+        {
+          workspace: () => target?.workspaceId ?? "",
+          invoke: request => globalThis.__TAURI__.core.invoke("mail_attachment_batch", { workspaceId: target.workspaceId, request }),
+        },
       ),
     }),
     "com.zicode.habits": habitsApp,

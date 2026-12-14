@@ -90,6 +90,7 @@ pub(crate) enum Request {
         uid: u32,
         part: usize,
         selection: String,
+        batch: Option<crate::mail_attachment::batch::BatchTarget>,
     },
     CachedBody {
         account_id: String,
@@ -263,7 +264,7 @@ pub(crate) async fn mail_alibaba(
               let body = mailbox.cached_body(uid_validity,uid)?;
               Ok(attachment_selection::expose(json!(body), &attachment_scope(&mailbox,uid_validity,uid)))
           }
-          Request::DownloadAttachment{uid_validity,uid,part,selection,..}=>{
+          Request::DownloadAttachment{uid_validity,uid,part,selection,batch,..}=>{
               let selected_attachment = || -> Result<studio_alibaba_mail::Attachment, &'static str> {
                   mailbox.attachment_is_current(uid_validity)?;
                   let body = mailbox.cached_body(uid_validity,uid).map_err(|error| {
@@ -275,7 +276,7 @@ pub(crate) async fn mail_alibaba(
                   Ok(attachment)
               };
               let attachment = selected_attachment()?;
-              let Some(target)=crate::mail_attachment::choose(&window,&attachment.name)? else { return Ok(json!({"saved":false})); };
+              let Some(target)=crate::mail_attachment::destination(&window,&workspace_id,&attachment.name,&selection,batch)? else { return Ok(json!({"saved":false})); };
               crate::resource_export_picker::context(&window,&workspace_id)?;
               let password = {
                   let _authorization = attachment_authorization()?;
@@ -287,7 +288,9 @@ pub(crate) async fn mail_alibaba(
               let _authorization = attachment_authorization()?;
               crate::resource_export_picker::context(&window,&workspace_id)?;
               selected_attachment()?;
-              crate::mail_attachment::save(&target,&bytes)?;
+              target.verify()?;
+              crate::mail_attachment::save(target.path(),&bytes)?;
+              target.complete();
               Ok(json!({"saved":true}))
           }
           Request::Send{draft_id,revision,confirmed,reply,..}=>{

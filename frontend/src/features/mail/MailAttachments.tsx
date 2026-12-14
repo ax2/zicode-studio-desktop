@@ -1,20 +1,23 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
+import { useMailAttachmentBatch } from "./MailAttachmentBatch";
 
 export type Attachment = { id: number; name: string; size: number; selection?: string };
 export type MessageRef = {accountId: string; id: string} | {accountId: string; folder?:string; uidValidity: number; uid: number};
 
-export function MailAttachments({ items, invoke, message, canDownload = true, stale = false, onStale, onReauthorize }: {
+export function MailAttachments({ items, invoke, message, messageTitle, canDownload = true, stale = false, onStale, onReauthorize }: {
   items?: Attachment[];
   invoke?: Invoke;
   message: MessageRef;
+  messageTitle?: string;
   canDownload?: boolean;
   stale?: boolean;
   onStale?: () => void;
   onReauthorize?: () => void;
 }) {
   const connectionHint = useId();
+  const batch = useMailAttachmentBatch();
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const messageKey = JSON.stringify(message);
@@ -57,7 +60,23 @@ export function MailAttachments({ items, invoke, message, canDownload = true, st
   return <section aria-label={t("Attachments")}><h4>{t("Attachments")}</h4>
     {!canDownload && <p id={connectionHint}>{t("Connect this mail account to download attachments.")}</p>}
     <ul>
-    {items.map(item=><li key={item.id}><span translate="no">{item.name} · {item.size.toLocaleString()} B</span>{"uid" in message && <> ({t("transfer size")})</>}{" "}
-      <button className="ui-button" type="button" aria-disabled={busy || stale || !canDownload || undefined} aria-describedby={canDownload ? undefined : connectionHint} aria-label={t("Download attachment")+" "+item.name} onClick={()=>void save(item)}>{t("Download attachment")}</button></li>)}
+    {items.map(item => {
+      const selection = item.selection;
+      const queued = batch?.items.some(entry => entry.selection === selection);
+      return <li key={item.id}>
+        <span translate="no">{item.name} · {item.size.toLocaleString()} B</span>{"uid" in message && <> ({t("transfer size")})</>}{" "}
+        <button className="ui-button" type="button" aria-disabled={busy || stale || !canDownload || undefined}
+          aria-describedby={canDownload ? undefined : connectionHint} aria-label={`${t("Download attachment")} ${item.name}`}
+          onClick={() => void save(item)}>{t("Download attachment")}</button>
+        {batch && selection && <button className="ui-button ui-button--ghost" type="button"
+          aria-pressed={queued}
+          disabled={batch.busy || (!queued && (stale || !canDownload || batch.items.length >= batch.limit))}
+          aria-label={`${t(queued ? "Remove attachment from queue" : "Queue attachment")} ${item.name}`}
+          onClick={() => batch.toggle({ name: item.name, part: item.id, selection, message, invoke,
+            description: messageTitle || ("uid" in message ? String(message.uid) : message.id) })}>
+          {t(queued ? "Remove attachment from queue" : "Queue attachment")}
+        </button>}
+      </li>;
+    })}
   </ul>{status?.context === context.current && <p role="status">{status.text}</p>}</section>;
 }

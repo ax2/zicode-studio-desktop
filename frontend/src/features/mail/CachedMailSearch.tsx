@@ -446,7 +446,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
         {reading.body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}
         <MailBody text={reading.body.text} html={reading.body.html}/>
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
-          invoke={readingAccess.invoke} message={readingAccess.message}
+          invoke={readingAccess.invoke} message={readingAccess.message} messageTitle={reading.hit.subject}
           canDownload={canDownloadReading} stale={attachmentRefresh !== null}
           onReauthorize={onReadRejected && (() => { onReadRejected(reading.hit.account, reading.hit.provider); })}
           onStale={() => {

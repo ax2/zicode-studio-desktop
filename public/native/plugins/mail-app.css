@@ -295,3 +295,16 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   .mail-local[data-mail-workspace] .mail-inbox-layout[data-reading] > .mail-inbox-messages { display: none; }
   .mail-local[data-mail-workspace] .mail-inbox-layout[data-reading] > .mail-inbox-reader { display: block; }
 }
+
+.mail-attachment-batch {
+  inline-size: min(42rem, calc(100% - 2rem));
+  max-block-size: calc(100% - 2rem);
+  overflow: auto;
+  color: var(--text-primary);
+  background: var(--bg-solid);
+  overflow-wrap: anywhere;
+}
+.mail-attachment-batch::backdrop { background: var(--modal-backdrop, rgba(0, 0, 0, 0.5)); }
+.mail-attachment-batch li { margin-block: var(--space-2); }
+.mail-attachment-batch li p { margin-block: var(--space-1); }
+.mail-attachment-batch .ui-toolbar { flex-wrap: wrap; }

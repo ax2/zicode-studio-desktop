@@ -10,7 +10,7 @@ import type { ResourceTargetProvider, ReceiveNoteDraft } from "./ResourceToolRun
 import { toolCategoryTitle } from "./tool-categories";
 import { useDirectoryToolFilter } from "./use-directory-tool-filter";
 import { useFileToolFilter, validEntryName } from "./use-file-tool-filter";
-import { type ManualTool, type ManualToolApi, type ToolPage, type ToolDirectoryView, type ToolOpenRequest, type ToolFileOffer, type ViewOperation, manualToolError, toolDraftContract } from "./manual-tools";
+import { type ManualTool, type ManualToolApi, type ToolAvailability, type ToolPage, type ToolDirectoryView, type ToolOpenRequest, type ToolFileOffer, type ViewOperation, manualToolError, toolDraftContract } from "./manual-tools";
 import { initialTrayToolView, subscribeTrayToolView } from "./tray-tool-view";
 import { resolveWorkbenchDraftReceiver, type OpenWorkbenchDraft } from "./workbench-draft-handoff";
 import { findWorkbenchDraft, isWorkbenchDraftTool, type KeptWorkbenchDrafts, type WorkbenchDraftReader } from "./workbench-session-draft";
@@ -52,6 +52,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   const [view, setView] = useState<ToolDirectoryView>(initialTrayToolView);
   useEffect(() => subscribeTrayToolView(next => { setView(next); setCursor({ offset: 0, revision: null }); }), []);
   const [source, setSource] = useState("");
+  const [availability, setAvailability] = useState<ToolAvailability | "">("");
   const [category, setCategory] = useState("");
   const [entryRevision, setEntryRevision] = useState(0);
   const fileFilter = useFileToolFilter(api, scope, entryRevision);
@@ -236,7 +237,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       return;
     }
     setPage(null);
-    setComposition(null); setQuery(""); setSource(""); setCategory(""); setView("all");
+    setComposition(null); setQuery(""); setSource(""); setAvailability(""); setCategory(""); setView("all");
     setCursor({ offset: 0, revision: null });
   }
   function dropFiles(event: DragEvent<HTMLElement>, receiver?: ToolOpenRequest) {
@@ -314,7 +315,8 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         ...(fileToolsOnly && fileName ? { fileName } : {}),
         ...(fileToolsOnly && selectedFileCount ? { selectedFileCount } : {}),
         ...(fileToolsOnly && fileNames ? { fileNames } : {}),
-        ...(source ? { pluginId: source } : {}),
+        ...(source === "@builtin" ? { sourceKind: "builtIn" } : source === "@external" ? { sourceKind: "external" } : source ? { pluginId: source } : {}),
+        ...(availability ? { availability } : {}),
         ...(category ? { categoryId: category } : {}),
         ...(effectiveView !== "all" ? { view: effectiveView, workspaceId: scope.workspaceId } : {}) }, controller.signal)
         .then(value => { if (active) setPage(value); })
@@ -331,7 +333,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         .finally(() => { if (active) setLoading(false); });
     }, 200);
     return () => { active = false; clearTimeout(timer); controller.abort(); };
-  }, [api, scope.sceneId, scope.workspaceId, query, cursor, effectiveView, source, category, openViewOperation, fileFilter.ready, fileToolsOnly, fileName, selectedFileCount, fileNames, directoryFilter.ready, directoryToolsOnly]);
+  }, [api, scope.sceneId, scope.workspaceId, query, cursor, effectiveView, source, availability, category, openViewOperation, fileFilter.ready, fileToolsOnly, fileName, selectedFileCount, fileNames, directoryFilter.ready, directoryToolsOnly]);
   return <div className="manual-tool-directory" ref={directory}>
     <OpenToolTabs opened={opened} active={activeTool} running={runningTools} strip={switcher} selected={selectedButton}
       onSelect={setActiveTool} onClose={(tool, trigger) => setCloseTarget({ toolId: tool.toolId, title: toolDirectoryDisplay(tool).title,
@@ -375,7 +377,9 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         setSource(event.target.value); setCursor({ offset: 0, revision: null });
       }}>
         <option value="">{t("All tool sources")}</option>
-        {source && !page.sources.some(item => item.pluginId === source) && <option value={source}>{t("Source unavailable in this list")}</option>}
+        <option value="@builtin">{t("Built-in tools")}</option>
+        <option value="@external">{t("External plugin tools")}</option>
+        {source && !source.startsWith("@") && !page.sources.some(item => item.pluginId === source) && <option value={source}>{t("Source unavailable in this list")}</option>}
         {page.sources.map(item => {
           const { title, sourceLabel } = toolDirectoryDisplay(item);
           return <option key={JSON.stringify([item.pluginId, item.count, item.enabled])} value={item.pluginId}>
@@ -384,6 +388,20 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         })}
       </select>
     </label>}
+    <label className="tool-input-field">{t("Tool availability")}
+      <select className="ui-select" aria-label={t("Tool availability")} value={availability} disabled={loading} onChange={event => {
+        const selected = event.target.value;
+        if (selected === "" || selected === "available" || selected === "needsPermission" || selected === "disabled") {
+          setAvailability(selected);
+          setCursor({ offset: 0, revision: null });
+        }
+      }}>
+        <option value="">{t("All availability states")}</option>
+        <option value="available">{t("Available tools")}</option>
+        <option value="needsPermission">{t("Needs plugin permission")}</option>
+        <option value="disabled">{t("Plugin is disabled")}</option>
+      </select>
+    </label>
     {page?.categories && <label className="tool-input-field">{t("Tool category")}
       <select className="ui-select" aria-label={t("Tool category")} value={category} disabled={loading} onChange={event => {
         setCategory(event.target.value); setCursor({ offset: 0, revision: null });
@@ -405,9 +423,9 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         }} />
     </label>
     </div>
-    {(query || source || category || fileFilter.enabled || directoryFilter.enabled || effectiveView !== "all") &&
+    {(query || source || availability || category || fileFilter.enabled || directoryFilter.enabled || effectiveView !== "all") &&
       <button type="button" className="ui-button ui-button--secondary" disabled={!fileFilter.ready || !directoryFilter.ready}
-        onClick={() => { setComposition(null); setQuery(""); setSource(""); setCategory(""); setView("all");
+        onClick={() => { setComposition(null); setQuery(""); setSource(""); setAvailability(""); setCategory(""); setView("all");
           fileFilter.setEnabled(false); directoryFilter.setEnabled(false); setCursor({ offset: 0, revision: null });
         }}>{t("Clear filters and show all tools")}</button>}
     <p className="tool-center-source">{t("Open a tool or drop files on a file tool to review sharing.")}</p>
@@ -443,7 +461,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
           {tool.kind !== "view-operation" && fileToolsOnly && (fileName || fileNames) && <span className="ui-badge">{t(tool.fileInputMatch === "declared"
             ? fileNames ? "Plugin declares support for every selected filename" : "Plugin declares a matching filename suffix"
             : "Plugin has not declared file types")}</span>}
-          {!tool.enabled && <span>{t("Plugin is disabled")}</span>}
+          {!tool.enabled && <span>{t(tool.availability === "needsPermission" ? "Needs plugin permission" : "Plugin is disabled")}</span>}
           {tool.kind === "view-operation" && <span className="ui-badge">{t("Opens in application")}</span>}
           <div className="ui-toolbar"><button type="button" className="ui-button ui-button--primary" disabled={loading || (tool.kind === "view-operation" && (!openViewOperation || !tool.enabled)) ||
               (intake !== null && (!tool.enabled || tool.runtime !== "wasi"))}
@@ -478,7 +496,8 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         </article>;
         })}
       </div>
-      {page.total === 0 && <p>{t("No matching tools")}</p>}
+      {!loading && page.total === 0 && <p>{t(source || availability || category
+        ? "No tools match the selected filters." : "No matching tools")}</p>}
       {pager("bottom")}
     </>}
     </div>
