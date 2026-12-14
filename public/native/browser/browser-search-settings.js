@@ -7,14 +7,15 @@ function createCustomSearch({ save, report }) {
   const summary = document.createElement("summary");
   summary.dataset.i18nText = "Custom search address";
   summary.textContent = t(summary.dataset.i18nText);
-  const form = document.createElement("form");
+  const editor = document.createElement("div");
+  editor.className = "browser-custom-search-editor";
   const label = document.createElement("label");
   const caption = document.createElement("span");
   caption.dataset.i18nText = "HTTPS search template";
   caption.textContent = t(caption.dataset.i18nText);
   const input = document.createElement("input");
   input.className = "ui-input";
-  input.placeholder = "https://search.example/?q={query}";
+  input.placeholder = "https://search.example.org/?q={query}";
   input.dir = "ltr";
   input.maxLength = 16384;
   label.append(caption, input);
@@ -26,20 +27,20 @@ function createCustomSearch({ save, report }) {
   preview.setAttribute("aria-label", t("Search address preview"));
   const actions = document.createElement("div");
   actions.className = "ui-toolbar";
-  const button = (type, text) => {
+  const button = text => {
     const node = document.createElement("button");
-    node.type = type;
+    node.type = "button";
     node.className = "ui-button ui-button--secondary";
     node.dataset.i18nText = text;
     node.textContent = t(text);
     actions.append(node);
     return node;
   };
-  const apply = button("submit", "Save custom search");
-  const remove = button("button", "Remove custom search");
-  const cancel = button("button", "Cancel");
-  form.append(label, hint, preview, actions);
-  element.append(summary, form);
+  const apply = button("Save custom search");
+  const remove = button("Remove custom search");
+  const cancel = button("Cancel");
+  editor.append(label, hint, preview, actions);
+  element.append(summary, editor);
 
   let current = null;
   let ready = false;
@@ -77,9 +78,11 @@ function createCustomSearch({ save, report }) {
       if (commit === generation) { pending = false; render(); }
     }
   }
-  form.addEventListener("submit", event => {
+  apply.addEventListener("click", () => { if (!apply.disabled) void persist(input.value.trim()); });
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    if (!apply.disabled) void persist(input.value.trim());
+    apply.click();
   });
   remove.addEventListener("click", () => { if (!remove.disabled) void persist(null); });
   render();

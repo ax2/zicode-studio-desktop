@@ -20,18 +20,18 @@ it("previews the encoded address without saving and preserves the previous templ
   const report = vi.fn();
   const settings = createBrowserSearchSettings({ save: vi.fn(), saveTemplate, report });
   const menu = settings.element.querySelector("details");
-  const form = menu.querySelector("form");
-  const input = form.querySelector("input");
-  const [apply, remove, cancel] = form.querySelectorAll("button");
+  const editor = menu.querySelector(".browser-custom-search-editor");
+  const input = editor.querySelector("input");
+  const [apply, remove, cancel] = editor.querySelectorAll("button");
   const edit = value => {
     menu.open = true;
     input.value = value;
     input.dispatchEvent(new Event("input"));
   };
-  const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
+  const submit = () => apply.click();
   settings.initialize("google", previous);
   edit(next);
-  const preview = new URL(form.querySelector("output").textContent);
+  const preview = new URL(editor.querySelector("output").textContent);
   expect(preview).toMatchObject({ origin: "https://new.example" });
   expect(preview.searchParams.get("key")).toBe("Studio 笔记 + PDF");
   expect(saveTemplate).not.toHaveBeenCalled();
