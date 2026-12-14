@@ -7,27 +7,56 @@ use std::sync::{
 pub(super) type Emit = Arc<dyn Fn(EngineEvent) + Send + Sync>;
 
 // SourceChanged may precede DocumentTitleChanged on a same-document traversal.
-// Bind just the next nonblank title to this controller's visit, never to the latest URL.
+// Bind the next meaningful title to this controller's visit.
 #[derive(Default)]
-pub(super) struct RouteTitle(Option<(std::time::Instant, super::VisitId)>);
+pub(super) struct RouteTitle(Option<PendingRouteTitle>);
+
+struct PendingRouteTitle {
+    started: std::time::Instant,
+    id: super::VisitId,
+    url: String,
+}
+
+impl PendingRouteTitle {
+    fn accepts(&self, title: &str) -> bool {
+        // On Windows, an empty document title can be reported as the address
+        // without its scheme. Keep the pending visit for the page's title.
+        let title = title.trim();
+        let address = self
+            .url
+            .split_once("://")
+            .map_or(self.url.as_str(), |(_, address)| address);
+        !title.is_empty() && title != self.url && title != address
+    }
+}
 
 impl RouteTitle {
     pub fn observe(&mut self, event: &mut EngineEvent) {
         match event {
             EngineEvent::Visited {
                 same_document: true,
+                url,
                 visit,
                 ..
             } => {
                 let id = super::VisitId::default();
-                self.0 = Some((std::time::Instant::now(), id.clone()));
+                self.0 = Some(PendingRouteTitle {
+                    started: std::time::Instant::now(),
+                    id: id.clone(),
+                    url: url.clone(),
+                });
                 *visit = Some(id);
             }
-            EngineEvent::Title { visit, title, .. } if !title.trim().is_empty() => {
+            EngineEvent::Title { visit, title, .. }
+                if self
+                    .0
+                    .as_ref()
+                    .is_some_and(|pending| pending.accepts(title)) =>
+            {
                 // Later changes such as notification badges aren't navigation titles.
-                if let Some((at, id)) = self.0.take() {
-                    if at.elapsed() < std::time::Duration::from_secs(1) {
-                        *visit = Some(id);
+                if let Some(pending) = self.0.take() {
+                    if pending.started.elapsed() < std::time::Duration::from_secs(1) {
+                        *visit = Some(pending.id);
                     }
                 }
             }
@@ -109,7 +138,7 @@ mod tests {
             visit: None,
         };
         route.observe(&mut visit);
-        for value in ["", "  "] {
+        for value in ["", "  ", "https://example.org/a", "example.org/a"] {
             let mut empty = title(value);
             route.observe(&mut empty);
             assert!(matches!(empty, EngineEvent::Title { visit: None, .. }));
