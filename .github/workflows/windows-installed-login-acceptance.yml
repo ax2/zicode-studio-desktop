@@ -129,10 +129,18 @@ jobs:
           if ($env:STUDIO_RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Desktop input requires a disposable hosted runner' }
           Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN, Env:ACTIONS_RUNTIME_TOKEN -ErrorAction SilentlyContinue
           $approved = $env:CANDIDATE_APPROVAL | ConvertFrom-Json
+          $receiveReport = Join-Path $env:RUNNER_TEMP 'installed-login-receive.json'
+          $received = Get-Content -LiteralPath $receiveReport -Raw | ConvertFrom-Json
+          $verified = $received.installation.verified
+          if ($received.runId -ne $approved.runId -or $verified.runId -ne $approved.runId -or
+              $received.sourceCommit -cne $approved.sourceCommit -or $verified.sourceCommit -cne $approved.sourceCommit -or
+              $verified.runAttempt -ne 1) {
+            throw 'Verified desktop candidate does not match the approved first attempt'
+          }
           $common = @{
-            ReceiveReport = Join-Path $env:RUNNER_TEMP 'installed-login-receive.json'
+            ReceiveReport = $receiveReport
             CandidateRunId = $approved.runId
-            CandidateRunAttempt = $approved.runAttempt
+            CandidateRunAttempt = $verified.runAttempt
             SourceCommit = $approved.sourceCommit
             Receipt = Join-Path $env:RUNNER_TEMP 'windows-desktop-entry-proof.json'
           }
