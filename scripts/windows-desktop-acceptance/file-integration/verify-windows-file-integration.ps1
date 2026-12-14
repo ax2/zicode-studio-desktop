@@ -60,6 +60,7 @@ $report = [ordered]@{
   candidateRunId=$CandidateRunId; candidateRunAttempt=$CandidateRunAttempt; installerSha256=$v.sha256
   legacyShellMenuByWin32=$false; windows11FirstLevel=$false; defaultChangedViaSettings=$false
   scenarios=[Collections.Generic.List[object]]::new()
+  defaultChecks=[Collections.Generic.List[object]]::new()
 }
 $matrix = @(
   @('.html', 'web-file', 'html'),
@@ -78,8 +79,8 @@ $candidates = @{
 }
 $types = @($candidates.Keys) + @('.html', '.htm', '.json')
 
-function Read-Value([string]$Path, [string]$Name) {
-  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Path)
+function Read-Value([string]$Path, [string]$Name, [Microsoft.Win32.RegistryKey]$Registry = [Microsoft.Win32.Registry]::CurrentUser) {
+  $key = $Registry.OpenSubKey($Path)
   if (!$key) { return }
   try { return $key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
   finally { $key.Dispose() }
@@ -121,15 +122,67 @@ function Assert-Candidates([bool]$Enabled) {
     }
   }
 }
+function Read-ChoiceTree([Microsoft.Win32.RegistryKey]$Key) {
+  $state = [ordered]@{ values=[ordered]@{}; children=[ordered]@{} }
+  foreach ($name in $Key.GetValueNames() | Sort-Object -CaseSensitive) {
+    $state['values'][$name] = [ordered]@{
+      kind=[string]$Key.GetValueKind($name)
+      value=$Key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    }
+  }
+  foreach ($name in $Key.GetSubKeyNames() | Sort-Object -CaseSensitive) {
+    $child = $Key.OpenSubKey($name)
+    if (!$child) { throw 'User default registry data changed during the read' }
+    try { $state['children'][$name] = Read-ChoiceTree $child } finally { $child.Dispose() }
+  }
+  return $state
+}
+function Get-ChoiceFingerprint([string]$Path) {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Path)
+  if (!$key) { return $null }
+  try { $bytes = [Text.Encoding]::UTF8.GetBytes((Read-ChoiceTree $key | ConvertTo-Json -Depth 16 -Compress)) }
+  finally { $key.Dispose() }
+  return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+}
 function Get-Defaults {
   $result = [ordered]@{}
-  foreach ($type in $types) { $result[$type] = [StudioShell1421]::Default($type) }
+  foreach ($type in $types) {
+    $owner = if ($type.StartsWith('.')) {
+      "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$type"
+    } else {
+      "Software\Microsoft\Windows\Shell\Associations\UrlAssociations\$type"
+    }
+    $result[$type] = [ordered]@{
+      effective=[StudioShell1421]::Default($type)
+      userClassDefault=Read-Value "$classes\$type" ''
+      mergedClassDefault=Read-Value $type '' ([Microsoft.Win32.Registry]::ClassesRoot)
+      userChoice=Get-ChoiceFingerprint "$owner\UserChoice"
+      userChoiceLatest=Get-ChoiceFingerprint "$owner\UserChoiceLatest"
+    }
+  }
   return $result
 }
-function Assert-Defaults {
+function Confirm-PreservedDefault($Before, $After, [string]$Type, [string]$Candidate, [bool]$AllowInference) {
+  foreach ($field in 'userClassDefault', 'mergedClassDefault', 'userChoice', 'userChoiceLatest') {
+    if ($Before[$field] -cne $After[$field]) { throw "Windows default registry selection changed for $Type ($field)" }
+  }
+  if ($Before.effective -ceq $After.effective) { return $false }
+  # Explorer can infer the sole Open With candidate for a previously unassigned extension.
+  # This is only allowed while that exact ProgID is registered. Disable and uninstall must restore the original lookup.
+  if ($AllowInference -and $Type.StartsWith('.') -and $Candidate -and $After.effective -ceq $Candidate -and
+      $Before.effective -cin @('Unknown', 'unassigned') -and
+      [string]::IsNullOrEmpty($Before.userClassDefault) -and [string]::IsNullOrEmpty($Before.mergedClassDefault) -and
+      $null -eq $Before.userChoice -and $null -eq $Before.userChoiceLatest) { return $true }
+  throw "Effective default handler changed for ${Type}: '$($Before.effective)' to '$($After.effective)'"
+}
+function Assert-Defaults([string]$Stage, [switch]$AllowInference) {
   $actual = Get-Defaults
+  $inferred = [Collections.Generic.List[string]]::new()
+  $report.defaultChecks.Add([ordered]@{ stage=$Stage; actual=$actual; inferredCandidates=$inferred })
   foreach ($type in $types) {
-    if ($actual[$type] -cne $baseline[$type]) { throw "Effective default handler changed for $type" }
+    if (Confirm-PreservedDefault $baseline[$type] $actual[$type] $type $candidates[$type] ([bool]$AllowInference)) {
+      $inferred.Add($type)
+    }
   }
 }
 function Wait-Condition([scriptblock]$Condition, [string]$Failure, [int]$Duration = 10) {
@@ -228,7 +281,9 @@ try {
       (Get-Process zicode-studio-desktop -ErrorAction SilentlyContinue)) { throw 'Expected a fresh disposable Windows profile' }
   Assert-Candidates $false
   $baseline = Get-Defaults
-  $report.defaultsBefore = $baseline
+  $report.defaultsBefore = [ordered]@{}
+  foreach ($type in $types) { $report.defaultsBefore[$type] = $baseline[$type].effective }
+  $report.defaultChecks.Add([ordered]@{ stage='preflight'; actual=$baseline; inferredCandidates=@() })
   [void][IO.Directory]::CreateDirectory($root)
 
   $report.stage = 'install-verified-candidate'
@@ -272,7 +327,7 @@ try {
   }
   Set-Registrations 'association' $true
   Assert-Candidates $true
-  Assert-Defaults
+  Assert-Defaults 'association-enabled' -AllowInference
   foreach ($fixture in $fixtures) {
     if (Find-Verb @($fixture.path) $fixture.verb) { throw 'Candidate registration also enabled the context menu' }
   }
@@ -324,21 +379,24 @@ try {
   $report.stage = 'disable'
   Set-Registrations 'association' $false
   Assert-Candidates $false
+  Assert-Defaults 'association-disabled-with-menu'
   foreach ($fixture in $fixtures) {
     if (!(Find-Verb @($fixture.path) $fixture.verb)) { throw 'Disabling the default app candidate removed an independent context menu entry' }
   }
   Set-Registrations 'association' $true
   Set-Registrations 'contextMenu' $false
   Assert-Candidates $true
+  Assert-Defaults 'association-enabled-without-menu' -AllowInference
   foreach ($fixture in $fixtures) {
     if (Find-Verb @($fixture.path) $fixture.verb) { throw 'Studio verb remained after disabling context menu' }
   }
   Set-Registrations 'association' $false
   Assert-Candidates $false
-  Assert-Defaults
+  Assert-Defaults 'both-disabled'
   Set-Registrations 'association' $true
   Set-Registrations 'contextMenu' $true
   Assert-Candidates $true
+  Assert-Defaults 'before-uninstall' -AllowInference
   $report.stage = 'uninstall'
   $report.status = 'passed'
 } catch {
@@ -359,7 +417,7 @@ try {
       Run-Setup $uninstaller "/S _?=$install"
       if (Test-Path -LiteralPath "HKCU:\$uninstallKey") { throw 'NSIS did not remove its owned installation' }
       Assert-Candidates $false
-      Assert-Defaults
+      Assert-Defaults 'after-uninstall'
       if (Test-Path -LiteralPath $exe) { throw 'NSIS did not remove the installed executable' }
       foreach ($row in $matrix) {
         $logical = "$classes\SystemFileAssociations\$($row[0])\shell\ZiCodeStudio.$($row[1])"
