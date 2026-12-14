@@ -64,6 +64,10 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
         return StartOwned(executable, "--isolated-profile \"" + profile + "\"", directory, desktop, environment);
     }
 
+    public static StudioNotesCandidateProcess StartIsolatedWorkspace(string executable, string profile, string workspace, string directory, string desktop, string[] environment) {
+        return StartOwned(executable, "--isolated-profile \"" + profile + "\" --open-folder \"" + workspace + "\"", directory, desktop, environment);
+    }
+
     public static StudioNotesCandidateProcess StartInstalled(string executable, bool fromLogin, string directory, string desktop, string[] environment) {
         return StartOwned(executable, fromLogin ? "--zicode-studio-login" : "", directory, desktop, environment);
     }
