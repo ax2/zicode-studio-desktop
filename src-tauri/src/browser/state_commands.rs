@@ -38,6 +38,21 @@ pub(crate) async fn browser_set_search_engine(window: WebviewWindow, engine: Sea
         .await.map_err(|_| "Browser metadata worker stopped")?
 }
 #[tauri::command]
+pub(crate) async fn browser_set_custom_search_template(
+    window: WebviewWindow,
+    template: Option<String>,
+) -> Result<Option<String>, String> {
+    let (root, owner) = context(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::browser_private::store(&root, &owner, |store| {
+            store.set_window_custom_search_template(&owner, template)
+        })
+    })
+    .await
+    .map_err(|_| "Browser metadata worker stopped")?
+}
+
+#[tauri::command]
 pub(crate) async fn browser_save_session(
     window: WebviewWindow,
     expected_revision: i64,
