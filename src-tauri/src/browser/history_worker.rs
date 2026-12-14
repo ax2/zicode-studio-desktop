@@ -63,6 +63,7 @@ pub fn record(
     owner: String,
     url: String,
     title: String,
+    visit: Option<super::engine::VisitId>,
     failed: impl FnOnce(String) + Send + 'static,
 ) -> Result<(), String> {
     if url == "about:blank" || crate::browser_windows::private(&owner) {
@@ -70,8 +71,33 @@ pub fn record(
     }
     let at = chrono::Utc::now().to_rfc3339();
     submit(Box::new(move |store| {
-        if let Err(error) = store.and_then(|s| s.record_visit(&owner, &url, &title, &at)) {
-            failed(error);
+        match store.and_then(|s| s.record_visit(&owner, &url, &title, &at)) {
+            Ok(id) => {
+                if let Some(visit) = visit {
+                    let _ = visit.set(id);
+                }
+            }
+            Err(error) => failed(error),
+        }
+    }))
+}
+
+#[cfg(windows)]
+pub fn retitle(
+    owner: String,
+    visit: super::engine::VisitId,
+    title: String,
+    failed: impl FnOnce(String) + Send + 'static,
+) -> Result<(), String> {
+    if title.trim().is_empty() || crate::browser_windows::private(&owner) {
+        return Ok(());
+    }
+    // Read the ID inside the FIFO, after its insert. Failed inserts have no ID.
+    submit(Box::new(move |store| {
+        if let Some(&id) = visit.get() {
+            if let Err(error) = store.and_then(|s| s.update_visit_title(&owner, id, &title)) {
+                failed(error);
+            }
         }
     }))
 }
@@ -94,7 +120,7 @@ mod tests {
                         "old",
                         "2026-11-05T00:00:00Z",
                     )
-                    .unwrap()
+                    .unwrap();
             }))
             .unwrap();
         queue
@@ -113,7 +139,7 @@ mod tests {
                         "new",
                         "2026-11-05T00:00:01Z",
                     )
-                    .unwrap()
+                    .unwrap();
             }))
             .unwrap();
         queue

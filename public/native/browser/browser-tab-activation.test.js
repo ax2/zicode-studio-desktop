@@ -68,6 +68,18 @@ async function mount(closedTabs = [], restoredDocument = null) {
     add: () => root.querySelector(".browser-tab-strip > button").click(),
     status: () => root.querySelector('.browser-footer > [role="status"]').textContent };
 }
+it("marks only restored session tabs, including lazily opened ones", async () => {
+  const h = await mount();
+  const creations = () => h.requests.filter(request => request.kind === "create");
+  expect(creations()).toEqual([expect.objectContaining({ tabId: "a", restore: true })]);
+  h.select("b");
+  await waitFor(() => expect(h.visible()).toBe("b"));
+  expect(creations().at(-1)).toEqual(expect.objectContaining({ tabId: "b", restore: true }));
+  h.add();
+  await waitFor(() => expect(creations()).toHaveLength(3));
+  expect(creations().at(-1)).toEqual(expect.objectContaining({ url: "about:blank" }));
+  expect(creations().at(-1)).not.toHaveProperty("restore");
+});
 it("keeps the current document and page search during a delayed or failed selection, then retries", async () => {
   const h = await mount(); let fail;
   h.root.querySelector(".browser-address").dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
@@ -829,5 +841,8 @@ it("keeps the live page and its find bar while a recently closed tab fails to re
   shortcut("t", true);
   await waitFor(() => expect(h.visible()).toBe("c"));
   expect(h.saved().tabs.map(t => t.id)).toEqual(["a", "c", "b"]);
+  const reopened = h.requests.filter(request => request.kind === "create" && request.tabId === "c");
+  expect(reopened).toHaveLength(2);
+  expect(reopened.every(request => !("restore" in request))).toBe(true);
   expect(h.root.querySelector(".browser-find").hidden).toBe(true);
 });

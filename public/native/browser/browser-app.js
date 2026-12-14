@@ -61,6 +61,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   const act = work => enqueue(work).catch(() => {});
   let saveTimer;
   const nativeTabs = new Set();
+  const restoredTabs = new Map();
   const crashedTabs = new Set();
   const pendingSuspensions = new Set();
   const pageAvailable = id => nativeTabs.has(id) && !crashedTabs.has(id);
@@ -284,7 +285,9 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     const creation = createHiddenBrowserView(initialBounds => control({
       kind: "create", tabId: tab.id, url: tab.url, bounds: initialBounds, zoom: tab.zoom ?? 1, muted: tab.muted ?? false,
       ...(popupRequest ? { popupRequest } : {}),
+      ...(tab.url !== "about:blank" && restoredTabs.get(tab.id) === tab.url ? { restore: true } : {}),
     }), bounds()).then(async () => {
+      restoredTabs.delete(tab.id);
       nativeTabs.add(tab.id);
       refreshDeveloperTools?.();
       await control({ kind: "menuLanguage", chinese: t("Find in page") !== "Find in page" });
@@ -581,6 +584,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     if (!transient) await persist(nextTabs, nextActive);
     tabs = nextTabs;
     active = nextActive;
+    restoredTabs.delete(id);
     if (wasActive) closePageAssistant();
     setStatus("");
     paint();
@@ -815,9 +819,13 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     }
     revision = stored.session.revision; surface.seed(live.surfaceRevision);
     tabs = groupBrowserTabs(stored.session.tabs.map(tab => ({ zoom: 1, muted: false, ...tab }))); active = stored.session.activeTab; closedTabs = stored.session.closedTabs ?? [];
+    restoredTabs.clear();
+    for (const tab of tabs) restoredTabs.set(tab.id, tab.url);
     const recentlyClosed = new Set(closedTabs.map(entry => entry.tab.id));
     for (const { documentRevision, pdfDocument, ...tab } of live.tabs) {
       const saved = tabs.find(item => item.id === tab.id);
+      // A reused controller has already decided whether to record its load.
+      if (saved) restoredTabs.delete(tab.id);
       if (tab.processFailed && saved) {
         nativeTabs.add(tab.id);
         crashedTabs.add(tab.id);

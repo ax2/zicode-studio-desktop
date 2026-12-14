@@ -5,6 +5,70 @@ use std::sync::{
     Arc,
 };
 pub(super) type Emit = Arc<dyn Fn(EngineEvent) + Send + Sync>;
+
+// SourceChanged may precede DocumentTitleChanged on a same-document traversal.
+// Bind the next meaningful title to this controller's visit.
+#[derive(Default)]
+pub(super) struct RouteTitle(Option<PendingRouteTitle>);
+
+struct PendingRouteTitle {
+    started: std::time::Instant,
+    id: super::VisitId,
+    url: String,
+}
+
+impl PendingRouteTitle {
+    fn accepts(&self, title: &str) -> bool {
+        // On Windows, an empty document title can be reported as the address
+        // without its scheme. Keep the pending visit for the page's title.
+        let title = title.trim();
+        let address = self
+            .url
+            .split_once("://")
+            .map_or(self.url.as_str(), |(_, address)| address);
+        !title.is_empty() && title != self.url && title != address
+    }
+}
+
+impl RouteTitle {
+    pub fn observe(&mut self, event: &mut EngineEvent) {
+        match event {
+            EngineEvent::Visited {
+                same_document: true,
+                url,
+                visit,
+                ..
+            } => {
+                let id = super::VisitId::default();
+                self.0 = Some(PendingRouteTitle {
+                    started: std::time::Instant::now(),
+                    id: id.clone(),
+                    url: url.clone(),
+                });
+                *visit = Some(id);
+            }
+            EngineEvent::Title { visit, title, .. }
+                if self
+                    .0
+                    .as_ref()
+                    .is_some_and(|pending| pending.accepts(title)) =>
+            {
+                // Later changes such as notification badges aren't navigation titles.
+                if let Some(pending) = self.0.take() {
+                    if pending.started.elapsed() < std::time::Duration::from_secs(1) {
+                        *visit = Some(pending.id);
+                    }
+                }
+            }
+            EngineEvent::Visited { .. }
+            | EngineEvent::NavigationStarted { .. }
+            | EngineEvent::Loading {
+                finished: false, ..
+            } => self.0 = None,
+            _ => {}
+        }
+    }
+}
 pub(super) struct EventLifetime {
     live: Arc<AtomicBool>,
     emit: Emit,
@@ -59,8 +123,38 @@ mod tests {
         EngineEvent::Title {
             tab: "same-restored-id".into(),
             title: value.into(),
+            visit: None,
         }
     }
+    #[test]
+    fn route_title_is_one_shot_and_invalidated_by_navigation() {
+        let mut route = RouteTitle::default();
+        let mut visit = EngineEvent::Visited {
+            tab: "tab".into(),
+            url: "https://example.org/a".into(),
+            title: "old".into(),
+            same_document: true,
+            transient: false,
+            visit: None,
+        };
+        route.observe(&mut visit);
+        for value in ["", "  ", "https://example.org/a", "example.org/a"] {
+            let mut empty = title(value);
+            route.observe(&mut empty);
+            assert!(matches!(empty, EngineEvent::Title { visit: None, .. }));
+        }
+        let mut first = title("new");
+        route.observe(&mut first);
+        assert!(matches!(first, EngineEvent::Title { visit: Some(_), .. }));
+        let mut late = title("badge");
+        route.observe(&mut late);
+        assert!(matches!(late, EngineEvent::Title { visit: None, .. }));
+        route.observe(&mut visit);
+        route.observe(&mut EngineEvent::NavigationStarted { tab: "tab".into() });
+        route.observe(&mut late);
+        assert!(matches!(late, EngineEvent::Title { visit: None, .. }));
+    }
+
     #[test]
     fn retired_page_cannot_update_recreated_identity() {
         let received = Arc::new(Mutex::new(Vec::new()));
