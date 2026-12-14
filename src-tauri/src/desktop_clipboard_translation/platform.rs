@@ -490,6 +490,15 @@ async fn translate(
     } else {
         None
     };
+    translate_at_endpoint(&endpoint, key.as_deref(), request, cancellation).await
+}
+
+async fn translate_at_endpoint(
+    endpoint: &ModelEndpoint,
+    key: Option<&str>,
+    request: TranslationRequest,
+    cancellation: CancellationToken,
+) -> Result<TranslationResult, String> {
     crate::translation::validate(
         &request.text,
         &request.target_lang,
@@ -501,8 +510,8 @@ async fn translate(
         &request.target_lang,
     );
     let payload = crate::model_tools::complete_limited_cancellable(
-        &endpoint,
-        key.as_deref(),
+        endpoint,
+        key,
         prompt,
         Duration::from_secs(60),
         16_384,
@@ -533,7 +542,7 @@ async fn translate(
                 .into(),
         );
     }
-    crate::translation::result_from_payload(&request, &endpoint, &payload)
+    crate::translation::result_from_payload(&request, endpoint, &payload)
 }
 
 fn transfer(
@@ -721,6 +730,10 @@ pub(super) fn command(window: WebviewWindow, request: Request) -> Result<Value, 
         }
     }
 }
+
+#[cfg(test)]
+#[path = "network_tests.rs"]
+mod network_tests;
 
 #[cfg(test)]
 mod tests {

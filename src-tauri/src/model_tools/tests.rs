@@ -4,7 +4,9 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::Instant;
 
-fn mock_server(responses: Vec<(u16, String, String)>) -> (String, thread::JoinHandle<Vec<String>>) {
+pub(crate) fn mock_server(
+    responses: Vec<(u16, String, String)>,
+) -> (String, thread::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -55,7 +57,7 @@ fn mock_server(responses: Vec<(u16, String, String)>) -> (String, thread::JoinHa
     (url, worker)
 }
 
-fn local_endpoint(base: &str, auth: bool) -> ModelEndpoint {
+pub(crate) fn local_endpoint(base: &str, auth: bool) -> ModelEndpoint {
     endpoint(
         "my-local",
         &json!({"baseUrl":base,"api":"openai-completions","authHeader":auth}),
