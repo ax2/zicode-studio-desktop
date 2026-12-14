@@ -5,6 +5,7 @@ use std::{
 use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+pub(crate) mod batch;
 pub(crate) mod selection;
 
 #[cfg(windows)]
@@ -14,6 +15,48 @@ use crate::browser::download_filename;
 mod names;
 #[cfg(not(windows))]
 use names::filename as download_filename;
+
+pub(super) enum Destination {
+    Single(PathBuf),
+    Batch(batch::Claim),
+}
+
+impl Destination {
+    pub(super) fn path(&self) -> &Path {
+        match self {
+            Self::Single(path) => path,
+            Self::Batch(claim) => claim.path(),
+        }
+    }
+
+    pub(super) fn verify(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Single(_) => Ok(()),
+            Self::Batch(claim) => claim.verify(),
+        }
+    }
+
+    pub(super) fn complete(self) {
+        if let Self::Batch(claim) = self {
+            claim.complete();
+        }
+    }
+}
+
+pub(super) fn destination(
+    window: &WebviewWindow,
+    workspace: &str,
+    name: &str,
+    selection: &str,
+    batch: Option<batch::BatchTarget>,
+) -> Result<Option<Destination>, &'static str> {
+    if let Some(batch) = batch {
+        return batch::Claim::acquire(batch, window.label(), workspace, name, selection)
+            .map(Destination::Batch)
+            .map(Some);
+    }
+    choose(window, name).map(|picked| picked.map(Destination::Single))
+}
 
 pub fn choose(window: &WebviewWindow, name: &str) -> Result<Option<PathBuf>, &'static str> {
     let Some(picked) = window

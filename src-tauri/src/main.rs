@@ -149,6 +149,7 @@ mod blog_workspace;
 mod windows_directory;
 use blog_workspace::blog_workspace;
 mod mail_attachment;
+use mail_attachment::batch::mail_attachment_batch;
 use mail_local::mail_local;
 mod notes_sync_task;
 mod notes_sync_conflicts;
@@ -873,6 +874,7 @@ fn main() {
             publish_notes_notebook,
             notes_sync_settings,
             mail_local,
+            mail_attachment_batch,
             blog_workspace,
             notes_sync_task,
             notes_sync_conflicts,

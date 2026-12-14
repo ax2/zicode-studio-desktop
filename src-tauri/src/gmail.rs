@@ -213,6 +213,7 @@ pub(crate) enum Request {
         id: String,
         part: usize,
         selection: String,
+        batch: Option<crate::mail_attachment::batch::BatchTarget>,
     },
     #[serde(rename_all = "camelCase")]
     Send {
@@ -356,7 +357,7 @@ pub(crate) async fn mail_gmail(
         attachment_selection::check(&attachment_scope(id), &item, selection)?;
         Ok(item)
     };
-    let download = if let Request::DownloadAttachment { id, part, selection } = &request {
+    let download = if let Request::DownloadAttachment { id, part, selection, batch } = &request {
         // Bind the explicit selection to the account grant active when it opened.
         let authorization_generation = gate
             .state
@@ -372,8 +373,11 @@ pub(crate) async fn mail_gmail(
             .ok_or("mail_attachment_missing")?
             .to_owned();
         let parent = window.clone();
+        let selected_scope = scope.clone();
+        let selected_token = selection.clone();
+        let batch = batch.clone();
         let target = tauri::async_runtime::spawn_blocking(move || {
-            crate::mail_attachment::choose(&parent, &name)
+            crate::mail_attachment::destination(&parent, &selected_scope, &name, &selected_token, batch)
         })
         .await
         .map_err(|_| "mail_attachment_save_failed")??;
@@ -658,20 +662,22 @@ pub(crate) async fn mail_gmail(
             store::cache(&path, &scope, &account_id, cache_epoch, "body", &id, &data)?;
             attachment_selection::expose(data, &attachment_scope(&id))
         }
-        Request::DownloadAttachment { id, part, selection } => {
+        Request::DownloadAttachment { id, part, selection, .. } => {
             let (target, item, _) = download.ok_or("mail_attachment_missing")?;
             let verify = || -> std::result::Result<_, String> {
                 let guard = current()?;
                 check_attachment_scope()?;
                 selected_attachment(&id, part, &selection)?;
+                target.verify()?;
                 Ok(guard)
             };
             attachment::save_confirmed(
-                &target,
+                target.path(),
                 verify,
                 api::attachment(&client, api::BASE, &access, &id, part, &item),
             )
             .await?;
+            target.complete();
             json!({"saved":true})
         }
         Request::Send {

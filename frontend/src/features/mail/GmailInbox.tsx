@@ -586,7 +586,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
         reader={message && <article aria-label={t("Selected message")}><MailMessageHeader details={gmailHeader(message, body)} />
              <MailMessageActions ids={[message.id]} onAction={manage} {...manageOptions} />
             {body?<><MailBody text={body.plainText} html={body.html}/>
-              <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}}
+              <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}} messageTitle={message.subject}
                 canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
                 onReauthorize={() => onGrantLost("connection")} onStale={() => {
                   if (activeBody.current === body) setStaleAttachments(previous => new Set(previous).add(message.id));

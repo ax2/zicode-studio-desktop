@@ -9,6 +9,7 @@ import {MailDelivery} from "./MailDelivery";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
 import { mailAccountActions, preferredAccount } from "./mail-account-lifecycle";
+import { MailAttachmentBatch, MailAttachmentBatchButton } from "./MailAttachmentBatch";
 import { MailSettings, useMailPreferences } from "./MailSettings";
 import { defaultDirectory, type MailDirectory, type MailDirectoryChange, type MailSource, updateDirectoryPreference } from "./mail-directory-state";
 export type Draft={id?:string,revision:number,recipient:string,subject:string,body:string,gmailReply?:boolean,attachments?:{id:string,name:string,size:number}[]};
@@ -451,6 +452,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <header className="ui-toolbar mail-header">
       <h2>{t("Mail")}</h2>
       <div className="ui-toolbar mail-header-actions">
+        <MailAttachmentBatchButton />
         {inWorkspace && view === "mail" && account && <>
           <button className="ui-button ui-button--primary" type="button" aria-pressed={pane === "drafts"}
             onClick={() => togglePane("drafts")}>{t("Mail drafts")}</button>
@@ -565,10 +567,16 @@ function MailLayoutControls({ layout, onChange }: {
   </fieldset>;
 }
 
-export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke) {
+export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke,
+  batch?: { invoke: Invoke; workspace(): string }) {
   let root:Root|null=null;
   let mount:HTMLElement|null=null;
   let navigationTarget:HTMLElement|undefined;
+  function render() {
+    const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget}/>;
+    const workspace = batch?.workspace();
+    root?.render(workspace && batch ? <MailAttachmentBatch key={workspace} invoke={batch.invoke}>{mail}</MailAttachmentBatch> : mail);
+  }
   return {
     renderNavigation(el:HTMLElement){
       navigationTarget ??= document.createElement("div");
@@ -578,9 +586,9 @@ export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Inv
     renderContent(el:HTMLElement){
       if(!mount){mount=document.createElement("div");mount.className="plugin-app-mount";root=createRoot(mount)}
       if(mount.parentNode!==el)el.append(mount);
-      root?.render(<Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget}/>);
+      render();
     },
     deactivate(){},destroy(){root?.unmount();root=null;mount?.remove();mount=null;navigationTarget?.remove();navigationTarget=undefined},
-    handlesCommand(id:string){return id==="mail.open"},executeCommand(){},async refresh(){},async setTarget(){}
+    handlesCommand(id:string){return id==="mail.open"},executeCommand(){},async refresh(){},async setTarget(){render()}
   };
 }

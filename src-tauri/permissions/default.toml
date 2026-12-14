@@ -20,6 +20,11 @@ description = "Manage articles in the Astro site selected in a trusted workspace
 commands.allow = ["blog_workspace"]
 
 [[permission]]
+identifier = "allow-mail-attachment-batch"
+description = "Confirm selected email attachments against a short-lived, previewed folder grant."
+commands.allow = ["mail_attachment_batch"]
+
+[[permission]]
 identifier = "allow-mail-local"
 description = "Manage local account aliases and draft messages from the verified workspace window."
 commands.allow = ["mail_local"]
@@ -546,6 +551,7 @@ permissions = [
   "allow-scene-credential-status",
   "allow-notes-sync-settings",
   "allow-mail-local",
+  "allow-mail-attachment-batch",
   "allow-blog-workspace",
   "allow-notes-sync-task",
   "allow-notes-sync-conflicts",
