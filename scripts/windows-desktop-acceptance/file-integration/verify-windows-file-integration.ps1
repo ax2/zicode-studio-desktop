@@ -1,0 +1,383 @@
+#Requires -Version 7.4
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory)][string]$RepositoryRoot,
+  [Parameter(Mandatory)][string]$ReceiveReport,
+  [Parameter(Mandatory)][long]$CandidateRunId,
+  [Parameter(Mandatory)][int]$CandidateRunAttempt,
+  [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$SourceCommit,
+  [Parameter(Mandatory)][string]$Receipt,
+  [string]$Bun = 'bun'
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if (!$IsWindows -or [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA' -or
+    $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows' -or
+    $env:STUDIO_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+    $env:GITHUB_REPOSITORY -cne 'ax2/zicode-studio-desktop' -or
+    $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GH_TOKEN -or $env:GITHUB_TOKEN -or $env:ACTIONS_RUNTIME_TOKEN) {
+  throw 'Use pwsh -STA in the disposable manual Windows runner job, without repository tokens'
+}
+$runnerPath = Get-Item -LiteralPath $env:RUNNER_TEMP
+if (!$runnerPath.PSIsContainer -or ($runnerPath.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+  throw 'Expected a normal disposable runner temp directory'
+}
+$receiptPath = [IO.Path]::GetFullPath($Receipt)
+if ([IO.Path]::GetDirectoryName($receiptPath) -ine [IO.Path]::TrimEndingDirectorySeparator($runnerPath.FullName)) {
+  throw 'Place the new fixture receipt directly in RUNNER_TEMP'
+}
+$repo = (Get-Item -LiteralPath $RepositoryRoot).FullName
+$runtime = (Get-Command $Bun -CommandType Application).Source
+$attested = Get-Content -LiteralPath $ReceiveReport -Raw | ConvertFrom-Json -AsHashtable
+$v = $attested['installation']['verified']
+$setup = Get-Item -LiteralPath $attested['installation']['installer']
+if ($CandidateRunId -le 0 -or $CandidateRunAttempt -le 0 -or
+    $attested['runId'] -ne $CandidateRunId -or $v['runId'] -ne $CandidateRunId -or
+    $v['runAttempt'] -ne $CandidateRunAttempt -or
+    $attested['sourceCommit'] -cne $SourceCommit -or $v['sourceCommit'] -cne $SourceCommit -or
+    $v['platform'] -cne 'windows-x64' -or $v['sha256'] -cnotmatch '^[0-9a-f]{64}$' -or
+    $v['receiptSha256'] -cnotmatch '^[0-9a-f]{64}$' -or $v['version'] -cnotmatch '^\d+\.\d+\.\d+$' -or
+    $v['file'] -cne $setup.Name -or $v['bytes'] -ne $setup.Length -or
+    $setup.PSIsContainer -or ($setup.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+  throw 'Candidate is not the attested Windows installation input'
+}
+. (Join-Path $repo 'scripts/windows-notes-restart-platform.ps1')
+Add-Type -Path (Join-Path $PSScriptRoot 'shell-context.cs')
+
+$localData = [Environment]::GetFolderPath('LocalApplicationData')
+$normalData = Join-Path $localData 'zicode'
+$root = Join-Path $localData ('Studio Shell 验收 ' + [guid]::NewGuid().ToString('N'))
+$install = Join-Path $root 'Installed Studio 工作台'
+$exe = Join-Path $install 'zicode-studio-desktop.exe'
+$uninstaller = Join-Path $install 'uninstall.exe'
+$uninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\ZiCode Studio Desktop'
+$classes = 'Software\Classes'
+$capabilities = 'Software\ZiCodeStudio\DesktopFileIntegration\Capabilities'
+$appId = 'ZiCode Studio Desktop File Integration'
+$token = [guid]::NewGuid().ToString('N').Substring(0, 12)
+$report = [ordered]@{
+  schemaVersion=1; status='failed'; stage='preflight'; sourceCommit=$SourceCommit
+  candidateRunId=$CandidateRunId; candidateRunAttempt=$CandidateRunAttempt; installerSha256=$v.sha256
+  legacyShellMenuByWin32=$false; windows11FirstLevel=$false; defaultChangedViaSettings=$false
+  scenarios=[Collections.Generic.List[object]]::new()
+}
+$matrix = @(
+  @('.html', 'web-file', 'html'),
+  @('.htm', 'web-file', 'html'),
+  @('.url', 'web-shortcut', 'browser-address'),
+  @('.pdf', 'pdf', 'pdf'),
+  @('.txt', 'notes-text', 'notes-cancel'),
+  @('.md', 'notes-text', 'notes-cancel'),
+  @('.markdown', 'notes-text', 'notes-cancel'),
+  @('.zicode-notes', 'notes-backup', 'notes-confirm')
+)
+$candidates = @{
+  'http'='ZiCodeStudio.WebUrl'; 'https'='ZiCodeStudio.WebUrl'; '.url'='ZiCodeStudio.InternetShortcut'
+  '.pdf'='ZiCodeStudio.Pdf'; '.txt'='ZiCodeStudio.NotesText'; '.md'='ZiCodeStudio.NotesText'
+  '.markdown'='ZiCodeStudio.NotesText'; '.zicode-notes'='ZiCodeStudio.NotesBackup'
+}
+$types = @($candidates.Keys) + @('.html', '.htm', '.json')
+
+function Read-Value([string]$Path, [string]$Name) {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Path)
+  if (!$key) { return }
+  try { return $key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+  finally { $key.Dispose() }
+}
+function Has-Key([string]$Path) {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Path)
+  if (!$key) { return $false }
+  $key.Dispose()
+  return $true
+}
+function Assert-Candidates([bool]$Enabled) {
+  $pointer = Read-Value 'Software\RegisteredApplications' $appId
+  if (($Enabled -and $pointer -cne $capabilities) -or (!$Enabled -and $null -ne $pointer)) {
+    throw 'Unexpected Default Apps application pointer'
+  }
+  foreach ($type in $candidates.Keys) {
+    $progId = $candidates[$type]
+    $category = if ($type.StartsWith('.')) { 'FileAssociations' } else { 'URLAssociations' }
+    $mapped = Read-Value "$capabilities\$category" $type
+    if (($Enabled -and $mapped -cne $progId) -or (!$Enabled -and ($null -ne $mapped -or (Has-Key "$classes\$progId")))) {
+      throw "Unexpected candidate association mapping for $type"
+    }
+    if ($type.StartsWith('.')) {
+      $openWithKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$classes\$type\OpenWithProgids")
+      try {
+        $hasCandidateValue = $null -ne $openWithKey -and $openWithKey.GetValueNames() -icontains $progId
+        if ($hasCandidateValue -ne $Enabled) { throw "Unexpected Open with candidate value for $type" }
+      } finally { if ($openWithKey) { $openWithKey.Dispose() } }
+    }
+    if ($Enabled) {
+      $command = Read-Value "$classes\$progId\shell\open\command" ''
+      if (!$command -or !$command.StartsWith('"' + $exe + '" --open-associated ', [StringComparison]::OrdinalIgnoreCase) -or
+          !$command.EndsWith(' "%1"', [StringComparison]::Ordinal)) { throw "Unexpected activation command for $type" }
+    }
+  }
+  foreach ($unsupported in '.json', '.html', '.htm') {
+    if ($null -ne (Read-Value "$capabilities\FileAssociations" $unsupported)) {
+      throw "Unexpected default candidacy for $unsupported"
+    }
+  }
+}
+function Get-Defaults {
+  $result = [ordered]@{}
+  foreach ($type in $types) { $result[$type] = [StudioShell1421]::Default($type) }
+  return $result
+}
+function Assert-Defaults {
+  $actual = Get-Defaults
+  foreach ($type in $types) {
+    if ($actual[$type] -cne $baseline[$type]) { throw "Effective default handler changed for $type" }
+  }
+}
+function Wait-Condition([scriptblock]$Condition, [string]$Failure, [int]$Duration = 10) {
+  $deadline = [DateTime]::UtcNow.AddSeconds($Duration)
+  do {
+    $result = & $Condition
+    if ($result) { return $result }
+    Start-Sleep -Milliseconds 175
+  } while ([DateTime]::UtcNow -lt $deadline)
+  throw $Failure
+}
+function Run-Setup([string]$File, [string]$Arguments) {
+  $process = Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+  try {
+    if (!$process.WaitForExit(125000)) {
+      $process.Kill($true)
+      [void]$process.WaitForExit(3000)
+      throw 'Owned installer did not exit'
+    }
+    if ($process.ExitCode) { throw "Owned installer exit $($process.ExitCode)" }
+  } finally { $process.Dispose() }
+}
+function Invoke-Web([string]$Phase, [hashtable]$InputData = @{}) {
+  $output = & $runtime (Join-Path $PSScriptRoot 'webview-probe.mjs') $repo $debugger.AbsoluteUri $origin.AbsoluteUri $Phase ($InputData | ConvertTo-Json -Compress)
+  if ($LASTEXITCODE -ne 0) { throw "Installed WebView probe failed at $Phase" }
+  return ($output | ConvertFrom-Json -AsHashtable)
+}
+function Set-Registrations([string]$Surface, [bool]$Enabled) {
+  $proof = Invoke-Web 'registrations' @{ surface=$Surface; enabled=$Enabled }
+  $expected = if ($Enabled) { 'enabled' } else { 'disabled' }
+  if ($proof.states.Count -ne 4 -or @($proof.states.Values | Where-Object { !$_.supported -or $_.state -cne $expected }).Count) {
+    throw "Installed settings did not report $Surface as $expected"
+  }
+  $report.scenarios.Add(@{ surface=$Surface; enabled=$Enabled; states=$proof.states })
+}
+function Write-Pdf([string]$Path) {
+  $separator = [string][char]10
+  $document = '%PDF-1.4' + $separator
+  $objects = @(
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 360] /Contents 4 0 R >>',
+    (@('<< /Length 0 >>', 'stream', 'endstream') -join $separator)
+  )
+  $positions = for ($i=0; $i -lt $objects.Count; $i++) {
+    $document.Length
+    $document += @("$($i+1) 0 obj", $objects[$i], 'endobj', '') -join $separator
+  }
+  $xref = $document.Length
+  $document += @('xref', '0 5', '0000000000 65535 f ', '') -join $separator
+  foreach ($position in $positions) { $document += ('{0:0000000000} 00000 n ' -f $position) + $separator }
+  $document += @('trailer', '<< /Size 5 /Root 1 0 R >>', 'startxref', "$xref", '%%EOF', '') -join $separator
+  [IO.File]::WriteAllText($Path, $document, [Text.Encoding]::ASCII)
+}
+function New-Fixture([string[]]$Row) {
+  $extension, $verb, $phase = $Row
+  $name = "关联验收 $token$extension"
+  $path = Join-Path $root $name
+  $base = [IO.Path]::GetFileNameWithoutExtension($name)
+  $data = @{ name=$name; mark=$token; importTitle="$base (Imported)" }
+  switch ($phase) {
+    'html' { [IO.File]::WriteAllText($path, "<script>document.documentElement.dataset.shellProof='$token'</script>") }
+    'browser-address' {
+      $data.url = "https://studio-association.example/$token"
+      [IO.File]::WriteAllLines($path, @('[InternetShortcut]', "URL=$($data.url)"))
+    }
+    'pdf' { Write-Pdf $path }
+    'notes-confirm' {
+      $date = '2026-01-01T00:00:00Z'
+      $bookId = [guid]::NewGuid().ToString()
+      $export = @{ schemaVersion=1; exportedAt=$date; notebook=@{
+        id=$bookId; title=$base; createdAt=$date; updatedAt=$date; noteCount=1
+      }; notes=@(@{ id=[guid]::NewGuid().ToString(); notebookId=$bookId; title="Shell proof $token"; createdAt=$date;
+        updatedAt=$date; tags=@(); version='fixture'; content="Shell proof $token" }); attachments=@() }
+      [IO.File]::WriteAllText($path, ($export | ConvertTo-Json -Depth 10 -Compress))
+    }
+    default { [IO.File]::WriteAllText($path, "Shell proof $token") }
+  }
+  return @{ path=$path; verb="ZiCodeStudio.$verb"; phase=$phase; data=$data }
+}
+function Find-Verb([string[]]$Paths, [string]$Verb, [bool]$Invoke = $false) {
+  return [StudioShell1421]::Find($Paths, $Verb, $Invoke)
+}
+$client = $null
+$app = $null
+$ownedInstall = $false
+$fixtures = @()
+$receiptHandle = [IO.File]::Open($receiptPath, 'CreateNew', 'Write', 'None')
+try {
+  if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $normalData) -or
+      (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.zicode')) -or
+      (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.pi/agent')) -or
+      (Test-Path -LiteralPath (Join-Path $localData 'com.zicode.studio.desktop')) -or
+      (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'com.zicode.studio.desktop')) -or
+      (Test-Path -LiteralPath "HKCU:\$uninstallKey") -or (Test-Path -LiteralPath "HKLM:\$uninstallKey") -or
+      (Get-Process zicode-studio-desktop -ErrorAction SilentlyContinue)) { throw 'Expected a fresh disposable Windows profile' }
+  Assert-Candidates $false
+  $baseline = Get-Defaults
+  $report.defaultsBefore = $baseline
+  [void][IO.Directory]::CreateDirectory($root)
+
+  $report.stage = 'install-verified-candidate'
+  $lock = [IO.File]::Open($setup.FullName, 'Open', 'Read', 'Read')
+  try {
+    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($lock)) -ine $v.sha256) {
+      throw 'Installer digest changed since verification'
+    }
+    Run-Setup $setup.FullName "/S /NS /D=$install"
+  } finally { $lock.Dispose() }
+  $location = Read-Value $uninstallKey 'InstallLocation'
+  if (!$location -or $location.Trim('"') -ine $install -or
+      (Read-Value $uninstallKey 'MainBinaryName') -cne 'zicode-studio-desktop.exe' -or
+      !(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
+    throw 'Unexpected NSIS installation ownership'
+  }
+  $ownedInstall = $true
+  if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -notin @($v.version, "$($v.version).0")) {
+    throw 'Installed binary version is not the verified candidate version'
+  }
+  $report.executableSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+  $client = New-NotesLoopbackClient
+  $launch = [Diagnostics.ProcessStartInfo]::new($exe)
+  $launch.UseShellExecute = $false
+  $launch.WorkingDirectory = $install
+  $launch.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1'
+  # Shell and Studio must be on the same desktop for single-instance WM_COPYDATA.
+  $app = [Diagnostics.Process]::Start($launch)
+  $origin = Wait-Condition { $app.Refresh(); if ($app.HasExited -or $app.Path -ine $exe) { throw 'Installed Studio process changed' }; Find-InstalledStartupHost $app $client } 'Missing owned Studio Host' 65
+  $debugger = Wait-Condition { Find-InstalledWebViewDebugger $normalData 'webview' } 'Missing loopback WebView debugger in the fresh runner profile' 40
+  $window = Wait-Condition { $app.Refresh(); if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -ceq "ZiCode Studio Desktop") { $app.MainWindowHandle } } 'Studio did not present a window'
+  $report.studioPid = $app.Id
+  $report.stage = 'enable'
+  $initial = Invoke-Web 'registrations'
+  if ($initial.states.Count -ne 8 -or @($initial.states.Values | Where-Object { !$_.supported -or $_.state -cne 'disabled' }).Count) {
+    throw 'Expected registration disabled after a fresh install'
+  }
+  $fixtures = @(foreach ($row in $matrix) { New-Fixture $row })
+  foreach ($fixture in $fixtures) {
+    if (Find-Verb @($fixture.path) $fixture.verb) { throw 'Unexpected Studio association verb before configuration' }
+  }
+  Set-Registrations 'association' $true
+  Assert-Candidates $true
+  Assert-Defaults
+  foreach ($fixture in $fixtures) {
+    if (Find-Verb @($fixture.path) $fixture.verb) { throw 'Candidate registration also enabled the context menu' }
+  }
+  Set-Registrations 'contextMenu' $true
+  $report.stage = 'shell-verbs'
+  foreach ($fixture in $fixtures) {
+    $caption = Find-Verb @($fixture.path) $fixture.verb $true
+    if (!$caption) { throw "Shell did not enumerate $($fixture.verb) for $($fixture.data.name)" }
+    $observation = Invoke-Web $fixture.phase $fixture.data
+    if ($app.HasExited) { throw 'Shell activation lost the primary installed process' }
+    $report.scenarios.Add(@{ shellVerb=$fixture.verb; shellCaption=$caption; probe=$observation })
+  }
+  $report.legacyShellMenuByWin32 = $true
+
+  # The restored synthetic backup provides an independently verified existing notebook and note.
+  $backup = $fixtures | Where-Object phase -CEQ 'notes-confirm'
+  $appendName = "追加验收 $token.md"
+  $appendPath = Join-Path $root $appendName
+  $appendTitle = "Shell append $token"
+  $appendBody = "New distinct Shell note body $token"
+  [IO.File]::WriteAllLines($appendPath, @('---', "title: $appendTitle", '---', '', $appendBody))
+  $appendCaption = Find-Verb @($appendPath) 'ZiCodeStudio.notes-text' $true
+  if (!$appendCaption) { throw 'The Shell did not offer the Markdown append activation' }
+  $append = Invoke-Web 'notes-append' @{
+    name=$appendName; targetNotebook=$backup.data.importTitle
+    previousTitle="Shell proof $token"; previousBody="Shell proof $token"
+    appendTitle=$appendTitle; appendBody=$appendBody
+  }
+  if ($app.HasExited) { throw 'Markdown append lost the primary installed process' }
+  $report.scenarios.Add(@{ shellVerb='ZiCodeStudio.notes-text'; shellCaption=$appendCaption; append=$append })
+
+  $json = Join-Path $root 'unrelated.json'
+  [IO.File]::WriteAllText($json, '{"synthetic":true}')
+  if (Find-Verb @($json) 'ZiCodeStudio.notes-backup') { throw 'Unrelated JSON exposed a Studio backup verb' }
+  $txt = ($fixtures | Where-Object { $_.path.EndsWith('.txt') }).path
+  $secondTxt = Join-Path $root '另一份.txt'
+  [IO.File]::WriteAllText($secondTxt, 'synthetic second selection')
+  if (Find-Verb @($txt, $secondTxt) 'ZiCodeStudio.notes-text') { throw 'Single-file import was offered for multiple items' }
+  $report.scenarios.Add(@{ unrelatedJsonSkipped=$true; directMultiSelectSkipped=$true })
+
+  $report.stage = 'close-and-reopen'
+  [void](Invoke-Web 'window-close')
+  [void](Wait-Condition { ![StudioShell1421]::IsWindowVisible($window) -and !$app.HasExited } 'Close did not hide the original Studio window')
+  [void](Find-Verb @($fixtures[0].path) $fixtures[0].verb $true)
+  [void](Invoke-Web 'html' $fixtures[0].data)
+  [void](Wait-Condition { [StudioShell1421]::IsWindowVisible($window) -and !$app.HasExited } 'Explorer launch did not restore the original Studio window')
+  $report.sameWindowRestored = $true
+
+  $report.stage = 'disable'
+  Set-Registrations 'association' $false
+  Assert-Candidates $false
+  foreach ($fixture in $fixtures) {
+    if (!(Find-Verb @($fixture.path) $fixture.verb)) { throw 'Disabling the default app candidate removed an independent context menu entry' }
+  }
+  Set-Registrations 'association' $true
+  Set-Registrations 'contextMenu' $false
+  Assert-Candidates $true
+  foreach ($fixture in $fixtures) {
+    if (Find-Verb @($fixture.path) $fixture.verb) { throw 'Studio verb remained after disabling context menu' }
+  }
+  Set-Registrations 'association' $false
+  Assert-Candidates $false
+  Assert-Defaults
+  Set-Registrations 'association' $true
+  Set-Registrations 'contextMenu' $true
+  Assert-Candidates $true
+  $report.stage = 'uninstall'
+  $report.status = 'passed'
+} catch {
+  $report.error = $_.Exception.Message
+} finally {
+  try {
+    if ($client) { $client.Dispose() }
+    if ($app) {
+      try {
+        if (!$app.HasExited) {
+          if ($app.Path -ine $exe) { throw 'Refusing to stop an unrelated process' }
+          $app.Kill($true)
+          if (!$app.WaitForExit(10000)) { throw 'Owned Studio did not stop' }
+        }
+      } finally { $app.Dispose() }
+    }
+    if ($ownedInstall) {
+      Run-Setup $uninstaller "/S _?=$install"
+      if (Test-Path -LiteralPath "HKCU:\$uninstallKey") { throw 'NSIS did not remove its owned installation' }
+      Assert-Candidates $false
+      Assert-Defaults
+      if (Test-Path -LiteralPath $exe) { throw 'NSIS did not remove the installed executable' }
+      foreach ($row in $matrix) {
+        $logical = "$classes\SystemFileAssociations\$($row[0])\shell\ZiCodeStudio.$($row[1])"
+        if (Has-Key $logical) { throw "Owned Explorer registration remained after uninstall: $($row[0])" }
+      }
+      foreach ($fixture in $fixtures) {
+        if (Find-Verb @($fixture.path) $fixture.verb) { throw 'The real Shell still offers the removed Studio command after uninstall' }
+      }
+      $report.uninstallRemovedAssociations = $true
+    }
+  } catch {
+    $report.status = 'failed'
+    $report.cleanupError = $_.Exception.Message
+  } finally {
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($report | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
+    $receiptHandle.Write($bytes, 0, $bytes.Length)
+    $receiptHandle.Dispose()
+  }
+}
+if ($report.status -cne 'passed') { throw "Windows file integration acceptance failed at $($report.stage); see $Receipt" }
+Write-Output "Windows file integration acceptance passed: $Receipt"

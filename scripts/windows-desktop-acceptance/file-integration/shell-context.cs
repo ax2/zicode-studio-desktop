@@ -1,0 +1,128 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class StudioShell1421 {
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214e6-0000-0000-c000-000000000046")]
+    interface IShellFolder {
+        [PreserveSig] int ParseDisplayName(IntPtr one, IntPtr two, IntPtr three, IntPtr four, IntPtr five, IntPtr six);
+        [PreserveSig] int EnumObjects(IntPtr one, uint two, IntPtr three);
+        [PreserveSig] int BindToObject(IntPtr one, IntPtr two, IntPtr three, IntPtr four);
+        [PreserveSig] int BindToStorage(IntPtr one, IntPtr two, IntPtr three, IntPtr four);
+        [PreserveSig] int CompareIDs(IntPtr one, IntPtr two, IntPtr three);
+        [PreserveSig] int CreateViewObject(IntPtr one, IntPtr two, IntPtr three);
+        [PreserveSig] int GetAttributesOf(uint one, IntPtr two, IntPtr three);
+        [PreserveSig] int GetUIObjectOf(IntPtr window, uint count, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] IntPtr[] items, ref Guid iid, IntPtr reserved, [MarshalAs(UnmanagedType.Interface)] out IContextMenu contextMenu);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214e4-0000-0000-c000-000000000046")]
+    interface IContextMenu {
+        [PreserveSig] int QueryContextMenu(IntPtr menu, uint index, uint first, uint last, uint flags);
+        [PreserveSig] int InvokeCommand(ref InvokeCommandInfo info);
+        [PreserveSig] int GetCommandString(UIntPtr offset, uint flags, IntPtr reserved, IntPtr text, uint length);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct InvokeCommandInfo {
+        public int Size;
+        public uint Flags;
+        public IntPtr Window;
+        public IntPtr Verb;
+        public IntPtr Parameters;
+        public IntPtr Directory;
+        public int Show;
+        public uint HotKey;
+        public IntPtr Icon;
+    }
+
+    [DllImport("Shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHParseDisplayName(string name, IntPtr bind, out IntPtr pidl, uint attrIn, out uint attrOut);
+    [DllImport("Shell32.dll")]
+    static extern int SHBindToParent(IntPtr pidl, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IShellFolder folder, out IntPtr child);
+    [DllImport("User32.dll", SetLastError = true)]
+    static extern IntPtr CreatePopupMenu();
+    [DllImport("User32.dll")]
+    static extern bool DestroyMenu(IntPtr menu);
+    [DllImport("User32.dll")]
+    static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("User32.dll")]
+    static extern uint GetMenuItemID(IntPtr menu, int pos);
+    [DllImport("User32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetMenuString(IntPtr menu, uint item, StringBuilder buf, int len, uint flags);
+    [DllImport("User32.dll")]
+    public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("Shlwapi.dll", CharSet = CharSet.Unicode)]
+    static extern int AssocQueryString(uint flags, uint associationString, string type, string extra, StringBuilder result, ref uint size);
+
+    // Match the user's effective ProgID. Compare HRESULTs if a type has no registered app.
+    public static string Default(string type) {
+        var result = new StringBuilder(4096);
+        uint size = (uint)result.Capacity;
+        int hr = AssocQueryString(type.StartsWith(".") ? 0u : 0x1000u, 20, type, null, result, ref size);
+        if (hr == 0) return result.ToString();
+        if (hr == unchecked((int)0x80070483) || hr == unchecked((int)0x80070002)) return "unassigned";
+        Marshal.ThrowExceptionForHR(hr);
+        throw new InvalidOperationException("AssocQueryString did not supply a ProgID");
+    }
+
+    // Build the actual classic Shell menu without showing a menu or using Explorer UI.
+    // All test arguments are files in one disposable directory.
+    public static string Find(string[] paths, string canonical, bool invoke) {
+        if (paths.Length == 0) throw new ArgumentException("Missing Shell item");
+        var ids = new IntPtr[paths.Length];
+        var children = new IntPtr[paths.Length];
+        IShellFolder folder = null;
+        IContextMenu context = null;
+        IntPtr menu = IntPtr.Zero;
+        IntPtr text = IntPtr.Zero;
+        try {
+            for (int i = 0; i < paths.Length; ++i) {
+                uint attributes;
+                Marshal.ThrowExceptionForHR(SHParseDisplayName(paths[i], IntPtr.Zero, out ids[i], 0, out attributes));
+                var shellFolder = typeof(IShellFolder).GUID;
+                IShellFolder candidate;
+                Marshal.ThrowExceptionForHR(SHBindToParent(ids[i], ref shellFolder, out candidate, out children[i]));
+                if (i == 0) folder = candidate;
+                else Marshal.ReleaseComObject(candidate);
+            }
+            var contextId = typeof(IContextMenu).GUID;
+            Marshal.ThrowExceptionForHR(folder.GetUIObjectOf(IntPtr.Zero, (uint)paths.Length, children, ref contextId, IntPtr.Zero, out context));
+            menu = CreatePopupMenu();
+            if (menu == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+            const uint first = 1, last = 0x6fff;
+            Marshal.ThrowExceptionForHR(context.QueryContextMenu(menu, 0, first, last, 0));
+            int count = GetMenuItemCount(menu);
+            if (count < 0) throw new System.ComponentModel.Win32Exception();
+            text = Marshal.AllocHGlobal(1024);
+            for (int i = 0; i < count; ++i) {
+                uint id = GetMenuItemID(menu, i);
+                if (id < first || id > last) continue;
+                uint offset = id - first;
+                Marshal.WriteInt16(text, 0);
+                const uint canonicalUnicode = 4;
+                if (context.GetCommandString((UIntPtr)offset, canonicalUnicode, IntPtr.Zero, text, 512) != 0 ||
+                    !canonical.Equals(Marshal.PtrToStringUni(text), StringComparison.OrdinalIgnoreCase)) continue;
+                var caption = new StringBuilder(512);
+                if (GetMenuString(menu, (uint)i, caption, caption.Capacity, 0x0400) <= 0)
+                    throw new InvalidOperationException("Expected visible Shell command caption");
+                if (invoke) {
+                    var info = new InvokeCommandInfo {
+                        Size = Marshal.SizeOf(typeof(InvokeCommandInfo)),
+                        Flags = 0x100, // CMIC_MASK_NOASYNC
+                        Verb = new IntPtr(offset),
+                        Show = 1
+                    };
+                    Marshal.ThrowExceptionForHR(context.InvokeCommand(ref info));
+                }
+                return caption.ToString();
+            }
+            return null;
+        } finally {
+            if (menu != IntPtr.Zero) DestroyMenu(menu);
+            if (text != IntPtr.Zero) Marshal.FreeHGlobal(text);
+            if (context != null) Marshal.ReleaseComObject(context);
+            if (folder != null) Marshal.ReleaseComObject(folder);
+            foreach (IntPtr id in ids) if (id != IntPtr.Zero) Marshal.FreeCoTaskMem(id);
+        }
+    }
+}
