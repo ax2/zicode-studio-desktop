@@ -1,4 +1,4 @@
-name: Windows installed login acceptance
+name: Windows candidate desktop acceptance
 
 on:
   workflow_dispatch:
@@ -12,13 +12,15 @@ on:
         required: true
         type: string
       acceptance:
-        description: Check login settings, configuration migration or the frozen update helper
+        description: Select a desktop scenario to verify against the approved candidate
         type: choice
         default: login
         options:
           - login
           - update-handoff
           - config-migration
+          - file-integration
+          - clipboard-shortcut
 
 permissions:
   actions: read
@@ -27,7 +29,7 @@ permissions:
 
 jobs:
   installed-login:
-    name: ${{ inputs.acceptance == 'config-migration' && 'Verify installed configuration migration' || inputs.acceptance == 'update-handoff' && 'Verify installed Windows update helper' || 'Check normal installed login settings' }}
+    name: Verify Windows candidate (${{ inputs.acceptance }})
     if: github.repository == 'ax2/zicode-studio-desktop'
     runs-on: windows-2022
     timeout-minutes: 15
@@ -102,5 +104,52 @@ jobs:
         with:
           name: windows-installed-update-handoff-receipt
           path: ${{ runner.temp }}/installed-update-handoff-proof.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Verify Windows file integration or the packaged clipboard shortcut
+        if: inputs.acceptance == 'file-integration' || inputs.acceptance == 'clipboard-shortcut'
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ACCEPTANCE: ${{ inputs.acceptance }}
+          NO_PROXY: 'localhost,127.0.0.1,::1'
+          HTTP_PROXY: ''
+          HTTPS_PROXY: ''
+          ALL_PROXY: ''
+          NODE_USE_ENV_PROXY: '0'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:STUDIO_RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Desktop input requires a disposable hosted runner' }
+          Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN, Env:ACTIONS_RUNTIME_TOKEN -ErrorAction SilentlyContinue
+          $approved = $env:CANDIDATE_APPROVAL | ConvertFrom-Json
+          $common = @{
+            ReceiveReport = Join-Path $env:RUNNER_TEMP 'installed-login-receive.json'
+            CandidateRunId = $approved.runId
+            CandidateRunAttempt = $approved.runAttempt
+            SourceCommit = $approved.sourceCommit
+            Receipt = Join-Path $env:RUNNER_TEMP 'windows-desktop-entry-proof.json'
+          }
+          if ($env:ACCEPTANCE -ceq 'file-integration') {
+            git merge-base --is-ancestor f8c95e2f7747348d4c975c8c3dc64697ff4a1706 $approved.sourceCommit
+            if ($LASTEXITCODE -ne 0) { throw 'Candidate does not include the Notes file integration and destination picker' }
+            $script = Join-Path $PWD 'scripts/windows-desktop-acceptance/file-integration/verify-windows-file-integration.ps1'
+            $probeArguments = foreach ($pair in $common.GetEnumerator()) { "-$($pair.Key)"; [string]$pair.Value }
+            & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -NonInteractive -STA -File $script -RepositoryRoot $PWD.Path @probeArguments
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            git merge-base --is-ancestor dbe6aa36a1b1697f7e1cbd948e51b58c1c428868 $approved.sourceCommit
+            if ($LASTEXITCODE -ne 0) { throw 'Candidate does not include clipboard auto-translation preferences' }
+            $archive = Get-Command 7z.exe -CommandType Application -ErrorAction SilentlyContinue
+            $archivePath = if ($archive) { $archive.Source } else { Join-Path $env:ProgramFiles '7-Zip/7z.exe' }
+            & ./scripts/windows-desktop-acceptance/clipboard/verify.ps1 @common -RepoRoot $PWD.Path -Version $env:CANDIDATE_VERSION -ArchiveTool $archivePath
+          }
+
+      - name: Retain the Windows desktop entry receipt
+        if: always() && (inputs.acceptance == 'file-integration' || inputs.acceptance == 'clipboard-shortcut')
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-desktop-${{ inputs.acceptance }}-receipt
+          path: ${{ runner.temp }}/windows-desktop-entry-proof.json
           if-no-files-found: ignore
           retention-days: 14
