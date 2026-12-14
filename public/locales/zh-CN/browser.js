@@ -474,6 +474,8 @@ export default {
   "Open a new tab to browse": "新建标签页开始浏览",
   "Browser tabs": "浏览器标签页",
   "Browser is available in the Windows desktop app": "请在 Windows 桌面版中使用浏览器",
+  "Local HTML source": "本地 HTML 源码",
+  "Could not prepare desktop file data": "无法准备桌面文件数据",
   "This browser action is not available yet": "此浏览器操作暂未开放",
   "Page could not be loaded": "网页加载失败",
   "The page process stopped. Unsaved page input may be lost. Reload to reopen the address.": "网页进程已停止，未保存的网页输入可能已丢失。重新加载可打开原地址。",

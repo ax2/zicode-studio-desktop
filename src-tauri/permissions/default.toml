@@ -453,6 +453,7 @@ permissions = [
   "allow-desktop-entry-mode",
   "allow-desktop-startup-presented",
   "allow-take-notes-widget-action",
+  "allow-take-associated-entry",
   "allow-select-project-resource-file",
   "allow-select-project-resource-directory",
   "allow-select-checksum-folder",
@@ -732,6 +733,11 @@ commands.allow = ["take_desktop_update_result"]
 identifier = "allow-take-notes-widget-action"
 description = "Consume a native notes widget action bound to this Studio window and session."
 commands.allow = ["take_notes_widget_action"]
+
+[[permission]]
+identifier = "allow-take-associated-entry"
+description = "Consume the selected association bound to this native Studio window and session."
+commands.allow = ["take_associated_entry"]
 
 [[permission]]
 identifier = "allow-desktop-startup-presented"

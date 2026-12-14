@@ -1,3 +1,4 @@
+import { openAssociatedEntry } from "./associated-entry.js";
 import { setupVisualAssetsApp } from "./visual-assets/visual-assets-loader.js";
 import { setupWindowChrome } from "./workspace/window-chrome.js";
 import { setupFileResultPanel } from "./workspace/file-result-panel.js";
@@ -1636,6 +1637,10 @@ try {
     };
     const openDesktopEntry = async () => {
       try {
+        if (await openAssociatedEntry({
+          invoke: globalThis.__TAURI__.core.invoke,
+          shell: pluginShell, browser: browserApp, notes: notesApp, getTarget: () => target,
+        })) return;
         const handled = await openExplorerDirectoryTool({
           entryMode: () => globalThis.__TAURI__.core.invoke("desktop_entry_mode"),
           api: pluginCapabilityGateway, getTarget: () => target,
@@ -1645,8 +1650,13 @@ try {
         if (!handled) await openWidgetNote();
       } catch (error) { showError(error); }
     };
-    window.addEventListener("zicode:entry-changed", () => void openDesktopEntry());
-    await openDesktopEntry();
+    let entryQueue = Promise.resolve();
+    const refreshEntry = () => {
+      entryQueue = entryQueue.then(openDesktopEntry);
+      return entryQueue;
+    };
+    window.addEventListener("zicode:entry-changed", () => void refreshEntry());
+    await refreshEntry();
   }
   await Promise.all([
     loadCommands()

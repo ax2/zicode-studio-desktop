@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use crate::associated_entry::Association;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryIntent {
     File(PathBuf),
@@ -13,6 +15,7 @@ pub enum EntryIntent {
     Drive,
     Tools,
     NotesWidget(WidgetAction),
+    Associated(Association),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -44,6 +47,7 @@ impl EntryIntent {
             Self::Drive => "drive",
             Self::Tools => "tools",
             Self::NotesWidget(_) => "notesWidget",
+            Self::Associated(association) => association.mode(),
         }
     }
 }
@@ -119,6 +123,20 @@ impl ExplorerLaunchState {
         Ok((bound.route == route).then(|| bound.intent.clone()))
     }
 
+    pub(crate) fn take_associated(&self, label: &str, route: &str, mode: &str) -> Result<Option<Association>, String> {
+        let mut entries = self.0.lock().map_err(|_| "Window launch state is unavailable")?;
+        let Some(bound) = entries.get(label).filter(|bound| bound.route == route) else {
+            return Ok(None);
+        };
+        if !matches!(&bound.intent, EntryIntent::Associated(association) if association.mode() == mode) {
+            return Ok(None);
+        }
+        let Some(EntryIntent::Associated(association)) = entries.remove(label).map(|bound| bound.intent) else {
+            return Ok(None);
+        };
+        Ok(Some(association))
+    }
+
     pub fn take_widget(&self, label: &str, route: &str) -> Result<Option<WidgetAction>, String> {
         let mut entries = self
             .0
@@ -162,6 +180,20 @@ impl ExplorerLaunchState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn association_is_consumed_only_by_its_bound_session_and_type() {
+        let state = ExplorerLaunchState::default();
+        let label = "native-workspace-qa";
+        let route = "/app/workspaces/work/sessions/tools-1";
+        let intent = Association::WebUrl("https://example.org/".into());
+        state.bind(label, "work", "tools-1", EntryIntent::Associated(intent.clone())).unwrap();
+        assert_eq!(state.take_associated("native-workspace-other", route, "web-url").unwrap(), None);
+        assert_eq!(state.take_associated(label, "/app/workspaces/work/sessions/tools-2", "web-url").unwrap(), None);
+        assert_eq!(state.take_associated(label, route, "pdf").unwrap(), None);
+        assert_eq!(state.take_associated(label, route, "web-url").unwrap(), Some(intent));
+        assert_eq!(state.take_associated(label, route, "web-url").unwrap(), None);
+    }
 
     #[test]
     fn widget_actions_consume_once_in_the_bound_window() {

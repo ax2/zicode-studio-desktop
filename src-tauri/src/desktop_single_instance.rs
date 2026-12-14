@@ -198,6 +198,11 @@ fn dispatch(app: &AppHandle, args: &[String]) -> Result<(), String> {
         Some(EntryIntent::NotesWidget(action)) => desktop_tools::open_from_explorer(
             app, &crate::app_paths::global_workspace_root()?, EntryIntent::NotesWidget(action),
         ),
+        Some(intent @ EntryIntent::Associated(_)) => desktop_tools::open_from_explorer(
+            app,
+            &crate::app_paths::global_workspace_root()?,
+            intent,
+        ),
         Some(EntryIntent::Tools) => desktop_tools::open_from_explorer(
             app,
             &crate::app_paths::global_workspace_root()?,

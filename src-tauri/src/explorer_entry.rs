@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use tauri::Manager;
 
+use crate::associated_entry::Association;
 use crate::explorer_launch_state::{EntryIntent, ExplorerLaunchState, WidgetAction};
 
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
@@ -11,6 +12,7 @@ static DIRECTORY_USAGE: OnceLock<PathBuf> = OnceLock::new();
 static WIDGET: OnceLock<WidgetAction> = OnceLock::new();
 static TOOLS_ONLY: OnceLock<bool> = OnceLock::new();
 static FILE: OnceLock<PathBuf> = OnceLock::new();
+static ASSOCIATED: OnceLock<Association> = OnceLock::new();
 static SELECTION: OnceLock<Vec<PathBuf>> = OnceLock::new();
 const MAX_SELECTION: usize = 4;
 
@@ -24,6 +26,7 @@ pub enum MenuAction {
 
 struct ParsedEntry {
     widget: Option<WidgetAction>,
+    associated: Option<Association>,
     folder: Option<PathBuf>,
     directory_usage: Option<PathBuf>,
     action: Option<MenuAction>,
@@ -40,6 +43,7 @@ pub fn tools_only() -> bool {
         || FILE.get().is_some()
         || SELECTION.get().is_some()
         || DIRECTORY_USAGE.get().is_some()
+        || ASSOCIATED.get().is_some()
         || drive_root_folder()
 }
 
@@ -69,6 +73,9 @@ pub fn selection() -> Option<&'static [PathBuf]> {
 }
 
 pub fn initial_intent() -> Option<EntryIntent> {
+    if let Some(associated) = ASSOCIATED.get() {
+        return Some(EntryIntent::Associated(associated.clone()));
+    }
     if let Some(action) = WIDGET.get() {
         return Some(EntryIntent::NotesWidget(*action));
     }
@@ -152,6 +159,9 @@ pub fn forwarded_intent(args: &[String]) -> Result<Option<EntryIntent>, String> 
         [flag, action] if *flag == "--notes-widget" => {
             Ok(Some(EntryIntent::NotesWidget(WidgetAction::parse(action)?)))
         }
+        [flag, kind, value] if *flag == "--open-associated" => {
+            Ok(Some(EntryIntent::Associated(Association::parse(kind, value.as_ref())?)))
+        }
         [flag] if *flag == "--tools-only" => Ok(Some(EntryIntent::Tools)),
         [flag, path] if *flag == "--open-file" => {
             Ok(Some(EntryIntent::File(local_file(PathBuf::from(*path))?)))
@@ -198,9 +208,34 @@ pub fn take_notes_widget_action(
         .take_widget(window.label(), route.path())
 }
 
+pub(crate) fn take_associated(
+    window: &tauri::WebviewWindow,
+    mode: &str,
+) -> Result<Option<Association>, String> {
+    let route = crate::require_workspace_window(window)?;
+    window.state::<ExplorerLaunchState>().take_associated(window.label(), route.path(), mode)
+}
+
+#[tauri::command]
+pub(crate) async fn take_associated_entry(
+    window: tauri::WebviewWindow,
+    mode: String,
+) -> Result<tauri::ipc::Response, String> {
+    if !matches!(mode.as_str(), "web-url" | "web-file" | "web-shortcut" | "notes-backup" | "notes-text") {
+        return Err("Unsupported associated entry mode".into());
+    }
+    let Some(association) = take_associated(&window, &mode)? else {
+        return Ok(tauri::ipc::Response::new(Vec::new()));
+    };
+    let bytes = tauri::async_runtime::spawn_blocking(move || association.into_payload())
+        .await.map_err(|_| "Could not prepare desktop file data")??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 pub fn configure(args: impl IntoIterator<Item = OsString>) -> Result<Option<MenuAction>, String> {
     let ParsedEntry {
         widget,
+        associated,
         folder: path,
         directory_usage,
         action,
@@ -211,6 +246,9 @@ pub fn configure(args: impl IntoIterator<Item = OsString>) -> Result<Option<Menu
     TOOLS_ONLY
         .set(tools || widget.is_some())
         .map_err(|_| "Desktop entry already configured")?;
+    if let Some(associated) = associated {
+        ASSOCIATED.set(associated).map_err(|_| "Desktop association already configured")?;
+    }
     if let Some(action) = widget {
         WIDGET
             .set(action)
@@ -248,8 +286,17 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<ParsedEntry, String
     let mut selection = None;
     let mut unknown = false;
     let mut widget = None;
+    let mut associated = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
+            Some("--open-associated") => {
+                if associated.is_some() {
+                    return Err("Only one file association may be opened".into());
+                }
+                let kind = args.next().ok_or("Missing association type")?;
+                let value = args.next().ok_or("Missing associated file or address")?;
+                associated = Some(Association::parse(kind.to_str().ok_or("Invalid association type")?, &value)?);
+            }
             Some("--notes-widget") => {
                 if widget.is_some() {
                     return Err("Repeated widget action".into());
@@ -366,8 +413,15 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<ParsedEntry, String
     {
         return Err("Directory analysis must be a separate launch".into());
     }
+    if associated.is_some()
+        && (unknown || tools || folder.is_some() || directory_usage.is_some()
+            || file.is_some() || selection.is_some() || action.is_some() || widget.is_some())
+    {
+        return Err("File association must be a separate launch".into());
+    }
     Ok(ParsedEntry {
         widget,
+        associated,
         folder,
         directory_usage,
         action,
@@ -441,7 +495,7 @@ fn local_folder(path: PathBuf) -> Result<PathBuf, String> {
         .map_err(|_| "Cannot resolve selected directory".into())
 }
 
-fn local_file(path: PathBuf) -> Result<PathBuf, String> {
+pub(crate) fn local_file(path: PathBuf) -> Result<PathBuf, String> {
     if !path.is_absolute() || path.to_str().is_none() {
         return Err("File must be an existing absolute Unicode regular file".into());
     }
@@ -475,6 +529,30 @@ fn local_file(path: PathBuf) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(windows)]
+    fn associated_launch_requires_one_explicit_type_and_value() {
+        let url = "https://example.org/docs?q=exact";
+        let args = ["--open-associated", "web-url", url];
+        let expected = Some(Association::WebUrl(url.into()));
+        assert_eq!(parse(args.map(OsString::from)).unwrap().associated, expected);
+        let mut forwarded = vec![std::env::current_exe().unwrap().to_string_lossy().into_owned()];
+        forwarded.extend(args.map(str::to_owned));
+        assert_eq!(forwarded_intent(&forwarded).unwrap(), expected.map(EntryIntent::Associated));
+
+        for invalid in [
+            vec!["--open-associated", "web-url"],
+            vec!["--open-associated", "web-url", url, "another"],
+            vec!["--open-associated", "web-url", url, "--tools-only"],
+            vec!["--open-associated", "unknown", url],
+        ] {
+            assert!(parse(invalid.iter().copied().map(OsString::from)).is_err());
+            let mut launch = vec![forwarded[0].clone()];
+            launch.extend(invalid.into_iter().map(str::to_owned));
+            assert!(forwarded_intent(&launch).is_err());
+        }
+    }
+
     #[test]
     fn widget_only_accepts_explicit_notes_actions() {
         for (name, action) in [
