@@ -933,13 +933,15 @@ it("waits until Chinese composition commits, then restores the selected category
     categories: [{ id: "text", count: 1 }],
   });
   const container = await mount(gateway);
-  const category = container.querySelector<HTMLSelectElement>('select[aria-label="Tool category"]')!;
+  const category = container.querySelector<HTMLSelectElement>('select[aria-label="Tool category"]');
+  if (!category) throw Error("Missing tool category filter");
   await act(async () => {
     category.value = "text";
     category.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await act(async () => { await vi.advanceTimersByTimeAsync(201); });
-  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]');
+  if (!search) throw Error("Missing tool search field");
   const input = (value: string, isComposing: boolean) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, value);
     search.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing }));
