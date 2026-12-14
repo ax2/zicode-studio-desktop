@@ -147,6 +147,8 @@ pub enum Request {
         tab_id: Option<String>,
         #[serde(rename = "popupRequest")]
         popup_request: Option<String>,
+        #[serde(default)]
+        restore: bool,
         #[serde(default = "crate::browser_store::default_zoom")]
         zoom: f64,
         #[serde(default)]
@@ -222,7 +224,7 @@ pub(crate) async fn browser_control(
                 let url = document.url().to_owned();
                 local_pdf = Some(document);
                 Request::Create { url, bounds: Viewport { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
-                    tab_id: Some(tab), popup_request: None, zoom: 1.0, muted: false }
+                    tab_id: Some(tab), popup_request: None, restore: false, zoom: 1.0, muted: false }
             }
             Request::ProfileSettings { request } => return profile_backup_dialog::handle(window, request).await,
             Request::ProfileSync { request } => {
@@ -289,8 +291,13 @@ pub(crate) async fn browser_control(
             request => request,
         };
         let root = crate::app_paths::data_root()?.join("browser");
-        let profile = if matches!(&request, Request::Create { .. }) {
+        let profile = if let Request::Create { restore, tab_id, popup_request, url, .. } = &request {
             let owner = window.label().to_owned();
+            let restore_target = if *restore && popup_request.is_none() {
+                tab_id.clone().map(|tab| (tab, url.clone()))
+            } else {
+                None
+            };
             Some(
                 tauri::async_runtime::spawn_blocking(move || {
                     let private_directory = if crate::browser_windows::private(&owner) {
@@ -299,7 +306,11 @@ pub(crate) async fn browser_control(
                         None
                     };
                     crate::browser_private::store(&root, &owner, |store| {
-                        let id = store.state(&owner)?.profile_id;
+                        let state = store.state(&owner)?;
+                        let restore_history = restore_target.as_ref().is_some_and(|(tab, url)| {
+                            state.session.tabs.iter().any(|saved| &saved.id == tab && &saved.url == url)
+                        });
+                        let id = state.profile_id;
                         let user_agent = store.user_agent(&id)?;
                         let (directory, proxy) = if let Some(directory) = private_directory {
                             (directory, None)
@@ -308,7 +319,7 @@ pub(crate) async fn browser_control(
                             let proxy = proxy::read(store, &directory, &id)?.active;
                             (directory, proxy)
                         };
-                        Ok(runtime::EngineProfile { directory, user_agent, proxy })
+                        Ok(runtime::EngineProfile { directory, user_agent, proxy, restore_history })
                     })
                 })
                 .await

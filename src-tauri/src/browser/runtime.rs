@@ -101,6 +101,7 @@ pub(super) struct EngineProfile {
     pub(super) directory: PathBuf,
     pub(super) user_agent: Option<String>,
     pub(super) proxy: Option<HttpProxy>,
+    pub(super) restore_history: bool,
 }
 
 const PROFILE_EXIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -234,10 +235,10 @@ pub(super) fn execute_with_local_pdf(
         if let Request::Create {
             url,
             bounds: viewport,
-            tab_id, zoom, muted, popup_request,
+            tab_id, zoom, muted, popup_request, ..
         } = request
         {
-            let EngineProfile { directory, user_agent, proxy } = profile.ok_or("Browser profile unavailable")?;
+            let EngineProfile { directory, user_agent, proxy, restore_history } = profile.ok_or("Browser profile unavailable")?;
             let rect = bounds(window, viewport)?;
             if local_pdf.is_none() && !BrowserPolicy::public_web().permits(&url) {
                 return Err("Browser navigation blocked".into());
@@ -319,7 +320,11 @@ pub(super) fn execute_with_local_pdf(
                 if let Some(request) = popup_request {
                     browser.engine.create_popup(window, &tab, &url, rect, (zoom, muted), &request)?;
                 } else {
-                    browser.engine.create(window, &tab, &url, rect, zoom, muted)?;
+                    if restore_history {
+                        browser.engine.create_restored(window, &tab, &url, rect, zoom, muted)?;
+                    } else {
+                        browser.engine.create(window, &tab, &url, rect, zoom, muted)?;
+                    }
                 }
                 json!({"tab":tab})
             };

@@ -2,6 +2,8 @@ use super::{engine::{page_controls, EngineEvent}, policy::BrowserPolicy};
 
 #[path = "native_document_kind.rs"]
 mod native_document_kind;
+#[path = "restored_visit.rs"]
+mod restored_visit;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 use webview2_com::{
     take_pwstr, ContentLoadingEventHandler, HistoryChangedEventHandler,
@@ -63,6 +65,7 @@ fn emit_visit(
 #[derive(Default)]
 pub(super) struct NavigationState {
     pending: Rc<Cell<Option<u64>>>,
+    restored_visit: Rc<std::cell::RefCell<restored_visit::RestoredVisit>>,
     loaded: Rc<Cell<bool>>,
     pdf_document: Rc<Cell<bool>>,
     latest_commit: Rc<Cell<Option<u64>>>,
@@ -70,6 +73,14 @@ pub(super) struct NavigationState {
 }
 
 impl NavigationState {
+    pub(super) fn restore_visit(&self, url: &str) {
+        self.restored_visit.borrow_mut().arm(url);
+    }
+
+    pub(super) fn cancel_unstarted_restore(&self) {
+        self.restored_visit.borrow_mut().cancel_unstarted();
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.pending.get().is_none() && self.loaded.get()
     }
@@ -136,6 +147,7 @@ pub(super) fn install(
         // WebView2 can start a replacement before the previous navigation completes.
         let current_navigation = navigation.pending.clone();
         let started_navigation = current_navigation.clone();
+        let started_restore = navigation.restored_visit.clone();
         // Wry closes the controller when its WebView drops, releasing its event handlers.
         let start_controller = view.controller();
         let start_zoom = navigation.web_zoom.clone();
@@ -150,6 +162,14 @@ pub(super) fn install(
                     args.Cancel(&mut canceled)?;
                     args.NavigationId(&mut id)?;
                     if !canceled.as_bool() && started_navigation.get() != Some(id) {
+                        let mut url = None;
+                        if started_restore.borrow().unbound() {
+                            let mut uri = PWSTR::null();
+                            let read = args.Uri(&mut uri);
+                            let text = take_pwstr(uri);
+                            url = read.ok().map(|_| text);
+                        }
+                        started_restore.borrow_mut().started(id, url.as_deref());
                         // PDF navigation may round the effective factor by the time MIME is known.
                         if start_zoom.get().is_none() {
                             let mut previous = 1.0;
@@ -207,6 +227,7 @@ pub(super) fn install(
         let nav_emit = emit.clone();
         let nav_policy = policy.clone();
         let nav_tab = tab.clone();
+        let completed_restore = navigation.restored_visit.clone();
         let pdf_document = navigation.pdf_document.clone();
         let latest_commit = navigation.latest_commit.clone();
         let page_controller = view.controller();
@@ -220,6 +241,7 @@ pub(super) fn install(
                         return Ok(());
                     }
                     current_navigation.set(None);
+                    let was_restored = completed_restore.borrow_mut().complete(id);
                     let mut success = windows::core::BOOL::default();
                     let mut error = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                     args.IsSuccess(&mut success)?;
@@ -276,7 +298,7 @@ pub(super) fn install(
                                 log::debug!("Could not identify the browser document type: {error}");
                             }
                         }
-                        if success.as_bool() {
+                        if success.as_bool() && !was_restored {
                             emit_visit(&sender, &nav_policy, nav_emit.as_ref(), &nav_tab, false)?;
                         }
                     }
