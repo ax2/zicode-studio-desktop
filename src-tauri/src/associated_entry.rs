@@ -117,13 +117,13 @@ fn public_url(value: &str) -> Result<String, String> {
 fn shortcut_url(bytes: &[u8]) -> Result<String, String> {
     let error = "Invalid Internet Shortcut";
     let text = if let Some(wide) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        let chunks = wide.chunks_exact(2);
-        if !chunks.remainder().is_empty() {
+        let (chunks, remainder) = wide.as_chunks::<2>();
+        if !remainder.is_empty() {
             return Err(error.into());
         }
         String::from_utf16(
             &chunks
-                .map(|part| u16::from_le_bytes([part[0], part[1]]))
+                .iter().copied().map(u16::from_le_bytes)
                 .collect::<Vec<_>>(),
         )
         .map_err(|_| error)?
@@ -137,14 +137,13 @@ fn shortcut_url(bytes: &[u8]) -> Result<String, String> {
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
             internet_shortcut = line.eq_ignore_ascii_case("[InternetShortcut]");
-        } else if internet_shortcut {
-            if let Some((key, value)) = line.split_once('=') {
-                if key.trim().eq_ignore_ascii_case("URL") {
-                    if url.replace(value.trim()).is_some() {
-                        return Err(error.into());
-                    }
-                }
-            }
+            continue;
+        }
+        let entry = line.split_once('=').filter(|(key, _)| {
+            internet_shortcut && key.trim().eq_ignore_ascii_case("URL")
+        });
+        if entry.is_some_and(|(_, value)| url.replace(value.trim()).is_some()) {
+            return Err(error.into());
         }
     }
     public_url(url.ok_or(error)?)
@@ -212,7 +211,7 @@ pub(crate) fn open_verified(path: &Path) -> Result<File, String> {
         } as usize;
         if length == 0
             || length >= name.len()
-            || PathBuf::from(String::from_utf16(&name[..length]).map_err(|_| unavailable)?) != path
+            || Path::new(&String::from_utf16(&name[..length]).map_err(|_| unavailable)?) != path
             || file.metadata().map_err(|_| unavailable)?.file_attributes()
                 & FILE_ATTRIBUTE_REPARSE_POINT
                 != 0

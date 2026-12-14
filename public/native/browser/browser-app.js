@@ -857,7 +857,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     root.toggleAttribute("data-private-browser",stored.private===true);
     verticalTabs = stored.verticalTabs === true;
     placeTabStrip();
-    searchSettings.initialize(stored.searchEngine);
+    searchSettings.initialize(stored.searchEngine, stored.customSearchTemplate);
     handleEvent = ({ payload }) => {
       if (payload.kind === "processFailed") { recordCrash(payload.tab); return; }
       if (payload.tab && crashedTabs.has(payload.tab)) return;
@@ -1145,7 +1145,11 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       }), report });
     pageControls = createBrowserPageControls({ getTab: selected, isPdf: id => Boolean(pdfRevision(id)),
       read: tab => control({ kind: "pageSettings", tab }), change: (tab, change) => enqueue(() => changePageSettings(tab, change)) });
-    searchSettings = createBrowserSearchSettings({ save: engine => invoke("browser_set_search_engine", { engine }), report });
+    searchSettings = createBrowserSearchSettings({
+      save: engine => invoke("browser_set_search_engine", { engine }),
+      saveTemplate: template => invoke("browser_set_custom_search_template", { template }),
+      report,
+    });
     let exportingPage = false;
     const exportPage = (kind, success, pending) => {
       if (selected()?.localPdf) { setStatus(t("Studio exports are unavailable for local PDFs.")); return; }
@@ -1227,7 +1231,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
         if (available()) tabSearch = showBrowserProfileSync({ profiles, request, onRestore: async profileId => {
           if (profileId !== profiles.currentProfileId) return;
           const state = await invoke("browser_get_state");
-          searchSettings.initialize(state.searchEngine);
+          searchSettings.initialize(state.searchEngine, state.customSearchTemplate);
           verticalTabs = state.verticalTabs === true;
           placeTabStrip();
           if (visible) paint();
@@ -1247,7 +1251,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
         if (available()) tabSearch = showBrowserProfileBackup({ profiles, request, onRestore: profileId => void act(async () => {
           if (profileId !== profiles.currentProfileId) return;
           const state = await invoke("browser_get_state");
-          searchSettings.initialize(state.searchEngine);
+          searchSettings.initialize(state.searchEngine, state.customSearchTemplate);
           verticalTabs = state.verticalTabs === true;
           placeTabStrip();
           if (visible) paint();
@@ -1780,7 +1784,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   }
   async function navigate(submission, source) {
     if (active !== source || blocked()) return;
-    const url = resolveBrowserAddress(submission.text, searchSettings.value());
+    const url = resolveBrowserAddress(submission.text, searchSettings.value(), searchSettings.template());
     if (selected()?.localPdf) {
       await activation.add({ id: crypto.randomUUID(), url, title: url });
       addressEditor.accepted(submission);

@@ -519,6 +519,7 @@ permissions = [
   "allow-browser-get-state",
   "allow-browser-set-startup-mode",
   "allow-browser-set-search-engine",
+  "allow-browser-set-custom-search-template",
   "allow-browser-set-vertical-tabs",
   "allow-browser-window-command",
   "allow-browser-list-profiles",
@@ -659,6 +660,11 @@ commands.allow = ["browser_set_startup_mode"]
 identifier = "allow-browser-set-search-engine"
 description = "Persist a fixed search provider from trusted workspace chrome."
 commands.allow = ["browser_set_search_engine"]
+
+[[permission]]
+identifier = "allow-browser-set-custom-search-template"
+description = "Set or clear the custom search template for this browser profile."
+commands.allow = ["browser_set_custom_search_template"]
 
 [[permission]]
 identifier = "allow-browser-set-vertical-tabs"

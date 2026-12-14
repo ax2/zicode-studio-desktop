@@ -29,8 +29,8 @@ use tauri::Manager;
 mod engine;
 #[cfg(windows)]
 pub(crate) use engine::native_downloads::files::filename as download_filename;
-#[cfg(windows)]
 mod policy;
+pub(crate) mod search_template;
 #[cfg(windows)]
 pub(crate) fn associated_web_url(value: &str) -> Option<String> {
     let url = reqwest::Url::parse(value).ok()?;

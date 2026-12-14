@@ -42,7 +42,7 @@ fn studio_backup(bytes: &[u8]) -> Result<(VaultExportBundle, Vec<String>), Notes
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Backup {
-        Notebook(VaultExport),
+        Notebook(Box<VaultExport>),
         Workspace(WorkspaceBackup),
     }
 
@@ -60,7 +60,7 @@ fn studio_backup(bytes: &[u8]) -> Result<(VaultExportBundle, Vec<String>), Notes
             export.notebook.parent_id = None;
             VaultExportBundle {
                 schema_version: 1,
-                notebooks: vec![export],
+                notebooks: vec![*export],
             }
         }
         Backup::Workspace(backup) => VaultExportBundle {

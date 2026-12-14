@@ -33,10 +33,12 @@ impl BrowserPolicy {
         })
     }
 
+    #[cfg(any(windows, test))]
     pub fn permits_download(&self, input: &str) -> bool {
         let source = input.strip_prefix("blob:").unwrap_or(input);
         matches!(Url::parse(source).ok().map(|v| v.scheme().to_owned()).as_deref(), Some("http" | "https")) && self.permits(source)
     }
+    #[cfg(any(windows, test))]
     pub fn permits_resource(&self, input: &str) -> bool {
         if input.starts_with("blob:") { self.permits_download(input) } else { self.permits(input) }
     }

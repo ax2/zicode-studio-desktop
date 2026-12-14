@@ -148,6 +148,24 @@ body[data-active-plugin="com.zicode.browser"] .main .plugin-main-view { padding-
 .browser-user-agent-fields, .browser-proxy-fields { display: grid; gap: var(--space-1); }
 .browser-user-agent input, .browser-proxy input { min-width: 0; width: 100%; }
 .browser-options-panel label { display: grid; gap: var(--space-1); }
+.browser-search-preferences, .browser-custom-search-editor {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.browser-custom-search-editor {
+  margin-top: var(--space-2);
+}
+
+.browser-custom-search-editor p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.browser-custom-search output {
+  overflow-wrap: anywhere;
+}
 .browser-options-panel .ui-select { width: 100%; max-width: none; }
 
 .browser-read svg { width: var(--space-4); height: var(--space-4); }

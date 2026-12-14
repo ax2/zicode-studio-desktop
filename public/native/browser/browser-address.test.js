@@ -19,3 +19,29 @@ it.each(["hello", "你好世界", "site:example.com", "filetype:pdf browser", "C
 it.each(["javascript:alert(1)", "file:///C:/notes", "C:\\Users\\private.txt", "\\\\server\\private", "/home/notes", "data:text/html,hi", "mailto:private@example.org", "https://alice:secret@example.org", "https://", "https://bad host", "x\u0000y", "字".repeat(1366)])('rejects invalid or local input without searching', input => {
   expect(() => resolveBrowserAddress(input)).toThrow();
 });
+
+it("substitutes only the query marker and keeps ordinary addresses on the navigation path", () => {
+  const template = "https://search.example/?lang=zh&key=prefix-{query}";
+  const input = "中文 + & # ?";
+  const result = new URL(resolveBrowserAddress(input, "bing", template));
+  expect(result.origin).toBe("https://search.example");
+  expect([...result.searchParams]).toEqual([["lang", "zh"], ["key", `prefix-${input}`]]);
+  expect(resolveBrowserAddress("example.org/help?q=a", "bing", template)).toBe("https://example.org/help?q=a");
+});
+
+it.each([
+  "http://search.example/?q={query}",
+  "https://{query}.example/?q=x",
+  "https://search.example/{query}?q=x",
+  "https://search.example/?{query}=x",
+  "https://search.example/?q={query}&second={query}",
+  "https://search.example/?q={query}&second=%7Bx%7D",
+  "https://search.example/?q={query}#fragment",
+  "https://user:pass@search.example/?q={query}",
+  "https://@search.example/?q={query}",
+  "https:///search.example/?q={query}",
+])("ignores invalid custom search template %s", template => {
+  const result = new URL(resolveBrowserAddress("a normal search", "duckDuckGo", template));
+  expect(result.origin).toBe("https://duckduckgo.com");
+  expect(result.searchParams.get("q")).toBe("a normal search");
+});
