@@ -6,7 +6,7 @@ const paths = {
   "Browser profile backup": "M4 7h16v13H4z M3 4h18v3H3z M9 12h6",
   "Startup settings backup": "M4 7h16v13H4z M3 4h18v3H3z M9 12h6",
   "New private window": "M3 12h18 M6 11l2-7 4 2 4-2 2 7 M10 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M10 16h4",
-  "Reopen closed window": restore,
+  "Recently closed windows": restore,
   "Reopen closed tab": restore,
   "Search tabs": search,
   "Find in page": search,

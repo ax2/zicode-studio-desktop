@@ -1,9 +1,20 @@
-use crate::{browser_store::Store, HostServer, NativePiManagerState, RuntimeTarget};
-use serde::Deserialize;
+use crate::{
+    browser_store::{ClosedWindow, Store},
+    HostServer, NativePiManagerState, RuntimeTarget,
+};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 const PREFIX: &str = "native-workspace-browser-window-";
+const RECENT_WINDOW_LIMIT: u32 = 20;
 pub(crate) const PRIVATE: &str = "native-workspace-private-browser-";
+
+fn regular(label: &str) -> bool {
+    label
+        .strip_prefix(PREFIX)
+        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id))
+}
+
 pub(crate) fn private(label: &str) -> bool {
     label
         .strip_prefix(PRIVATE)
@@ -11,11 +22,9 @@ pub(crate) fn private(label: &str) -> bool {
 }
 
 pub(crate) fn secondary(label: &str) -> bool {
-    private(label)
-        || label
-            .strip_prefix(PREFIX)
-            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id))
+    regular(label) || private(label)
 }
+
 fn catalog() -> Result<Store, String> {
     Store::open(&crate::app_paths::data_root()?.join("browser"))
 }
@@ -43,8 +52,10 @@ pub(crate) fn restore(
 ) -> Result<(), String> {
     crate::browser_private::cleanup_previous();
     for label in catalog()?.open_browser_windows(parent)? {
-        if let Err(e) = open(app, host, target, &label) {
-            log::warn!("Cannot restore browser window {label}: {e}");
+        if regular(&label) {
+            if let Err(e) = open(app, host, target, &label) {
+                log::warn!("Cannot restore browser window {label}: {e}");
+            }
         }
     }
     Ok(())
@@ -59,7 +70,16 @@ pub(crate) enum Action {
     CreateProfile,
     Reopen,
     CanReopen,
+    Closed,
+    ReopenReady,
     Close,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum WindowResult {
+    Done(bool),
+    Closed(Vec<ClosedWindow>),
 }
 
 #[tauri::command]
@@ -68,18 +88,32 @@ pub(crate) async fn browser_window_command(
     action: Action,
     profile_id: Option<String>,
     profile_name: Option<String>,
-) -> Result<bool, String> {
+    window_id: Option<String>,
+) -> Result<WindowResult, String> {
     crate::require_workspace_window(&window)?;
     let app = window.app_handle().clone();
     let (send, receive) = tokio::sync::oneshot::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let _ = send.send(execute(&handle, &window, action, profile_id, profile_name));
+        let _ = send.send(execute(
+            &handle,
+            &window,
+            action,
+            profile_id,
+            profile_name,
+            window_id,
+        ));
     })
     .map_err(|e| e.to_string())?;
     receive
         .await
         .map_err(|_| "Browser window request interrupted".to_owned())?
+}
+
+fn recent(store: &Store, parent: &str) -> Result<Vec<ClosedWindow>, String> {
+    let mut entries = store.closed_browser_windows(parent, RECENT_WINDOW_LIMIT)?;
+    entries.retain(|entry| regular(&entry.label));
+    Ok(entries)
 }
 
 fn execute(
@@ -88,33 +122,49 @@ fn execute(
     action: Action,
     profile_id: Option<String>,
     profile_name: Option<String>,
-) -> Result<bool, String> {
+    window_id: Option<String>,
+) -> Result<WindowResult, String> {
     // Both the owner and the workspace route come from the authenticated caller.
     crate::require_workspace_window(window)?;
-    let store = catalog()?;
     let caller = window.label();
     let is_private = private(caller);
-    let parent = if secondary(caller) && !is_private {
+    if is_private {
+        match action {
+            Action::Closed => return Ok(WindowResult::Closed(Vec::new())),
+            Action::CanReopen | Action::ReopenReady => return Ok(WindowResult::Done(false)),
+            _ => {}
+        }
+    }
+    let store = catalog()?;
+    let parent = if regular(caller) {
         store.browser_parent(caller)?
     } else {
         caller.to_owned()
     };
     match action {
-        Action::CanReopen => return Ok(!is_private && store.last_closed_window(&parent)?.is_some()),
+        Action::Closed => return Ok(WindowResult::Closed(recent(&store, &parent)?)),
+        Action::CanReopen => return Ok(WindowResult::Done(!recent(&store, &parent)?.is_empty())),
+        Action::ReopenReady => {
+            // Only the reopened window can acknowledge its own successful startup.
+            return Ok(WindowResult::Done(
+                regular(caller) && store.finish_browser_window_reopen(caller)?,
+            ));
+        }
         Action::Close => {
             if !secondary(caller) {
                 return Err("Only additional browser windows can be closed here".into());
             }
-            if !is_private {
+            let was_open = regular(caller) && !store.is_closed_browser_window(caller)?;
+            if was_open {
                 store.mark_browser_window(caller, false)?;
             }
             if let Err(e) = window.destroy() {
-                if !is_private {
+                if was_open {
                     store.mark_browser_window(caller, true)?;
                 }
                 return Err(e.to_string());
             }
-            return Ok(true);
+            return Ok(WindowResult::Done(true));
         }
         _ => {}
     }
@@ -135,36 +185,47 @@ fn execute(
             crate::browser_private::finish(&label);
             return Err(error);
         }
-        return Ok(true);
+        return Ok(WindowResult::Done(true));
     }
     if is_private {
         return Err("Open browser profiles from a regular window".into());
     }
-    let label = match action {
-        Action::New | Action::OpenProfile | Action::CreateProfile => {
-            let label = format!("{PREFIX}{}", uuid::Uuid::new_v4());
-            let profile = match action {
-                Action::CreateProfile => None,
-                Action::OpenProfile => profile_id,
-                _ => store.profile_for_window(caller)?.map(|p| p.id),
-            };
-            let name = matches!(action, Action::CreateProfile)
-                .then(|| profile_name.as_deref().unwrap_or(""));
-            store.register_profile_window(&parent, &label, profile.as_deref(), name)?;
-            label
+    if matches!(action, Action::Reopen) {
+        let label = match window_id {
+            Some(label) => label,
+            None => match recent(&store, &parent)?.into_iter().next() {
+                Some(entry) => entry.label,
+                None => return Ok(WindowResult::Done(false)),
+            },
+        };
+        if !regular(&label) || !store.closed_browser_window_for(&parent, &label)? {
+            return Ok(WindowResult::Done(false));
         }
-        Action::Reopen => {
-            let Some(label) = store.last_closed_window(&parent)? else {
-                return Ok(false);
-            };
-            store.mark_browser_window(&label, true)?;
-            label
+        // Do not fall back to a blank/default profile or consume a record on a
+        // failed attempt. The reopened shell completes the transition itself.
+        store.state(&label)?;
+        if let Some(pending) = app.get_webview_window(&label) {
+            // Focus an existing attempt so its Browser retry panel is reachable.
+            pending.show().map_err(|e| e.to_string())?;
+            pending.set_focus().map_err(|e| e.to_string())?;
+        } else {
+            open(app, &host, &target, &label)?;
         }
-        _ => unreachable!(),
+        return Ok(WindowResult::Done(true));
+    }
+
+    let label = format!("{PREFIX}{}", uuid::Uuid::new_v4());
+    let profile = match action {
+        Action::CreateProfile => None,
+        Action::OpenProfile => profile_id,
+        _ => store.profile_for_window(caller)?.map(|p| p.id),
     };
+    let name =
+        matches!(action, Action::CreateProfile).then(|| profile_name.as_deref().unwrap_or(""));
+    store.register_profile_window(&parent, &label, profile.as_deref(), name)?;
     if let Err(e) = open(app, &host, &target, &label) {
-        store.mark_browser_window(&label, false)?;
+        store.remove_unopened_browser_window(&label)?;
         return Err(e);
     }
-    Ok(true)
+    Ok(WindowResult::Done(true))
 }

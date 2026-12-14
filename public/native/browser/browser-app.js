@@ -51,6 +51,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   let root, viewport, assistant, read, tabsHost, address, addressEditor, status, startup, strip, reloadButton, bookmarkButton;
   let tabs = [], closedTabs = [], active = null, revision = 0, visible = false;
   let initialized = false, initPromise, lastSurface = "", surfaceError = "", saveTail = Promise.resolve();
+  let reopeningWindow = false, reopenConfirmation;
   let savedStartupMode, startupWrites = Promise.resolve(), startupChoice = 0, startupModeError = "";
   let shortcutSurface, openingLocalPdf = false;
   let developerToolsPending = false, developerToolsError = "", refreshDeveloperTools;
@@ -198,7 +199,13 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     lastSurface = "";
     if (invoke) await surface.send({ kind: "hide" });
   }
-  function finishStartup() {
+  async function finishStartup(confirmReopen = true) {
+    if (reopeningWindow && confirmReopen) {
+      reopenConfirmation ??= invoke("browser_window_command", { action: "reopenReady" })
+        .then(() => { reopeningWindow = false; })
+        .finally(() => { reopenConfirmation = undefined; });
+      await reopenConfirmation;
+    }
     startupState.ready();
     if (restoreError && statusMessage === restoreError) setStatus("");
     restoreError = "";
@@ -210,14 +217,14 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     if (shortcutSurface?.tab !== shortcut) shortcutSurface = undefined;
     newTabShortcuts.select(shortcut);
     const r = bounds();
-    if (!selected()) finishStartup();
+    if (!selected()) await finishStartup();
     if (blocked() || r.width < 1 || r.height < 1 || !selected()) {
       if (lastSurface) await hide(!browserWindow.minimized && overlayOpen(), blocked, browserLauncherOverlayOpen());
       return;
     }
     if (crashedTabs.has(active)) {
       if (lastSurface) await hide();
-      finishStartup();
+      await finishStartup(false);
       return;
     }
     try {
@@ -228,7 +235,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
         if (!blocked() && shortcutTab() === shortcut && newTabShortcuts.ready(shortcut)) {
           preview.clear();
           newTabShortcuts.show(viewport);
-          finishStartup();
+          await finishStartup();
         }
         return;
       }
@@ -247,7 +254,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       if (surfaceError && statusMessage === surfaceError) setStatus("");
       surfaceError = "";
       void preview.releaseWhenPresented(() => current() && lastSurface === key);
-      finishStartup();
+      await finishStartup();
     } catch (error) {
       if (shortcutSurface?.tab === shortcut) shortcutSurface = undefined;
       // Minimize can win the race before its resize notification reaches JS.
@@ -818,6 +825,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       throw error;
     }
     revision = stored.session.revision; surface.seed(live.surfaceRevision);
+    reopeningWindow = stored.reopeningWindow === true;
     tabs = groupBrowserTabs(stored.session.tabs.map(tab => ({ zoom: 1, muted: false, ...tab }))); active = stored.session.activeTab; closedTabs = stored.session.closedTabs ?? [];
     restoredTabs.clear();
     for (const tab of tabs) restoredTabs.set(tab.id, tab.url);
@@ -1185,7 +1193,8 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       await syncSurface();
       if (active && pageAvailable(active)) await control({ kind: "action", tab: active, action: "selectAll" });
     }), { reopen: () => act(reopen), canReopen: () => closedTabs.length > 0, openLocalPdf,
-      windows: action => action === "canReopen" ? invoke("browser_window_command", { action }).catch(() => false) :
+      windows: (action, windowId) => action === "closed" ? invoke("browser_window_command", { action }) :
+        action === "reopen" ? enqueue(() => invoke("browser_window_command", { action, windowId })) :
         action==="profiles" ? act(async()=>{
           if(tabSearch)return;
           const profiles=await invoke("browser_list_profiles");await hide(true);

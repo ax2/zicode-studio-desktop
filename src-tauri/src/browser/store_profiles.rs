@@ -26,7 +26,17 @@ impl Store {
         transaction.commit().map_err(|e| e.to_string())
     }
     pub(crate) fn profile_for_window(&self, owner: &str) -> Result<Option<Profile>, String> {
-        self.0.query_row("SELECT p.id,p.name FROM browser_window_profiles w JOIN browser_named_profiles p ON p.id=w.profile WHERE w.owner=?1",[owner],|r|Ok(Profile{id:r.get(0)?,name:r.get(1)?})).optional().map_err(|e|e.to_string())
+        let mapping: Option<(String, Option<String>)> = self.0.query_row(
+            "SELECT w.profile,p.name FROM browser_window_profiles w LEFT JOIN browser_named_profiles p ON p.id=w.profile WHERE w.owner=?1",
+            [owner],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional().map_err(|e| e.to_string())?;
+        mapping
+            .map(|(id, name)| {
+                name.map(|name| Profile { id, name })
+                    .ok_or_else(|| "Browser profile is unavailable".into())
+            })
+            .transpose()
     }
     pub(crate) fn profiles(&self) -> Result<Vec<Profile>, String> {
         let mut q = self

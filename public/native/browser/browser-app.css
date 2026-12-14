@@ -147,6 +147,8 @@ body[data-active-plugin="com.zicode.browser"] .main .plugin-main-view { padding-
 .browser-site-shortcut { display: block; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
 .browser-user-agent-fields, .browser-proxy-fields { display: grid; gap: var(--space-1); }
 .browser-user-agent input, .browser-proxy input { min-width: 0; width: 100%; }
+.browser-recent-windows:not([hidden]) { display: grid; gap: var(--space-0-5); }
+.browser-recent-windows > button { min-width: 0; justify-content: start; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .browser-options-panel label { display: grid; gap: var(--space-1); }
 .browser-search-preferences, .browser-custom-search-editor {
   display: grid;

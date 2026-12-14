@@ -47,13 +47,68 @@ fn additional_windows_keep_sessions_and_closed_order_within_their_parent() {
     drop(store);
     let store=Store::open(&temp).unwrap();
     assert_eq!(store.open_browser_windows("main").unwrap(),vec!["one"]);
-    assert_eq!(store.last_closed_window("main").unwrap().as_deref(),Some("two"));
-    assert_eq!(store.last_closed_window("different").unwrap().as_deref(),Some("other"));
+    assert_eq!(store.closed_browser_windows("main", 20).unwrap()[0].label, "two");
+    assert_eq!(store.closed_browser_windows("different", 20).unwrap()[0].label, "other");
     assert_eq!(store.browser_parent("one").unwrap(),"main");
     assert_eq!(store.state("one").unwrap().session.tabs,vec![a]);
     assert_eq!(store.state("two").unwrap().session.tabs,vec![b]);
-    store.mark_browser_window("two",true).unwrap();
-    assert_eq!(store.open_browser_windows("main").unwrap(),vec!["one","two"]);
+    assert!(store.finish_browser_window_reopen("two").unwrap());
+    assert!(!store.finish_browser_window_reopen("two").unwrap());
+    assert!(store.closed_browser_windows("main", 20).unwrap().is_empty());
+    assert_eq!(store.open_browser_windows("main").unwrap(), vec!["one", "two"]);
+}
+
+#[test]
+fn closed_window_destination_is_scoped_and_retried_without_losing_its_session() {
+    let path = tempfile::tempdir().unwrap();
+    let label = "native-workspace-browser-window-00000000-0000-4000-8000-000000000001";
+    let peer = "native-workspace-browser-window-00000000-0000-4000-8000-000000000002";
+    let private = "native-workspace-private-browser-00000000-0000-4000-8000-000000000003";
+    let mut first = tab();
+    let mut second = tab();
+    let mut peer_tab = tab();
+    first.title = "Earlier page".into();
+    second.title = "Active page".into();
+    first.group = Some(groups::TabGroup { id: uuid::Uuid::new_v4().to_string(), name: "Research".into() });
+    second.group = first.group.clone();
+    peer_tab.group = Some(groups::TabGroup { id: uuid::Uuid::new_v4().to_string(), name: "Research".into() });
+
+    let mut store = Store::open(path.path()).unwrap();
+    assert!(store.insert_browser_window("primary", private).is_err());
+    assert!(store.insert_browser_window(private, peer).is_err());
+    store.register_profile_window("primary", label, None, Some("Research profile")).unwrap();
+    store.insert_browser_window("primary", peer).unwrap();
+    store.save(label, 0, vec![first.clone(), second.clone()], Some(second.id.clone())).unwrap();
+    store.save(peer, 0, vec![peer_tab.clone()], Some(peer_tab.id.clone())).unwrap();
+    store.mark_browser_window(label, false).unwrap();
+    let profile = store.state(label).unwrap().profile_id;
+    store.0.execute("DELETE FROM browser_named_profiles WHERE id=?1", [&profile]).unwrap();
+
+    // A missing profile leaves a selectable record without falling back to the
+    // default profile or changing the saved contents of either window.
+    drop(store);
+    let store = Store::open(path.path()).unwrap();
+    assert!(store.closed_browser_window_for("primary", label).unwrap());
+    assert!(!store.closed_browser_window_for("another-parent", label).unwrap());
+    let entries = store.closed_browser_windows("primary", 20).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].active_title.as_deref(), Some("Active page"));
+    assert_eq!(entries[0].tab_count, Some(2));
+    assert!(!entries[0].profile_available);
+    assert!(store.state(label).is_err());
+    assert_eq!(store.state(peer).unwrap().session.tabs, vec![peer_tab.clone()]);
+
+    store.0.execute("INSERT INTO browser_named_profiles VALUES(?1,?2)", params![profile, "Research profile"]).unwrap();
+    let state = store.state(label).unwrap();
+    assert!(state.reopening_window);
+    assert_eq!(state.profile_id, profile);
+    assert_eq!(state.session.tabs, vec![first, second.clone()]);
+    assert_eq!(state.session.active_tab, Some(second.id.clone()));
+    assert!(store.finish_browser_window_reopen(label).unwrap());
+    assert!(!store.finish_browser_window_reopen(label).unwrap());
+    assert!(!store.state(label).unwrap().reopening_window);
+    assert!(store.closed_browser_windows("primary", 20).unwrap().is_empty());
+    assert_eq!(store.state(peer).unwrap().session.tabs, vec![peer_tab]);
 }
 #[test]
 fn named_groups_survive_close_rename_restart_and_legacy_sessions() {
