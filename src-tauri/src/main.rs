@@ -740,13 +740,18 @@ fn main() {
         }
     };
     if let Some(action) = explorer_action {
+        let menu_result = explorer_menu::execute(action);
         #[cfg(windows)]
         if action == explorer_entry::MenuAction::RemoveCurrent && !desktop_profile::is_isolated() {
             if let Err(error) = windows_file_integration::remove_current() {
                 eprintln!("[file-integration] {error}");
+                if let Err(error) = menu_result {
+                    eprintln!("[explorer-menu] {error}");
+                }
+                std::process::exit(2);
             }
         }
-        match explorer_menu::execute(action) {
+        match menu_result {
             Ok(status) => {
                 println!("{status}");
                 return;
