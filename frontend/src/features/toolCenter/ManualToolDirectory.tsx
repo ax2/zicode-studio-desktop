@@ -48,6 +48,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   receiveNoteDraft?: ReceiveNoteDraft;
 }) {
   const [query, setQuery] = useState("");
+  const [composition, setComposition] = useState<string | null>(null);
   const [view, setView] = useState<ToolDirectoryView>(initialTrayToolView);
   useEffect(() => subscribeTrayToolView(next => { setView(next); setCursor({ offset: 0, revision: null }); }), []);
   const [source, setSource] = useState("");
@@ -194,6 +195,11 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     if (activeTool === closeTarget.toolId) setActiveTool((opened[index + 1] ?? opened[index - 1])?.tool.toolId ?? null);
     setCloseTarget(null);
   }
+  function updateQuery(value: string) {
+    if (value === query) return;
+    setQuery(value);
+    setCursor({ offset: 0, revision: null });
+  }
   function changePage(offset: number, revision: string) {
     setCursor({ offset, revision, ...(effectiveView !== "all" ? { accessRevision: page?.accessRevision } : {}) });
     directory.current?.scrollIntoView?.({ block: "start" });
@@ -230,7 +236,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       return;
     }
     setPage(null);
-    setQuery(""); setSource(""); setCategory(""); setView("all");
+    setComposition(null); setQuery(""); setSource(""); setCategory(""); setView("all");
     setCursor({ offset: 0, revision: null });
   }
   function dropFiles(event: DragEvent<HTMLElement>, receiver?: ToolOpenRequest) {
@@ -388,13 +394,20 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       </select>
     </label>}
     <label className="tool-input-field">{t("Search individual tools")}
-      <input type="search" className="ui-input" value={query} maxLength={128} placeholder={t("Search tool names or uses")}
-        onChange={event => { setQuery(event.target.value); setCursor({ offset: 0, revision: null }); }} />
+      <input type="search" className="ui-input" value={composition ?? query} maxLength={128}
+        aria-label={t("Search individual tools")} placeholder={t("Search tools by name, use, alias, or pinyin initials")}
+        onCompositionStart={event => setComposition(event.currentTarget.value)}
+        onCompositionEnd={event => { setComposition(null); updateQuery(event.currentTarget.value); }}
+        onChange={event => {
+          const value = event.currentTarget.value;
+          if (composition !== null || (event.nativeEvent as InputEvent).isComposing) setComposition(value);
+          else updateQuery(value);
+        }} />
     </label>
     </div>
     {(query || source || category || fileFilter.enabled || directoryFilter.enabled || effectiveView !== "all") &&
       <button type="button" className="ui-button ui-button--secondary" disabled={!fileFilter.ready || !directoryFilter.ready}
-        onClick={() => { setQuery(""); setSource(""); setCategory(""); setView("all");
+        onClick={() => { setComposition(null); setQuery(""); setSource(""); setCategory(""); setView("all");
           fileFilter.setEnabled(false); directoryFilter.setEnabled(false); setCursor({ offset: 0, revision: null });
         }}>{t("Clear filters and show all tools")}</button>}
     <p className="tool-center-source">{t("Open a tool or drop files on a file tool to review sharing.")}</p>

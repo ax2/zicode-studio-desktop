@@ -187,3 +187,54 @@ fn legacy_capability_description_remains_discoverable_without_directory_metadata
     assert_eq!(page["items"][0]["capabilityId"], "text.042");
     assert_eq!(page["items"][0]["description"], "Needle use hint");
 }
+
+#[test]
+fn catalog_searches_past_first_page_by_chinese_alias_pinyin_and_english_name() {
+    let mut registry = tests::registry();
+    let plugin = registry.plugins.values_mut().next().unwrap();
+    plugin.manifest.schema_version = 2;
+    plugin.manifest.engines = json!({"zicode":">=0.1.0 <1.0.0","pluginApi":"^1.0.0"});
+    plugin.manifest.required_profiles = json!({"tool.directory.v1":"=1.0.0-preview.1"});
+    let caps = plugin.manifest.contributes["capabilities"]
+        .as_array_mut()
+        .unwrap();
+    caps[150]["title"] = json!("JSON Formatter");
+    caps[150]["directory"] = json!({"categoryId":"text","aliases":["JSON\u{683c}\u{5f0f}\u{5316}","\u{4ee3}\u{7801}\u{6392}\u{7248}","pretty print"]});
+    caps[100]["title"] = json!("JSON Formatter alternatives");
+    caps[50]["title"] = json!("JGSH");
+    super::super::validate_manifest(&plugin.manifest, None).unwrap();
+    let mut query = CatalogQuery {
+        scene_id: "programming".into(),
+        ..Default::default()
+    };
+    assert!(
+        registry.manual_catalog(&query).unwrap()["total"]
+            .as_u64()
+            .unwrap()
+            > 100
+    );
+    for text in [
+        "JSON\u{683c}\u{5f0f}\u{5316}",
+        "gsh",
+        "dmpb",
+        "pretty print",
+        "JSON Formatter",
+    ] {
+        query.query = text.into();
+        assert_eq!(
+            registry.manual_catalog(&query).unwrap()["items"][0]["capabilityId"],
+            "text.150",
+            "{text}"
+        );
+    }
+    query.query = "\u{ff2a}\u{ff27}\u{ff33}\u{ff28}".into();
+    let mixed = registry.manual_catalog(&query).unwrap();
+    assert_eq!(mixed["total"], 2);
+    assert_eq!(mixed["items"][0]["capabilityId"], "text.050");
+    assert_eq!(mixed["items"][1]["capabilityId"], "text.150");
+    query.query.clear();
+    assert_eq!(
+        registry.manual_catalog(&query).unwrap()["items"][0]["capabilityId"],
+        "text.000"
+    );
+}
