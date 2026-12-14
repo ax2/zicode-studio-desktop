@@ -271,5 +271,143 @@ async fn previews_and_confirms_notes_imports_through_the_host_api() {
     assert_eq!(markdown["note"]["title"], "direct");
     assert_eq!(markdown["note"]["notebookId"], existing["notebook"]["id"]);
     assert_eq!(markdown["note"]["content"], "Direct Markdown body.");
+
+    let target_id = existing["notebook"]["id"].as_str().unwrap();
+    let foreign: Value = client
+        .post(format!("{base}/v2/notes/notebooks"))
+        .json(&json!({
+            "workspaceId": "22222222-2222-4222-8222-222222222222",
+            "sceneId": "programming",
+            "title": "Another workspace"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let foreign_id = foreign["notebook"]["id"].as_str().unwrap();
+    let targets = external_preview["targetNotebooks"].as_array().unwrap();
+    assert!(targets.iter().any(|book| book["id"] == target_id));
+    assert!(targets.iter().all(|book| book["id"] != foreign_id));
+    let not_confirmed = external_request("portable.txt")
+        .query(&[("targetNotebookId", target_id)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(not_confirmed.status(), reqwest::StatusCode::BAD_REQUEST);
+    let changed_targeted = external_request("portable.txt")
+        .body("Changed after review")
+        .query(&[
+            ("confirmedDigest", external_digest),
+            ("targetNotebookId", target_id),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(changed_targeted.status(), reqwest::StatusCode::BAD_REQUEST);
+    for invalid_target in [foreign_id, "cccccccc-cccc-4ccc-8ccc-cccccccccccc"] {
+        let rejected = external_request("portable.txt")
+            .query(&[
+                ("confirmedDigest", external_digest),
+                ("targetNotebookId", invalid_target),
+            ])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), reqwest::StatusCode::NOT_FOUND);
+    }
+
+    let backup: Value = client
+        .get(format!("{base}/v2/notes/export"))
+        .query(&[
+            ("workspaceId", workspace),
+            ("sceneId", "programming"),
+            ("notebookId", target_id),
+        ])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let backup_file =
+        || external_request("library.zicode-notes").body(backup["backup"].to_string());
+    let backup_preview: Value = backup_file()
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(backup_preview.get("targetNotebooks").is_none());
+    let wrong_backup_destination = backup_file()
+        .query(&[
+            (
+                "confirmedDigest",
+                backup_preview["digest"].as_str().unwrap(),
+            ),
+            ("targetNotebookId", target_id),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        wrong_backup_destination.status(),
+        reqwest::StatusCode::BAD_REQUEST
+    );
+
+    for file_name in ["portable.txt", "direct.md", "long.Markdown"] {
+        let preview: Value = external_request(file_name)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let added: Value = external_request(file_name)
+            .query(&[
+                ("confirmedDigest", preview["digest"].as_str().unwrap()),
+                ("targetNotebookId", target_id),
+            ])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(added["note"]["notebookId"], target_id);
+        assert_eq!(added["note"]["content"], "External import body");
+        assert_ne!(added["note"]["id"], markdown["note"]["id"]);
+    }
+
+    let final_snapshot: Value = client
+        .get(&notes_url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let books = final_snapshot["snapshot"]["notebooks"].as_array().unwrap();
+    assert_eq!(books.len(), 4);
+    let notes = final_snapshot["snapshot"]["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 7);
+    assert!(notes
+        .iter()
+        .any(|note| note["id"] == markdown["note"]["id"]));
+
     host.stop_and_wait().await.unwrap();
 }

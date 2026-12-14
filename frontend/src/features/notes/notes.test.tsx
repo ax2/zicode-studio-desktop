@@ -1,5 +1,5 @@
 import { referenceKey } from "./shortcut-repository";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
 import { notifyNotesSyncLocalChange } from "../../shared/notes-sync-refresh";
@@ -2295,7 +2295,7 @@ describe("notes store", () => {
     await store.getState().exportBackup();
     expect(downloadFile).toHaveBeenCalledOnce();
     const [fileName, content] = downloadFile.mock.calls[0];
-    expect(fileName).toBe("Projects.zicode-notes.json");
+    expect(fileName).toBe("Projects.zicode-notes");
     expect(JSON.parse(content)).toMatchObject({ schemaVersion: 1 });
   });
 
@@ -2314,7 +2314,7 @@ describe("notes store", () => {
     expect(exportAllBackup).toHaveBeenCalledWith("programming", "ws-1");
     expect(downloadFile).toHaveBeenCalledOnce();
     const [fileName, content] = downloadFile.mock.calls[0];
-    expect(fileName).toBe("zicode-notes-all-ws-1.json");
+    expect(fileName).toBe("zicode-notes-all-ws-1.zicode-notes");
     expect(JSON.parse(content).notebooks).toHaveLength(1);
   });
 
@@ -2408,10 +2408,56 @@ describe("notes store", () => {
     expect(importExternal).toHaveBeenCalledTimes(1);
     await store.getState().selectExternalImport();
     await store.getState().commitExternalImport();
-    expect(importExternal).toHaveBeenLastCalledWith("programming", "ws-1", file, response.digest);
+    expect(importExternal).toHaveBeenLastCalledWith("programming", "ws-1", file, response.digest, undefined);
     expect(store.getState().externalImport).toBeNull();
   });
 
+
+  it("shows an Explorer file in the Notes content and imports only on confirmation", async () => {
+    const file = new File(["test backup"], "项目资料.zicode-notes");
+    const report = {
+      digest: "associated-digest",
+      preview: [{ id: "source", title: "项目资料 (Imported)", noteCount: 1, attachmentCount: 0, titleExists: false }],
+      warnings: [],
+    };
+    const importExternal = vi.fn(async () => report);
+    const store = storeWithGateway({ importExternal });
+    await store.getState().load();
+    const view = render(<NotesContent store={store} />);
+    await act(() => store.getState().openAssociatedFile(file));
+    const preview = view.getByRole("region", { name: t("Notes import preview") });
+    expect(preview.textContent).toContain(file.name);
+    expect(importExternal).toHaveBeenCalledExactlyOnceWith("programming", "ws-1", file);
+    expect(within(preview).queryByRole("combobox", { name: t("Import into notebook") })).toBeNull();
+
+    fireEvent.click(within(preview).getByRole("button", { name: t("Import the selected notes") }));
+    await waitFor(() => expect(store.getState().externalImport).toBeNull());
+    expect(importExternal).toHaveBeenLastCalledWith("programming", "ws-1", file, report.digest, undefined);
+  });
+
+  it("selects an existing notebook for a text file only during explicit confirmation", async () => {
+    const file = new File(["hello"], "project notes.Markdown");
+    const report = {
+      digest: "reviewed-text",
+      preview: [{ id: "source", title: "project notes (Imported)", noteCount: 1, attachmentCount: 0, titleExists: false }],
+      warnings: [],
+      targetNotebooks: [{ id: "book-1", title: "工作笔记" }],
+    };
+    const importExternal = vi.fn(async () => report);
+    const store = storeWithGateway({ importExternal });
+    await store.getState().load();
+    const view = render(<NotesContent store={store} />);
+    await act(() => store.getState().openAssociatedFile(file));
+    const preview = view.getByRole("region", { name: t("Notes import preview") });
+    const select = within(preview).getByRole("combobox", { name: t("Import into notebook") }) as HTMLSelectElement;
+    expect(select.selectedOptions[0].textContent).toBe(t("Create a new notebook"));
+    fireEvent.change(select, { target: { value: "book-1" } });
+    expect(importExternal).toHaveBeenCalledExactlyOnceWith("programming", "ws-1", file);
+
+    fireEvent.click(within(preview).getByRole("button", { name: t("Import the selected notes") }));
+    await waitFor(() => expect(store.getState().externalImport).toBeNull());
+    expect(importExternal).toHaveBeenLastCalledWith("programming", "ws-1", file, report.digest, "book-1");
+  });
 
   it("previews a Markdown directory and confirms the same upload", async () => {
     const index = new File(["[[子目录/目标]]"], "首页.md");

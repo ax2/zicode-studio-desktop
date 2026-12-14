@@ -199,3 +199,15 @@ body[data-active-plugin="com.zicode.browser"] .main .plugin-main-view { padding-
 .browser-assistant details { border-block-start: 1px solid var(--border); padding-block: var(--space-2); }
 .browser-assistant summary { cursor: pointer; font-weight: 600; }
 .browser-assistant label { color: var(--text-secondary); }
+
+.browser-associated-html-dialog {
+  width: min(52rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+}
+
+.browser-associated-html-dialog pre {
+  overflow: auto;
+  max-height: 60vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

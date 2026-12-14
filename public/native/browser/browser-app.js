@@ -473,7 +473,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       if (requestedBlankTab === request) requestedBlankTab = null;
     }
   }
-  function openLocalPdf(returnFocus, source = selected()?.id, fromPage = false) {
+  function openLocalPdf(returnFocus, source = selected()?.id, fromPage = false, association = false) {
     const current = () => initialized && !blocked() && selected()?.id === source &&
       (!fromPage || pageAvailable(source));
     if (openingLocalPdf || !current()) return;
@@ -482,7 +482,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       const id = crypto.randomUUID();
       try {
         if (!current()) return;
-        const opening = control({ kind: "openLocalPdf", tab: id });
+        const opening = control({ kind: association ? "openAssociatedPdf" : "openLocalPdf", tab: id });
         creatingTabs.set(id, opening);
         const file = await opening;
         if (!file) {
@@ -1819,6 +1819,32 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       if (!current()) return;
       if (!initialized) throw new Error(restoreError || t("This browser action is not available yet"));
       await openSavedPage({ url, title: new URL(url).host }, { current: () => !blocked() && current() });
+    },
+    async openAssociatedPdf(current) {
+      await initPromise;
+      if (!current()) return;
+      if (!initialized) throw new Error(restoreError || t("This browser action is not available yet"));
+      await openLocalPdf(document.activeElement, selected()?.id, false, true);
+    },
+    async showAssociatedHtml(name, source, current) {
+      await initPromise;
+      if (!current()) return;
+      const dialog = document.createElement("dialog");
+      dialog.className = "browser-associated-html-dialog ui-panel";
+      const heading = document.createElement("h2");
+      heading.textContent = `${t("Local HTML source")} · ${name}`;
+      dialog.setAttribute("aria-label", heading.textContent);
+      const content = document.createElement("pre");
+      content.textContent = source;
+      const close = document.createElement("button");
+      close.className = "ui-button ui-button--secondary";
+      close.textContent = t("Close");
+      close.addEventListener("click", () => dialog.close());
+      dialog.append(heading, content, close);
+      dialog.addEventListener("close", () => { dialog.remove(); void run(syncSurface); }, { once: true });
+      document.body.append(dialog);
+      dialog.showModal();
+      await syncSurface();
     },
     renderContent(container) {
       if (!root) mount(); container.replaceChildren(root); visible = true;

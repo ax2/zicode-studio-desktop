@@ -55,8 +55,8 @@ When the plugin is enabled and the active scene grants `pi.tools.register`, Pi c
 The **Data management** section provides five operations:
 
 - **Import Markdown** copies ordinary Markdown or a Frontmatter document into a new note;
-- **Export readable backup** creates a `.zicode-notes.json` file containing notes, source metadata, and attachments;
-- **Import backup** validates the schema, IDs, file types, sizes, and references before creating an independent imported vault;
+- **Export readable backup** creates a `.zicode-notes` file containing notes, source metadata, and attachments;
+- **Import backup** accepts `.zicode-notes` and legacy `.json` backups and validates the schema, IDs, file types, sizes, and references before creating an independent imported vault;
 - **Check and rebuild Vault** rescans Markdown into `.zicode/index.json` and reports damaged files or orphan attachment directories without deleting source files.
 - **Trash** lists deleted notes and lets you restore a single note, purge it permanently, or empty the trash in one step.
 
@@ -65,7 +65,7 @@ Only one transfer runs at a time. Switching workspaces while choosing or reading
 If you edit during an import, the editor stays open; find the imported notes in the list afterward.
 If content changes during an export, save and export again.
 
-**Export all notebooks backup** creates one JSON bundle for the current workspace. **Import all notebooks backup** creates separate imported notebooks without overwriting the originals. The complete batch is prepared in hidden staging storage before publishing, preserving notebook hierarchy and icons. A single-notebook import remains independent of its original parent.
+**Export all notebooks backup** creates one `.zicode-notes` JSON bundle for the current workspace. **Import all notebooks backup** creates separate imported notebooks without overwriting the originals. The complete batch is prepared in hidden staging storage before publishing, preserving notebook hierarchy and icons. A single-notebook import remains independent of its original parent.
 A publishing failure rolls back the new directories. After a process interruption, the next workspace access recovers unfinished imports first. If recovery fails, keep the `.imports` recovery directory and resolve folder permissions or free disk space before retrying.
 Another process using the workspace may cause a busy message. The operating system releases the lock when that process exits; do not delete `.notes.lock` to unlock it.
 A timed-out request may still have completed. Refresh the list before retrying.

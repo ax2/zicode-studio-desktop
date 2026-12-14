@@ -285,6 +285,16 @@ description = "Allow explicit current-user Explorer menu configuration from the 
 commands.allow = ["desktop_explorer_menu"]
 
 [[permission]]
+identifier = "allow-desktop-file-association"
+description = "Allow reading or configuring current-user Studio file associations and Explorer menus from the trusted workspace."
+commands.allow = ["desktop_file_association"]
+
+[[permission]]
+identifier = "allow-desktop-open-default-apps"
+description = "Allow opening the fixed Windows Default Apps settings page from the trusted workspace."
+commands.allow = ["desktop_open_default_apps"]
+
+[[permission]]
 identifier = "allow-select-project-resource-file"
 description = "Allow a trusted workspace window to select a file inside its current registered project; selection does not share content."
 commands.allow = ["select_project_resource_file"]
@@ -453,6 +463,7 @@ permissions = [
   "allow-desktop-entry-mode",
   "allow-desktop-startup-presented",
   "allow-take-notes-widget-action",
+  "allow-take-associated-entry",
   "allow-select-project-resource-file",
   "allow-select-project-resource-directory",
   "allow-select-checksum-folder",
@@ -475,6 +486,8 @@ permissions = [
   "allow-checksum-folder-progress",
   "allow-cancel-plugin-directory",
   "allow-desktop-explorer-menu",
+  "allow-desktop-file-association",
+  "allow-desktop-open-default-apps",
   "allow-list-automation-workspaces",
   "allow-background-automation-worker-status",
   "allow-start-background-automation-worker",
@@ -732,6 +745,11 @@ commands.allow = ["take_desktop_update_result"]
 identifier = "allow-take-notes-widget-action"
 description = "Consume a native notes widget action bound to this Studio window and session."
 commands.allow = ["take_notes_widget_action"]
+
+[[permission]]
+identifier = "allow-take-associated-entry"
+description = "Consume the selected association bound to this native Studio window and session."
+commands.allow = ["take_associated_entry"]
 
 [[permission]]
 identifier = "allow-desktop-startup-presented"

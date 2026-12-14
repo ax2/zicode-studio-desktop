@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { SettingsToggle } from "./SettingsToggle";
+import { FileAssociationSettings, type AssociationInvoke } from "./FileAssociationSettings";
 
 type Action = "status" | "install" | "remove";
 type LoginAction = "status" | "enable" | "disable";
@@ -14,8 +15,8 @@ interface MenuStatus {
   reason?: string;
 }
 
-function nativeInvoke(): Invoke | undefined {
-  return (globalThis as { __TAURI__?: { core?: { invoke?: Invoke } } }).__TAURI__?.core?.invoke;
+function nativeInvoke(): (Invoke & AssociationInvoke) | undefined {
+  return (globalThis as { __TAURI__?: { core?: { invoke?: Invoke & AssociationInvoke } } }).__TAURI__?.core?.invoke;
 }
 
 function StudioLoginStart({ invoke }: { invoke: Invoke }) {
@@ -114,7 +115,10 @@ function StudioLoginStart({ invoke }: { invoke: Invoke }) {
   );
 }
 
-export function DesktopIntegrationSettings({ invoke = nativeInvoke() }: { invoke?: Invoke }) {
+export function DesktopIntegrationSettings({
+  invoke = nativeInvoke(),
+  invokeAssociation = nativeInvoke(),
+}: { invoke?: Invoke; invokeAssociation?: AssociationInvoke }) {
   const [status, setStatus] = useState<MenuStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -174,6 +178,7 @@ export function DesktopIntegrationSettings({ invoke = nativeInvoke() }: { invoke
     <div className="settings-section" id="desktop-integration-settings">
       <div className="settings-section-title">{t("Desktop integration")}</div>
       <StudioLoginStart invoke={invoke} />
+      {invokeAssociation && <FileAssociationSettings invoke={invokeAssociation} />}
       <p>
         {t(
           "Open files in the tool center or folders in Studio from Explorer. Windows 11 may show this under Show more options.",

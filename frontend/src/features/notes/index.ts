@@ -22,6 +22,7 @@ export interface NotesAppHandle {
   setProject(project: ProjectInfo | null): void;
   openNote(notebookId: string, noteId: string): Promise<void>;
   newNote(): Promise<void>;
+  openAssociatedFile: NotesState["openAssociatedFile"];
   openWidgetShortcut: NotesState["openWidgetShortcut"];
   refreshTrayPinnedNotes(): Promise<void>;
   startCapture(): Promise<void>;
@@ -221,6 +222,9 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     },
     newNote() {
       return store.getState().newNote();
+    },
+    openAssociatedFile(file) {
+      return store.getState().openAssociatedFile(file);
     },
     startCapture() {
       return store.getState().startCapture();

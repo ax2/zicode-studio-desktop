@@ -50,6 +50,8 @@ struct ExternalNotesImportQuery {
     file_name: String,
     #[serde(default)]
     confirmed_digest: Option<String>,
+    #[serde(default)]
+    target_notebook_id: Option<String>,
 }
 
 async fn import_external_notes(
@@ -70,6 +72,16 @@ async fn import_external_notes(
     reviewed_input.update(&bytes);
     let digest = format!("{:x}", reviewed_input.finalize());
     verify_import_digest(query.confirmed_digest.as_deref(), &digest)?;
+    let supports_existing =
+        crate::notes_vault::external_import_supports_existing_notebook(&query.file_name);
+    if query.target_notebook_id.is_some()
+        && (!supports_existing || query.confirmed_digest.is_none())
+    {
+        return Err(notes_api_error(NotesError::new(
+            "invalid_parameters",
+            "Choose an existing notebook only when confirming a plain text or Markdown note",
+        )));
+    }
     let vault = state
         .notes
         .lock()
@@ -80,12 +92,32 @@ async fn import_external_notes(
         let (bundle, warnings) =
             crate::notes_vault::prepare_external_import(&query.file_name, bytes.as_ref())
                 .map_err(notes_api_error)?;
+        if let Some(target) = query.target_notebook_id {
+            let draft = bundle
+                .notebooks
+                .into_iter()
+                .next()
+                .and_then(|book| book.notes.into_iter().next())
+                .ok_or_else(notes_unavailable)?;
+            let note = vault
+                .create_note(
+                    &target,
+                    &draft.summary.title,
+                    &draft.content,
+                    draft.summary.tags,
+                    draft.summary.icon,
+                    draft.summary.source,
+                )
+                .map_err(notes_api_error)?;
+            return Ok(Json(json!({ "note": note, "warnings": warnings })));
+        }
         finish_external_import(
             vault,
             bundle,
             warnings,
             digest,
             query.confirmed_digest.is_some(),
+            supports_existing,
         )
     })
     .await
@@ -167,6 +199,7 @@ async fn import_notes_folder(
             warnings,
             digest,
             query.confirmed_digest.is_some(),
+            false,
         )
     })
     .await
@@ -192,6 +225,7 @@ fn finish_external_import(
     warnings: Vec<String>,
     digest: String,
     confirmed: bool,
+    supports_existing: bool,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     if confirmed {
         let notebooks = vault.import_all_export(bundle).map_err(notes_api_error)?;
@@ -220,10 +254,19 @@ fn finish_external_import(
             })
         })
         .collect::<Vec<_>>();
-    Ok(Json(json!({
+    let mut result = json!({
         "digest": digest, "preview": previews, "warnings": warnings,
         "duplicateStrategy": "newCopy",
-    })))
+    });
+    if supports_existing {
+        result["targetNotebooks"] = Value::Array(
+            current
+                .iter()
+                .map(|book| json!({ "id": book.id, "title": book.title }))
+                .collect(),
+        );
+    }
+    Ok(Json(result))
 }
 
 async fn import_markdown_note(

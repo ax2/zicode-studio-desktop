@@ -31,6 +31,12 @@ pub(crate) struct Document {
 impl Document {
     #[cfg_attr(debug_assertions, allow(dead_code))]
     pub(crate) fn read(path: &Path) -> Result<Self, String> {
+        let file = File::open(path).map_err(|_| "Could not open the selected PDF.")?;
+        Self::read_opened(path, file)
+    }
+
+    #[cfg_attr(debug_assertions, allow(dead_code))]
+    pub(crate) fn read_opened(path: &Path, file: File) -> Result<Self, String> {
         if !path
             .extension()
             .and_then(|value| value.to_str())
@@ -38,7 +44,6 @@ impl Document {
         {
             return Err("Choose a PDF file.".into());
         }
-        let file = File::open(path).map_err(|_| "Could not open the selected PDF.")?;
         let metadata = file
             .metadata()
             .map_err(|_| "Could not open the selected PDF.")?;

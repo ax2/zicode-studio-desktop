@@ -48,6 +48,7 @@ export interface ExternalNotesPreview {
     titleExists: boolean;
   }>;
   warnings: string[];
+  targetNotebooks?: Pick<Notebook, "id" | "title">[];
 }
 
 interface ExternalNotesSelection {
@@ -115,7 +116,13 @@ export interface NotesGatewayLike {
   exportAllBackup(sceneId: string, workspaceId: string): Promise<{ backup: unknown }>;
   importBackup(sceneId: string, workspaceId: string, backup: unknown): Promise<{ notebook: Notebook }>;
   importFolder?(sceneId: string, workspaceId: string, files: File[], confirmedDigest?: string): Promise<ExternalNotesPreview & { notebooks?: Notebook[] }>;
-  importExternal?(sceneId: string, workspaceId: string, file: File, confirmedDigest?: string): Promise<ExternalNotesPreview & { notebooks?: Notebook[] }>;
+  importExternal?(
+    sceneId: string,
+    workspaceId: string,
+    file: File,
+    confirmedDigest?: string,
+    targetNotebookId?: string,
+  ): Promise<ExternalNotesPreview & { notebooks?: Notebook[]; note?: Note }>;
   importAllBackup(sceneId: string, workspaceId: string, backup: unknown): Promise<{ notebooks: Notebook[] }>;
   rebuild(sceneId: string, workspaceId: string, notebookId: string): Promise<{ report: { validNotes: number; invalidFiles: unknown[] } }>;
   listTrash(sceneId: string, workspaceId: string, notebookId?: string): Promise<{ trash?: TrashEntry[] }>;
@@ -283,8 +290,9 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   importBackup(): Promise<void>;
   importAllBackup(): Promise<void>;
   selectExternalImport(): Promise<void>;
+  openAssociatedFile(file: File): Promise<void>;
   selectFolderImport(): Promise<void>;
-  commitExternalImport(): Promise<void>;
+  commitExternalImport(targetNotebookId?: string): Promise<void>;
   cancelExternalImport(): void;
   downloadNote(): Promise<void>;
   copyNote(): Promise<void>;

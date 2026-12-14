@@ -26,6 +26,10 @@ mod artifact_store;
 mod automation_inventory;
 mod automation_login_start;
 mod desktop_login_start;
+mod windows_file_integration_commands;
+use windows_file_integration_commands::{desktop_file_association, desktop_open_default_apps};
+#[cfg(windows)]
+mod windows_file_integration;
 use desktop_login_start::desktop_login_start;
 #[cfg(windows)]
 mod windows_startup;
@@ -109,9 +113,10 @@ use desktop_tray::pinned_notes::set_desktop_pinned_notes;
 #[cfg(not(windows))]
 use desktop_tray::set_desktop_pinned_notes;
 use desktop_tray::set_desktop_tray_locale;
-use explorer_entry::{desktop_entry_mode, take_notes_widget_action};
+use explorer_entry::{desktop_entry_mode, take_associated_entry, take_notes_widget_action};
 mod desktop_tools;
 use desktop_tools::open_desktop_tool_center;
+mod associated_entry;
 mod document_import;
 mod e2ee;
 mod explorer_entry;
@@ -735,7 +740,18 @@ fn main() {
         }
     };
     if let Some(action) = explorer_action {
-        match explorer_menu::execute(action) {
+        let menu_result = explorer_menu::execute(action);
+        #[cfg(windows)]
+        if action == explorer_entry::MenuAction::RemoveCurrent && !desktop_profile::is_isolated() {
+            if let Err(error) = windows_file_integration::remove_current() {
+                eprintln!("[file-integration] {error}");
+                if let Err(error) = menu_result {
+                    eprintln!("[explorer-menu] {error}");
+                }
+                std::process::exit(2);
+            }
+        }
+        match menu_result {
             Ok(status) => {
                 println!("{status}");
                 return;
@@ -775,6 +791,8 @@ fn main() {
             mail_gmail,
             clipboard_translation,
             desktop_explorer_menu,
+            desktop_file_association,
+            desktop_open_default_apps,
             desktop_login_start,
             select_project_resource_file,
             select_result_text_export,
@@ -811,6 +829,7 @@ fn main() {
             desktop_entry_mode,
             desktop_startup_presented,
             take_notes_widget_action,
+            take_associated_entry,
             open_folder_as_workspace,
             select_developer_plugin_package,
             install_previewed_developer_plugin,

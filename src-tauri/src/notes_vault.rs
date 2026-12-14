@@ -40,7 +40,10 @@ mod folder_import;
 mod folder_links;
 pub(crate) use folder_import::{prepare as prepare_folder_import, MAX_FOLDER_BYTES, MAX_FOLDER_FILES};
 mod portable_import;
-pub(crate) use portable_import::prepare as prepare_external_import;
+pub(crate) use portable_import::{
+    prepare as prepare_external_import,
+    supports_existing_notebook as external_import_supports_existing_notebook,
+};
 mod import_references;
 mod import_transaction;
 mod knowledge;

@@ -32,6 +32,12 @@ pub(crate) use engine::native_downloads::files::filename as download_filename;
 #[cfg(windows)]
 mod policy;
 #[cfg(windows)]
+pub(crate) fn associated_web_url(value: &str) -> Option<String> {
+    let url = reqwest::Url::parse(value).ok()?;
+    (matches!(url.scheme(), "http" | "https") && policy::BrowserPolicy::public_web().permits(url.as_str()))
+        .then(|| url.into())
+}
+#[cfg(windows)]
 mod runtime;
 #[cfg(windows)]
 mod content_world;
@@ -85,6 +91,7 @@ pub enum Request {
     },
     Status,
     OpenLocalPdf { tab: String },
+    OpenAssociatedPdf { tab: String },
     Fullscreen { enabled: Option<bool> },
     Downloads { before: Option<i64>, query: Option<String> },
     DownloadSave { id: String },
@@ -210,11 +217,25 @@ pub(crate) async fn browser_control(
     {
         let mut local_pdf = None;
         let request = match request {
-            Request::OpenLocalPdf { tab } => {
+            request @ (Request::OpenLocalPdf { .. } | Request::OpenAssociatedPdf { .. }) => {
+                let (tab, associated) = match request {
+                    Request::OpenLocalPdf { tab } => (tab, None),
+                    Request::OpenAssociatedPdf { tab } => {
+                        let Some(crate::associated_entry::Association::Pdf(path)) =
+                            crate::explorer_entry::take_associated(&window, "pdf")?
+                        else { return Ok(Value::Null); };
+                        (tab, Some(path))
+                    }
+                    _ => unreachable!(),
+                };
                 if uuid::Uuid::parse_str(&tab).is_err() { return Err("Invalid browser tab identity".into()); }
                 use tauri_plugin_dialog::DialogExt;
                 let parent = window.clone();
                 let document = tauri::async_runtime::spawn_blocking(move || {
+                    if let Some(path) = associated {
+                        let file = crate::associated_entry::open_verified(&path)?;
+                        return engine::local_pdf::Document::read_opened(&path, file).map(Some);
+                    }
                     let selected = parent.dialog().file().set_parent(&parent).add_filter("PDF", &["pdf"]).blocking_pick_file();
                     selected.map(|file| {
                         let path = file.into_path().map_err(|_| "Choose a PDF file.")?;
