@@ -53,6 +53,8 @@ function Wait-NotesCandidateEndpoints($Run, $Candidate, [IntPtr]$Desktop, [strin
   $owned = $null
   $observed = [ordered]@{ host=$false; window=$false; debugPortFile=$false; debugger=$false }
   $Record.startupObserved = $observed
+  $ownership = [ordered]@{state="not-checked"; listenerCount=0; ownedListenerCount=0}
+  $Record.debuggerOwnership = $ownership
   try {
     $deadline = [DateTime]::UtcNow.AddSeconds(45)
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -72,13 +74,12 @@ function Wait-NotesCandidateEndpoints($Run, $Candidate, [IntPtr]$Desktop, [strin
       $portFile = Join-Path $Profile 'data/webview/EBWebView/DevToolsActivePort'
       $observed.debugPortFile = $observed.debugPortFile -or (Test-Path -LiteralPath $portFile -PathType Leaf)
       if ($origin -and $windows.Count) {
-        $debugger = Find-InstalledWebViewDebugger $Profile
+        $debugger = Find-InstalledWebViewDebugger $Profile -Observation $ownership -OwnsProcess {
+          param([uint32]$ProcessId)
+          $Run.OwnsProcess($ProcessId)
+        }
         $observed.debugger = $observed.debugger -or [bool]$debugger
         if ($debugger) {
-          $debugListeners = @(Get-NetTCPConnection -State Listen -LocalPort $debugger.Port)
-          if (!$debugListeners.Count -or ($debugListeners | Where-Object { !$Run.OwnsProcess([uint32]$_.OwningProcess) })) {
-            throw 'The debugger is not one of the owned candidate processes'
-          }
           return @{ Host=$origin; Debugger=$debugger }
         }
       }

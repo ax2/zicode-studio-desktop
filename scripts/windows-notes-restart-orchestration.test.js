@@ -142,6 +142,95 @@ $client.Dispose()
   }
 }, 15_000);
 
+it.skipIf(process.platform !== "win32")("binds debugger profile and Job to one listener sample and rejects foreign rows", async () => {
+  const root = await mkdtemp(join(tmpdir(), "studio-notes-owned-debug-"));
+  try {
+    const result = await run(`
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+Add-Type -TypeDefinition 'public static class Issue64Gui {
+  public static uint WaitForSingleObject(System.IntPtr h, uint t) { return 258; }
+  public static string Image(System.IntPtr h) { return "candidate"; }
+  public static System.IntPtr[] Windows(System.IntPtr desktop, uint pid) { return new [] { new System.IntPtr(1) }; }
+}'
+foreach ($spec in @(
+  @{path=${literal(scriptPath("./verify-windows-installed-startup.ps1"))};name='Find-InstalledWebViewDebugger'},
+  @{path=${literal(scriptPath("./windows-notes-restart-platform.ps1"))};name='Wait-NotesCandidateEndpoints'}
+)) {
+  $tokens=$null; $errors=$null
+  $ast=[Management.Automation.Language.Parser]::ParseFile($spec.path,[ref]$tokens,[ref]$errors)
+  if ($errors.Count) { throw 'Invalid debugger helper' }
+  $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $spec.name},$false)
+  . ([scriptblock]::Create($fn.Extent.Text))
+}
+$profile=${literal(root)}
+$webview=Join-Path $profile 'data/webview'
+$debugDir=Join-Path $webview 'EBWebView'
+[void][IO.Directory]::CreateDirectory($debugDir)
+[IO.File]::WriteAllText((Join-Path $debugDir 'DevToolsActivePort'),'12345')
+function Find-InstalledStartupHost { return [uri]'http://127.0.0.1:4321/' }
+function Start-Sleep { param([int]$Milliseconds) }
+function Get-NetTCPConnection {
+  [CmdletBinding()]
+  param([int]$LocalPort,[string]$State)
+  if ($LocalPort -ne 12345 -or $State -cne 'Listen') { throw 'Unexpected listener query' }
+  $script:reads++
+  if ($script:test -ceq 'owned' -and $script:reads -gt 1) { throw 'Debugger queried a second listener sample' }
+  if ($script:test -ceq 'empty-then-owned' -and $script:reads -eq 1) { return }
+  [pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=1001}
+  if ($script:test -ceq 'foreign-job') {
+    [pscustomobject]@{LocalAddress='::1';OwningProcess=1002}
+  }
+  if ($script:test -ceq 'non-loopback') {
+    [pscustomobject]@{LocalAddress='0.0.0.0';OwningProcess=1002}
+  }
+}
+function Get-CimInstance {
+  param([string]$ClassName,[string]$Filter)
+  if ($ClassName -cne 'Win32_Process') { throw 'Unexpected process query' }
+  if ($script:test -ceq 'missing-process-then-owned' -and $script:reads -eq 1) { return }
+  $profilePath=if ($script:test -ceq 'foreign-profile') {'C:/different/profile'} else {$webview}
+  [pscustomobject]@{Name='msedgewebview2.exe';CommandLine="--user-data-dir=$profilePath"}
+}
+$run=[pscustomobject]@{Handle=[IntPtr]::Zero;Id=$PID}
+$run | Add-Member -MemberType ScriptMethod -Name OwnsProcess -Value { param([uint32]$ProcessId) $ProcessId -eq 1001 }
+$candidate=@{Executable='candidate'}
+$client=[Net.Http.HttpClient]::new()
+try {
+  $results=@(foreach ($script:test in 'owned','empty-then-owned','missing-process-then-owned','foreign-job','foreign-profile','non-loopback') {
+    $script:reads=0
+    $record=[ordered]@{}
+    $debugger=$null
+    $errorMessage=$null
+    try {
+      $endpoints=Wait-NotesCandidateEndpoints $run $candidate ([IntPtr]::Zero) $profile $client $record
+      $debugger=$endpoints.Debugger.AbsoluteUri
+    } catch { $errorMessage=$_.Exception.Message }
+    @{case=$script:test;reads=$script:reads;debugger=$debugger;error=$errorMessage;ownership=$record.debuggerOwnership}
+  })
+  @{results=$results} | ConvertTo-Json -Depth 6 -Compress
+} finally { $client.Dispose() }
+`);
+    expect(result.results).toEqual([
+      { case: "owned", reads: 1, debugger: "http://127.0.0.1:12345/", error: null,
+        ownership: { state: "verified", listenerCount: 1, ownedListenerCount: 1 } },
+      { case: "empty-then-owned", reads: 2, debugger: "http://127.0.0.1:12345/", error: null,
+        ownership: { state: "verified", listenerCount: 1, ownedListenerCount: 1 } },
+      { case: "missing-process-then-owned", reads: 2, debugger: "http://127.0.0.1:12345/", error: null,
+        ownership: { state: "verified", listenerCount: 1, ownedListenerCount: 1 } },
+      { case: "foreign-job", reads: 1, debugger: null, error: expect.stringMatching(/outside the owned candidate Job/),
+        ownership: { state: "listener-outside-candidate-job", listenerCount: 2, ownedListenerCount: 1 } },
+      { case: "foreign-profile", reads: 1, debugger: null, error: expect.stringMatching(/different profile/),
+        ownership: { state: "different-webview-profile", listenerCount: 1, ownedListenerCount: 0 } },
+      { case: "non-loopback", reads: 1, debugger: null, error: expect.stringMatching(/not loopback-only/),
+        ownership: { state: "non-loopback-listener", listenerCount: 2, ownedListenerCount: 0 } },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 15_000);
+
+
 it.skipIf(process.platform !== "win32").each([
   ["probe", /verification failure/, true],
   ["wrong-port", /different Host port/, false],

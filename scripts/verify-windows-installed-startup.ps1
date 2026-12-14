@@ -53,27 +53,65 @@ function Get-InstalledFrontendProof([string]$PublicDirectory, [uri]$Origin, [Net
   return $hashes
 }
 
-function Find-InstalledWebViewDebugger([string]$ProfileDirectory, [string]$WebViewPath = 'data/webview') {
+function Find-InstalledWebViewDebugger(
+  [string]$ProfileDirectory,
+  [string]$WebViewPath = 'data/webview',
+  [scriptblock]$OwnsProcess,
+  [System.Collections.IDictionary]$Observation
+) {
   $webview = [IO.Path]::GetFullPath((Join-Path $ProfileDirectory $WebViewPath))
   $portFile = Join-Path $webview 'EBWebView/DevToolsActivePort'
+  if ($Observation) {
+    $Observation.state = 'awaiting-debug-port-file'
+    $Observation.listenerCount = 0
+    $Observation.ownedListenerCount = 0
+  }
   if (!(Test-Path -LiteralPath $portFile -PathType Leaf)) { return }
   if ((Get-Item -LiteralPath $portFile).Attributes -band [IO.FileAttributes]::ReparsePoint) {
     throw 'Unexpected linked Studio debug port receipt'
   }
   [int]$port = 0
-  if (![int]::TryParse((Get-Content -LiteralPath $portFile -TotalCount 1), [ref]$port) -or $port -lt 1 -or $port -gt 65535) { return }
+  if (![int]::TryParse((Get-Content -LiteralPath $portFile -TotalCount 1), [ref]$port) -or $port -lt 1 -or $port -gt 65535) {
+    if ($Observation) { $Observation.state = 'awaiting-valid-debug-port' }
+    return
+  }
+
+  # Keep address, profile and optional Job ownership checks on the same
+  # listener sample. An empty startup sample cannot authorize a debugger.
   $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
-  if (!($listeners | Where-Object LocalAddress -CEQ '127.0.0.1')) { return }
+  if ($Observation) { $Observation.listenerCount = $listeners.Count }
+  if ($listeners | Where-Object { $_.LocalAddress -cnotin '127.0.0.1','::1' }) {
+    if ($Observation) { $Observation.state = 'non-loopback-listener' }
+    throw 'Studio WebView debugger is not loopback-only'
+  }
+  if (!($listeners | Where-Object LocalAddress -CEQ '127.0.0.1')) {
+    if ($Observation) { $Observation.state = 'awaiting-ipv4-loopback-listener' }
+    return
+  }
   foreach ($listener in $listeners) {
-    if ($listener.LocalAddress -cnotin '127.0.0.1','::1') { throw 'Studio WebView debugger is not loopback-only' }
-    $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
+    $processId = [uint32]$listener.OwningProcess
+    $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$processId"
+    if (!$owner) {
+      if ($Observation) { $Observation.state = 'listener-process-unavailable' }
+      return
+    }
     if ($owner.Name -ine 'msedgewebview2.exe' -or !$owner.CommandLine -or
         !$owner.CommandLine.Contains($webview, [StringComparison]::OrdinalIgnoreCase)) {
+      if ($Observation) { $Observation.state = 'different-webview-profile' }
       throw 'Studio WebView debugger belongs to a different profile'
     }
+    if ($OwnsProcess) {
+      if (!(& $OwnsProcess $processId)) {
+        if ($Observation) { $Observation.state = 'listener-outside-candidate-job' }
+        throw 'The Studio WebView debugger listener is outside the owned candidate Job'
+      }
+      if ($Observation) { $Observation.ownedListenerCount++ }
+    }
   }
+  if ($Observation) { $Observation.state = 'verified' }
   return [uri]"http://127.0.0.1:$port/"
 }
+
 
 if (!$CheckFrontend) { Add-Type -AssemblyName UIAutomationClient }
 $exe = (Get-Item -LiteralPath $Executable).FullName
