@@ -59,7 +59,7 @@ export function createNoteTransfers({
   }
 
   async function importBackup(all: boolean, scope: NotesOperationScope) {
-    const file = await chooseFile(".json");
+    const file = await chooseFile(".zicode-notes,.json");
     if (!file || !scope.isCurrent()) return;
     if (!file.size || file.size > 70 * 1024 * 1024)
       throw new Error(t("Notes backup exceeds the 70 MiB limit"));
@@ -80,11 +80,9 @@ export function createNoteTransfers({
       notify(t(all ? "All notebooks backup imported" : "Notes backup imported"));
   }
 
-  async function selectExternal(scope: NotesOperationScope) {
-    if (!gateway.importExternal) return;
+  async function previewExternal(scope: NotesOperationScope, file: File) {
+    if (!gateway.importExternal || !scope.isCurrent()) return;
     set({ externalImport: null });
-    const file = await chooseFile(".jex,.enex,.html,.htm,.txt,.md,.markdown");
-    if (!file || !scope.isCurrent()) return;
     if (!file.size || file.size > 70 * 1024 * 1024)
       throw new Error(t("Import file must be between 1 byte and 70 MiB"));
     const report = await gateway.importExternal(scope.sceneId, scope.workspaceId, file);
@@ -136,11 +134,11 @@ export function createNoteTransfers({
     let filename: string;
     if (all) {
       response = await gateway.exportAllBackup(scope.sceneId, scope.workspaceId);
-      filename = `zicode-notes-all-${scope.workspaceId.slice(0, 8)}.json`;
+      filename = `zicode-notes-all-${scope.workspaceId.slice(0, 8)}.zicode-notes`;
     } else {
       if (!notebook) return;
       response = await gateway.exportBackup(scope.sceneId, scope.workspaceId, notebook.id);
-      filename = `${safeFileName(notebook.title)}.zicode-notes.json`;
+      filename = `${safeFileName(notebook.title)}.zicode-notes`;
     }
     if (!scope.isCurrent()) return;
     if (get().dirty || editorFingerprint(get()) !== editor)
@@ -161,7 +159,11 @@ export function createNoteTransfers({
   }
 
   return {
-    selectExternalImport: () => run(selectExternal),
+    selectExternalImport: () => run(async (scope) => {
+      const file = await chooseFile(".jex,.enex,.html,.htm,.txt,.md,.markdown,.zicode-notes");
+      if (file) await previewExternal(scope, file);
+    }),
+    openAssociatedFile: (file: File) => run((scope) => previewExternal(scope, file)),
     selectFolderImport: () => run(selectFolder),
     commitExternalImport: () => run(commitExternal),
     cancelExternalImport: () => set({ externalImport: null }),

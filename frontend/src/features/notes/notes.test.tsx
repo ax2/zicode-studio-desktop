@@ -1,5 +1,5 @@
 import { referenceKey } from "./shortcut-repository";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
 import { notifyNotesSyncLocalChange } from "../../shared/notes-sync-refresh";
@@ -2295,7 +2295,7 @@ describe("notes store", () => {
     await store.getState().exportBackup();
     expect(downloadFile).toHaveBeenCalledOnce();
     const [fileName, content] = downloadFile.mock.calls[0];
-    expect(fileName).toBe("Projects.zicode-notes.json");
+    expect(fileName).toBe("Projects.zicode-notes");
     expect(JSON.parse(content)).toMatchObject({ schemaVersion: 1 });
   });
 
@@ -2314,7 +2314,7 @@ describe("notes store", () => {
     expect(exportAllBackup).toHaveBeenCalledWith("programming", "ws-1");
     expect(downloadFile).toHaveBeenCalledOnce();
     const [fileName, content] = downloadFile.mock.calls[0];
-    expect(fileName).toBe("zicode-notes-all-ws-1.json");
+    expect(fileName).toBe("zicode-notes-all-ws-1.zicode-notes");
     expect(JSON.parse(content).notebooks).toHaveLength(1);
   });
 
@@ -2412,6 +2412,27 @@ describe("notes store", () => {
     expect(store.getState().externalImport).toBeNull();
   });
 
+
+  it("shows an Explorer file in the Notes content and imports only on confirmation", async () => {
+    const file = new File(["test backup"], "项目资料.zicode-notes");
+    const report = {
+      digest: "associated-digest",
+      preview: [{ id: "source", title: "项目资料 (Imported)", noteCount: 1, attachmentCount: 0, titleExists: false }],
+      warnings: [],
+    };
+    const importExternal = vi.fn(async () => report);
+    const store = storeWithGateway({ importExternal });
+    await store.getState().load();
+    const view = render(<NotesContent store={store} />);
+    await act(() => store.getState().openAssociatedFile(file));
+    const preview = view.getByRole("region", { name: t("Notes import preview") });
+    expect(preview.textContent).toContain(file.name);
+    expect(importExternal).toHaveBeenCalledExactlyOnceWith("programming", "ws-1", file);
+
+    fireEvent.click(within(preview).getByRole("button", { name: t("Import the selected notes") }));
+    await waitFor(() => expect(store.getState().externalImport).toBeNull());
+    expect(importExternal).toHaveBeenLastCalledWith("programming", "ws-1", file, report.digest);
+  });
 
   it("previews a Markdown directory and confirms the same upload", async () => {
     const index = new File(["[[子目录/目标]]"], "首页.md");

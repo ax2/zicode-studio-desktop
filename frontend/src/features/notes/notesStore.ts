@@ -283,6 +283,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   importBackup(): Promise<void>;
   importAllBackup(): Promise<void>;
   selectExternalImport(): Promise<void>;
+  openAssociatedFile(file: File): Promise<void>;
   selectFolderImport(): Promise<void>;
   commitExternalImport(): Promise<void>;
   cancelExternalImport(): void;

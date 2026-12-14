@@ -32,7 +32,7 @@ import {
   wrapMarkdownSelection,
 } from "../../shared/markdownFormatting";
 import { Select } from "../../shared/Select";
-import { NoteTransferActions } from "./NoteTransferActions";
+import { NotesImportPreview, NoteTransferActions } from "./NoteTransferActions";
 import {
   allTagSuggestions,
   buildChildrenByParent,
@@ -819,7 +819,9 @@ function NotesContentBody({ store }: { store: NotesStore }) {
   const sourceOnly = store((state) => state.sourceOnly);
   const query = store((state) => state.query);
   const snapshot = store((state) => state.snapshot);
+  const hasImportPreview = store((state) => state.externalImport !== null);
 
+  if (hasImportPreview) return <NotesImportPreview store={store} />;
   if (mode === "new-notebook") return <NotebookForm store={store} />;
   if (mode === "capture") return <CaptureForm store={store} TagEditor={TagEditor} />;
   if (mode === "trash") return <TrashView store={store} />;

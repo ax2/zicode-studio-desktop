@@ -15,11 +15,63 @@ pub(crate) fn prepare(
         "jex" => super::jex_import::prepare(bytes),
         "enex" => super::enex::prepare(file_name, bytes),
         "html" | "htm" | "txt" | "md" | "markdown" => single(file_name, bytes, &extension),
+        "zicode-notes" => studio_backup(bytes),
+        "json" if is_legacy_backup(file_name) => studio_backup(bytes),
         _ => Err(NotesError::new(
             "invalid_parameters",
             "Unsupported Notes import format",
         )),
     }
+}
+
+fn is_legacy_backup(file_name: &str) -> bool {
+    let name = file_name.to_ascii_lowercase();
+    name.ends_with(".zicode-notes.json")
+        || (name.starts_with("zicode-notes-all-") && name.ends_with(".json"))
+}
+
+fn studio_backup(bytes: &[u8]) -> Result<(VaultExportBundle, Vec<String>), NotesError> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Backup {
+        Notebook(VaultExport),
+        Workspace(WorkspaceBackup),
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct WorkspaceBackup {
+        schema_version: u32,
+        notebooks: Vec<VaultExport>,
+    }
+
+    let backup = serde_json::from_slice::<Backup>(bytes)
+        .map_err(|_| NotesError::new("invalid_parameters", "Invalid ZiCode Notes backup"))?;
+    let bundle = match backup {
+        Backup::Notebook(mut export) => {
+            export.notebook.parent_id = None;
+            VaultExportBundle {
+                schema_version: 1,
+                notebooks: vec![export],
+            }
+        }
+        Backup::Workspace(backup) => VaultExportBundle {
+            schema_version: backup.schema_version,
+            notebooks: backup.notebooks,
+        },
+    };
+    if bundle.schema_version != 1
+        || bundle
+            .notebooks
+            .iter()
+            .any(|book| book.schema_version != VAULT_SCHEMA_VERSION)
+    {
+        return Err(NotesError::new(
+            "invalid_parameters",
+            "Unsupported Notes backup schema version",
+        ));
+    }
+    Ok((bundle, Vec::new()))
 }
 
 fn single(
@@ -121,6 +173,26 @@ fn decode_text(bytes: &[u8]) -> Result<Cow<'_, str>, NotesError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_studio_exports_without_claiming_generic_json() {
+        let (mut bundle, _) = prepare("笔记.txt", b"content").unwrap();
+        let export = &mut bundle.notebooks[0];
+        export.notebook.parent_id = Some("unexported-parent".into());
+        let single = serde_json::to_vec(export).unwrap();
+        let (restored, _) = prepare("笔记.ZICODE-NOTES", &single).unwrap();
+        assert_eq!(restored.notebooks[0].notebook.parent_id, None);
+        assert_eq!(restored.notebooks[0].notes[0].content, "content");
+        assert!(prepare("笔记.zicode-notes.json", &single).is_ok());
+        assert!(prepare("unrelated.json", &single).is_err());
+        assert!(prepare("invalid.zicode-notes", br#"{"schemaVersion":1}"#).is_err());
+        let workspace = serde_json::to_vec(&bundle).unwrap();
+        let (restored, _) = prepare("zicode-notes-all-1234.json", &workspace).unwrap();
+        assert_eq!(
+            restored.notebooks[0].notebook.parent_id.as_deref(),
+            Some("unexported-parent")
+        );
+    }
 
     #[test]
     fn imports_plain_text_as_literal_note_content() {
