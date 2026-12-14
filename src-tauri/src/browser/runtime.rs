@@ -10,7 +10,7 @@ use super::{
     Request, Viewport,
 };
 use serde_json::{json, Value};
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{cell::{Cell, RefCell}, collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tauri::{Emitter, Manager, WebviewWindow};
 use tokio::sync::{oneshot, watch};
 struct WindowBrowser {
@@ -20,6 +20,8 @@ struct WindowBrowser {
 thread_local! { static WINDOWS: super::lifecycle::WindowRegistry<WindowBrowser> = super::lifecycle::WindowRegistry::default(); }
 thread_local! { static REVISIONS: RefCell<HashMap<String,u64>> = RefCell::new(HashMap::new()); }
 thread_local! { static CREATE_OWNERS: RefCell<HashMap<String, watch::Sender<()>>> = RefCell::default(); }
+thread_local! { static SHUTTING_DOWN: Cell<bool> = const { Cell::new(false) }; }
+
 fn accept_revision(owner: &str, next: u64) -> Result<(), String> {
     REVISIONS.with(|slot| {
         let mut revisions = slot.borrow_mut();
@@ -120,6 +122,9 @@ enum CreateStep {
 
 impl CreateRequest {
     fn dispatch(mut self, window: &WebviewWindow) -> CreateStep {
+        if SHUTTING_DOWN.with(Cell::get) {
+            return CreateStep::Complete(Err("Browser is shutting down".into()));
+        }
         let owner = self.owner.get_or_insert_with(|| create_owner(window.label()));
         if let Err(error) = crate::require_workspace_window(window) {
             return CreateStep::Complete(Err(error));
@@ -202,6 +207,9 @@ pub(super) fn execute_with_local_pdf(
     request: Request,
     local_pdf: Option<super::engine::local_pdf::Document>,
 ) -> Result<Value, String> {
+    if SHUTTING_DOWN.with(Cell::get) {
+        return Err("Browser is shutting down".into());
+    }
     if let Request::Fullscreen { enabled } = request { return super::window_controls::fullscreen(window, enabled); }
     WINDOWS.with(|slot| slot.with_mut(|windows| {
         if matches!(&request, Request::Status) {
@@ -461,10 +469,17 @@ pub(super) fn execute_with_local_pdf(
 pub(super) fn save_download(window: &WebviewWindow, id: &str, path: &std::path::Path) -> Result<(), String> {
     WINDOWS.with(|slot| slot.with_mut(|windows| windows.get(window.label()).ok_or("Browser unavailable".to_owned())?.engine.downloads.save(id,path)))
 }
-pub(super) fn shutdown_downloads() {
-    // Clone managers, release registry borrow before native cancellation can pump callbacks.
-    let managers = WINDOWS.with(|slot| slot.with_mut(|windows| Ok(windows.values().map(|browser| browser.engine.downloads.clone()).collect::<Vec<_>>())));
-    if let Ok(managers) = managers { for manager in managers { manager.cancel_all(); } }
+pub(super) fn shutdown() -> Result<(), String> {
+    SHUTTING_DOWN.with(|state| state.set(true));
+    CREATE_OWNERS.with(|owners| owners.borrow_mut().clear());
+    let browsers = WINDOWS.with(|registry| {
+        registry.with_mut(|windows| Ok(std::mem::take(windows)))
+    })?;
+    // Engine destruction retires callbacks, cancels downloads and closes controllers.
+    // Release the profile's COM observers while the UI thread still pumps messages.
+    drop(browsers);
+    native_profile_lifecycle::shutdown();
+    Ok(())
 }
 pub(super) fn site_settings(
     window: &WebviewWindow, tab: &str, expected_origin: &str, expected_document_revision: &str, action: super::SiteAction,

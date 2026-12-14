@@ -387,8 +387,10 @@ pub(crate) async fn browser_control(
     }
 }
 #[cfg(windows)]
-pub(crate) fn shutdown_downloads() {
-    runtime::shutdown_downloads();
+pub(crate) fn shutdown() {
+    if let Err(error) = runtime::shutdown() {
+        log::warn!("[browser-shutdown] {error}");
+    }
     if let Err(error) = download_journal::flush() { log::warn!("[browser-downloads] {error}"); }
 }
 pub(crate) fn forget_window(label: &str) {

@@ -1149,7 +1149,7 @@ fn main() {
                 #[cfg(windows)]
                 desktop_clipboard_translation::shutdown(app_handle);
                 #[cfg(windows)]
-                browser::shutdown_downloads();
+                browser::shutdown();
                 if let Err(error) = browser::history_worker::flush() { log::warn!("[browser-history] {error}"); }
 
                 if let Some(host) = app_handle.try_state::<HostServer>() {
