@@ -2,6 +2,10 @@ import { t } from "../../shared/i18n";
 
 export function notesImportError(error: Error): Error | null {
   const code = (error as Error & { code?: string }).code;
+  if (code === "invalid_parameters" &&
+      error.message === "The selected files or existing notes changed after preview. Preview the import again.") {
+    return new Error(t("The selected files or existing notes changed after preview. Preview the import again."));
+  }
   if (code === "notes_storage_busy")
     return new Error(t("Another process is using this Notes workspace. Try again shortly."));
   if (code === "import_recovery_required")

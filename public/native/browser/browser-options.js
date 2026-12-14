@@ -1,6 +1,7 @@
 import { t } from "../../i18n.js";
 
 import { decorateBrowserCommands } from "./browser-menu-icons.js";
+import { setupRecentBrowserWindows } from "./browser-recent-windows.js";
 
 export function createBrowserOptions(startup, selectAll, { reopen = () => {}, canReopen = () => false, windows, bookmarks, downloads, history, siteSettings, searchTabs, pageControls, find, fullscreen, searchSettings, pin, reader, openLocalPdf, translateSelection, screenshot, savePdf, print, developerTools, userAgentSettings, proxySettings, profileBackup, profileSync, startupBackup, websiteShortcuts } = {}) {
   const menu = document.createElement("details"); menu.className = "browser-options";
@@ -109,10 +110,10 @@ export function createBrowserOptions(startup, selectAll, { reopen = () => {}, ca
     const privacy=document.createElement("p");privacy.className="browser-private-notice";
     privacy.textContent=t("Private tabs, browsing history and site data are discarded when this window closes. Files you choose to save are kept.");
     tabs.append(privacy);
-    const reopenWindow = addWindowButton("Reopen closed window", "reopen");
-    reopenWindow.disabled = true;
-    menu.addEventListener("toggle", async () => {
-      if (menu.open) reopenWindow.disabled = !await windows("canReopen");
+    setupRecentBrowserWindows(menu, tabs, {
+      available: () => !menu.closest("[data-private-browser]"),
+      list: () => windows("closed"),
+      reopen: windowId => windows("reopen", windowId),
     });
   }
   if (pageControls) { page.append(pageControls.element); menu.addEventListener("toggle", () => { if (menu.open) void pageControls.refresh(); }); }

@@ -42,6 +42,30 @@ struct ImportMarkdownRequest {
     markdown: String,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum DuplicateStrategy {
+    #[default]
+    NewCopy,
+    Skip,
+}
+
+impl DuplicateStrategy {
+    fn review(
+        self,
+        enabled: bool,
+        confirmed: bool,
+    ) -> Result<Option<Self>, (StatusCode, Json<Value>)> {
+        if self == Self::Skip && (!enabled || !confirmed) {
+            return Err(notes_api_error(NotesError::new(
+                "invalid_parameters",
+                "Preview the JEX file or Markdown folder before skipping conflicting notes",
+            )));
+        }
+        Ok(enabled.then_some(self))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ExternalNotesImportQuery {
@@ -50,6 +74,8 @@ struct ExternalNotesImportQuery {
     file_name: String,
     #[serde(default)]
     confirmed_digest: Option<String>,
+    #[serde(default)]
+    duplicate_strategy: DuplicateStrategy,
     #[serde(default)]
     target_notebook_id: Option<String>,
 }
@@ -71,7 +97,13 @@ async fn import_external_notes(
     reviewed_input.update([0]);
     reviewed_input.update(&bytes);
     let digest = format!("{:x}", reviewed_input.finalize());
-    verify_import_digest(query.confirmed_digest.as_deref(), &digest)?;
+    let review = query.duplicate_strategy.review(
+        query.file_name.to_ascii_lowercase().ends_with(".jex"),
+        query.confirmed_digest.is_some(),
+    )?;
+    if review.is_none() {
+        verify_import_digest(query.confirmed_digest.as_deref(), &digest)?;
+    }
     let supports_existing =
         crate::notes_vault::external_import_supports_existing_notebook(&query.file_name);
     if query.target_notebook_id.is_some()
@@ -116,8 +148,9 @@ async fn import_external_notes(
             bundle,
             warnings,
             digest,
-            query.confirmed_digest.is_some(),
+            query.confirmed_digest.as_deref(),
             supports_existing,
+            review,
         )
     })
     .await
@@ -131,6 +164,8 @@ struct FolderNotesImportQuery {
     scope: ExportAllNotesQuery,
     #[serde(default)]
     confirmed_digest: Option<String>,
+    #[serde(default)]
+    duplicate_strategy: DuplicateStrategy,
 }
 
 async fn import_notes_folder(
@@ -190,7 +225,9 @@ async fn import_notes_folder(
             hash.update(bytes);
         }
         let digest = format!("{:x}", hash.finalize());
-        verify_import_digest(query.confirmed_digest.as_deref(), &digest)?;
+        let review = query
+            .duplicate_strategy
+            .review(true, query.confirmed_digest.is_some())?;
         let (bundle, warnings) =
             crate::notes_vault::prepare_folder_import(files).map_err(notes_api_error)?;
         finish_external_import(
@@ -198,8 +235,9 @@ async fn import_notes_folder(
             bundle,
             warnings,
             digest,
-            query.confirmed_digest.is_some(),
+            query.confirmed_digest.as_deref(),
             false,
+            review,
         )
     })
     .await
@@ -221,17 +259,44 @@ fn verify_import_digest(
 
 fn finish_external_import(
     vault: NotesVault,
-    bundle: crate::notes_vault::VaultExportBundle,
+    mut bundle: crate::notes_vault::VaultExportBundle,
     warnings: Vec<String>,
-    digest: String,
-    confirmed: bool,
+    mut digest: String,
+    confirmed: Option<&str>,
     supports_existing: bool,
+    strategy: Option<DuplicateStrategy>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if confirmed {
+    let mut review = strategy
+        .map(|_| vault.review_external_import(&bundle))
+        .transpose()
+        .map_err(notes_api_error)?;
+    if let Some(review) = &review {
+        digest = review.digest(&digest, &bundle);
+    }
+    if strategy.is_some() && confirmed.is_some_and(|value| value != digest) {
+        return Err(notes_api_error(NotesError::new(
+            "invalid_parameters",
+            "The selected files or existing notes changed after preview. Preview the import again.",
+        )));
+    }
+    verify_import_digest(confirmed, &digest)?;
+    if confirmed.is_some() {
+        let skipped = if strategy == Some(DuplicateStrategy::Skip) {
+            let review = review.take().ok_or_else(notes_unavailable)?;
+            if review.incomplete {
+                return Err(notes_api_error(NotesError::new(
+                    "invalid_parameters",
+                    "The duplicate scan is incomplete. Import copies or narrow the import.",
+                )));
+            }
+            review.apply(&mut bundle)
+        } else {
+            0
+        };
         let notebooks = vault.import_all_export(bundle).map_err(notes_api_error)?;
-        return Ok(Json(
-            json!({ "notebooks": notebooks, "warnings": warnings }),
-        ));
+        return Ok(Json(json!({
+            "notebooks": notebooks, "warnings": warnings, "skippedNotes": skipped,
+        })));
     }
     let current = vault.list_notebooks().map_err(notes_api_error)?;
     let previews = bundle
@@ -251,6 +316,7 @@ fn finish_external_import(
                 "title": title,
                 "noteCount": book.notes.len(),
                 "attachmentCount": book.attachments.len(),
+                "conflicts": review.as_ref().and_then(|review| review.conflicts.get(&book.notebook.id)),
             })
         })
         .collect::<Vec<_>>();
@@ -258,6 +324,9 @@ fn finish_external_import(
         "digest": digest, "preview": previews, "warnings": warnings,
         "duplicateStrategy": "newCopy",
     });
+    if let Some(review) = &review {
+        result["duplicateReviewIncomplete"] = json!(review.incomplete);
+    }
     if supports_existing {
         result["targetNotebooks"] = Value::Array(
             current

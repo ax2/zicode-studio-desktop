@@ -2435,6 +2435,47 @@ describe("notes store", () => {
     expect(importExternal).toHaveBeenLastCalledWith("programming", "ws-1", file, report.digest, undefined);
   });
 
+  it("shows both conflict reasons before sending explicit skip or copy", async () => {
+    const file = new File(["archive"], "library.jex");
+    const report = {
+      digest: "reviewed-conflicts",
+      preview: [{
+        id: "source", title: "迁移 (Imported)", noteCount: 2, attachmentCount: 1, titleExists: true,
+        conflicts: [
+          { title: "同名", sameTitle: true, sameContent: false, existingNotebook: "迁移", existingTitle: "同名" },
+          { title: "同内容", sameTitle: false, sameContent: true, existingNotebook: "迁移", existingTitle: "原件" },
+        ],
+      }],
+      warnings: [],
+    };
+    const importExternal = vi.fn(async () => ({ ...report, notebooks: [], skippedNotes: 2 }));
+    const store = storeWithGateway({ importExternal });
+    await store.getState().load();
+    const view = render(<NotesContent store={store} />);
+    const open = () => act(() => store.getState().openAssociatedFile(file));
+    const preview = () => view.getByRole("region", { name: t("Notes import preview") });
+    const click = (key: string) => fireEvent.click(within(preview()).getByRole("button", { name: t(key) }));
+
+    await open();
+    expect(preview().textContent).toContain(t("Same note title in this notebook"));
+    expect(preview().textContent).toContain(t("Same content and linked attachments"));
+    expect(preview().textContent).toContain("迁移 / 原件");
+    click("Cancel");
+    expect(store.getState().externalImport).toBeNull();
+    expect(importExternal).toHaveBeenCalledExactlyOnceWith("programming", "ws-1", file);
+
+    await open();
+    click("Skip conflicting notes");
+    await waitFor(() => expect(store.getState().externalImport).toBeNull());
+    expect(importExternal).toHaveBeenLastCalledWith("programming", "ws-1", file, report.digest, undefined, "skip");
+
+    await open();
+    click("Import new copies");
+    await waitFor(() => expect(store.getState().externalImport).toBeNull());
+    expect(importExternal).toHaveBeenLastCalledWith("programming", "ws-1", file, report.digest, undefined);
+  });
+
+
   it("selects an existing notebook for a text file only during explicit confirmation", async () => {
     const file = new File(["hello"], "project notes.Markdown");
     const report = {

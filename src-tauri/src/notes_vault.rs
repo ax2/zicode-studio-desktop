@@ -44,6 +44,7 @@ pub(crate) use portable_import::{
     prepare as prepare_external_import,
     supports_existing_notebook as external_import_supports_existing_notebook,
 };
+mod import_review;
 mod import_references;
 mod import_transaction;
 mod knowledge;

@@ -41,6 +41,7 @@ pub struct Session {
 pub struct State {
     pub profile_name: Option<String>,
     pub private: bool,
+    pub reopening_window: bool,
     pub vertical_tabs: bool,
     pub search_engine: SearchEngine,
     pub custom_search_template: Option<String>,
@@ -57,6 +58,7 @@ mod pins;
 mod groups;
 #[path = "store_windows.rs"]
 mod windows;
+pub(crate) use windows::ClosedWindow;
 #[path = "store_profiles.rs"]
 pub(crate) mod profiles;
 #[path = "bookmarks.rs"]
@@ -250,6 +252,7 @@ impl Store {
         let (search_engine, vertical_tabs) = self.effective_profile_preferences(Some(&profile_id))?;
         Ok(State {
             profile_name:named.map(|p|p.name),private:crate::browser_windows::private(owner),
+            reopening_window: self.is_closed_browser_window(owner)?,
             vertical_tabs,
             search_engine,
             custom_search_template: self.custom_search_template(&profile_id)?,
