@@ -97,6 +97,19 @@ fn saves_approved_attachment() {
         b"Local attachment\n".to_vec(),
         true,
     );
+    let original = root.path().join("document.txt");
+    let moved = root.path().join("moved.txt");
+    let other = root.path().join("other.txt");
+    fs::write(&other, b"unchanged").unwrap();
+    let check = crate::browser::download_reveal::checked_shell_path;
+    assert!(check(&original).is_ok());
+    fs::rename(&original, &moved).unwrap();
+    assert!(check(&original).is_err());
+    assert!(check(&other).is_ok());
+    fs::rename(&moved, &original).unwrap();
+    assert!(check(&original).is_ok());
+    assert_eq!(fs::read(original).unwrap(), b"Local attachment\n");
+    assert_eq!(fs::read(other).unwrap(), b"unchanged");
 }
 
 #[test]
