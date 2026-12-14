@@ -7,9 +7,15 @@
 //! automatically on startup (at most once per day per workspace); retention
 //! keeps the newest backups per workspace.
 
+mod metadata;
 mod restore_request;
 mod restore_transaction;
 mod snapshot_tree;
+use metadata::{
+    has_restorable_metadata, has_valid_backup_structure, not_future_dated, BACKUP_APPS,
+    CURRENT_BACKUP_FORMAT,
+};
+pub use metadata::{RestoreReport, WorkspaceBackup};
 use snapshot_tree::{
     checksum_and_size_apps, checksum_apps, copy_tree, is_plain_directory_metadata, is_reparse_point,
 };
@@ -18,64 +24,12 @@ pub(crate) use restore_request::{RestoreOutcome, RestoreRequest};
 #[cfg(test)]
 mod test_support;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const MAX_BACKUPS_PER_WORKSPACE: usize = 7;
 const BACKUP_INTERVAL_SECS: u64 = 24 * 60 * 60;
-const CURRENT_BACKUP_FORMAT: u8 = 2;
-const BACKUP_APPS: &[&str] = &[
-    "sessions",
-    "notes",
-    "artifacts",
-    "tasks",
-    "automation",
-    "finance",
-    "idphoto",
-    "imagetools",
-    "clipboard",
-    "habits",
-    "watch",
-];
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceBackup {
-    #[serde(default = "legacy_backup_format")]
-    pub format_version: u8,
-    pub id: String,
-    pub workspace_id: String,
-    pub workspace_root: String,
-    pub created_at: String,
-    pub size_bytes: u64,
-    pub apps: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content_sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub damaged: bool,
-}
-
-fn legacy_backup_format() -> u8 {
-    1
-}
-
-fn is_false(value: &bool) -> bool {
-    !value
-}
-
-fn has_valid_backup_structure(backup: &WorkspaceBackup) -> bool {
-    if chrono::DateTime::parse_from_rfc3339(&backup.created_at).is_err()
-        || backup.apps.is_empty()
-        || backup.apps.len() > BACKUP_APPS.len()
-    {
-        return false;
-    }
-    backup.apps.iter().enumerate().all(|(index, app)| {
-        BACKUP_APPS.contains(&app.as_str()) && !backup.apps[..index].contains(app)
-    })
-}
-
 fn backup_entries_match(directory: &Path, backup: &WorkspaceBackup) -> bool {
     BACKUP_APPS.iter().all(|app| {
         let declared = backup.apps.iter().any(|entry| entry.as_str() == *app);
@@ -85,30 +39,6 @@ fn backup_entries_match(directory: &Path, backup: &WorkspaceBackup) -> bool {
             Err(_) => false,
         }
     })
-}
-
-fn has_restorable_metadata(backup: &WorkspaceBackup) -> bool {
-    !backup.damaged
-        && has_valid_backup_structure(backup)
-        && matches!(backup.format_version, 1 | CURRENT_BACKUP_FORMAT)
-        && (backup.format_version != CURRENT_BACKUP_FORMAT || backup.content_sha256.is_some())
-        && backup.content_sha256.as_ref().is_none_or(|checksum| {
-            checksum.len() == 64 && checksum.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-}
-
-fn not_future_dated(backup: &WorkspaceBackup, now_secs: i64) -> bool {
-    chrono::DateTime::parse_from_rfc3339(&backup.created_at)
-        .is_ok_and(|created| created.timestamp() <= now_secs)
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct RestoreReport {
-    pub backup_id: String,
-    pub pre_restore_backup_id: String,
-    pub apps: Vec<String>,
-    pub size_bytes: u64,
 }
 
 /// System-level backups live under `~/.zicode/backups`, separate from any
