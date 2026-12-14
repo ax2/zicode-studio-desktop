@@ -47,7 +47,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 82%, var(--text-primary));
   font: inherit;
   text-align: inherit;
   text-decoration: underline;
