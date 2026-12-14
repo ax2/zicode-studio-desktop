@@ -402,7 +402,7 @@ mod tests {
     #[test]
     fn markdown_duplicate_review_preserves_assets_and_remaps_links_after_skip() {
         let profile = tempfile::tempdir().unwrap();
-        let vault = NotesVault::new(profile.path().to_path_buf()).unwrap();
+        let vault = NotesVault::new(profile.path().join("plugins")).unwrap();
         let folder = |extra: bool| {
             let mut files = BTreeMap::from([
                 (
@@ -505,7 +505,7 @@ mod tests {
                 .0
         };
         let profile = tempfile::tempdir().unwrap();
-        let vault = NotesVault::new(profile.path().to_path_buf()).unwrap();
+        let vault = NotesVault::new(profile.path().join("plugins")).unwrap();
         let original = archive("笔记", "payload");
         assert!(vault
             .review_external_import(&original)
