@@ -685,6 +685,58 @@ it("requests favorites across the whole directory with scoped pagination rather 
   expect(gateway.searchTools).toHaveBeenLastCalledWith("programming", { query: "", offset: 0, revision: null, view: "recent", workspaceId: "workspace" }, expect.any(AbortSignal));
 });
 
+it("removes a recent tool and confirms or cancels clearing within the current workspace", async () => {
+  const gateway = api();
+  const first = tool(0), second = tool(1);
+  const state = {
+    ...emptyAccess(), revision: 2, favorites: [first.accessId],
+    recent: [{ id: first.accessId, usedAt: 2 }, { id: second.accessId, usedAt: 1 }],
+  };
+  const mutations = vi.fn<ToolAccessStore["mutate"]>(async (_scope, mutation) => {
+    if (mutation.kind === "recentRemove") {
+      state.recent = state.recent.filter(entry => entry.id !== mutation.id);
+    } else if (mutation.kind === "recentClear") {
+      state.recent = [];
+    } else throw new Error("Expected a recent-record mutation");
+    state.revision += 1;
+    return { ...state };
+  });
+  const store: ToolAccessStore = { read: async () => ({ ...state }), mutate: mutations };
+  gateway.searchTools.mockImplementation(async (_scene, options) => {
+    const items = options.view === "recent" ? [first, second].filter(tool => state.recent.some(entry => entry.id === tool.accessId)) : [first, second];
+    return { items, total: items.length, revision: "revision", accessRevision: state.revision, nextOffset: null };
+  });
+  const container = await mount(gateway, store);
+  await click(container, "Recently used tools");
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  const remove = container.querySelector<HTMLButtonElement>('button[aria-label="Remove from recent tools: Text 0"]');
+  expect(remove?.disabled).toBe(false);
+  await act(async () => remove?.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  expect(mutations).toHaveBeenLastCalledWith(scope, { kind: "recentRemove", id: first.accessId });
+  expect(container.querySelector('button[aria-label="Remove from recent tools: Text 0"]')).toBeNull();
+  expect(container.querySelector('button[aria-label="Remove from recent tools: Text 1"]')).toBeTruthy();
+
+  await click(container, "Clear recent tools");
+  await click(container, "Cancel");
+  expect(mutations).toHaveBeenCalledTimes(1);
+  await click(container, "Clear recent tools");
+  const nextScope = { ...scope, workspaceId: "peer" };
+  await act(async () => roots.at(-1)?.render(<ManualToolDirectory api={gateway} scope={nextScope} accessStore={store} openApplication={() => undefined} />));
+  expect([...container.querySelectorAll("button")].some(button => button.textContent === "Confirm clear")).toBe(false);
+  expect(mutations).toHaveBeenCalledTimes(1);
+  await act(async () => roots.at(-1)?.render(<ManualToolDirectory api={gateway} scope={scope} accessStore={store} openApplication={() => undefined} />));
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  await click(container, "Clear recent tools");
+  await click(container, "Confirm clear");
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  expect(mutations).toHaveBeenLastCalledWith(scope, { kind: "recentClear", revision: 3 });
+  expect(state.recent).toEqual([]);
+  expect(state.favorites).toEqual([first.accessId]);
+  expect(gateway.loadTool).not.toHaveBeenCalled();
+  expect(gateway.invoke).not.toHaveBeenCalled();
+});
+
 it("moves a favorite across pages using the presented revision and keeps keyboard focus on that tool", async () => {
   const gateway = api();
   const ordered = Array.from({ length: 42 }, (_, index) => tool(index));

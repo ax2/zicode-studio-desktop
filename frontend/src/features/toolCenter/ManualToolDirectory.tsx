@@ -59,7 +59,10 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   const [query, setQuery] = useState("");
   const [composition, setComposition] = useState<string | null>(null);
   const [view, setView] = useState<ToolDirectoryView>(initialTrayToolView);
-  useEffect(() => subscribeTrayToolView(next => { setView(next); setCursor({ offset: 0, revision: null }); }), []);
+  const [recentClear, setRecentClear] = useState<{ scope: DraftScope; store: ToolAccessStore; revision: number } | null>(null);
+  useEffect(() => subscribeTrayToolView(next => {
+    setView(next); setRecentClear(null); setCursor({ offset: 0, revision: null });
+  }), []);
   const [source, setSource] = useState("");
   const [availability, setAvailability] = useState<ToolAvailability | "">("");
   const [category, setCategory] = useState("");
@@ -68,6 +71,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   const directoryFilter = useDirectoryToolFilter(api, scope, entryRevision);
   const [cursor, setCursor] = useState<{ offset: number; revision: string | null; accessRevision?: number | null }>({ offset: 0, revision: null });
   const [page, setPage] = useState<ToolPage | null>(null);
+  const pageScope = useRef<DraftScope | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [opened, setOpened] = useState<OpenedTool[]>([]);
@@ -144,6 +148,9 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   const pendingFavoriteMove = useRef<PendingFavoriteMove | null>(null);
   const historyReady = Boolean(accessStore && !access.loading && !access.error);
   const effectiveView: ToolDirectoryView = historyReady ? view : "all";
+  const recentBusy = access.pending || !historyReady || !access.isCurrent;
+  const recentConfirmation = effectiveView === "recent" && recentClear?.scope === draftScope &&
+    recentClear.store === accessStore && recentClear.revision === access.state.revision;
   const canOrderFavorites = effectiveView === "favorites" && !(fileToolsOnly && (fileName || fileNames));
   const directory = useRef<HTMLDivElement>(null);
   const searchOptions = useMemo(() => ({ query,
@@ -378,7 +385,11 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     setLoading(true); setError("");
     const timer = setTimeout(() => {
       void api.searchTools(scope.sceneId, { ...searchOptions, ...cursor }, controller.signal)
-        .then(value => { if (active) setPage(value); })
+        .then(value => {
+          if (!active) return;
+          pageScope.current = draftScope;
+          setPage(value);
+        })
         .catch(reason => {
           if (!active) return;
           setPage(null);
@@ -392,7 +403,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         .finally(() => { if (active) setLoading(false); });
     }, 200);
     return () => { active = false; clearTimeout(timer); controller.abort(); };
-  }, [api, scope.sceneId, cursor, searchOptions, fileFilter.ready, directoryFilter.ready]);
+  }, [api, scope.sceneId, draftScope, cursor, searchOptions, fileFilter.ready, directoryFilter.ready]);
   return <div className="manual-tool-directory" ref={directory}>
     <OpenToolTabs opened={opened} active={activeTool} running={runningTools} strip={switcher} selected={selectedButton}
       onSelect={setActiveTool} onClose={(tool, trigger) => setCloseTarget({ toolId: tool.toolId, title: toolDirectoryDisplay(tool).title,
@@ -420,7 +431,20 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       {(["all", "favorites", "recent"] as const).map(value => <button key={value} type="button"
         className={`ui-button ui-button--${effectiveView === value ? "primary" : "secondary"}`} aria-pressed={effectiveView === value}
         disabled={value !== "all" && !historyReady}
-        onClick={() => { setView(value); setCursor({ offset: 0, revision: null }); }}>{t(value === "all" ? "All tools" : value === "favorites" ? "Favorite tools" : "Recently used tools")}</button>)}
+        onClick={() => { setView(value); setRecentClear(null); setCursor({ offset: 0, revision: null }); }}>{t(value === "all" ? "All tools" : value === "favorites" ? "Favorite tools" : "Recently used tools")}</button>)}
+      {accessStore && effectiveView === "recent" && !recentConfirmation && <button type="button"
+        className="ui-button ui-button--ghost" disabled={recentBusy || !access.state.recent.length}
+        onClick={() => setRecentClear({ scope: draftScope, store: accessStore, revision: access.state.revision })}>
+        {t("Clear recent tools")}
+      </button>}
+      {recentConfirmation && <div className="ui-toolbar" role="group" aria-label={t("Clear recent tools")}>
+        <span className="tool-center-source" role="status">{t("Clear all recent tool records in this workspace?")}</span>
+        <button type="button" className="ui-button ui-button--secondary" onClick={() => setRecentClear(null)}>{t("Cancel")}</button>
+        <button type="button" className="ui-button ui-button--danger" disabled={recentBusy} onClick={() => {
+          setRecentClear(null);
+          void access.mutate({ kind: "recentClear", revision: recentClear.revision });
+        }}>{t("Confirm clear")}</button>
+      </div>}
     </fieldset>}
     <label className="tool-input-field">
       <span><input type="checkbox" checked={fileToolsOnly} disabled={Boolean(intake) || !fileFilter.ready || !directoryFilter.ready}
@@ -555,6 +579,11 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
                 {/* Shell translation caches text nodes; replace the label when its meaning changes. */}
                 <span key={String(access.state.favorites.includes(tool.accessId))}>{t(access.state.favorites.includes(tool.accessId) ? "Remove favorite" : "Favorite")}</span>
               </button>}
+            {effectiveView === "recent" && access.state.recent.some(entry => entry.id === tool.accessId) && <button type="button"
+              className="ui-icon-button ui-icon-button--sm ui-icon-button--secondary"
+              aria-label={`${t("Remove from recent tools")}: ${title}`} aria-describedby={sourceDescription} title={t("Remove from recent tools")}
+              disabled={recentBusy || loading || pageScope.current !== draftScope || page.accessRevision !== access.state.revision}
+              onClick={() => void access.mutate({ kind: "recentRemove", id: tool.accessId })}><span aria-hidden="true">×</span></button>}
             {canOrder && ([-1, 1] as const).map(direction => {
               const indexInList = cursor.offset + index + direction;
               const blocked = orderBusy || indexInList < 0 || indexInList >= page.total;
