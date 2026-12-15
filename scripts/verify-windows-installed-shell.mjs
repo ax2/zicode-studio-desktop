@@ -78,11 +78,34 @@ async function inspectInstalledViews() {
   }
 }
 
-function evaluateShell(endpoint, origin, probe, args) {
+function startupFailure(reason, transient = false) {
+  return Object.assign(new Error(`Installed Studio startup probe failed (${reason})`), { transient });
+}
+
+function observeStartupResponse(message, observed) {
+  if (message.error) {
+    // The remote message only classifies a narrow set of known CDP context transitions.
+    const contextChanged = message.error.code === -32000 &&
+      /^(Cannot find context with specified id|Execution context was destroyed\.?|Cannot find default execution context)$/
+        .test(message.error.message);
+    return contextChanged ? startupFailure("context-transition", true) : startupFailure("cdp-error");
+  }
+  if (message.result?.exceptionDetails) return startupFailure("evaluation-exception");
+  if (message.result?.result?.subtype === "null" && observed === null)
+    return startupFailure("origin-transition", true);
+  if (observed?.startupPending === "native-api") return startupFailure("native-api-not-ready", true);
+  if (observed?.error || observed?.registrationFailure) return startupFailure("probe-rejected");
+  if (!observed || typeof observed !== "object") return startupFailure("missing-value");
+  return null;
+}
+
+function evaluateShell(endpoint, origin, probe, args, startupTimeout) {
   const socket = new WebSocket(endpoint);
   let timeout;
   return new Promise((resolve, reject) => {
-    timeout = setTimeout(() => reject(new Error("Installed Studio views timed out")), 58_000);
+    timeout = setTimeout(() => reject(startupTimeout === undefined
+      ? new Error("Installed Studio views timed out") : startupFailure("evaluation-timeout")),
+    startupTimeout ?? 58_000);
     socket.addEventListener(
       "open",
       () =>
@@ -104,7 +127,11 @@ function evaluateShell(endpoint, origin, probe, args) {
         const message = JSON.parse(data);
         if (message.id !== 1) return;
         const observed = message.result?.result?.value;
-        if (!observed || message.error || message.result?.exceptionDetails || observed.error) {
+        if (startupTimeout !== undefined) {
+          const failure = observeStartupResponse(message, observed);
+          if (failure) reject(failure);
+          else resolve(observed);
+        } else if (!observed || message.error || message.result?.exceptionDetails || observed.error) {
           reject(new Error(observed?.error ?? "Installed Studio shell evaluation failed"));
         } else resolve(observed);
       } catch {
@@ -131,14 +158,30 @@ export function inspectInstalledShell(debugUrl, hostUrl, probe, ...args) {
   return inspectMatchingInstalledShell(debugUrl, hostUrl, () => true, probe, ...args);
 }
 
-export async function inspectMatchingInstalledShell(debugUrl, hostUrl, matches, probe, ...args) {
-  const debug = localOrigin(debugUrl);
-  const host = localOrigin(hostUrl);
+export function inspectMatchingInstalledShell(debugUrl, hostUrl, matches, probe, ...args) {
+  return inspectMatchingShell(debugUrl, hostUrl, matches, probe, args, false);
+}
+
+// Startup probes can be retried only when they perform no window or application mutations.
+export function inspectStartingInstalledShell(debugUrl, hostUrl, matches, readOnlyProbe, ...args) {
+  return inspectMatchingShell(debugUrl, hostUrl, matches, readOnlyProbe, args, true);
+}
+
+async function inspectMatchingShell(debugUrl, hostUrl, matches, probe, args, startup) {
+  let debug, host;
+  try {
+    debug = localOrigin(debugUrl);
+    host = localOrigin(hostUrl);
+  } catch (error) {
+    if (startup) throw startupFailure("invalid-origin");
+    throw error;
+  }
   if (debug.origin === host.origin)
     throw new Error("The Host and debugger must have distinct listeners");
   const url = new URL("json/list", debug);
   const deadline = Date.now() + 12_000;
   let discoveryError;
+  let lastTransition;
   do {
     let response;
     try {
@@ -150,10 +193,27 @@ export async function inspectMatchingInstalledShell(debugUrl, hostUrl, matches, 
     }
     if (!response.ok) throw new Error("Installed Studio debugger discovery failed");
     discoveryError = undefined;
-    const candidate = selectInstalledShell(await response.json(), host, debug, matches);
-    if (candidate) return evaluateShell(candidate, host.origin, probe, args);
+    let candidate;
+    try {
+      candidate = selectInstalledShell(await response.json(), host, debug, matches);
+    } catch (error) {
+      if (startup) throw startupFailure("invalid-target-list");
+      throw error;
+    }
+    if (candidate) {
+      if (!startup) return evaluateShell(candidate, host.origin, probe, args);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      try {
+        return await evaluateShell(candidate, host.origin, probe, args, remaining);
+      } catch (error) {
+        if (!error.transient) throw error;
+        lastTransition = error;
+      }
+    }
     await delay(120);
   } while (Date.now() < deadline);
+  if (startup) throw lastTransition ?? startupFailure("shell-not-found");
   throw new Error("The installed Studio shell was not found", { cause: discoveryError });
 }
 
