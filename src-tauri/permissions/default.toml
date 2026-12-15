@@ -516,6 +516,7 @@ permissions = [
   "allow-ensure-agent-inbox-session",
   "allow-get-system-information",
   "allow-browser-control",
+  "allow-browser-open-dropped-pdf",
   "allow-browser-capture-page",
   "allow-browser-recognize-image-text",
   "allow-browser-preview-image",
@@ -696,6 +697,11 @@ commands.allow = ["browser_save_session"]
 identifier = "allow-browser-control"
 description = "Allow trusted workspace chrome to manage only its own isolated native browser tabs."
 commands.allow = ["browser_control"]
+
+[[permission]]
+identifier = "allow-browser-open-dropped-pdf"
+description = "Allows trusted workspace windows to open bytes from browser document drops in the local PDF reader."
+commands.allow = ["browser_open_dropped_pdf"]
 
 [[permission]]
 identifier = "allow-browser-capture-page"

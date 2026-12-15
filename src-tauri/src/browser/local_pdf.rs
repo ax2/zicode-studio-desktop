@@ -57,6 +57,20 @@ impl Document {
         file.take(MAX_FILE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "Could not open the selected PDF.")?;
+        let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("PDF");
+        let name = Self::validated_name(name, &bytes)?;
+        Ok(Self::from_validated(name, bytes))
+    }
+
+    pub(crate) fn from_drop(name: &str, bytes: &[u8]) -> Result<Self, String> {
+        if name.contains(['/', '\\']) || !name.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("pdf")) {
+            return Err("Choose a PDF file.".into());
+        }
+        let name = Self::validated_name(name, bytes)?;
+        Ok(Self::from_validated(name, bytes.to_vec()))
+    }
+
+    fn validated_name(name: &str, bytes: &[u8]) -> Result<String, String> {
         if bytes.len() > MAX_FILE_BYTES {
             return Err("Choose a PDF no larger than 64 MiB.".into());
         }
@@ -69,20 +83,16 @@ impl Document {
         if header.is_none() {
             return Err("The selected file is not a PDF.".into());
         }
-        let name: String = path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or("PDF")
-            .chars()
-            .filter(|value| !value.is_control())
-            .take(160)
-            .collect();
+        Ok(name.chars().filter(|value| !value.is_control()).take(160).collect())
+    }
+
+    fn from_validated(name: String, bytes: Vec<u8>) -> Self {
         let id = uuid::Uuid::new_v4().simple();
-        Ok(Self {
+        Self {
             name,
             url: format!("https://studio-local-pdf.invalid/{id}/document.pdf"),
             bytes,
-        })
+        }
     }
 
     pub(crate) fn url(&self) -> &str {

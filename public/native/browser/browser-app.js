@@ -1,4 +1,5 @@
 import { createBrowserDocumentContent } from "./browser-document-content.js";
+import { bindBrowserDocumentDrop, openDroppedBrowserDocuments } from "./browser-document-drop.js";
 import { copyText } from "../../ui/copy.js";
 import { createBrowserTabActivation } from "./browser-tab-activation.js";
 import { createBrowserStartup } from "./browser-startup.js";
@@ -150,7 +151,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   });
   function shortcutTab() {
     const tab = selected();
-    return visible && tab?.url === "about:blank" && !tab.popupOpener &&
+    return visible && tab?.url === "about:blank" && !tab.popupOpener && !tab.localDocument &&
       !crashedTabs.has(tab.id) && !navigationStates.has(tab.id) &&
       !root.hasAttribute("data-private-browser") ? tab.id : null;
   }
@@ -243,6 +244,14 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       shortcutSurface = undefined;
       newTabShortcuts.clear();
       const tab = selected();
+      if (tab.localDocument) {
+        if (lastSurface) await hide();
+        if (!blocked() && selected()?.id === tab.id) {
+          if (!viewport.contains(tab.localDocument)) viewport.replaceChildren(tab.localDocument);
+          await finishStartup();
+        }
+        return;
+      }
       await ensureView(tab);
       const current = () => !blocked() && selected()?.id === tab.id &&
         !crashedTabs.has(tab.id) && !newTabShortcuts.ready(shortcutTab());
@@ -270,12 +279,12 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     }
   }
   function persist(nextTabs, nextActive) {
-    const snapshot = nextTabs.filter(tab => !tab.popupOpener && !tab.localPdf).map(({ id, url, title, zoom = 1, muted = false, pinned, group }) => ({
+    const snapshot = nextTabs.filter(tab => !tab.popupOpener && !tab.localPdf && !tab.localDocument).map(({ id, url, title, zoom = 1, muted = false, pinned, group }) => ({
       id, url, title, zoom, muted, ...(pinned ? { pinned: true } : {}), ...(group ? { group } : {}),
     }));
     const selectedTab = nextTabs.find(tab => tab.id === nextActive);
-    const opener = selectedTab?.popupOpener ?? selectedTab?.localPdfOpener;
-    const activeTab = selectedTab?.localPdf || opener
+    const opener = selectedTab?.popupOpener ?? selectedTab?.localPdfOpener ?? selectedTab?.localDocumentOpener;
+    const activeTab = selectedTab?.localPdf || selectedTab?.localDocument || opener
       ? snapshot.find(tab => tab.id === opener)?.id ?? snapshot[0]?.id ?? null : nextActive;
     // A failed write must not poison every subsequent retry.
     saveTail = saveTail.catch(() => {}).then(async () => {
@@ -286,7 +295,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   }
   function save() { return persist(tabs, active); }
   async function ensureView(tab) {
-    if (crashedTabs.has(tab.id) || nativeTabs.has(tab.id)) return;
+    if (tab.localDocument || crashedTabs.has(tab.id) || nativeTabs.has(tab.id)) return;
     if (creatingTabs.has(tab.id)) return creatingTabs.get(tab.id);
     const popupRequest = tab.popupRequest;
     if (popupRequest) creatingPopups.set(tab.id, tab);
@@ -581,14 +590,14 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   async function close(id) {
     const index = tabs.findIndex(tab => tab.id === id);
     if (index < 0) return;
-    const { popupOpener, localPdfOpener, localPdf } = tabs[index];
-    const transient = popupOpener || localPdf;
+    const { popupOpener, localPdfOpener, localPdf, localDocument, localDocumentOpener } = tabs[index];
+    const transient = popupOpener || localPdf || localDocument;
     // Flush current URL/title before the Host records a durable tab's removal.
     if (!transient) await save();
     const wasActive = active === id;
     const nextTabs = tabs.filter(tab => tab.id !== id);
     const fallback = nextTabs[Math.min(index, nextTabs.length - 1)]?.id ?? null;
-    const nextActive = wasActive ? nextTabs.find(tab => tab.id === (popupOpener ?? localPdfOpener))?.id ?? fallback : active;
+    const nextActive = wasActive ? nextTabs.find(tab => tab.id === (popupOpener ?? localPdfOpener ?? localDocumentOpener))?.id ?? fallback : active;
     if (!transient) await persist(nextTabs, nextActive);
     tabs = nextTabs;
     active = nextActive;
@@ -704,7 +713,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   }
   const pinState = (id = active) => {
     const tab = tabs.find(item => item.id === id);
-    const available = !tab?.popupOpener && !tab?.localPdf;
+    const available = !tab?.popupOpener && !tab?.localPdf && !tab?.localDocument;
     return { available, pinned: Boolean(tab?.pinned), enabled: Boolean(available && tab && (tab.pinned || tabs.filter(item => item.pinned).length < browserPinLimit)) };
   };
   async function togglePin(id = active) {
@@ -740,7 +749,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     paintStatus();
     paintHistoryControls();
     refreshDeveloperTools?.();
-    read.disabled = selected()?.localPdf === true;
+    read.disabled = Boolean(selected()?.localPdf || selected()?.localDocument);
     bookmarkButton.disabled = selected()?.localPdf || !/^https?:/.test(selected()?.url ?? "");
     paintReloadControl();
     const focusedTab = tabStripControls.focusedControl();
@@ -750,7 +759,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       const item = document.createElement("div"); item.className = "browser-tab";
       const button = makeButton(tab.title || tab.url, () => select(tab.id));
       button.setAttribute("role", "tab"); button.setAttribute("aria-selected", String(tab.id === active));
-      button.title = tab.localPdf ? tab.title : tab.url; button.classList.add("browser-tab-title");
+      button.title = tab.localPdf || tab.localDocument ? tab.title : tab.url; button.classList.add("browser-tab-title");
       button.setAttribute("aria-label", tab.title || tab.url);
       if (tab.pinned) {
         item.dataset.pinned = "";
@@ -789,9 +798,10 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     const page = selected();
     // Preserve a draft for the requested blank tab across earlier queued blank-tab commits.
     const addressVersion = openingBlankTab === page?.id ? requestedBlankTab?.addressVersion : undefined;
-    addressEditor.sync(page?.localPdf ? { ...page, url: "" } : page, addressVersion);
+    addressEditor.sync(page?.localPdf || page?.localDocument ? { ...page, url: "" } : page, addressVersion);
     if (!tabs.length) { preview.clear(); viewport.textContent = t("Open a new tab to browse"); }
-    else if (!startupState.pending() && !viewport.querySelector(".browser-overlay-preview, .browser-new-tab-shortcuts")) viewport.textContent = "";
+    else if (!startupState.pending() && !viewport.querySelector(".browser-overlay-preview, .browser-new-tab-shortcuts, .browser-local-document")) viewport.textContent = "";
+    if (!page?.localDocument) viewport.querySelector(".browser-local-document")?.remove();
   }
   function makeButton(label, action) {
     const button = document.createElement("button"); button.type = "button";
@@ -1349,6 +1359,53 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     assistant.setAttribute("aria-label", t("Browser assistant"));
     assistant.setAttribute("data-i18n-aria-label", "Browser assistant");
     pageArea.append(viewport, assistant);
+    const dropTarget = document.createElement("span");
+    dropTarget.className = "browser-document-drop-target";
+    dropTarget.setAttribute("data-i18n-title", "Drop documents here");
+    dropTarget.title = t("Drop documents here");
+    dropTarget.textContent = "⇩";
+    dropTarget.setAttribute("role", "img");
+    dropTarget.setAttribute("aria-label", t("Drop documents here"));
+    dropTarget.setAttribute("data-i18n-aria-label", "Drop documents here");
+    footer.prepend(dropTarget);
+    bindBrowserDocumentDrop(root, (files, hadDirectory) => {
+      const generation = panelGeneration;
+      const scope = questionScope();
+      const current = () => initialized && !blocked() && panelGeneration === generation && questionScope() === scope;
+      if (!current()) return;
+      void act(async () => {
+        if (!current()) return;
+        const openerTab = selected();
+        const opener = openerTab?.localDocumentOpener ?? openerTab?.localPdfOpener ?? openerTab?.id;
+        const failed = await openDroppedBrowserDocuments(files, {
+          current,
+          addPdf: async (title, bytes) => {
+            const id = crypto.randomUUID();
+            const opening = invoke("browser_open_dropped_pdf", bytes, { headers: { "x-studio-pdf-tab": id } });
+            creatingTabs.set(id, opening);
+            try {
+              const result = await opening;
+              nativeTabs.add(id);
+              if (!current() || crashedTabs.has(id)) {
+                await discardTabView(id);
+                return;
+              }
+              await activation.add({ id, url: result.url, title: result.name ?? title, localPdf: true, localPdfOpener: opener }, { current });
+            } finally {
+              creatingTabs.delete(id);
+            }
+          },
+          addDocument: (title, content) => activation.add({
+            id: crypto.randomUUID(), url: "about:blank", title, localDocument: content, localDocumentOpener: opener,
+          }, { current }),
+        });
+        if (current() && (failed.length || hadDirectory)) {
+          const files = failed.join(", ");
+          setStatus([hadDirectory ? t("Folders cannot be opened as documents.") : "",
+            files ? `${t("Could not open these documents")} ${files}` : ""].filter(Boolean).join(" "));
+        }
+      });
+    });
     nav.append(footer);
     const filePickerSpace = makeButton(t("Use fullscreen to choose files"), () => fullscreen.toggle());
     filePickerSpace.classList.add("browser-file-picker-space");
@@ -1795,7 +1852,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   async function navigate(submission, source) {
     if (active !== source || blocked()) return;
     const url = resolveBrowserAddress(submission.text, searchSettings.value(), searchSettings.template());
-    if (selected()?.localPdf) {
+    if (selected()?.localPdf || selected()?.localDocument) {
       await activation.add({ id: crypto.randomUUID(), url, title: url });
       addressEditor.accepted(submission);
       return;
