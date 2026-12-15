@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import { openIssuesInPublishedMilestones, summarizeHierarchy, summarizeVersionReserve } from "./project-hierarchy.mjs";
+import { indexCompletedChildren, openIssuesInPublishedMilestones, summarizeHierarchy, summarizeVersionReserve } from "./project-hierarchy.mjs";
 
 const repository = "owner/studio";
 function issue(number, {state = "open", version = "v1.2.3", epic = false} = {}) {
@@ -46,6 +46,17 @@ it("separates incomplete and cross-repository data from missing parent violation
   expect(numbers(result.externalParents)).toEqual([5]);
   expect(result.cycles).toEqual([[1,2]]);
   expect(result.deeperThanTwoLevels).toEqual([]);
+});
+
+it("keeps genuinely completed indexed children out of the active hierarchy while reporting reopened and ambiguous entries", () => {
+  const block = ids => `<!-- studio-completed-children:start -->\n- v1.2.3 · ${ids}\n<!-- studio-completed-children:end -->`;
+  const index = indexCompletedChildren([{ number: 138, body: block("#1 #2 #3 #4") }, { number: 140, body: block("#3") }]);
+  const completed = n => ({ ...issue(n, { state: "closed" }), state_reason: "COMPLETED" });
+  const result = summarizeHierarchy([completed(1), issue(2), completed(3), completed(4)],
+    new Map([["1", null], ["2", null], ["3", null], ["4", parent(138)]]), repository, /^v\d+\.\d+\.\d+$/, index);
+  expect(result.archivedCompleted).toMatchObject([{ number: 1, parent: 138 }]);
+  expect(numbers(result.rootsWithoutEpic)).toEqual([2, 3]);
+  expect(result.withParent).toBe(1);
 });
 
 it("finds fourth-level issues when descendants precede their parents", () => {
