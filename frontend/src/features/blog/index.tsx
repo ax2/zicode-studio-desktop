@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { t } from "../../shared/i18n";
 import {
@@ -76,8 +76,8 @@ function terms(s: string) {
     ),
   ];
 }
-function matches(path: string, query: string) {
-  return path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+function normalizeSearch(value: string) {
+  return value.normalize("NFKC").toLocaleLowerCase();
 }
 
 export function Blog({ invoke }: { invoke: Invoke }) {
@@ -193,16 +193,17 @@ export function Blog({ invoke }: { invoke: Invoke }) {
       setStatus(`${t("Article saved locally")} · ${t(messageForError(error))}`);
     }
   }
-  const paths =
-    site?.paths.filter((p) => {
-      const info = site.catalog?.[p];
-      return (
-        !query.trim() ||
-        [p, info?.title ?? "", ...(info?.categories ?? []), ...(info?.tags ?? [])].some((x) =>
-          matches(x, query),
-        )
-      );
-    }) ?? [];
+  const paths = useMemo(() => {
+    if (!site) return [];
+    const search = normalizeSearch(query).trim();
+    if (!search) return site.paths;
+    const tokens = search.split(/\s+/u);
+    return site.paths.filter((path) => {
+      const info = site.catalog?.[path];
+      const fields = [path, info?.title ?? "", ...(info?.categories ?? []), ...(info?.tags ?? [])].map(normalizeSearch);
+      return tokens.every((token) => fields.some((field) => field.includes(token)));
+    });
+  }, [site, query]);
   const article = edit?.article;
   const root = site?.root ?? "";
   const registerBuild = useCallback((id: string | null, active: boolean) => setBuiltSite({ root, id, active }), [root]);
@@ -358,6 +359,9 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                 </li>
               ))}
             </ul>
+            {paths.length === 0 && (
+              <p role="status">{query.trim() ? t("No matching articles") : t("No articles yet")}</p>
+            )}
             {paths.length > limit && (
               <button className="ui-button" onClick={() => setLimit(limit + 100)}>
                 {t("Show more")}
