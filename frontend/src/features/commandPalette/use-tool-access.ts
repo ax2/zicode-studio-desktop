@@ -14,11 +14,13 @@ export function useToolAccess(store?: ToolAccessStore, scope?: ToolAccessScope) 
   const [reload, setReload] = useState(0);
   const owner = useMemo(() => ({ store, scope }), [store, scope]);
   const currentOwner = useRef(owner);
+  const loadedOwner = useRef<typeof owner | null>(null);
   currentOwner.current = owner;
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload is an explicit retry generation after a failed read.
   useEffect(() => {
     let current = true;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    loadedOwner.current = null;
     setPending(false);
     setState(emptyAccess());
     setError(false);
@@ -27,6 +29,7 @@ export function useToolAccess(store?: ToolAccessStore, scope?: ToolAccessScope) 
     const read = (attempt: number) => {
       void store.read(scope).then(value => {
         if (!current) return;
+        loadedOwner.current = owner;
         setState(value);
         setLoading(false);
       }).catch(reason => {
@@ -41,7 +44,7 @@ export function useToolAccess(store?: ToolAccessStore, scope?: ToolAccessScope) 
     };
     read(0);
     return () => { current = false; if (retryTimer) clearTimeout(retryTimer); };
-  }, [store, scope, reload]);
+  }, [store, scope, owner, reload]);
 
   const mutate = async (mutation: ToolAccessMutation) => {
     if (!store || !scope || loading || pending) return;
@@ -58,5 +61,6 @@ export function useToolAccess(store?: ToolAccessStore, scope?: ToolAccessScope) 
       if (currentOwner.current === owner) setPending(false);
     }
   };
-  return { state, loading, pending, error, mutate, retry: () => setReload(value => value + 1) };
+  return { state, loading, pending, error, mutate, isCurrent: loadedOwner.current === owner,
+    retry: () => setReload(value => value + 1) };
 }

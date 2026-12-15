@@ -161,7 +161,7 @@ fn bounds_recent_history_and_clear_preserves_favorites() {
     assert_eq!(state.recent.len(), MAX_RECENT);
     assert_eq!(state.recent[0].id, "tool-49");
     let cleared = store
-        .mutate_tool_access("s", "w", Mutation::RecentClear)
+        .mutate_tool_access("s", "w", Mutation::RecentClear { revision: None })
         .unwrap();
     assert!(cleared.recent.is_empty());
     assert_eq!(cleared.favorites, ["removed-plugin:open"]);
@@ -181,6 +181,85 @@ fn bounds_recent_history_and_clear_preserves_favorites() {
 }
 
 #[test]
+fn recent_cleanup_is_scoped_and_persists_without_touching_favorites() {
+    let root = fixture();
+    let path = root.join("metadata.sqlite3");
+    let mut store = MetadataStore::open(&path).unwrap();
+    store
+        .mutate_tool_access(
+            "s",
+            "w",
+            Mutation::FavoriteSet {
+                id: "tool-1".into(),
+                enabled: true,
+            },
+        )
+        .unwrap();
+    for (scene, workspace, id) in [
+        ("s", "w", "tool-1"),
+        ("s", "w", "tool-2"),
+        ("s", "peer", "tool-1"),
+        ("peer", "w", "tool-1"),
+    ] {
+        store
+            .mutate_tool_access(scene, workspace, Mutation::RecentRecord { id: id.into() })
+            .unwrap();
+    }
+    let removed = store
+        .mutate_tool_access(
+            "s",
+            "w",
+            Mutation::RecentRemove {
+                id: "tool-1".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(removed.recent[0].id, "tool-2");
+    assert_eq!(removed.recent.len(), 1);
+    assert_eq!(removed.favorites, ["tool-1"]);
+    drop(store);
+
+    let mut reopened = MetadataStore::open(&path).unwrap();
+    assert_eq!(reopened.read_tool_access("s", "w").unwrap(), removed);
+    assert_eq!(
+        reopened.mutate_tool_access(
+            "s",
+            "w",
+            Mutation::RecentClear {
+                revision: Some(removed.revision - 1)
+            }
+        ),
+        Err("tool_access_changed".into()),
+    );
+    reopened
+        .mutate_tool_access(
+            "s",
+            "w",
+            Mutation::RecentClear {
+                revision: Some(removed.revision),
+            },
+        )
+        .unwrap();
+    drop(reopened);
+
+    let reopened = MetadataStore::open(&path).unwrap();
+    let current = reopened.read_tool_access("s", "w").unwrap();
+    assert!(current.recent.is_empty());
+    assert_eq!(current.favorites, ["tool-1"]);
+    assert_eq!(
+        reopened.read_tool_access("s", "peer").unwrap().recent[0].id,
+        "tool-1"
+    );
+    assert_eq!(
+        reopened.read_tool_access("peer", "w").unwrap().recent[0].id,
+        "tool-1"
+    );
+    drop(reopened);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+
 fn rejects_corruption_without_overwriting_it_or_accepting_payload_fields() {
     let root = fixture();
     let mut store = MetadataStore::open(&root.join("metadata.sqlite3")).unwrap();
@@ -193,7 +272,7 @@ fn rejects_corruption_without_overwriting_it_or_accepting_payload_fields() {
         )
         .unwrap();
     assert!(store
-        .mutate_tool_access("s", "w", Mutation::RecentClear)
+        .mutate_tool_access("s", "w", Mutation::RecentClear { revision: None })
         .is_err());
     let raw: String = store
         .connection

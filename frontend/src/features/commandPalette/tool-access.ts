@@ -11,7 +11,8 @@ export type ToolAccessMutation =
   | { kind: "favoriteSet"; id: string; enabled: boolean }
   | { kind: "favoriteSwap"; id: string; neighborId: string; revision: number }
   | { kind: "recentRecord"; id: string }
-  | { kind: "recentClear" };
+  | { kind: "recentRemove"; id: string }
+  | { kind: "recentClear"; revision?: number };
 export interface ToolAccessStore {
   read(scope: ToolAccessScope): Promise<ToolAccessState>;
   mutate(scope: ToolAccessScope, mutation: ToolAccessMutation): Promise<ToolAccessState>;

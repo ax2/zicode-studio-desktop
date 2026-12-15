@@ -685,6 +685,58 @@ it("requests favorites across the whole directory with scoped pagination rather 
   expect(gateway.searchTools).toHaveBeenLastCalledWith("programming", { query: "", offset: 0, revision: null, view: "recent", workspaceId: "workspace" }, expect.any(AbortSignal));
 });
 
+it("removes a recent tool and confirms or cancels clearing within the current workspace", async () => {
+  const gateway = api();
+  const first = tool(0), second = tool(1);
+  const state = {
+    ...emptyAccess(), revision: 2, favorites: [first.accessId],
+    recent: [{ id: first.accessId, usedAt: 2 }, { id: second.accessId, usedAt: 1 }],
+  };
+  const mutations = vi.fn<ToolAccessStore["mutate"]>(async (_scope, mutation) => {
+    if (mutation.kind === "recentRemove") {
+      state.recent = state.recent.filter(entry => entry.id !== mutation.id);
+    } else if (mutation.kind === "recentClear") {
+      state.recent = [];
+    } else throw new Error("Expected a recent-record mutation");
+    state.revision += 1;
+    return { ...state };
+  });
+  const store: ToolAccessStore = { read: async () => ({ ...state }), mutate: mutations };
+  gateway.searchTools.mockImplementation(async (_scene, options) => {
+    const items = options.view === "recent" ? [first, second].filter(tool => state.recent.some(entry => entry.id === tool.accessId)) : [first, second];
+    return { items, total: items.length, revision: "revision", accessRevision: state.revision, nextOffset: null };
+  });
+  const container = await mount(gateway, store);
+  await click(container, "Recently used tools");
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  const remove = container.querySelector<HTMLButtonElement>('button[aria-label="Remove from recent tools: Text 0"]');
+  expect(remove?.disabled).toBe(false);
+  await act(async () => remove?.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  expect(mutations).toHaveBeenLastCalledWith(scope, { kind: "recentRemove", id: first.accessId });
+  expect(container.querySelector('button[aria-label="Remove from recent tools: Text 0"]')).toBeNull();
+  expect(container.querySelector('button[aria-label="Remove from recent tools: Text 1"]')).toBeTruthy();
+
+  await click(container, "Clear recent tools");
+  await click(container, "Cancel");
+  expect(mutations).toHaveBeenCalledTimes(1);
+  await click(container, "Clear recent tools");
+  const nextScope = { ...scope, workspaceId: "peer" };
+  await act(async () => roots.at(-1)?.render(<ManualToolDirectory api={gateway} scope={nextScope} accessStore={store} openApplication={() => undefined} />));
+  expect([...container.querySelectorAll("button")].some(button => button.textContent === "Confirm clear")).toBe(false);
+  expect(mutations).toHaveBeenCalledTimes(1);
+  await act(async () => roots.at(-1)?.render(<ManualToolDirectory api={gateway} scope={scope} accessStore={store} openApplication={() => undefined} />));
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  await click(container, "Clear recent tools");
+  await click(container, "Confirm clear");
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  expect(mutations).toHaveBeenLastCalledWith(scope, { kind: "recentClear", revision: 3 });
+  expect(state.recent).toEqual([]);
+  expect(state.favorites).toEqual([first.accessId]);
+  expect(gateway.loadTool).not.toHaveBeenCalled();
+  expect(gateway.invoke).not.toHaveBeenCalled();
+});
+
 it("moves a favorite across pages using the presented revision and keeps keyboard focus on that tool", async () => {
   const gateway = api();
   const ordered = Array.from({ length: 42 }, (_, index) => tool(index));
@@ -1053,4 +1105,87 @@ it("combines source, category, and availability and resets without loading a too
   expect(container.textContent).toContain("Text 1");
   expect(gateway.loadTool).not.toHaveBeenCalled();
   expect(gateway.invoke).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("restores a filtered middle page and its scroll anchor; narrow reflow with removal is %s", async narrow => {
+  const gateway = api();
+  let removed = false;
+  gateway.searchTools.mockImplementation(async (_scene, options) => {
+    const items = Array.from({ length: 240 }, (_, index) => tool(index)).filter(item => !removed || item.accessId !== tool(103).accessId);
+    const revision = removed ? "new" : "revision";
+    if (options.offset && options.revision !== revision) throw { code: "catalog_changed" };
+    return {
+      items: items.slice(options.offset, options.offset + 40), total: items.length, revision,
+      nextOffset: options.offset + 40 < items.length ? options.offset + 40 : null,
+      categories: [{ id: "text", count: items.length }],
+    };
+  });
+  const container = await mount(gateway);
+  const waitForSearch = () => act(async () => { await vi.advanceTimersByTimeAsync(220); });
+  const category = container.querySelector<HTMLSelectElement>('select[aria-label="Tool category"]')!;
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const directory = container.querySelector<HTMLButtonElement>('[data-open-tool-id=""]')!;
+  const height = 600;
+  let width = 900;
+  container.style.overflowY = "auto";
+  Object.defineProperties(container, {
+    clientHeight: { configurable: true, value: height },
+    scrollHeight: { configurable: true, value: 4000 },
+    clientWidth: { configurable: true, get: () => width },
+  });
+  const position = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (!this.dataset.directoryTool) return new DOMRect(0, 0, width, height);
+    const controls = [...container.querySelectorAll("[data-directory-tool]")];
+    const index = controls.indexOf(this);
+    const row = width < 500 ? index : Math.floor(index / 2);
+    return new DOMRect(0, 100 + row * 180 - container.scrollTop, 200, 30);
+  });
+  try {
+    await act(async () => {
+      category.value = "text";
+      category.dispatchEvent(new Event("change", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "word");
+      search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    });
+    await waitForSearch();
+    await click(container, "Next"); await waitForSearch();
+    await click(container, "Next"); await waitForSearch();
+    const opener = container.querySelector<HTMLButtonElement>('[data-directory-tool="manual.tool:103"]')!;
+    const savedScroll = 1930;
+    container.scrollTop = savedScroll;
+    const anchor = opener.getBoundingClientRect().top;
+    opener.focus();
+    await act(async () => opener.click());
+    const opened = container.querySelector<HTMLButtonElement>('[data-open-tool-id][aria-pressed="true"]')!;
+    expect(document.activeElement).toBe(opened);
+    container.scrollTop = 0;
+
+    if (narrow) {
+      removed = true;
+      width = 360;
+      await act(async () => roots.at(-1)?.render(
+        <ManualToolDirectory api={gateway} scope={scope} catalogRevision={1} openApplication={() => undefined} />,
+      ));
+      await waitForSearch();
+      await act(async () => opened.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })));
+    } else {
+      directory.focus();
+      await act(async () => directory.click());
+    }
+    await waitForSearch();
+    await waitForSearch();
+
+    expect(gateway.searchTools.mock.lastCall?.[1]).toMatchObject({
+      offset: 80, revision: narrow ? "new" : "revision", query: "word", categoryId: "text",
+    });
+    expect(search.value).toBe("word");
+    expect(category.value).toBe("text");
+    const returned = container.querySelector<HTMLButtonElement>(`[data-directory-tool="manual.tool:${narrow ? 104 : 103}"]`)!;
+    expect(document.activeElement).toBe(returned);
+    expect(returned.getBoundingClientRect().top).toBe(anchor);
+    if (!narrow) expect(container.scrollTop).toBe(savedScroll);
+    expect(gateway.invoke).not.toHaveBeenCalled();
+  } finally {
+    position.mockRestore();
+  }
 });

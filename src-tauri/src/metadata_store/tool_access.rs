@@ -51,7 +51,12 @@ pub enum Mutation {
     RecentRecord {
         id: String,
     },
-    RecentClear,
+    RecentRemove {
+        id: String,
+    },
+    RecentClear {
+        revision: Option<u64>,
+    },
 }
 
 fn valid_id(id: &str) -> bool {
@@ -174,7 +179,18 @@ impl MetadataStore {
                 state.recent.insert(0, RecentEntry { id, used_at });
                 state.recent.truncate(MAX_RECENT);
             }
-            Mutation::RecentClear => state.recent.clear(),
+            Mutation::RecentRemove { id } => {
+                if !valid_id(&id) {
+                    return Err("tool_access_invalid_id".into());
+                }
+                state.recent.retain(|entry| entry.id != id);
+            }
+            Mutation::RecentClear { revision } => {
+                if revision.is_some_and(|revision| revision != state.revision) {
+                    return Err("tool_access_changed".into());
+                }
+                state.recent.clear();
+            }
         }
         state.revision = state
             .revision
