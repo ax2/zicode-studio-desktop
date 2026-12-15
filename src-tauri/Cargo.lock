@@ -11647,7 +11647,7 @@ dependencies = [
 
 [[package]]
 name = "zicode-studio-desktop"
-version = "0.8.20"
+version = "0.8.21"
 dependencies = [
  "axum",
  "axum-server",
