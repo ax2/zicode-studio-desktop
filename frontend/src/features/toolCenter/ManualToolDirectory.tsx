@@ -22,6 +22,15 @@ type OpenedTool = ToolOpenRequest & {
   fileOffer?: ToolFileOffer & { scope: DraftScope; catalogRevision?: number };
 };
 type PendingFiles = { files: File[]; scope: DraftScope };
+type PendingFavoriteMove = {
+  scope: DraftScope;
+  id: string;
+  direction: -1 | 1;
+  offset: number;
+  revision: number;
+  catalogRevision: string;
+  trigger: HTMLButtonElement;
+};
 const INTAKE_MAX_BYTES = 32 * 1024 * 1024;
 
 function fileIntakeFilter(files: File[]): { fileName?: string; selectedFileCount?: number; fileNames?: string[] } {
@@ -131,9 +140,27 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   const [closeTarget, setCloseTarget] = useState<{ toolId: string; title: string; trigger: HTMLButtonElement; sceneId: string; workspaceId: string; keepOwner?: typeof kept } | null>(null);
   const runningToolsRef = useRef<string[]>([]);
   const access = useToolAccess(accessStore, scope);
+  const [movingFavorite, setMovingFavorite] = useState(false);
+  const pendingFavoriteMove = useRef<PendingFavoriteMove | null>(null);
   const historyReady = Boolean(accessStore && !access.loading && !access.error);
   const effectiveView: ToolDirectoryView = historyReady ? view : "all";
+  const canOrderFavorites = effectiveView === "favorites" && !(fileToolsOnly && (fileName || fileNames));
   const directory = useRef<HTMLDivElement>(null);
+  const searchOptions = useMemo(() => ({ query,
+    ...(openViewOperation && !fileToolsOnly && !directoryToolsOnly ? { includeViewOperations: true } : {}),
+    ...(fileToolsOnly ? { resourceOnly: true } : {}),
+    ...(directoryToolsOnly ? { directoryOnly: true } : {}),
+    ...(fileToolsOnly && fileName ? { fileName } : {}),
+    ...(fileToolsOnly && selectedFileCount ? { selectedFileCount } : {}),
+    ...(fileToolsOnly && fileNames ? { fileNames } : {}),
+    ...(source === "@builtin" ? { sourceKind: "builtIn" as const } : source === "@external" ? { sourceKind: "external" as const } : source ? { pluginId: source } : {}),
+    ...(availability ? { availability } : {}),
+    ...(category ? { categoryId: category } : {}),
+    ...(effectiveView !== "all" ? { view: effectiveView, workspaceId: scope.workspaceId } : {}),
+  }), [query, openViewOperation, fileToolsOnly, directoryToolsOnly, fileName, selectedFileCount, fileNames, source,
+    availability, category, effectiveView, scope.workspaceId]);
+  const favoriteView = useRef({ scope: draftScope, searchOptions, page, offset: cursor.offset });
+  favoriteView.current = { scope: draftScope, searchOptions, page, offset: cursor.offset };
   const switcher = useRef<HTMLFieldSetElement>(null);
   const selectedButton = useRef<HTMLButtonElement>(null);
   const focusFromDirectory = useRef<string | null>(null);
@@ -215,10 +242,52 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         onClick={() => changePage(page.nextOffset ?? 0, page.revision)}>{t("Next")}</button>
     </nav>;
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: access revision and scope invalidate a personalized pagination snapshot.
   useEffect(() => {
-    if (effectiveView !== "all") setCursor({ offset: 0, revision: null });
-  }, [effectiveView, access.state.revision, scope.sceneId, scope.workspaceId]);
+    const move = pendingFavoriteMove.current;
+    if (effectiveView === "favorites" && move?.scope === draftScope && move.revision === access.state.revision) {
+      setCursor({ offset: move.offset, revision: move.catalogRevision, accessRevision: move.revision });
+    } else if (effectiveView !== "all") {
+      pendingFavoriteMove.current = null;
+      setCursor({ offset: 0, revision: null });
+    }
+  }, [effectiveView, access.state.revision, draftScope]);
+  useLayoutEffect(() => {
+    const move = pendingFavoriteMove.current;
+    if (!move || move.scope !== draftScope || effectiveView !== "favorites" || !page || page.accessRevision !== move.revision) return;
+    pendingFavoriteMove.current = null;
+    const focused = move.trigger.ownerDocument.activeElement;
+    if (focused !== move.trigger && focused !== move.trigger.ownerDocument.body) return;
+    const button = Array.from(directory.current?.querySelectorAll<HTMLButtonElement>("[data-favorite-move]") ?? [])
+      .find(item => item.dataset.favoriteMove === move.id && item.dataset.direction === String(move.direction));
+    button?.focus();
+  }, [page, draftScope, effectiveView]);
+  async function moveFavorite(id: string, index: number, direction: -1 | 1, trigger: HTMLButtonElement) {
+    if (!page || movingFavorite || loading || access.loading || access.pending || access.error ||
+        page.accessRevision !== access.state.revision || !canOrderFavorites) return;
+    const target = cursor.offset + index + direction;
+    if (target < 0 || target >= page.total) return;
+    const pageOffset = Math.floor(target / 40) * 40;
+    const context = favoriteView.current;
+    setMovingFavorite(true);
+    let move: PendingFavoriteMove | undefined;
+    try {
+      const neighbor = pageOffset === cursor.offset ? page.items[target - pageOffset] :
+        (await api.searchTools(scope.sceneId, { ...searchOptions, offset: pageOffset, revision: page.revision,
+          accessRevision: access.state.revision })).items[target - pageOffset];
+      const current = favoriteView.current;
+      if (current.scope !== context.scope || current.searchOptions !== context.searchOptions ||
+          current.page !== context.page || current.offset !== context.offset) return;
+      if (!neighbor || neighbor.accessId === id) throw new Error("catalog_changed");
+      move = { scope: draftScope, id, direction, offset: pageOffset, revision: access.state.revision + 1,
+        catalogRevision: page.revision, trigger };
+      pendingFavoriteMove.current = move;
+      const result = await access.mutate({ kind: "favoriteSwap", id, neighborId: neighbor.accessId, revision: access.state.revision });
+      if (!result && pendingFavoriteMove.current === move) pendingFavoriteMove.current = null;
+    } catch (reason) {
+      if (pendingFavoriteMove.current === move) pendingFavoriteMove.current = null;
+      setError(manualToolError(reason));
+    } finally { setMovingFavorite(false); }
+  }
   function pickFiles(selection: FileList | null, hasFolder = false, receiver?: ToolOpenRequest) {
     if (!selection?.length && !hasFolder) return;
     const files = Array.from(selection ?? []);
@@ -308,17 +377,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     const controller = new AbortController();
     setLoading(true); setError("");
     const timer = setTimeout(() => {
-      void api.searchTools(scope.sceneId, { query, ...cursor,
-        ...(openViewOperation && !fileToolsOnly && !directoryToolsOnly ? { includeViewOperations: true } : {}),
-        ...(fileToolsOnly ? { resourceOnly: true } : {}),
-        ...(directoryToolsOnly ? { directoryOnly: true } : {}),
-        ...(fileToolsOnly && fileName ? { fileName } : {}),
-        ...(fileToolsOnly && selectedFileCount ? { selectedFileCount } : {}),
-        ...(fileToolsOnly && fileNames ? { fileNames } : {}),
-        ...(source === "@builtin" ? { sourceKind: "builtIn" } : source === "@external" ? { sourceKind: "external" } : source ? { pluginId: source } : {}),
-        ...(availability ? { availability } : {}),
-        ...(category ? { categoryId: category } : {}),
-        ...(effectiveView !== "all" ? { view: effectiveView, workspaceId: scope.workspaceId } : {}) }, controller.signal)
+      void api.searchTools(scope.sceneId, { ...searchOptions, ...cursor }, controller.signal)
         .then(value => { if (active) setPage(value); })
         .catch(reason => {
           if (!active) return;
@@ -333,7 +392,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         .finally(() => { if (active) setLoading(false); });
     }, 200);
     return () => { active = false; clearTimeout(timer); controller.abort(); };
-  }, [api, scope.sceneId, scope.workspaceId, query, cursor, effectiveView, source, availability, category, openViewOperation, fileFilter.ready, fileToolsOnly, fileName, selectedFileCount, fileNames, directoryFilter.ready, directoryToolsOnly]);
+  }, [api, scope.sceneId, cursor, searchOptions, fileFilter.ready, directoryFilter.ready]);
   return <div className="manual-tool-directory" ref={directory}>
     <OpenToolTabs opened={opened} active={activeTool} running={runningTools} strip={switcher} selected={selectedButton}
       onSelect={setActiveTool} onClose={(tool, trigger) => setCloseTarget({ toolId: tool.toolId, title: toolDirectoryDisplay(tool).title,
@@ -449,9 +508,11 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       <p role="status" key={page.total}>{t("{count} tools").replace("{count}", String(page.total))}</p>
       {pager("top")}
       <div className="tool-center-grid" aria-busy={loading}>
-        {page.items.map(tool => {
+        {page.items.map((tool, index) => {
           const { title, applicationName, sourceLabel, sourceId } = toolDirectoryDisplay(tool);
           const sourceDescription = `tool-source-${tool.accessId}`;
+          const canOrder = canOrderFavorites && access.state.favorites.includes(tool.accessId);
+          const orderBusy = loading || movingFavorite || access.pending || page.accessRevision !== access.state.revision;
           const receiver = !loading && tool.kind !== "view-operation" && tool.enabled && tool.runtime === "wasi"
             ? { tool, revision: page.revision } : undefined;
           return <article key={tool.toolId} className="ui-card tool-center-card"
@@ -494,6 +555,16 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
                 {/* Shell translation caches text nodes; replace the label when its meaning changes. */}
                 <span key={String(access.state.favorites.includes(tool.accessId))}>{t(access.state.favorites.includes(tool.accessId) ? "Remove favorite" : "Favorite")}</span>
               </button>}
+            {canOrder && ([-1, 1] as const).map(direction => {
+              const indexInList = cursor.offset + index + direction;
+              const blocked = orderBusy || indexInList < 0 || indexInList >= page.total;
+              const label = t(direction < 0 ? "Move favorite earlier" : "Move favorite later");
+              return <button key={direction} type="button" className="ui-icon-button ui-icon-button--sm ui-icon-button--secondary"
+                data-favorite-move={tool.accessId} data-direction={direction} aria-disabled={blocked}
+                aria-label={`${label}: ${title}`} title={label} onClick={event => {
+                  if (!blocked) void moveFavorite(tool.accessId, index, direction, event.currentTarget);
+                }}><span aria-hidden="true">{direction < 0 ? "↑" : "↓"}</span></button>;
+            })}
           </div>
         </article>;
         })}

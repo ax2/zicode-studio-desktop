@@ -734,6 +734,8 @@ export default {
   "Source unavailable in this list": "此列表中没有该来源的工具",
   "All tools": "全部工具",
   "Favorite tools": "收藏的工具",
+  "Move favorite earlier": "收藏前移",
+  "Move favorite later": "收藏后移",
   "Recently used tools": "最近使用的工具",
   "Tool completed, but history could not be saved.": "工具已完成，但未能保存使用记录。",
   "Tool changed. Reload its details before retrying.":
