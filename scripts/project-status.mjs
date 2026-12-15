@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read only. Never re-add removed items or overwrite user planning changes.
 import { readGitHubJson as gh, readRepositoryIssues, readRepositoryReleases } from "./project-api.mjs";
-import { openIssuesInPublishedMilestones, summarizeHierarchy, summarizeVersionReserve } from "./project-hierarchy.mjs";
+import { indexCompletedChildren, openIssuesInPublishedMilestones, summarizeHierarchy, summarizeVersionReserve } from "./project-hierarchy.mjs";
 
 import { publicationTransition, summarizeOpenMilestones, summarizePlanningFields, summarizeReleaseCapacity } from "./project-planning.mjs";
 
@@ -60,12 +60,19 @@ async function allPages(endpoint) {
 
 const repo = "ax2/zicode-studio-desktop";
 const checkCapacity = process.argv.includes("--check-release-capacity");
+const completedIndexes = `query CompletedChildIndexes {
+  repository(owner: "ax2", name: "zicode-studio-desktop") {
+    windows: issue(number: 138) { number body }
+    defects: issue(number: 140) { number body }
+  }
+}`;
 try {
-  const [{ project, items }, { issues: repositoryIssues, parents }, releases, repositoryMilestones] = await Promise.all([
+  const [{ project, items }, { issues: repositoryIssues, parents }, releases, repositoryMilestones, archives] = await Promise.all([
     readProjectItems(),
     readRepositoryIssues(graphql, repo),
     readRepositoryReleases(graphql, repo, { includeNotes: checkCapacity }),
     allPages(`repos/${repo}/milestones?state=all`),
+    graphql(completedIndexes, {}),
   ]);
   const openPublishedMilestoneIssues = openIssuesInPublishedMilestones(repositoryIssues, releases);
   const milestones = summarizeOpenMilestones(repositoryMilestones, repositoryIssues);
@@ -76,7 +83,8 @@ try {
     .filter(issue => !issue.milestone)
     .map(issueSummary);
   const versionMilestone = /^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/;
-  const hierarchy = summarizeHierarchy(repositoryIssues, parents, repo, versionMilestone);
+  const roadmaps = [archives.repository?.windows, archives.repository?.defects].filter(Boolean);
+  const hierarchy = summarizeHierarchy(repositoryIssues, parents, repo, versionMilestone, indexCompletedChildren(roadmaps));
   const issuesWithoutVersionMilestone = repositoryIssues
     .filter(issue => !versionMilestone.test(issue.milestone?.title ?? ""))
     .map(issue => ({ ...issueSummary(issue), milestone: issue.milestone?.title ?? null }));

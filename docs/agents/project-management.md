@@ -76,15 +76,16 @@ gh api repos/ax2/zicode-studio-desktop/issues/<number>/dependencies/blocked_by
 
 ## Issue 层级与模块基本完成版本
 
-运行 `bun scripts/project-status.mjs` 可查看 `hierarchy`。报告覆盖全仓开放与已关闭 Issue，`roots` 列出顶层路线图候选及目标版本，`rootsWithoutEpic` 列出没有原生父级且未标记为路线图的事项，`rootsWithoutVersionMilestone` 列出目标版本缺失或未编号的根项。无法读取的关系、仓外父项和循环单独列出，供人工核对。此报告只读，不改变发布检查的退出条件。
+运行 `bun scripts/project-status.mjs` 可查看 `hierarchy`。报告覆盖全仓开放与已关闭 Issue，`roots` 列出顶层路线图候选及目标版本，`rootsWithoutEpic` 列出没有原生父级、也未归入完成索引或标记为路线图的事项，`archivedCompleted` 列出保留在长期路线图完成索引中的历史事项，`rootsWithoutVersionMilestone` 列出目标版本缺失或未编号的根项。无法读取的关系、仓外父项和循环单独列出，供人工核对。此报告只读，不改变发布检查的退出条件。
 
 - 全库 Issue 最多两层。一级对应独立大模块，二级是直接挂在一级路线图下的工作项。开发完成后关闭模块路线图，剩余缺陷、兼容性和专项验收直接归入[缺陷与问题 #140](https://github.com/ax2/zicode-studio-desktop/issues/140)，保留原模块引用。
-- 一级路线图使用 `type:epic`。正文写明核心流程及基本完成标准，用较长期的编号 Milestone 表示模块基本完成的目标版本。
-- 每个普通 issue 在创建时设置 GitHub 原生 Parent issue，加入 Project，并选择自身实际交付的编号 Milestone。归属通过 Parent issue 和 Sub-issues progress 查看，关闭后保留父子关系。
+- 一级路线图使用 `type:epic`。正文写明阶段目标、核心流程和基本完成标准，用编号 Milestone 指定交付目标。普通路线图按可独立交付和验收的模块或阶段拆成范围清楚的同级路线图，子项直接归到对应一级路线图，保持两层。子项多到难以逐项跟踪时应在本轮梳理或拆分。
+- 长期发布路线图 #138 和缺陷跟踪 #140 可以集中挂较多跨版本事项。子项验收通过并标为已完成后，将其按实际版本写入原路线图的「已完成子项索引」，再移除 GitHub 原生父子关系。保留 Issue、评论、发布里程碑、验收证据及 Project 状态。重新打开的事项按当时范围重新指定父项。
+- 每个普通 issue 在创建时设置 GitHub 原生 Parent issue，加入 Project，并选择自身实际交付的编号 Milestone。归属通过 Parent issue 和 Sub-issues progress 查看。普通路线图关闭子项后保留父子关系，长期汇总路线图按上条归档已完成子项。
 - 模块基本完成后，新发现的体验改进归入[产品优化](https://github.com/ax2/zicode-studio-desktop/issues/139)，回归和缺陷归入[缺陷修复](https://github.com/ax2/zicode-studio-desktop/issues/140)。正文引用原模块，便于追溯。两条路线图按阶段设定目标版本，后续批次可在新版本建立接续路线图。
 - 发版前逐项复核当前版本的剩余工作，已交付且有验收证据的及时关闭。未完成的说明剩余条件并按发布规则改期。公开发布后完成发布单及回读，确保该版本没有开放 Issue。
 - 项目报告的 `hierarchy.deeperThanTwoLevels` 列出已确认超过两层的 Issue，`openPublishedMilestoneIssues` 列出仍绑定公开 Release 版本的开放 Issue。报告继续只读，不改变已有发版流程。
-- 调整范围和发版前，核对开放与已关闭的普通 issue 是否有父项、一级路线图是否有基本完成目标和版本。优先级、负责会话及实际交付状态继续以 Project 为准。
+- 调整范围和发版前，核对普通 Issue 是否有原生父项或明确的已完成索引，并检查一级路线图的范围、基本完成目标和版本。优先级、负责会话及实际交付状态继续以 Project 为准。
 
 ## 版本视图与里程碑
 
