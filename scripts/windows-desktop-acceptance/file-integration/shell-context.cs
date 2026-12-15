@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -47,6 +48,8 @@ public static class StudioShell1421 {
     static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("User32.dll")]
     static extern uint GetMenuItemID(IntPtr menu, int pos);
+    [DllImport("User32.dll")]
+    static extern IntPtr GetSubMenu(IntPtr menu, int pos);
     [DllImport("User32.dll", CharSet = CharSet.Unicode)]
     static extern int GetMenuString(IntPtr menu, uint item, StringBuilder buf, int len, uint flags);
     [DllImport("User32.dll")]
@@ -90,9 +93,69 @@ public static class StudioShell1421 {
         throw new InvalidOperationException("AssocQueryString did not supply a ProgID");
     }
 
+    public sealed class MenuEntry {
+        public int Depth { get; set; }
+        public uint Id { get; set; }
+        public string Caption { get; set; }
+        public int? UnicodeStatus { get; set; }
+        public string UnicodeVerb { get; set; }
+        public int? AnsiStatus { get; set; }
+        public string AnsiVerb { get; set; }
+    }
+
+    public static int AssociationCommandStatus(string extension, string verb, string expected, out bool matches) {
+        var command = new StringBuilder(4096);
+        uint size = (uint)command.Capacity;
+        const uint commandString = 1;
+        int status = AssocQueryString(0, commandString, extension, verb, command, ref size);
+        matches = status == 0 && string.Equals(command.ToString(), expected, StringComparison.OrdinalIgnoreCase);
+        return status;
+    }
+
+    static void InspectMenu(IContextMenu context, IntPtr menu, uint first, uint last, IntPtr text,
+                            int depth, List<MenuEntry> entries) {
+        const int maxEntries = 100, maxDepth = 4, capacity = 512;
+        int count = GetMenuItemCount(menu);
+        if (count < 0) throw new System.ComponentModel.Win32Exception();
+        for (int i = 0; i < count && entries.Count < maxEntries; ++i) {
+            var caption = new StringBuilder(capacity);
+            GetMenuString(menu, (uint)i, caption, capacity, 0x0400); // MF_BYPOSITION
+            uint id = GetMenuItemID(menu, i);
+            IntPtr submenu = GetSubMenu(menu, i);
+            if (String.IsNullOrEmpty(caption.ToString()) && submenu == IntPtr.Zero && (id < first || id > last))
+                continue;
+            var entry = new MenuEntry { Depth = depth, Id = id, Caption = caption.ToString() };
+            if (id >= first && id <= last) {
+                UIntPtr offset = (UIntPtr)(id - first);
+                Marshal.WriteInt16(text, 0);
+                int unicode = context.GetCommandString(offset, 4, IntPtr.Zero, text, capacity); // GCS_VERBW
+                entry.UnicodeStatus = unicode;
+                if (unicode == 0) entry.UnicodeVerb = Marshal.PtrToStringUni(text, capacity).Split('\0')[0];
+                Marshal.WriteInt16(text, 0);
+                int ansi = context.GetCommandString(offset, 0, IntPtr.Zero, text, capacity); // GCS_VERBA
+                entry.AnsiStatus = ansi;
+                if (ansi == 0) entry.AnsiVerb = Marshal.PtrToStringAnsi(text, capacity).Split('\0')[0];
+            }
+            entries.Add(entry);
+            // Snapshot existing submenu entries without initializing dynamic handlers.
+            if (depth < maxDepth && submenu != IntPtr.Zero)
+                InspectMenu(context, submenu, first, last, text, depth + 1, entries);
+        }
+    }
+
+    public static MenuEntry[] Describe(string[] paths) {
+        var entries = new List<MenuEntry>();
+        FindCore(paths, null, false, entries);
+        return entries.ToArray();
+    }
+
     // Build the actual classic Shell menu without showing a menu or using Explorer UI.
     // All test arguments are files in one disposable directory.
     public static string Find(string[] paths, string canonical, bool invoke) {
+        return FindCore(paths, canonical, invoke, null);
+    }
+
+    static string FindCore(string[] paths, string canonical, bool invoke, List<MenuEntry> entries) {
         if (paths.Length == 0) throw new ArgumentException("Missing Shell item");
         var ids = new IntPtr[paths.Length];
         var children = new IntPtr[paths.Length];
@@ -119,6 +182,10 @@ public static class StudioShell1421 {
             int count = GetMenuItemCount(menu);
             if (count < 0) throw new System.ComponentModel.Win32Exception();
             text = Marshal.AllocHGlobal(1024);
+            if (entries != null) {
+                InspectMenu(context, menu, first, last, text, 0, entries);
+                return null;
+            }
             for (int i = 0; i < count; ++i) {
                 uint id = GetMenuItemID(menu, i);
                 if (id < first || id > last) continue;
