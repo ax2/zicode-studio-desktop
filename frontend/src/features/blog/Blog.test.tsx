@@ -400,6 +400,9 @@ it.each([
   const view = render(<Blog invoke={invoke as Invoke} />);
   expect(await view.findByText(fixture.label)).toBeTruthy();
   const details = (await view.findByText("Site details")).closest("details");
+  const operations = view.getByRole("region", { name: "Site operations" });
+  expect(operations.contains(details)).toBe(true);
+  expect(operations.contains(view.getByRole("button", { name: "New article" }))).toBe(false);
   expect(details?.open).toBe(false);
   fireEvent.click(view.getByText("Site details"));
   expect(details?.open).toBe(true);
@@ -760,7 +763,11 @@ it.each([
     "## Draft heading\n\n**Strong** [source](https://example.com) ![Diagram](https://example.com/image.png)";
   fireEvent.change(view.getByLabelText("Title"), { target: { value: "Unsaved title" } });
   fireEvent.change(body, { target: { value: draft } });
-  body.setSelectionRange(3, 8);
+  body.setSelectionRange(3, 8, "backward");
+  body.scrollTop = 75;
+  body.scrollLeft = 14;
+  const editorPanel = body.closest("form")!;
+  editorPanel.scrollTop = 120;
   const toggle = view.getByRole("button", { name: "Markdown preview" });
   const calls = invoke.mock.calls.length;
   fireEvent.click(toggle);
@@ -772,9 +779,15 @@ it.each([
   expect(preview.querySelector("[src], [href], button, iframe")).toBeNull();
   expect(view.queryByRole("textbox", { name: "Markdown text" })).toBeNull();
   expect(invoke).toHaveBeenCalledTimes(calls);
+  expect(editorPanel.scrollTop).toBe(0);
+  editorPanel.scrollTop = 22;
+  body.scrollTop = 0;
+  body.scrollLeft = 0;
+  body.setSelectionRange(0, 0);
   fireEvent.click(toggle);
   expect(view.getByRole("textbox", { name: "Markdown text" })).toBe(body);
-  expect([body.selectionStart, body.selectionEnd, body.value]).toEqual([3, 8, draft]);
+  expect([body.selectionStart, body.selectionEnd, body.selectionDirection, body.value]).toEqual([3, 8, "backward", draft]);
+  expect([editorPanel.scrollTop, body.scrollTop, body.scrollLeft]).toEqual([120, 75, 14]);
   fireEvent.click(toggle);
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
   try {

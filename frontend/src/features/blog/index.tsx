@@ -84,10 +84,21 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   const [site, setSite] = useState<Site | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [preview, setPreview] = useState(false);
+  const editorView = useRef<HTMLFormElement>(null);
+  const markdown = useRef<HTMLTextAreaElement>(null);
+  const editPosition = useRef<{
+    panelTop: number;
+    textTop: number;
+    textLeft: number;
+    start: number;
+    end: number;
+    direction: HTMLTextAreaElement["selectionDirection"];
+  } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [query, setQuery] = useState("");
   const [showArticleList, setShowArticleList] = useState(true);
   const articleListId = useId();
+  const siteOperationsId = useId();
   const articleList = useRef<HTMLElement>(null);
   const articleListScroll = useRef(0);
   const [limit, setLimit] = useState(100);
@@ -149,6 +160,38 @@ export function Blog({ invoke }: { invoke: Invoke }) {
       articleList.current.scrollTop = articleListScroll.current;
     }
   }, [showArticleList]);
+  useLayoutEffect(() => {
+    const panel = editorView.current;
+    const text = markdown.current;
+    const saved = editPosition.current;
+    if (!panel || !text || !saved) return;
+    if (preview) {
+      panel.scrollTop = 0;
+      return;
+    }
+    text.setSelectionRange(saved.start, saved.end, saved.direction);
+    text.scrollTop = saved.textTop;
+    text.scrollLeft = saved.textLeft;
+    panel.scrollTop = saved.panelTop;
+    editPosition.current = null;
+  }, [preview]);
+
+  function togglePreview() {
+    const panel = editorView.current;
+    const text = markdown.current;
+    if (!preview && panel && text) {
+      editPosition.current = {
+        panelTop: panel.scrollTop,
+        textTop: text.scrollTop,
+        textLeft: text.scrollLeft,
+        start: text.selectionStart,
+        end: text.selectionEnd,
+        direction: text.selectionDirection,
+      };
+    }
+    setPreview(!preview);
+  }
+
   const framework = site?.framework ?? "astro";
   function navigate(work: () => Promise<void>) {
     void run(work, undefined, dirty);
@@ -159,6 +202,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     navigate(async () => {
       const text =
         path === null ? null : await invoke<string>({ action: "read", site: root, path });
+      editPosition.current = null;
       setEdit(editor(path ?? "", text, framework));
       setPreview(false);
       setDirty(false);
@@ -235,6 +279,8 @@ export function Blog({ invoke }: { invoke: Invoke }) {
           onClick={() => navigate(async () => {
             const next = await invoke<Site>({ action: "choose" });
             if (next.root !== root) {
+              editPosition.current = null;
+              setPreview(false);
               setEdit(null);
               setDirty(false);
             }
@@ -264,39 +310,9 @@ export function Blog({ invoke }: { invoke: Invoke }) {
             type="button"
             className="ui-button"
             aria-pressed={preview}
-            onClick={() => setPreview((current) => !current)}
+            onClick={togglePreview}
           >
             {t("Markdown preview")}
-          </button>
-        )}
-        {root && site?.gitAvailable && (
-          <button
-            className="ui-button"
-            disabled={busy || dirty}
-            onClick={() =>
-              void run(async () => {
-                let next: Site;
-                try {
-                  next = await invoke<Site>({ action: "pull", site: root });
-                } catch (error) {
-                  const divergence = readPullDivergence(error);
-                  if (!divergence) throw error;
-                  setPullDivergence(divergence);
-                  let note = "";
-                  if (divergence.paths === null)
-                    note = t("Studio could not compare the files changed on both branches.");
-                  else if (divergence.truncated) note = t("The file list is incomplete.");
-                  else if (!divergence.paths.length) note = t("No shared file changes were found in this site.");
-                  setStatus([t(divergence.message), note].filter(Boolean).join(" "));
-                  return;
-                }
-                setEdit(null);
-                await loadSite(next);
-                setStatus(t("Pulled latest articles"));
-              })
-            }
-          >
-            {t("Pull changes")}
           </button>
         )}
       </header>
@@ -322,39 +338,6 @@ export function Blog({ invoke }: { invoke: Invoke }) {
       {root && site && (
         <div className={article && !showArticleList ? "blog-layout blog-layout--hide-articles" : "blog-layout"}>
           <aside id={articleListId} ref={articleList}>
-            {(site.defaultHomepage || site.gitAvailable === false) && (
-              <SiteDetails
-                key={root}
-                homepage={site.defaultHomepage}
-                recommendations={picks !== null}
-                gitAvailable={site.gitAvailable}
-              >
-                {site.localPublishing ? (
-                  <>
-                    {site.framework && (
-                      <LocalSiteBuild
-                        key={site.framework}
-                        framework={site.framework}
-                        site={root}
-                        disabled={busy}
-                        dirty={dirty}
-                        invoke={invoke}
-                        run={run}
-                        onBuild={registerBuild}
-                      />
-                    )}
-                    <LocalSitePublish
-                      site={root}
-                      buildId={builtSite?.root === root ? builtSite.id : null}
-                      disabled={busy}
-                      dirty={dirty}
-                      invoke={invoke}
-                      run={run}
-                    />
-                  </>
-                ) : undefined}
-              </SiteDetails>
-            )}
             <div className="blog-filter">
               <input
                 type="search"
@@ -392,20 +375,91 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                 {t("Show more")}
               </button>
             )}
-            <SyncArticles
-              key={JSON.stringify([root, revision, edit?.path])}
-              site={site}
-              activeArticle={edit?.original != null ? edit.path : null}
-              disabled={busy || dirty}
-              invoke={invoke}
-              run={run}
-              refresh={loadSite}
-              onPushed={() => setStatus(t("Changes pushed"))}
-            />
+            {(site.defaultHomepage || site.gitAvailable !== undefined || site.localPublishing) && (
+              <section className="blog-site-operations" aria-labelledby={siteOperationsId}>
+                <h3 id={siteOperationsId}>{t("Site operations")}</h3>
+                {(site.defaultHomepage || site.gitAvailable === false) && (
+                  <SiteDetails
+                    key={root}
+                    homepage={site.defaultHomepage}
+                    recommendations={picks !== null}
+                    gitAvailable={site.gitAvailable}
+                  >
+                    {site.localPublishing ? (
+                      <>
+                        {site.framework && (
+                          <LocalSiteBuild
+                            key={site.framework}
+                            framework={site.framework}
+                            site={root}
+                            disabled={busy}
+                            dirty={dirty}
+                            invoke={invoke}
+                            run={run}
+                            onBuild={registerBuild}
+                          />
+                        )}
+                        <LocalSitePublish
+                          site={root}
+                          buildId={builtSite?.root === root ? builtSite.id : null}
+                          disabled={busy}
+                          dirty={dirty}
+                          invoke={invoke}
+                          run={run}
+                        />
+                      </>
+                    ) : undefined}
+                  </SiteDetails>
+                )}
+                {root && site?.gitAvailable && (
+                  <button
+                    className="ui-button"
+                    disabled={busy || dirty}
+                    onClick={() =>
+                      void run(async () => {
+                        let next: Site;
+                        try {
+                          next = await invoke<Site>({ action: "pull", site: root });
+                        } catch (error) {
+                          const divergence = readPullDivergence(error);
+                          if (!divergence) throw error;
+                          setPullDivergence(divergence);
+                          let note = "";
+                          if (divergence.paths === null)
+                            note = t("Studio could not compare the files changed on both branches.");
+                          else if (divergence.truncated) note = t("The file list is incomplete.");
+                          else if (!divergence.paths.length) note = t("No shared file changes were found in this site.");
+                          setStatus([t(divergence.message), note].filter(Boolean).join(" "));
+                          return;
+                        }
+                        editPosition.current = null;
+                        setPreview(false);
+                        setEdit(null);
+                        await loadSite(next);
+                        setStatus(t("Pulled latest articles"));
+                      })
+                    }
+                  >
+                    {t("Pull changes")}
+                  </button>
+                )}
+                <SyncArticles
+                  key={JSON.stringify([root, revision, edit?.path])}
+                  site={site}
+                  activeArticle={edit?.original != null ? edit.path : null}
+                  disabled={busy || dirty}
+                  invoke={invoke}
+                  run={run}
+                  refresh={loadSite}
+                  onPushed={() => setStatus(t("Changes pushed"))}
+                />
+              </section>
+            )}
           </aside>
           {edit && article && (
             <form
               className="blog-editor"
+              ref={editorView}
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!preview) void run(save);
@@ -470,6 +524,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                 <label className="blog-body">
                   {t("Markdown text")}
                   <textarea
+                    ref={markdown}
                     aria-label={t("Markdown text")}
                     spellCheck={false}
                     value={article.body}
