@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { t } from "../../shared/i18n";
 import {
@@ -86,6 +86,10 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   const [preview, setPreview] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [query, setQuery] = useState("");
+  const [showArticleList, setShowArticleList] = useState(true);
+  const articleListId = useId();
+  const articleList = useRef<HTMLElement>(null);
+  const articleListScroll = useRef(0);
   const [limit, setLimit] = useState(100);
   const [revision, setRevision] = useState(0);
   const [picks, setPicks] = useState<string | null>(null);
@@ -140,6 +144,11 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  useLayoutEffect(() => {
+    if (showArticleList && articleList.current) {
+      articleList.current.scrollTop = articleListScroll.current;
+    }
+  }, [showArticleList]);
   const framework = site?.framework ?? "astro";
   function navigate(work: () => Promise<void>) {
     void run(work, undefined, dirty);
@@ -237,6 +246,22 @@ export function Blog({ invoke }: { invoke: Invoke }) {
         {root && article && (
           <button
             type="button"
+            className="ui-button blog-list-toggle"
+            aria-controls={articleListId}
+            aria-expanded={showArticleList}
+            onClick={() => {
+              if (showArticleList && articleList.current) {
+                articleListScroll.current = articleList.current.scrollTop;
+              }
+              setShowArticleList(!showArticleList);
+            }}
+          >
+            {t("Article list")}
+          </button>
+        )}
+        {root && article && (
+          <button
+            type="button"
             className="ui-button"
             aria-pressed={preview}
             onClick={() => setPreview((current) => !current)}
@@ -295,8 +320,8 @@ export function Blog({ invoke }: { invoke: Invoke }) {
         </details>
       )}
       {root && site && (
-        <div className="blog-layout">
-          <aside>
+        <div className={article && !showArticleList ? "blog-layout blog-layout--hide-articles" : "blog-layout"}>
+          <aside id={articleListId} ref={articleList}>
             {(site.defaultHomepage || site.gitAvailable === false) && (
               <SiteDetails
                 key={root}

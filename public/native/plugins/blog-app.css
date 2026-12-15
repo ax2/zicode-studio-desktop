@@ -2,6 +2,7 @@
   width: 100%;
   height: 100%;
   box-sizing: border-box;
+  container: blog-workspace / inline-size;
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
@@ -198,7 +199,16 @@
 .blog-editor footer {
   justify-content: flex-end;
 }
-@media (max-width: 760px) {
+.blog-workspace .blog-list-toggle {
+  display: none;
+}
+@container blog-workspace (max-width: 760px) {
+  .blog-workspace .blog-list-toggle {
+    display: inline-flex;
+  }
+  .blog-layout.blog-layout--hide-articles > aside {
+    display: none;
+  }
   .blog-layout {
     display: flex;
     flex-direction: column;

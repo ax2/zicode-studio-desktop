@@ -502,6 +502,20 @@ it.each(["astro", "hugo"] as const)("searches across %s article metadata without
   expect(view.getByText("No matching articles")).toBeTruthy();
   expect(view.getByRole("article", { name: "Markdown preview" }).textContent).toContain("Draft stays open");
 
+  const listToggle = view.getByRole("button", { name: "Article list" });
+  const listPanel = document.getElementById(listToggle.getAttribute("aria-controls")!)!;
+  listPanel.scrollTop = 42;
+  fireEvent.click(listToggle);
+  expect(listToggle.getAttribute("aria-expanded")).toBe("false");
+  expect(listPanel.parentElement?.classList.contains("blog-layout--hide-articles")).toBe(true);
+  expect(view.getByRole("article", { name: "Markdown preview" }).textContent).toContain("Draft stays open");
+  listPanel.scrollTop = 0;
+  fireEvent.click(listToggle);
+  expect(listToggle.getAttribute("aria-expanded")).toBe("true");
+  expect(view.getByRole("searchbox")).toBe(search);
+  expect((search as HTMLInputElement).value).toBe("API 开发 missing");
+  expect(listPanel.scrollTop).toBe(42);
+
   fireEvent.change(search, { target: { value: "  " } });
   expect(view.getByRole("button", { name: "API notes" }).getAttribute("aria-current")).toBe("page");
   expect(view.queryByText("No matching articles")).toBeNull();
