@@ -1,9 +1,13 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [repo, debuggerUrl, hostUrl, phase, inputJson = "{}"] = process.argv.slice(2);
-const { inspectMatchingInstalledShell } = await import(pathToFileURL(resolve(repo, "scripts/verify-windows-installed-shell.mjs")));
+const [repo, debuggerUrl, hostUrl, command, inputJson = "{}"] = process.argv.slice(2);
+const { inspectMatchingInstalledShell, inspectStartingInstalledShell } = await import(pathToFileURL(resolve(repo, "scripts/verify-windows-installed-shell.mjs")));
 const input = JSON.parse(inputJson);
+const startupRead = command === "startup-registrations";
+if (startupRead && Object.keys(input).length) throw new Error("Startup registration probe accepts no mutation arguments");
+const phase = startupRead ? "registrations" : command;
+const inspect = startupRead ? inspectStartingInstalledShell : inspectMatchingInstalledShell;
 const expectToolsWindow = phase !== "registrations";
 const workspacePath = /^\/app\/workspaces\/[^/]+\/sessions\/[^/]+$/;
 const primaryPath = input.primaryShellPath;
@@ -17,14 +21,17 @@ const matches = (url) => {
   return expectToolsWindow ? url.pathname !== primaryPath && /\/sessions\/tools-[0-9a-f]{32}$/.test(url.pathname)
     : !primaryPath || url.pathname === primaryPath;
 };
-const result = await inspectMatchingInstalledShell(debuggerUrl, hostUrl, matches, async (phase, input, expectToolsWindow) => {
-  const label = globalThis.__TAURI__?.window?.getCurrentWindow()?.label;
+const result = await inspect(debuggerUrl, hostUrl, matches, async (phase, input, expectToolsWindow, startupRead) => {
+  const label = globalThis.__TAURI__?.window?.getCurrentWindow?.()?.label;
+  if (startupRead && !label) return { startupPending: "native-api" };
   if (!label?.startsWith("native-workspace-") || (label === "native-workspace-tools-center") !== expectToolsWindow) {
     return { error: "Installed shell did not match the expected native window" };
   }
   try {
     const invoke = globalThis.__TAURI__?.core?.invoke;
-    if (typeof invoke !== "function") return { error: "Missing trusted installed Studio invoke" };
+    if (typeof invoke !== "function") return startupRead
+      ? { startupPending: "native-api" }
+      : { error: "Missing trusted installed Studio invoke" };
     if (phase === "registrations") {
       const states = {};
       for (const group of ["browser", "pdf", "notes-backup", "notes-text"]) {
@@ -168,5 +175,5 @@ const result = await inspectMatchingInstalledShell(debuggerUrl, hostUrl, matches
     return { error: typeof message === "string" && message.trim() ? message.replace(/[\r\n\t]+/g, " ").slice(0, 300)
       : "Installed file integration probe failed without a message" };
   }
-}, phase, input, expectToolsWindow);
+}, phase, input, expectToolsWindow, startupRead);
 console.log(JSON.stringify(result));

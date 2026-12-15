@@ -375,7 +375,7 @@ try {
   $window = Wait-Condition { $app.Refresh(); if ($app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -ceq "ZiCode Studio Desktop") { $app.MainWindowHandle } } 'Studio did not present a window'
   $report.studioPid = $app.Id
   $report.stage = 'enable'
-  $initial = Invoke-Web 'registrations'
+  $initial = Invoke-Web 'startup-registrations'
   if ($initial.states.Count -ne 8 -or @($initial.states.Values | Where-Object { !$_.supported -or $_.state -cne 'disabled' }).Count) {
     throw 'Expected registration disabled after a fresh install'
   }
