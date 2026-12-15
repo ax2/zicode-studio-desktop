@@ -208,15 +208,33 @@ function Run-Setup([string]$File, [string]$Arguments) {
 function Invoke-Web([string]$Phase, [hashtable]$InputData = @{}) {
   $output = & $runtime (Join-Path $PSScriptRoot 'webview-probe.mjs') $repo $debugger.AbsoluteUri $origin.AbsoluteUri $Phase ($InputData | ConvertTo-Json -Compress)
   if ($LASTEXITCODE -ne 0) { throw "Installed WebView probe failed at $Phase" }
-  return ($output | ConvertFrom-Json -AsHashtable)
+  $proof = $output | ConvertFrom-Json -AsHashtable
+  if ($proof.Contains('registrationFailure')) {
+    $failure = $proof.registrationFailure
+    throw "Installed Studio $($failure.group)/$($failure.surface) registration rejected: $($failure.detail)"
+  }
+  return $proof
 }
 function Set-Registrations([string]$Surface, [bool]$Enabled) {
-  $proof = Invoke-Web 'registrations' @{ surface=$Surface; enabled=$Enabled }
   $expected = if ($Enabled) { 'enabled' } else { 'disabled' }
-  if ($proof.states.Count -ne 4 -or @($proof.states.Values | Where-Object { !$_.supported -or $_.state -cne $expected }).Count) {
-    throw "Installed settings did not report $Surface as $expected"
+  $states = [ordered]@{}
+  foreach ($group in 'browser','pdf','notes-backup','notes-text') {
+    $key = "$group/$Surface"
+    try {
+      $proof = Invoke-Web 'registrations' @{ group=$group; surface=$Surface; enabled=$Enabled }
+      $state = if ($proof.Contains('states')) { $proof.states[$key] }
+      if ($null -eq $state -or $proof.states.Count -ne 1 -or !$state.supported -or $state.state -cne $expected) {
+        throw "Installed settings did not report $key as $expected"
+      }
+      $states[$key] = $state
+    } catch {
+      $report.registrationFailure = [ordered]@{
+        group=$group; surface=$Surface; enabled=$Enabled; completed=$states; detail=$_.Exception.Message
+      }
+      throw
+    }
   }
-  $report.scenarios.Add(@{ surface=$Surface; enabled=$Enabled; states=$proof.states })
+  $report.scenarios.Add(@{ surface=$Surface; enabled=$Enabled; states=$states })
 }
 function Write-Pdf([string]$Path) {
   $separator = [string][char]10
