@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { emptyAccess, type ToolAccessMutation, type ToolAccessScope, type ToolAccessStore } from "./tool-access";
 
 function isStartupConnectionError(error: unknown): boolean {
@@ -12,10 +12,14 @@ export function useToolAccess(store?: ToolAccessStore, scope?: ToolAccessScope) 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
+  const owner = useMemo(() => ({ store, scope }), [store, scope]);
+  const currentOwner = useRef(owner);
+  currentOwner.current = owner;
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload is an explicit retry generation after a failed read.
   useEffect(() => {
     let current = true;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    setPending(false);
     setState(emptyAccess());
     setError(false);
     if (!store || !scope) { setLoading(false); return; }
@@ -44,10 +48,15 @@ export function useToolAccess(store?: ToolAccessStore, scope?: ToolAccessScope) 
     setPending(true);
     try {
       const value = await store.mutate(scope, mutation);
+      if (currentOwner.current !== owner) return;
       setState(value);
       setError(false);
-    } catch { setError(true); }
-    finally { setPending(false); }
+      return value;
+    } catch {
+      if (currentOwner.current === owner) setError(true);
+    } finally {
+      if (currentOwner.current === owner) setPending(false);
+    }
   };
   return { state, loading, pending, error, mutate, retry: () => setReload(value => value + 1) };
 }

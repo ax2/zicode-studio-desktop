@@ -685,6 +685,41 @@ it("requests favorites across the whole directory with scoped pagination rather 
   expect(gateway.searchTools).toHaveBeenLastCalledWith("programming", { query: "", offset: 0, revision: null, view: "recent", workspaceId: "workspace" }, expect.any(AbortSignal));
 });
 
+it("moves a favorite across pages using the presented revision and keeps keyboard focus on that tool", async () => {
+  const gateway = api();
+  const ordered = Array.from({ length: 42 }, (_, index) => tool(index));
+  let revision = 3;
+  const state = () => ({ ...emptyAccess(), revision, favorites: ordered.map(item => item.accessId) });
+  const store = { read: vi.fn(async () => state()), mutate: vi.fn<ToolAccessStore["mutate"]>(async (_scope, mutation) => {
+    if (mutation.kind !== "favoriteSwap") throw Error("Expected favorite ordering");
+    const first = ordered.findIndex(item => item.accessId === mutation.id);
+    const second = ordered.findIndex(item => item.accessId === mutation.neighborId);
+    [ordered[first], ordered[second]] = [ordered[second], ordered[first]];
+    revision++;
+    return state();
+  }) };
+  gateway.searchTools.mockImplementation(async (_scene, options) => ({
+    items: ordered.slice(options.offset, options.offset + 40), total: ordered.length,
+    revision: "catalog", accessRevision: revision, nextOffset: options.offset === 0 ? 40 : null,
+  }));
+  const container = await mount(gateway, store);
+  await click(container, "Favorite tools");
+  await act(async () => { await vi.advanceTimersByTimeAsync(202); });
+  const move = container.querySelector<HTMLButtonElement>('button[aria-label="Move favorite later: Text 39"]');
+  if (!move) throw Error("Favorite reorder control missing");
+  move.focus();
+  await act(async () => move.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(202); });
+  expect(store.mutate).toHaveBeenCalledWith(scope, {
+    kind: "favoriteSwap", id: tool(39).accessId, neighborId: tool(40).accessId, revision: 3,
+  });
+  expect(gateway.searchTools.mock.lastCall?.[1]).toMatchObject({ offset: 40, accessRevision: 4, revision: "catalog" });
+  const focused = container.querySelector('button[aria-label="Move favorite later: Text 39"]');
+  expect(focused).not.toBeNull();
+  expect(document.activeElement).toBe(focused);
+  expect(gateway.invoke).not.toHaveBeenCalled();
+});
+
 it("removing a favorite restarts its personalized page", async () => {
   const gateway = api();
   const store = { read: vi.fn(async () => ({ ...emptyAccess(), revision: 3, favorites: [tool(0).accessId] })),

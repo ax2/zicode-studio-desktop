@@ -9,6 +9,7 @@ export interface ToolAccessState {
 }
 export type ToolAccessMutation =
   | { kind: "favoriteSet"; id: string; enabled: boolean }
+  | { kind: "favoriteSwap"; id: string; neighborId: string; revision: number }
   | { kind: "recentRecord"; id: string }
   | { kind: "recentClear" };
 export interface ToolAccessStore {

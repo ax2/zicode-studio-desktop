@@ -76,6 +76,63 @@ fn persists_ids_across_connections_and_keeps_scopes_distinct() {
 }
 
 #[test]
+fn favorite_swap_preserves_hidden_entries_persists_and_rejects_a_stale_snapshot() {
+    let root = fixture();
+    let path = root.join("metadata.sqlite3");
+    let mut main = MetadataStore::open(&path).unwrap();
+    let mut peer = MetadataStore::open(&path).unwrap();
+    let favorite = |id: &str, enabled| Mutation::FavoriteSet {
+        id: id.into(),
+        enabled,
+    };
+    for id in ["first", "hidden", "last", "extra"] {
+        main.mutate_tool_access("scene", "workspace", favorite(id, true))
+            .unwrap();
+    }
+    peer.mutate_tool_access("scene", "other", favorite("first", true))
+        .unwrap();
+    let reorder = || Mutation::FavoriteSwap {
+        id: "last".into(),
+        neighbor_id: "first".into(),
+        revision: 4,
+    };
+    let reordered = main
+        .mutate_tool_access("scene", "workspace", reorder())
+        .unwrap();
+    assert_eq!(reordered.favorites, ["last", "hidden", "first", "extra"]);
+    assert_eq!(reordered.revision, 5);
+    assert_eq!(
+        peer.mutate_tool_access("scene", "workspace", reorder()),
+        Err("tool_access_changed".into())
+    );
+    assert_eq!(
+        peer.mutate_tool_access("scene", "workspace", favorite("hidden", false))
+            .unwrap()
+            .favorites,
+        ["last", "first", "extra"]
+    );
+    drop(main);
+    drop(peer);
+    let reopened = MetadataStore::open(&path).unwrap();
+    assert_eq!(
+        reopened
+            .read_tool_access("scene", "workspace")
+            .unwrap()
+            .favorites,
+        ["last", "first", "extra"]
+    );
+    assert_eq!(
+        reopened
+            .read_tool_access("scene", "other")
+            .unwrap()
+            .favorites,
+        ["first"]
+    );
+    drop(reopened);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn bounds_recent_history_and_clear_preserves_favorites() {
     let root = fixture();
     let mut store = MetadataStore::open(&root.join("metadata.sqlite3")).unwrap();

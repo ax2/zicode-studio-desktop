@@ -38,8 +38,19 @@ impl Default for ToolAccess {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Mutation {
-    FavoriteSet { id: String, enabled: bool },
-    RecentRecord { id: String },
+    FavoriteSet {
+        id: String,
+        enabled: bool,
+    },
+    FavoriteSwap {
+        id: String,
+        #[serde(rename = "neighborId")]
+        neighbor_id: String,
+        revision: u64,
+    },
+    RecentRecord {
+        id: String,
+    },
     RecentClear,
 }
 
@@ -128,6 +139,28 @@ impl MetadataStore {
                 } else if !enabled {
                     state.favorites.retain(|entry| entry != &id);
                 }
+            }
+            Mutation::FavoriteSwap {
+                id,
+                neighbor_id,
+                revision,
+            } => {
+                if id == neighbor_id || !valid_id(&id) || !valid_id(&neighbor_id) {
+                    return Err("tool_access_invalid_id".into());
+                }
+                if state.revision != revision {
+                    return Err("tool_access_changed".into());
+                }
+                let position = |id: &str| {
+                    state
+                        .favorites
+                        .iter()
+                        .position(|entry| entry == id)
+                        .ok_or("tool_access_changed")
+                };
+                let from = position(&id)?;
+                let to = position(&neighbor_id)?;
+                state.favorites.swap(from, to);
             }
             Mutation::RecentRecord { id } => {
                 if !valid_id(&id) {
