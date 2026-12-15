@@ -1,5 +1,5 @@
 //! A PDF selected in Studio's native picker and held only by its browser tab.
-use std::{fs::File, io::Read, path::Path};
+use std::{borrow::Cow, fs::File, io::Read, path::Path};
 use webview2_com::{
     take_pwstr,
     Microsoft::Web::WebView2::Win32::{
@@ -58,16 +58,12 @@ impl Document {
             .read_to_end(&mut bytes)
             .map_err(|_| "Could not open the selected PDF.")?;
         let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("PDF");
-        let name = Self::validated_name(name, &bytes)?;
-        Ok(Self::from_validated(name, bytes))
+        Self::from_bytes(name, Cow::Owned(bytes))
     }
 
-    pub(crate) fn from_drop(name: &str, bytes: &[u8]) -> Result<Self, String> {
-        if name.contains(['/', '\\']) || !name.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("pdf")) {
-            return Err("Choose a PDF file.".into());
-        }
-        let name = Self::validated_name(name, bytes)?;
-        Ok(Self::from_validated(name, bytes.to_vec()))
+    pub(crate) fn from_bytes(name: &str, bytes: Cow<'_, [u8]>) -> Result<Self, String> {
+        let name = Self::validated_name(name, bytes.as_ref())?;
+        Ok(Self::from_validated(name, bytes.into_owned()))
     }
 
     fn validated_name(name: &str, bytes: &[u8]) -> Result<String, String> {

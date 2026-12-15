@@ -416,8 +416,16 @@ pub(crate) async fn browser_open_dropped_pdf(
             .ok_or("Invalid dropped PDF name")?;
         let name = payload.get(2..2 + name_length).and_then(|bytes| std::str::from_utf8(bytes).ok())
             .ok_or("Invalid dropped PDF name")?;
+        if name.contains(['/', '\\'])
+            || !name
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("pdf"))
+        {
+            return Err("Choose a PDF file.".into());
+        }
         let bytes = &payload[2 + name_length..];
-        let document = engine::local_pdf::Document::from_drop(name, bytes)?;
+        let document =
+            engine::local_pdf::Document::from_bytes(name, std::borrow::Cow::Borrowed(bytes))?;
         let url = document.url().to_owned();
         let create = Request::Create {
             url, bounds: Viewport { x: 0.0, y: 0.0, width: 1.0, height: 1.0 },
