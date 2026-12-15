@@ -477,14 +477,14 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         onClick={() => setRecentClear({ scope: draftScope, store: accessStore, revision: access.state.revision })}>
         {t("Clear recent tools")}
       </button>}
-      {recentConfirmation && <div className="ui-toolbar" role="group" aria-label={t("Clear recent tools")}>
+      {recentConfirmation && <fieldset className="ui-toolbar" aria-label={t("Clear recent tools")}>
         <span className="tool-center-source" role="status">{t("Clear all recent tool records in this workspace?")}</span>
         <button type="button" className="ui-button ui-button--secondary" onClick={() => setRecentClear(null)}>{t("Cancel")}</button>
         <button type="button" className="ui-button ui-button--danger" disabled={recentBusy} onClick={() => {
           setRecentClear(null);
           void access.mutate({ kind: "recentClear", revision: recentClear.revision });
         }}>{t("Confirm clear")}</button>
-      </div>}
+      </fieldset>}
     </fieldset>}
     <label className="tool-input-field">
       <span><input type="checkbox" checked={fileToolsOnly} disabled={Boolean(intake) || !fileFilter.ready || !directoryFilter.ready}
