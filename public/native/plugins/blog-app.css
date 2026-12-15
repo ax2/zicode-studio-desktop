@@ -33,6 +33,17 @@
   font-size: 0.85rem;
 }
 
+.blog-site-operations {
+  margin-block-start: var(--space-3);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--border);
+}
+
+.blog-site-operations h3 {
+  margin: 0 0 var(--space-2);
+  font-size: inherit;
+}
+
 .blog-site-details {
   margin-bottom: 0.5rem;
   overflow-wrap: anywhere;
@@ -224,7 +235,7 @@
   }
   .blog-editor {
     flex: 1;
-    overflow: visible;
+    min-block-size: 0;
   }
 }
 .blog-sync-recovery {
