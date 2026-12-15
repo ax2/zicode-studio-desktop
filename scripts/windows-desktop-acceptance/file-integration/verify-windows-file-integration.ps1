@@ -289,6 +289,41 @@ function New-Fixture([string[]]$Row) {
 function Find-Verb([string[]]$Paths, [string]$Verb, [bool]$Invoke = $false) {
   return [StudioShell1421]::Find($Paths, $Verb, $Invoke)
 }
+function Describe-FileMenu([hashtable]$Fixture, [string]$Executable) {
+  $extension = [IO.Path]::GetExtension($Fixture.path)
+  $verb = $Fixture.verb
+  $entry = $verb.Substring('ZiCodeStudio.'.Length)
+  $expected = '"{0}" --open-associated {1} "%1"' -f $Executable, $entry
+  $diagnostic = [ordered]@{ extension=$extension; verb=$verb }
+  try {
+    $effective = [StudioShell1421]::Default($extension)
+    $diagnostic.effectiveProgId = $effective
+    $diagnostic.extensionProgId = Read-Value $extension '' ([Microsoft.Win32.Registry]::ClassesRoot)
+    $diagnostic.registration = @(foreach ($class in @("SystemFileAssociations\$extension", $effective, $diagnostic.extensionProgId) | Select-Object -Unique) {
+      if (!$class) { continue }
+      $path = "$class\shell\$verb"
+      $mergedView = [Microsoft.Win32.Registry]::ClassesRoot
+      @{
+        class=$class
+        userCaption=Read-Value "$classes\$path" 'MUIVerb'
+        mergedCaption=Read-Value $path 'MUIVerb' $mergedView
+        userCommandMatches=(Read-Value "$classes\$path\command" '') -ieq $expected
+        mergedCommandMatches=(Read-Value "$path\command" '' $mergedView) -ieq $expected
+      }
+    })
+    $commandMatches = $false
+    $diagnostic.associationStatus = [StudioShell1421]::AssociationCommandStatus($extension, $verb, $expected, [ref]$commandMatches)
+    $diagnostic.associationCommandMatches = $commandMatches
+  } catch {
+    $diagnostic.registrationError = $_.Exception.Message
+  }
+  try {
+    $diagnostic.items = @([StudioShell1421]::Describe(@($Fixture.path)))
+  } catch {
+    $diagnostic.menuError = $_.Exception.Message
+  }
+  return $diagnostic
+}
 $client = $null
 $app = $null
 $ownedInstall = $false
@@ -363,7 +398,10 @@ try {
   $report.stage = 'shell-verbs'
   foreach ($fixture in $fixtures) {
     $caption = Find-Verb @($fixture.path) $fixture.verb $true
-    if (!$caption) { throw "Shell did not enumerate $($fixture.verb) for $($fixture.data.name)" }
+    if (!$caption) {
+      $report.menuDiagnostic = Describe-FileMenu $fixture $exe
+      throw "Shell did not enumerate $($fixture.verb) for $($fixture.data.name)"
+    }
     $observation = Invoke-Web $fixture.phase $fixture.data
     if ($app.HasExited) { throw 'Shell activation lost the primary installed process' }
     $report.scenarios.Add(@{ shellVerb=$fixture.verb; shellCaption=$caption; probe=$observation })
