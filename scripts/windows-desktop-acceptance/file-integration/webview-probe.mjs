@@ -10,11 +10,25 @@ const result = await inspectInstalledShell(debuggerUrl, hostUrl, async (phase, i
   if (phase === "registrations") {
     const states = {};
     for (const group of ["browser", "pdf", "notes-backup", "notes-text"]) {
+      if (input.group && group !== input.group) continue;
       for (const surface of ["association", "contextMenu"]) {
         if (input.surface && surface !== input.surface) continue;
         const args = { group, surface };
         if (typeof input.enabled === "boolean") args.enabled = input.enabled;
-        states[group + "/" + surface] = await invoke("desktop_file_association", args);
+        try {
+          states[group + "/" + surface] = await invoke("desktop_file_association", args);
+        } catch (cause) {
+          const message = typeof cause === "string" ? cause : cause?.message;
+          return {
+            registrationFailure: {
+              group,
+              surface,
+              detail: typeof message === "string" && message.trim()
+                ? message.replace(/[\r\n\t]+/g, " ").slice(0, 300)
+                : "Windows registration command rejected without a message",
+            },
+          };
+        }
       }
     }
     return { states };
