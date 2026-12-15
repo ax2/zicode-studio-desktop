@@ -15,7 +15,13 @@ async function mount(closedTabs = [], restoredDocument = null) {
   const views = new Set(), requests = [];
   const hooks = { openLocalPdf: async () => null, save: async () => {}, create: async () => {}, present: async () => {}, savePdf: async () => ({}), printPage: async () => {}, navigate: async () => {},
     developerTools: async () => {}, pageSettings: async () => ({ zoom: 1, muted: false }), findStart: async () => ({}), findStatus: async () => ({ active: 1, count: 2 }) };
-  const invoke = async (name, args) => {
+  const invoke = async (name, args, options) => {
+    if (name === "browser_open_dropped_pdf") {
+      const id = options.headers["x-studio-pdf-tab"];
+      requests.push({ kind: "openDroppedPdf", tab: id, payload: args });
+      views.add(id);
+      return { url: "https://studio-local-pdf.invalid/id/document.pdf", name: "说明.pdf" };
+    }
     if (name === "browser_get_state") return { startupMode: "browser", session: structuredClone(session) };
     if (name === "browser_save_session") {
       await hooks.save(); expect(args.expectedRevision).toBe(session.revision);
@@ -845,4 +851,48 @@ it("keeps the live page and its find bar while a recently closed tab fails to re
   expect(reopened).toHaveLength(2);
   expect(reopened.every(request => !("restore" in request))).toBe(true);
   expect(h.root.querySelector(".browser-find").hidden).toBe(true);
+});
+
+it("opens a mixed Explorer drop in order and keeps local documents out of the saved browser session", async () => {
+  const h = await mount();
+  const file = (name, source) => {
+    const bytes = typeof source === "string" ? new TextEncoder().encode(source) : source;
+    return { name, size: bytes.length, arrayBuffer: async () => bytes.buffer };
+  };
+  const event = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: {
+    types: ["Files"],
+    items: [
+      { kind: "file", getAsFile: () => file("页面.htm", "<script>never runs</script>") },
+      { kind: "file", getAsFile: () => file("未知.zip", "skip") },
+      { kind: "file", getAsFile: () => file("说明.pdf", "%PDF-1.7") },
+      { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) },
+      { kind: "file", getAsFile: () => file("笔记.md", "# Read only") },
+      { kind: "file", getAsFile: () => file("说明.txt", "第一行\n第二行") },
+      { kind: "file", getAsFile: () => file("说明.txt", Uint8Array.of(0xff, 0xfe, 0xe6, 0x53, 0x00, 0x4e, 0xf6, 0x4e)) },
+    ],
+  } });
+  h.root.querySelector(".browser-document-drop-target").dispatchEvent(event);
+  await waitFor(() => expect(h.root.querySelector(".browser-local-document pre")?.textContent).toBe("另一件"));
+  expect(event.defaultPrevented).toBe(true);
+  expect(h.visible()).toBeNull();
+  expect([...h.root.querySelectorAll(".browser-tab-label")].map(tab => tab.textContent))
+    .toEqual(["Page a", "Page b", "页面.htm", "说明.pdf", "笔记.md", "说明.txt", "说明.txt"]);
+  expect(h.saved().tabs.map(tab => tab.id)).toEqual(["a", "b"]);
+  expect(h.saved().activeTab).toBe("a");
+  await waitFor(() => expect(h.status()).toContain("未知.zip"));
+  expect(h.status()).toContain(t("Folders cannot be opened as documents."));
+  const payload = h.requests.find(request => request.kind === "openDroppedPdf").payload;
+  const nameLength = new DataView(payload.buffer).getUint16(0, true);
+  expect(new TextDecoder().decode(payload.subarray(2, 2 + nameLength))).toBe("说明.pdf");
+  expect(new TextDecoder().decode(payload.subarray(2 + nameLength))).toBe("%PDF-1.7");
+  const sameName = h.root.querySelectorAll('button[role="tab"][aria-label="说明.txt"]');
+  sameName[0].click();
+  await waitFor(() => expect(h.root.querySelector(".browser-local-document pre")?.textContent).toBe("第一行\n第二行"));
+  expect(h.requests.filter(request => request.kind === "navigate")).toEqual([]);
+  expect(h.views.has("a")).toBe(true);
+  h.root.querySelector('button[role="tab"][aria-label="笔记.md"]').click();
+  await waitFor(() => expect(h.root.querySelector(".browser-local-document h1")?.textContent).toBe("Read only"));
+  h.select("b");
+  await waitFor(() => expect(h.visible()).toBe("b"));
 });

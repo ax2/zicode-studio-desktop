@@ -1,5 +1,5 @@
 //! A PDF selected in Studio's native picker and held only by its browser tab.
-use std::{fs::File, io::Read, path::Path};
+use std::{borrow::Cow, fs::File, io::Read, path::Path};
 use webview2_com::{
     take_pwstr,
     Microsoft::Web::WebView2::Win32::{
@@ -57,6 +57,16 @@ impl Document {
         file.take(MAX_FILE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "Could not open the selected PDF.")?;
+        let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("PDF");
+        Self::from_bytes(name, Cow::Owned(bytes))
+    }
+
+    pub(crate) fn from_bytes(name: &str, bytes: Cow<'_, [u8]>) -> Result<Self, String> {
+        let name = Self::validated_name(name, bytes.as_ref())?;
+        Ok(Self::from_validated(name, bytes.into_owned()))
+    }
+
+    fn validated_name(name: &str, bytes: &[u8]) -> Result<String, String> {
         if bytes.len() > MAX_FILE_BYTES {
             return Err("Choose a PDF no larger than 64 MiB.".into());
         }
@@ -69,20 +79,16 @@ impl Document {
         if header.is_none() {
             return Err("The selected file is not a PDF.".into());
         }
-        let name: String = path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or("PDF")
-            .chars()
-            .filter(|value| !value.is_control())
-            .take(160)
-            .collect();
+        Ok(name.chars().filter(|value| !value.is_control()).take(160).collect())
+    }
+
+    fn from_validated(name: String, bytes: Vec<u8>) -> Self {
         let id = uuid::Uuid::new_v4().simple();
-        Ok(Self {
+        Self {
             name,
             url: format!("https://studio-local-pdf.invalid/{id}/document.pdf"),
             bytes,
-        })
+        }
     }
 
     pub(crate) fn url(&self) -> &str {
