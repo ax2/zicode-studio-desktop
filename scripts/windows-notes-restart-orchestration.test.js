@@ -194,6 +194,9 @@ function Get-CimInstance {
 }
 $run=[pscustomobject]@{Handle=[IntPtr]::Zero;Id=$PID}
 $run | Add-Member -MemberType ScriptMethod -Name OwnsProcess -Value { param([uint32]$ProcessId) $ProcessId -eq 1001 }
+$run | Add-Member -MemberType ScriptMethod -Name DescribeProcessJob -Value {
+  param([uint32]$ProcessId) 'open-process-failed:5;job-list:member'
+}
 $candidate=@{Executable='candidate'}
 $client=[Net.Http.HttpClient]::new()
 try {
@@ -219,7 +222,7 @@ try {
       { case: "missing-process-then-owned", reads: 2, debugger: "http://127.0.0.1:12345/", error: null,
         ownership: { state: "verified", listenerCount: 1, ownedListenerCount: 1 } },
       { case: "foreign-job", reads: 1, debugger: null, error: expect.stringMatching(/outside the owned candidate Job/),
-        ownership: { state: "listener-outside-candidate-job", listenerCount: 2, ownedListenerCount: 1 } },
+        ownership: { state: "listener-outside-candidate-job", listenerCount: 2, ownedListenerCount: 1, jobMembership: "open-process-failed:5;job-list:member" } },
       { case: "foreign-profile", reads: 1, debugger: null, error: expect.stringMatching(/different profile/),
         ownership: { state: "different-webview-profile", listenerCount: 1, ownedListenerCount: 0 } },
       { case: "non-loopback", reads: 1, debugger: null, error: expect.stringMatching(/not loopback-only/),

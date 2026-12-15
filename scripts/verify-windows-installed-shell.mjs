@@ -14,10 +14,10 @@ export function localOrigin(value) {
   return url;
 }
 
-export function selectInstalledShell(targets, host, debug) {
+export function selectInstalledShell(targets, host, debug, matches = () => true) {
   const matching = targets.filter(({ type, url }) => {
     if (type !== "page") return false;
-    try { return new URL(url).origin === host.origin; }
+    try { const pageUrl = new URL(url); return pageUrl.origin === host.origin && matches(pageUrl); }
     catch { return false; }
   });
   if (matching.length > 1) throw new Error("Multiple WebViews match the installed Studio shell");
@@ -127,7 +127,11 @@ function evaluateShell(endpoint, origin, probe, args) {
   });
 }
 
-export async function inspectInstalledShell(debugUrl, hostUrl, probe, ...args) {
+export function inspectInstalledShell(debugUrl, hostUrl, probe, ...args) {
+  return inspectMatchingInstalledShell(debugUrl, hostUrl, () => true, probe, ...args);
+}
+
+export async function inspectMatchingInstalledShell(debugUrl, hostUrl, matches, probe, ...args) {
   const debug = localOrigin(debugUrl);
   const host = localOrigin(hostUrl);
   if (debug.origin === host.origin)
@@ -146,7 +150,7 @@ export async function inspectInstalledShell(debugUrl, hostUrl, probe, ...args) {
     }
     if (!response.ok) throw new Error("Installed Studio debugger discovery failed");
     discoveryError = undefined;
-    const candidate = selectInstalledShell(await response.json(), host, debug);
+    const candidate = selectInstalledShell(await response.json(), host, debug, matches);
     if (candidate) return evaluateShell(candidate, host.origin, probe, args);
     await delay(120);
   } while (Date.now() < deadline);

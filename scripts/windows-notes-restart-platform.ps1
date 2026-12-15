@@ -76,7 +76,9 @@ function Wait-NotesCandidateEndpoints($Run, $Candidate, [IntPtr]$Desktop, [strin
       if ($origin -and $windows.Count) {
         $debugger = Find-InstalledWebViewDebugger $Profile -Observation $ownership -OwnsProcess {
           param([uint32]$ProcessId)
-          $Run.OwnsProcess($ProcessId)
+          $owned = $Run.OwnsProcess($ProcessId)
+          if (!$owned) { $ownership.jobMembership = $Run.DescribeProcessJob($ProcessId) }
+          $owned
         }
         $observed.debugger = $observed.debugger -or [bool]$debugger
         if ($debugger) {

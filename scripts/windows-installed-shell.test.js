@@ -37,3 +37,19 @@ it.each([
     selectInstalledShell([{ ...page, webSocketDebuggerUrl: endpoint }], host, debug),
   ).toThrow(/private WebView/);
 });
+
+it("can wait for a dedicated Explorer workspace while the regular shell already exists", () => {
+  const explorer = {
+    ...page,
+    url: `${host.origin}/app/workspaces/example/sessions/tools-${"a".repeat(32)}?app=core.tools`,
+    webSocketDebuggerUrl: `ws://${debug.host}/devtools/page/explorer`,
+  };
+  const isToolsRoute = (url) => /\/sessions\/tools-[0-9a-f]{32}$/.test(url.pathname);
+  expect(selectInstalledShell([page], host, debug, isToolsRoute)).toBeNull();
+  expect(selectInstalledShell([page, explorer], host, debug, isToolsRoute)?.href)
+    .toBe(explorer.webSocketDebuggerUrl);
+  expect(selectInstalledShell([page, explorer], host, debug, (url) => !isToolsRoute(url))?.href)
+    .toBe(page.webSocketDebuggerUrl);
+  expect(() => selectInstalledShell([page, explorer, explorer], host, debug, isToolsRoute))
+    .toThrow(/Multiple WebViews/);
+});

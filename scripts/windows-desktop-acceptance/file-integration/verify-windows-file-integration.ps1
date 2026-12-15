@@ -387,11 +387,19 @@ try {
   $report.scenarios.Add(@{ unrelatedJsonSkipped=$true; directMultiSelectSkipped=$true })
 
   $report.stage = 'close-and-reopen'
+  # The Explorer verb opens and then reuses the tools workspace, not the primary window.
+  $explorerTitle = 'ZiCode Studio Desktop · 工具 · .zicode'
+  $explorerWindow = Wait-Condition {
+    $handle = [StudioShell1421]::VisibleOwnedWindow([uint32]$app.Id, $explorerTitle)
+    if ($handle -ne [IntPtr]::Zero -and $handle -ne $window) { $handle }
+  } 'Explorer did not open a separate owned tools window'
   [void](Invoke-Web 'window-close')
-  [void](Wait-Condition { ![StudioShell1421]::IsWindowVisible($window) -and !$app.HasExited } 'Close did not hide the original Studio window')
+  [void](Wait-Condition { ![StudioShell1421]::IsWindowVisible($explorerWindow) -and !$app.HasExited } 'Close did not hide the Explorer tools window')
   [void](Find-Verb @($fixtures[0].path) $fixtures[0].verb $true)
   [void](Invoke-Web 'html' $fixtures[0].data)
-  [void](Wait-Condition { [StudioShell1421]::IsWindowVisible($window) -and !$app.HasExited } 'Explorer launch did not restore the original Studio window')
+  [void](Wait-Condition {
+    !$app.HasExited -and [StudioShell1421]::VisibleOwnedWindow([uint32]$app.Id, $explorerTitle) -eq $explorerWindow
+  } 'Explorer launch did not restore the same tools window')
   $report.sameWindowRestored = $true
 
   $report.stage = 'disable'
