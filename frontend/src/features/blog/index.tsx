@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { t } from "../../shared/i18n";
 import {
@@ -76,8 +76,8 @@ function terms(s: string) {
     ),
   ];
 }
-function matches(path: string, query: string) {
-  return path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+function normalizeSearch(value: string) {
+  return value.normalize("NFKC").toLocaleLowerCase();
 }
 
 export function Blog({ invoke }: { invoke: Invoke }) {
@@ -86,6 +86,10 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   const [preview, setPreview] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [query, setQuery] = useState("");
+  const [showArticleList, setShowArticleList] = useState(true);
+  const articleListId = useId();
+  const articleList = useRef<HTMLElement>(null);
+  const articleListScroll = useRef(0);
   const [limit, setLimit] = useState(100);
   const [revision, setRevision] = useState(0);
   const [picks, setPicks] = useState<string | null>(null);
@@ -140,6 +144,11 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  useLayoutEffect(() => {
+    if (showArticleList && articleList.current) {
+      articleList.current.scrollTop = articleListScroll.current;
+    }
+  }, [showArticleList]);
   const framework = site?.framework ?? "astro";
   function navigate(work: () => Promise<void>) {
     void run(work, undefined, dirty);
@@ -193,16 +202,17 @@ export function Blog({ invoke }: { invoke: Invoke }) {
       setStatus(`${t("Article saved locally")} · ${t(messageForError(error))}`);
     }
   }
-  const paths =
-    site?.paths.filter((p) => {
-      const info = site.catalog?.[p];
-      return (
-        !query.trim() ||
-        [p, info?.title ?? "", ...(info?.categories ?? []), ...(info?.tags ?? [])].some((x) =>
-          matches(x, query),
-        )
-      );
-    }) ?? [];
+  const paths = useMemo(() => {
+    if (!site) return [];
+    const search = normalizeSearch(query).trim();
+    if (!search) return site.paths;
+    const tokens = search.split(/\s+/u);
+    return site.paths.filter((path) => {
+      const info = site.catalog?.[path];
+      const fields = [path, info?.title ?? "", ...(info?.categories ?? []), ...(info?.tags ?? [])].map(normalizeSearch);
+      return tokens.every((token) => fields.some((field) => field.includes(token)));
+    });
+  }, [site, query]);
   const article = edit?.article;
   const root = site?.root ?? "";
   const registerBuild = useCallback((id: string | null, active: boolean) => setBuiltSite({ root, id, active }), [root]);
@@ -233,6 +243,22 @@ export function Blog({ invoke }: { invoke: Invoke }) {
         >
           {t("Choose blog folder")}
         </button>
+        {root && article && (
+          <button
+            type="button"
+            className="ui-button blog-list-toggle"
+            aria-controls={articleListId}
+            aria-expanded={showArticleList}
+            onClick={() => {
+              if (showArticleList && articleList.current) {
+                articleListScroll.current = articleList.current.scrollTop;
+              }
+              setShowArticleList(!showArticleList);
+            }}
+          >
+            {t("Article list")}
+          </button>
+        )}
         {root && article && (
           <button
             type="button"
@@ -294,8 +320,8 @@ export function Blog({ invoke }: { invoke: Invoke }) {
         </details>
       )}
       {root && site && (
-        <div className="blog-layout">
-          <aside>
+        <div className={article && !showArticleList ? "blog-layout blog-layout--hide-articles" : "blog-layout"}>
+          <aside id={articleListId} ref={articleList}>
             {(site.defaultHomepage || site.gitAvailable === false) && (
               <SiteDetails
                 key={root}
@@ -358,6 +384,9 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                 </li>
               ))}
             </ul>
+            {paths.length === 0 && (
+              <p role="status">{query.trim() ? t("No matching articles") : t("No articles yet")}</p>
+            )}
             {paths.length > limit && (
               <button className="ui-button" onClick={() => setLimit(limit + 100)}>
                 {t("Show more")}

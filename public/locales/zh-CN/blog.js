@@ -104,6 +104,8 @@ export default {
   "Pulled latest articles": "已拉取最新文章",
   "Pull changes": "拉取更改",
   "Find articles, categories or tags": "搜索文章、分类或标签",
+  "No matching articles": "没有匹配的文章",
+  "Article list": "文章列表",
   "Sync articles to GitHub": "同步文章到 GitHub",
   "Commit and push selected changes": "提交并推送所选更改",
   "Changes pushed": "更改已推送",

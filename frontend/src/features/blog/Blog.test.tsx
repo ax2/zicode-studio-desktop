@@ -474,6 +474,64 @@ it("keeps an unsaved edit when switching is declined and prevents pulling", asyn
     confirm.mockRestore();
   }
 });
+it.each(["astro", "hugo"] as const)("searches across %s article metadata without disturbing the active draft", async (framework) => {
+  setLocale("en");
+  const site: Site = {
+    root: "C:/fixture/" + framework,
+    paths: ["guides/alpha.md", "beta.md"],
+    framework,
+    changedPaths: [],
+    pendingPush: false,
+    homepagePicks: false,
+    catalog: {
+      "guides/alpha.md": { title: "API notes", categories: ["开发"], tags: ["Rust"] },
+      "beta.md": { title: "API examples", categories: ["开发"], tags: ["Go"] },
+    },
+  };
+  const text = "---\ntitle: API notes\nslug: alpha\npubDate: 2024-01-01\n---\noriginal";
+  const invoke = vi.fn().mockResolvedValueOnce(site).mockResolvedValueOnce(text);
+  const view = render(<Blog invoke={invoke} />);
+  const search = await view.findByRole("searchbox");
+  fireEvent.change(search, { target: { value: "ＧＵＩＤＥＳ aPi 开发 rUsT" } });
+  fireEvent.click(view.getByRole("button", { name: "API notes" }));
+  expect(view.queryByRole("button", { name: "API examples" })).toBeNull();
+  fireEvent.change(await view.findByLabelText("Markdown text"), { target: { value: "Draft stays open" } });
+  fireEvent.click(view.getByRole("button", { name: "Markdown preview" }));
+
+  fireEvent.change(search, { target: { value: "API 开发 missing" } });
+  expect(view.getByText("No matching articles")).toBeTruthy();
+  expect(view.getByRole("article", { name: "Markdown preview" }).textContent).toContain("Draft stays open");
+
+  const listToggle = view.getByRole("button", { name: "Article list" });
+  const listPanel = document.getElementById(listToggle.getAttribute("aria-controls")!)!;
+  listPanel.scrollTop = 42;
+  fireEvent.click(listToggle);
+  expect(listToggle.getAttribute("aria-expanded")).toBe("false");
+  expect(listPanel.parentElement?.classList.contains("blog-layout--hide-articles")).toBe(true);
+  expect(view.getByRole("article", { name: "Markdown preview" }).textContent).toContain("Draft stays open");
+  listPanel.scrollTop = 0;
+  fireEvent.click(listToggle);
+  expect(listToggle.getAttribute("aria-expanded")).toBe("true");
+  expect(view.getByRole("searchbox")).toBe(search);
+  expect((search as HTMLInputElement).value).toBe("API 开发 missing");
+  expect(listPanel.scrollTop).toBe(42);
+
+  fireEvent.change(search, { target: { value: "  " } });
+  expect(view.getByRole("button", { name: "API notes" }).getAttribute("aria-current")).toBe("page");
+  expect(view.queryByText("No matching articles")).toBeNull();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    fireEvent.click(view.getByRole("button", { name: "API examples" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const alternative = view.getByRole("button", { name: "API examples" }) as HTMLButtonElement;
+    await waitFor(() => expect(alternative.disabled).toBe(false));
+    fireEvent.click(view.getByRole("button", { name: "Markdown preview" }));
+    expect((view.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toBe("Draft stays open");
+    expect(invoke.mock.calls.map(([request]) => request.action)).toEqual(["list", "read"]);
+  } finally {
+    confirm.mockRestore();
+  }
+});
 const pullSite: Site = {
   root: "C:/fixture/astro",
   paths: ["draft.md"],
