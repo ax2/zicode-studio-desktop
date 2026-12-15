@@ -1106,3 +1106,86 @@ it("combines source, category, and availability and resets without loading a too
   expect(gateway.loadTool).not.toHaveBeenCalled();
   expect(gateway.invoke).not.toHaveBeenCalled();
 });
+
+it.each([false, true])("restores a filtered middle page and its scroll anchor; narrow reflow with removal is %s", async narrow => {
+  const gateway = api();
+  let removed = false;
+  gateway.searchTools.mockImplementation(async (_scene, options) => {
+    const items = Array.from({ length: 240 }, (_, index) => tool(index)).filter(item => !removed || item.accessId !== tool(103).accessId);
+    const revision = removed ? "new" : "revision";
+    if (options.offset && options.revision !== revision) throw { code: "catalog_changed" };
+    return {
+      items: items.slice(options.offset, options.offset + 40), total: items.length, revision,
+      nextOffset: options.offset + 40 < items.length ? options.offset + 40 : null,
+      categories: [{ id: "text", count: items.length }],
+    };
+  });
+  const container = await mount(gateway);
+  const waitForSearch = () => act(async () => { await vi.advanceTimersByTimeAsync(220); });
+  const category = container.querySelector<HTMLSelectElement>('select[aria-label="Tool category"]')!;
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const directory = container.querySelector<HTMLButtonElement>('[data-open-tool-id=""]')!;
+  const height = 600;
+  let width = 900;
+  container.style.overflowY = "auto";
+  Object.defineProperties(container, {
+    clientHeight: { configurable: true, value: height },
+    scrollHeight: { configurable: true, value: 4000 },
+    clientWidth: { configurable: true, get: () => width },
+  });
+  const position = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (!this.dataset.directoryTool) return new DOMRect(0, 0, width, height);
+    const controls = [...container.querySelectorAll("[data-directory-tool]")];
+    const index = controls.indexOf(this);
+    const row = width < 500 ? index : Math.floor(index / 2);
+    return new DOMRect(0, 100 + row * 180 - container.scrollTop, 200, 30);
+  });
+  try {
+    await act(async () => {
+      category.value = "text";
+      category.dispatchEvent(new Event("change", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "word");
+      search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    });
+    await waitForSearch();
+    await click(container, "Next"); await waitForSearch();
+    await click(container, "Next"); await waitForSearch();
+    const opener = container.querySelector<HTMLButtonElement>('[data-directory-tool="manual.tool:103"]')!;
+    const savedScroll = 1930;
+    container.scrollTop = savedScroll;
+    const anchor = opener.getBoundingClientRect().top;
+    opener.focus();
+    await act(async () => opener.click());
+    const opened = container.querySelector<HTMLButtonElement>('[data-open-tool-id][aria-pressed="true"]')!;
+    expect(document.activeElement).toBe(opened);
+    container.scrollTop = 0;
+
+    if (narrow) {
+      removed = true;
+      width = 360;
+      await act(async () => roots.at(-1)?.render(
+        <ManualToolDirectory api={gateway} scope={scope} catalogRevision={1} openApplication={() => undefined} />,
+      ));
+      await waitForSearch();
+      await act(async () => opened.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })));
+    } else {
+      directory.focus();
+      await act(async () => directory.click());
+    }
+    await waitForSearch();
+    await waitForSearch();
+
+    expect(gateway.searchTools.mock.lastCall?.[1]).toMatchObject({
+      offset: 80, revision: narrow ? "new" : "revision", query: "word", categoryId: "text",
+    });
+    expect(search.value).toBe("word");
+    expect(category.value).toBe("text");
+    const returned = container.querySelector<HTMLButtonElement>(`[data-directory-tool="manual.tool:${narrow ? 104 : 103}"]`)!;
+    expect(document.activeElement).toBe(returned);
+    expect(returned.getBoundingClientRect().top).toBe(anchor);
+    if (!narrow) expect(container.scrollTop).toBe(savedScroll);
+    expect(gateway.invoke).not.toHaveBeenCalled();
+  } finally {
+    position.mockRestore();
+  }
+});

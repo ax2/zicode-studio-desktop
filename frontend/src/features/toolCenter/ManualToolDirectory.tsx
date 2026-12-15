@@ -8,6 +8,7 @@ import { ManualToolSession } from "./ManualToolSession";
 import { ToolCloseConfirmation } from "./ToolCloseConfirmation";
 import type { ResourceTargetProvider, ReceiveNoteDraft } from "./ResourceToolRunner";
 import { toolCategoryTitle } from "./tool-categories";
+import { captureToolDirectoryPosition, restoreToolDirectoryPosition } from "./tool-directory-position";
 import { useDirectoryToolFilter } from "./use-directory-tool-filter";
 import { useFileToolFilter, validEntryName } from "./use-file-tool-filter";
 import { type ManualTool, type ManualToolApi, type ToolAvailability, type ToolPage, type ToolDirectoryView, type ToolOpenRequest, type ToolFileOffer, type ViewOperation, manualToolError, toolDraftContract } from "./manual-tools";
@@ -166,6 +167,13 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     ...(effectiveView !== "all" ? { view: effectiveView, workspaceId: scope.workspaceId } : {}),
   }), [query, openViewOperation, fileToolsOnly, directoryToolsOnly, fileName, selectedFileCount, fileNames, source,
     availability, category, effectiveView, scope.workspaceId]);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const returnPosition = useRef<{
+    scope: DraftScope;
+    searchOptions: typeof searchOptions;
+    position: ReturnType<typeof captureToolDirectoryPosition>;
+  } | null>(null);
+  const loadedPage = useRef<{ cursor: typeof cursor; searchOptions: typeof searchOptions; catalogRevision: typeof catalogRevision } | null>(null);
   const favoriteView = useRef({ scope: draftScope, searchOptions, page, offset: cursor.offset });
   favoriteView.current = { scope: draftScope, searchOptions, page, offset: cursor.offset };
   const switcher = useRef<HTMLFieldSetElement>(null);
@@ -177,6 +185,35 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     }
     focusFromDirectory.current = null;
   }, [activeTool]);
+  useLayoutEffect(() => {
+    const restore = returnPosition.current;
+    if (!restore) return;
+    if (restore.scope !== draftScope || restore.searchOptions !== searchOptions) {
+      returnPosition.current = null;
+      return;
+    }
+    if (activeTool !== null || loading || !fileFilter.ready || !directoryFilter.ready) return;
+    const loaded = loadedPage.current;
+    const ready = loaded && loaded.cursor === cursor && loaded.searchOptions === searchOptions && loaded.catalogRevision === catalogRevision;
+    if (!ready && !error) return;
+    if (ready && page) {
+      const offset = Math.min(restore.position.offset, Math.max(0, Math.ceil(page.total / 40) - 1) * 40);
+      if (offset !== cursor.offset) {
+        setCursor({ offset, revision: page.revision, ...(effectiveView !== "all" ? { accessRevision: page.accessRevision } : {}) });
+        return;
+      }
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (returnPosition.current !== restore) return;
+      returnPosition.current = null;
+      const list = directory.current;
+      if (!list?.isConnected || list.querySelector(".manual-tool-directory-list")?.hasAttribute("hidden")) return;
+      const focused = list.ownerDocument.activeElement;
+      if (focused !== list.ownerDocument.body && focused?.isConnected && !switcher.current?.contains(focused)) return;
+      restoreToolDirectoryPosition(list, restore.position, searchInput.current);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeTool, catalogRevision, cursor, directoryFilter.ready, draftScope, effectiveView, error, fileFilter.ready, loading, page, searchOptions]);
   const consumedRequest = useRef<ToolOpenRequest | undefined>(undefined);
   useEffect(() => {
     const refresh = () => setEntryRevision(value => value + 1);
@@ -236,6 +273,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     setCursor({ offset: 0, revision: null });
   }
   function changePage(offset: number, revision: string) {
+    returnPosition.current = null;
     setCursor({ offset, revision, ...(effectiveView !== "all" ? { accessRevision: page?.accessRevision } : {}) });
     directory.current?.scrollIntoView?.({ block: "start" });
   }
@@ -388,10 +426,12 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         .then(value => {
           if (!active) return;
           pageScope.current = draftScope;
+          loadedPage.current = { cursor, searchOptions, catalogRevision };
           setPage(value);
         })
         .catch(reason => {
           if (!active) return;
+          loadedPage.current = null;
           setPage(null);
           if (cursor.revision && reason && typeof reason === "object" && "code" in reason && reason.code === "catalog_changed") {
             // A paged snapshot is obsolete. Refresh metadata from page one without closing tools.
@@ -403,7 +443,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         .finally(() => { if (active) setLoading(false); });
     }, 200);
     return () => { active = false; clearTimeout(timer); controller.abort(); };
-  }, [api, scope.sceneId, draftScope, cursor, searchOptions, fileFilter.ready, directoryFilter.ready]);
+  }, [api, scope.sceneId, draftScope, catalogRevision, cursor, searchOptions, fileFilter.ready, directoryFilter.ready]);
   return <div className="manual-tool-directory" ref={directory}>
     <OpenToolTabs opened={opened} active={activeTool} running={runningTools} strip={switcher} selected={selectedButton}
       onSelect={setActiveTool} onClose={(tool, trigger) => setCloseTarget({ toolId: tool.toolId, title: toolDirectoryDisplay(tool).title,
@@ -495,7 +535,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       </select>
     </label>}
     <label className="tool-input-field">{t("Search individual tools")}
-      <input type="search" className="ui-input" value={composition ?? query} maxLength={128}
+      <input ref={searchInput} type="search" className="ui-input" value={composition ?? query} maxLength={128}
         aria-label={t("Search individual tools")} placeholder={t("Search tools by name, use, alias, or pinyin initials")}
         onCompositionStart={event => setComposition(event.currentTarget.value)}
         onCompositionEnd={event => { setComposition(null); updateQuery(event.currentTarget.value); }}
@@ -553,6 +593,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
               (intake !== null && (!tool.enabled || tool.runtime !== "wasi"))}
             aria-label={`${t(tool.kind === "view-operation" ? "Open in application" : "Open tool")}: ${title}`}
             aria-describedby={sourceDescription}
+            data-directory-tool={tool.accessId}
             aria-disabled={intake !== null && checkingFileTool === intake ? true : undefined}
             onClick={event => {
               if (intake && tool.kind !== "view-operation") {
@@ -568,6 +609,10 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
                 const restored = reopen({ tool, revision: page.revision });
                 setOpened(previous => [...previous, restored]);
               }
+              returnPosition.current = {
+                scope: draftScope, searchOptions,
+                position: captureToolDirectoryPosition(event.currentTarget, page.items, index, cursor.offset),
+              };
               focusFromDirectory.current = tool.toolId;
               setActiveTool(tool.toolId);
             }}>{t(tool.kind === "view-operation" ? "Open in application" : "Open tool")}</button>
