@@ -289,28 +289,61 @@ function New-Fixture([string[]]$Row) {
 function Find-Verb([string[]]$Paths, [string]$Verb, [bool]$Invoke = $false) {
   return [StudioShell1421]::Find($Paths, $Verb, $Invoke)
 }
-function Test-ShortcutAppliesTo([hashtable]$Shortcut, [string[]]$OtherPaths) {
-  # This file's entry guard permits writes only on the fresh, disposable hosted runner.
-  $verb = "ZiCodeStudio.ShortcutProbe-$token"
+function Read-ShortcutVerbState([string]$Path) {
+  $verbs = @([StudioShell1421]::Describe(@($Path)) | ForEach-Object { $_.UnicodeVerb; $_.AnsiVerb })
+  return @($verbs | Where-Object { $_ -in 'open', 'print' } | Sort-Object -Unique)
+}
+function Read-ShortcutCommandState([Microsoft.Win32.RegistryKey]$Merged) {
+  return @(foreach ($id in 'InternetShortcut','IE.AssocFile.URL') {
+    foreach ($verbName in 'open','print') {
+      [ordered]@{ class=$id; verb=$verbName; command=Read-Value "$id\shell\$verbName\command" '' $Merged }
+    }
+  })
+}
+function Test-ShortcutMenuClass(
+  [hashtable]$Shortcut,
+  [string[]]$OtherPaths,
+  [string]$ClassId,
+  [System.Collections.Specialized.OrderedDictionary]$Result
+) {
+  # Called only after this script verifies the attested disposable runner and owns its installation.
+  if (!$ownedInstall -or $ClassId -cnotin @('*','InternetShortcut','IE.AssocFile.URL') -or
+      [IO.Path]::GetExtension($Shortcut.path) -ine '.url' -or $OtherPaths.Count -ne 2 -or
+      (($OtherPaths | ForEach-Object { [IO.Path]::GetExtension($_) } | Sort-Object) -join ',') -cne '.html,.txt') {
+    throw 'Invalid disposable shortcut class experiment'
+  }
+  foreach ($file in @($Shortcut.path) + $OtherPaths) {
+    $item = Get-Item -LiteralPath $file
+    if ($item.PSIsContainer -or $item.DirectoryName -ine $root -or $item.BaseName -cne "关联验收 $token" -or
+        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw 'Shortcut experiment requires files created in the owned fixture directory'
+    }
+  }
+  $verb = 'ZiCodeStudio.ShortcutProbe-' + [guid]::NewGuid().ToString('N')
   $user = [Microsoft.Win32.Registry]::CurrentUser
-  $class = "$classes\*"
+  $merged = [Microsoft.Win32.Registry]::ClassesRoot
+  $mergedClass = $merged.OpenSubKey($ClassId)
+  if (!$mergedClass) { $Result.skipped = 'class-absent'; return }
+  $mergedClass.Dispose()
+  $relative = "$ClassId\shell\$verb"
+  $class = "$classes\$ClassId"
   $shell = "$class\shell"
-  $path = "$shell\$verb"
+  $path = "$classes\$relative"
   $classExisted = Has-Key $class
   $shellExisted = Has-Key $shell
-  if ((Has-Key $path) -or [IO.Path]::GetExtension($Shortcut.path) -ine '.url') {
-    throw 'Expected a fresh shortcut probe with a unique verb'
-  }
+  $mergedProbe = $merged.OpenSubKey($relative)
+  if ($mergedProbe) { $mergedProbe.Dispose(); throw 'Unexpected pre-existing merged shortcut probe' }
+  if (Has-Key $path) { throw 'Unexpected pre-existing per-user shortcut probe' }
   $before = Get-Defaults | ConvertTo-Json -Depth 5 -Compress
-  $originalVerbs = @([StudioShell1421]::Describe(@($Shortcut.path)) |
-    Where-Object { $_.UnicodeVerb -in 'open', 'print' } | ForEach-Object UnicodeVerb)
-  $result = [ordered]@{}
+  $Result.originalVerbs = @(Read-ShortcutVerbState $Shortcut.path)
+  # Keep command text in memory only. The receipt reports equality without exposing values.
+  $beforeCommands = Read-ShortcutCommandState $merged | ConvertTo-Json -Compress -AsArray
   $key = $null
   $command = $null
   try {
     $key = $user.CreateSubKey($path)
-    $key.SetValue('MUIVerb', 'ZiCode Studio shortcut compatibility probe')
-    $key.SetValue('AppliesTo', 'System.FileExtension:=".url"')
+    $key.SetValue('MUIVerb', $verb)
+    if ($ClassId -ceq '*') { $key.SetValue('AppliesTo', 'System.FileExtension:=".url"') }
     $key.SetValue('MultiSelectModel', 'Single')
     $command = $key.CreateSubKey('command')
     $command.SetValue('', ('"{0}" --open-associated web-shortcut "%1"' -f $exe))
@@ -319,15 +352,18 @@ function Test-ShortcutAppliesTo([hashtable]$Shortcut, [string[]]$OtherPaths) {
     $key.Close()
     $key = $null
     [StudioShell1421]::RefreshAssociations()
-    $result.shortcutVisible = [bool](Find-Verb @($Shortcut.path) $verb)
-    $result.otherTypes = @(
-      foreach ($other in $OtherPaths) {
-        @{ extension=[IO.Path]::GetExtension($other); visible=[bool](Find-Verb @($other) $verb) }
-      }
-    )
-    $activeVerbs = @([StudioShell1421]::Describe(@($Shortcut.path)) | ForEach-Object UnicodeVerb)
-    $result.originalOpenAndPrintPresent = @($originalVerbs | Where-Object { $_ -notin $activeVerbs }).Count -eq 0
-    $result.defaultsUnchanged = (Get-Defaults | ConvertTo-Json -Depth 5 -Compress) -ceq $before
+    $Result.shortcutVisible = [bool](Find-Verb @($Shortcut.path) $verb)
+    $Result.shortcutCaptionVisible = @([StudioShell1421]::Describe(@($Shortcut.path)) |
+      Where-Object Caption -CEQ $verb).Count -eq 1
+    $Result.otherTypes = @(foreach ($other in $OtherPaths) {
+      @{ extension=[IO.Path]::GetExtension($other); visible=[bool](Find-Verb @($other) $verb)
+        captionVisible=@([StudioShell1421]::Describe(@($other)) | Where-Object Caption -CEQ $verb).Count -gt 0 }
+    })
+    $activeVerbs = @(Read-ShortcutVerbState $Shortcut.path)
+    $Result.missingOriginalVerbs = @($Result.originalVerbs | Where-Object { $_ -notin $activeVerbs })
+    $Result.originalOpenAndPrintPresent = $Result.missingOriginalVerbs.Count -eq 0
+    $Result.defaultsUnchanged = (Get-Defaults | ConvertTo-Json -Depth 5 -Compress) -ceq $before
+    $Result.originalCommandsUnchanged = (Read-ShortcutCommandState $merged | ConvertTo-Json -Compress -AsArray) -ceq $beforeCommands
   } finally {
     if ($command) { $command.Dispose() }
     if ($key) { $key.Dispose() }
@@ -340,10 +376,21 @@ function Test-ShortcutAppliesTo([hashtable]$Shortcut, [string[]]$OtherPaths) {
       if ($empty) { $user.DeleteSubKey($parent.path, $false) }
     }
     [StudioShell1421]::RefreshAssociations()
+    $Result.removed = !(Has-Key $path) -and (Has-Key $shell) -eq $shellExisted -and (Has-Key $class) -eq $classExisted
+    foreach ($file in @($Shortcut.path) + $OtherPaths) {
+      if ((Find-Verb @($file) $verb) -or
+          @([StudioShell1421]::Describe(@($file)) | Where-Object Caption -CEQ $verb).Count) {
+        $Result.removed = $false
+      }
+    }
+    $Result.defaultsRestored = (Get-Defaults | ConvertTo-Json -Depth 5 -Compress) -ceq $before
+    $restoredVerbs = @(Read-ShortcutVerbState $Shortcut.path)
+    $Result.originalVerbsRestored = ($restoredVerbs -join ',') -ceq ($Result.originalVerbs -join ',')
+    $Result.originalCommandsRestored = (Read-ShortcutCommandState $merged | ConvertTo-Json -Compress -AsArray) -ceq $beforeCommands
+    if (!$Result.removed -or !$Result.defaultsRestored -or !$Result.originalVerbsRestored -or !$Result.originalCommandsRestored) {
+      throw 'Shortcut experiment did not restore the original Windows Shell state'
+    }
   }
-  $result.removed = !(Has-Key $path) -and !(Find-Verb @($Shortcut.path) $verb)
-  $result.defaultsRestored = (Get-Defaults | ConvertTo-Json -Depth 5 -Compress) -ceq $before
-  return $result
 }
 function Describe-FileMenu([hashtable]$Fixture, [string]$Executable) {
   $extension = [IO.Path]::GetExtension($Fixture.path)
@@ -458,8 +505,13 @@ try {
       $report.menuDiagnostic = Describe-FileMenu $fixture $exe
       if ($fixture.verb -ceq 'ZiCodeStudio.web-shortcut') {
         $negative = @($fixtures | Where-Object { [IO.Path]::GetExtension($_.path) -in '.html', '.txt' } | ForEach-Object path)
-        try { $report.shortcutCompatibility = Test-ShortcutAppliesTo $fixture $negative }
-        catch { $report.shortcutCompatibility = @{ failed=$_.Exception.Message } }
+        $report.shortcutClassCompatibility = @()
+        foreach ($classId in '*','InternetShortcut','IE.AssocFile.URL') {
+          $proof = [ordered]@{ class=$classId }
+          $report.shortcutClassCompatibility += ,$proof
+          try { Test-ShortcutMenuClass $fixture $negative $classId $proof }
+          catch { $proof.failed = $_.Exception.Message; break }
+        }
       }
       throw "Shell did not enumerate $($fixture.verb) for $($fixture.data.name)"
     }
