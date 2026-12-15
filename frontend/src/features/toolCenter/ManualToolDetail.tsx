@@ -1,6 +1,6 @@
 import { toolDirectoryDisplay } from "../../../../public/native/plugins/tool-directory-display.js";
 import { springConfigFileTargets, supportsSpringConfigFiles } from "./spring-config-files";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { FileImportButton } from "./FileImportButton";
 import { WorkbenchDraftFileActions } from "./WorkbenchDraftFileActions";
@@ -23,8 +23,8 @@ import { dataMergePreview, dataTransformPreview, isDataTransform, type MergePrev
 import { prepareTransformApply, type TransformInput } from "./data-transform-apply";
 import { MergeResultActions } from "./MergeResultActions";
 import { WorkbenchDraftHandoff } from "./WorkbenchDraftHandoff";
-import type { OpenWorkbenchDraft } from "./workbench-draft-handoff";
-import { isWorkbenchDraftTool, snapshotWorkbenchDraft, type WorkbenchDraftReader } from "./workbench-session-draft";
+import type { ReviewWorkbenchDraft } from "./workbench-draft-handoff";
+import { isWorkbenchDraftTool, type WorkbenchDraftReader } from "./workbench-session-draft";
 import { prepareWorkbenchApply, type WorkbenchDraft } from "./data-workbench-apply";
 import { prepareMergeApply, type MergeSide } from "./data-merge-apply";
 import { readManualToolFile, tableFileFormats, type ToolFileTarget } from "./manual-tool-file";
@@ -128,7 +128,7 @@ export interface ManualToolDetailProps {
   focusInitialDraft?: boolean;
   workbenchDraftActive?: boolean;
   draftReaderRef?(reader: WorkbenchDraftReader | null): void;
-  onOpenWorkbenchDraft?: OpenWorkbenchDraft;
+  onReviewWorkbenchDraft?: ReviewWorkbenchDraft;
 }
 
 interface ToolDraft {
@@ -157,7 +157,7 @@ export function ManualToolDetail(props: ManualToolDetailProps) {
   return <ManualToolDetailView {...props} call={call} />;
 }
 
-export function ManualToolDetailView({ tool, revision, api, scope, accessStore, onOpenApplication, onBusy, onRecentChange, getResourceTarget, receiveNoteDraft, resourceSession, fileOffer, onReload, initialDraft, focusInitialDraft = true, draftReaderRef, onOpenWorkbenchDraft, workbenchDraftActive = true, call }: ManualToolDetailProps & {
+export function ManualToolDetailView({ tool, revision, api, scope, accessStore, onOpenApplication, onBusy, onRecentChange, getResourceTarget, receiveNoteDraft, resourceSession, fileOffer, onReload, initialDraft, focusInitialDraft = true, draftReaderRef, onReviewWorkbenchDraft, workbenchDraftActive = true, call }: ManualToolDetailProps & {
   call: ReturnType<typeof useManualToolCall>;
 }) {
   const detailOwner = useMemo(() => ({ api, sceneId: scope.sceneId, pluginId: tool.pluginId, capabilityId: tool.capabilityId, revision }),
@@ -238,11 +238,6 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
   const draftFileTool = activeWorkbench && fields?.length === 2 &&
     fields.every(field => field.kind === "string" && !field.choices && (field.key === "text" || field.key === "options"));
   useLayoutEffect(() => { readableDraft.current = canReadDraft ? values : null; }, [canReadDraft, values]);
-  useLayoutEffect(() => {
-    if (!draftReaderRef) return;
-    draftReaderRef(() => readableDraft.current && snapshotWorkbenchDraft(readableDraft.current));
-    return () => draftReaderRef(null);
-  }, [draftReaderRef]);
   const qualityFormat = computePlugin
     ? tableFileFormats.find(format => tool.capabilityId === "devtools.compute.quality." + format)
     : undefined;
@@ -422,6 +417,26 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
     setDraft(current => undo && current.undo === undo ? { values: undo.values } : current);
   }
 
+  const replaceReviewedDraft = useCallback((next: Record<string, string>, expected: Record<string, string>) => {
+    if (readableDraft.current !== expected) return false;
+    setDraft(current => current.values === expected ? { values: next, undo: {
+      identity: transformIdentity, values: expected, kind: "import", scopeBound: true,
+    } } : current);
+    setError(""); setInvalidField(""); setResult(null); setCaptured(null); setTableExecution(null);
+    return true;
+  }, [transformIdentity]);
+
+  const draftContract = detail && activeWorkbench ? toolDraftContract(tool, detail, revision) : null;
+  useLayoutEffect(() => {
+    if (!draftReaderRef) return;
+    draftReaderRef(() => {
+      const values = readableDraft.current;
+      if (!values || !draftContract) return null;
+      return { values, contract: draftContract, replace: next => replaceReviewedDraft(next, values) };
+    });
+    return () => draftReaderRef(null);
+  }, [draftReaderRef, draftContract, replaceReviewedDraft]);
+
   async function restoreDraftFile(next: Record<string, string>, expected: Record<string, string>, isCurrent: () => boolean) {
     const owner = draftOwner.current;
     if (!owner || !canReadDraft || readableDraft.current !== expected || !isCurrent()) return false;
@@ -430,11 +445,7 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
       fresh.capability.id === tool.capabilityId && fresh.revision === revision &&
       !fresh.permissions.some(permission => permission.required && permission.name !== "pi.tools.register");
     if (!available || !isCurrent() || draftOwner.current !== owner || readableDraft.current !== expected) return false;
-    setDraft(current => current.values === expected ? { values: next, undo: {
-      identity: transformIdentity, values: expected, kind: "import", scopeBound: true,
-    } } : current);
-    setError(""); setInvalidField(""); setResult(null); setCaptured(null); setTableExecution(null);
-    return true;
+    return replaceReviewedDraft(next, expected);
   }
 
   async function importFile(file: File, target: ToolFileTarget) {
@@ -666,8 +677,8 @@ export function ManualToolDetailView({ tool, revision, api, scope, accessStore, 
               : !singleDraft.next && <span className="tool-center-source">{t("This result cannot be applied within the tool’s input contract.")}</span>}
           </>}
         </div>
-        {singleDraft.kind === "workbench" && workbenchApply && applyAllowed && singleDraft.next && onOpenWorkbenchDraft &&
-          <WorkbenchDraftHandoff sourceId={tool.capabilityId} material={singleDraft.next} onOpen={onOpenWorkbenchDraft} />}
+        {singleDraft.kind === "workbench" && workbenchApply && applyAllowed && singleDraft.next && workbenchDraftActive && onReviewWorkbenchDraft &&
+          <WorkbenchDraftHandoff key={singleDraft.sequence} material={singleDraft.next} onReview={onReviewWorkbenchDraft} />}
       </>}
       saveActions={captured && supportsResultActions(api) && <ManualToolResultActions response={captured}
         accessStore={accessStore} onRecentChange={onRecentChange}

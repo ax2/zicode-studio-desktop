@@ -162,26 +162,41 @@ async function runQuery() {
 }
 async function chooseDraft(target: "json" | "csv") {
   await click("Send result as table draft…");
-  const receiver = screen.getByRole("combobox", { name: "Receiving tool" });
+  const receiver = await screen.findByRole("combobox", { name: "Receiving tool" });
   fireEvent.change(receiver, { target: { value: target } });
 }
 
-it("leaves the source and any already open receiving draft intact", async () => {
+it("previews both fields and replaces an open draft only after explicit confirmation", async () => {
   const { api } = setup();
   await open("json");
+  const oldOptions = '{"format":"tsv"}';
   fireEvent.change(editor("text"), { target: { value: "existing receiver draft" } });
+  fireEvent.change(editor("options"), { target: { value: oldOptions } });
   await click("Tool directory");
   await runQuery();
   await chooseDraft("json");
+  let preview = screen.getByRole("region", { name: "Receiving field preview" });
+  expect(preview.textContent).toContain("existing receiver draft");
+  expect(preview.textContent).toContain(oldOptions);
+  expect(preview.textContent).toContain("18446744073709551615");
+  expect(preview.textContent).toContain('{"format":"json"}');
+  expect(screen.queryByRole("button", { name: "Open receiving draft" })).toBeNull();
   await click("Cancel");
-  expect(editor("text").value).toBe(instance);
-  expect(api.invoke).toHaveBeenCalledTimes(1);
-  await chooseDraft("json");
-  await click("Open receiving draft");
-  expect((await screen.findByRole("alert")).textContent).toContain("already has an open tab");
   expect(editor("text").value).toBe(instance);
   await click("Fixture json");
   expect(editor("text").value).toBe("existing receiver draft");
+  expect(editor("options").value).toBe(oldOptions);
+  await click("Fixture query");
+  await chooseDraft("json");
+  preview = screen.getByRole("region", { name: "Receiving field preview" });
+  expect(preview.textContent).toContain("existing receiver draft");
+  await click("Replace receiving draft");
+  expect(editor("text").value).toContain("18446744073709551615");
+  expect(editor("options").value).toBe('{"format":"json"}');
+  expect(api.invoke).toHaveBeenCalledTimes(1);
+  await click("Undo last import");
+  expect(editor("text").value).toBe("existing receiver draft");
+  expect(editor("options").value).toBe(oldOptions);
   expect(api.invoke).toHaveBeenCalledTimes(1);
 });
 
@@ -198,18 +213,20 @@ it("refuses a receiving catalog that no longer accepts the format field", async 
   ]);
   const { api } = setup(undefined, schemas);
   await runQuery();
-  await chooseDraft("json");
-  await click("Open receiving draft");
-  expect((await screen.findByRole("alert")).textContent).toContain("Could not open");
+  await click("Send result as table draft…");
+  const destinations = await screen.findByRole("combobox", { name: "Receiving tool" });
+  expect(within(destinations).queryByRole("option", { name: "Table to JSON" })).toBeNull();
+  expect(within(destinations).getByRole("option", { name: "Table to CSV" })).toBeTruthy();
   expect(editor("text").value).toBe(instance);
   expect(api.invoke).toHaveBeenCalledTimes(1);
 });
 
-it("drops a pending confirmation when the workspace changes and returns", async () => {
+it.each(["workspace change", "Cancel"] as const)("drops a pending confirmation after %s", async boundary => {
   const { api, switchWorkspace } = setup();
   await runQuery();
   const previousLoad = api.loadTool.getMockImplementation();
-  const receival = { complete: () => {} };
+  const receival = { complete: null as (() => void) | null };
+  await chooseDraft("csv");
   api.loadTool.mockImplementationOnce(async (...args) => {
     await new Promise<void>((resolve) => {
       receival.complete = resolve;
@@ -217,16 +234,18 @@ it("drops a pending confirmation when the workspace changes and returns", async 
     if (!previousLoad) throw Error("Expected metadata fixture");
     return previousLoad(...args);
   });
-  await chooseDraft("csv");
   const confirm = screen.getByRole("button", { name: "Open receiving draft" });
   await act(async () => {
     confirm.click();
     confirm.click();
   });
-  await waitFor(() => expect(api.loadTool).toHaveBeenCalledTimes(2));
-  switchWorkspace("another-workspace");
-  switchWorkspace(scope.workspaceId);
-  await act(async () => receival.complete());
+  await waitFor(() => expect(receival.complete).toBeTypeOf("function"));
+  if (boundary === "Cancel") await click("Cancel");
+  else {
+    switchWorkspace("another-workspace");
+    switchWorkspace(scope.workspaceId);
+  }
+  await act(async () => receival.complete?.());
   expect(screen.queryByRole("button", { name: "Fixture csv" })).toBeNull();
   expect(api.invoke).toHaveBeenCalledTimes(1);
 });
@@ -282,6 +301,9 @@ it.runIf(Boolean(candidate && worker))(
     );
     await runQuery();
     await chooseDraft("csv");
+    const review = screen.getByRole("region", { name: "Receiving field preview" });
+    expect(review.textContent).toContain("18446744073709551615");
+    expect(review.textContent).toContain('{"format":"json"}');
     expect(api.invoke).toHaveBeenCalledTimes(1);
     await click("Open receiving draft");
     await screen.findByRole("button", { name: "Fixture csv" });
@@ -394,14 +416,50 @@ it("keeps a closed receiver draft when a result handoff selects the same tool", 
   await closeWorkbench("json", "Keep draft and close");
   await runQuery();
   await chooseDraft("json");
-  await click("Open receiving draft");
-  expect((await screen.findByRole("alert")).textContent).toContain("has a kept draft");
+  expect(screen.getByRole("region", { name: "Receiving field preview" }).textContent).toContain("kept receiver contents");
+  expect(screen.getByRole("button", { name: "Replace receiving draft" })).toBeTruthy();
   await click("Cancel");
   await click("Tool directory");
   await open("json");
   expect(editor("text").value).toBe("kept receiver contents");
+  await closeWorkbench("json", "Keep draft and close");
+  await click("Fixture query");
+  await chooseDraft("json");
+  await click("Replace receiving draft");
+  expect(editor("text").value).toContain("18446744073709551615");
+  expect(editor("options").value).toBe('{"format":"json"}');
   expect(api.invoke).toHaveBeenCalledTimes(1);
 });
+
+it.each(["draft", "version", "permissions"] as const)(
+  "rejects replacing an open receiver after its %s changed",
+  async change => {
+    const { api } = setup();
+    await open("json");
+    const previousEditor = editor("text");
+    fireEvent.change(previousEditor, { target: { value: "reviewed draft" } });
+    await click("Tool directory");
+    await runQuery();
+    await chooseDraft("json");
+    if (change === "draft") {
+      fireEvent.change(previousEditor, { target: { value: "newer receiver draft" } });
+    } else {
+      const load = api.loadTool.getMockImplementation()!;
+      api.loadTool.mockImplementationOnce(async (...args) => ({
+        ...await load(...args),
+        ...(change === "version" ? { version: "0.3.0" } : {
+          permissions: [{ name: "resource.read", granted: false, required: true, reason: "Permission changed" }],
+        }),
+      }));
+    }
+    await click("Replace receiving draft");
+    expect((await screen.findByRole("alert")).textContent).toContain("changed");
+    expect(editor("text").value).toBe(instance);
+    await click("Fixture json");
+    expect(editor("text").value).toBe(change === "draft" ? "newer receiver draft" : "reviewed draft");
+    expect(api.invoke).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("does not retain a draft over the workbench UTF-8 limit", async () => {
   const { api } = setup();
