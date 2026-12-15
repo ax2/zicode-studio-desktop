@@ -4,6 +4,12 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 public static class StudioShell1421 {
+    [DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
+    public static void RefreshAssociations() {
+        SHChangeNotify(0x08000000, 0x1000, IntPtr.Zero, IntPtr.Zero);
+    }
     [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214e6-0000-0000-c000-000000000046")]
     interface IShellFolder {
         [PreserveSig] int ParseDisplayName(IntPtr one, IntPtr two, IntPtr three, IntPtr four, IntPtr five, IntPtr six);

@@ -289,6 +289,62 @@ function New-Fixture([string[]]$Row) {
 function Find-Verb([string[]]$Paths, [string]$Verb, [bool]$Invoke = $false) {
   return [StudioShell1421]::Find($Paths, $Verb, $Invoke)
 }
+function Test-ShortcutAppliesTo([hashtable]$Shortcut, [string[]]$OtherPaths) {
+  # This file's entry guard permits writes only on the fresh, disposable hosted runner.
+  $verb = "ZiCodeStudio.ShortcutProbe-$token"
+  $user = [Microsoft.Win32.Registry]::CurrentUser
+  $class = "$classes\*"
+  $shell = "$class\shell"
+  $path = "$shell\$verb"
+  $classExisted = Has-Key $class
+  $shellExisted = Has-Key $shell
+  if ((Has-Key $path) -or [IO.Path]::GetExtension($Shortcut.path) -ine '.url') {
+    throw 'Expected a fresh shortcut probe with a unique verb'
+  }
+  $before = Get-Defaults | ConvertTo-Json -Depth 5 -Compress
+  $originalVerbs = @([StudioShell1421]::Describe(@($Shortcut.path)) |
+    Where-Object { $_.UnicodeVerb -in 'open', 'print' } | ForEach-Object UnicodeVerb)
+  $result = [ordered]@{}
+  $key = $null
+  $command = $null
+  try {
+    $key = $user.CreateSubKey($path)
+    $key.SetValue('MUIVerb', 'ZiCode Studio shortcut compatibility probe')
+    $key.SetValue('AppliesTo', 'System.FileExtension:=".url"')
+    $key.SetValue('MultiSelectModel', 'Single')
+    $command = $key.CreateSubKey('command')
+    $command.SetValue('', ('"{0}" --open-associated web-shortcut "%1"' -f $exe))
+    $command.Close()
+    $command = $null
+    $key.Close()
+    $key = $null
+    [StudioShell1421]::RefreshAssociations()
+    $result.shortcutVisible = [bool](Find-Verb @($Shortcut.path) $verb)
+    $result.otherTypes = @(
+      foreach ($other in $OtherPaths) {
+        @{ extension=[IO.Path]::GetExtension($other); visible=[bool](Find-Verb @($other) $verb) }
+      }
+    )
+    $activeVerbs = @([StudioShell1421]::Describe(@($Shortcut.path)) | ForEach-Object UnicodeVerb)
+    $result.originalOpenAndPrintPresent = @($originalVerbs | Where-Object { $_ -notin $activeVerbs }).Count -eq 0
+    $result.defaultsUnchanged = (Get-Defaults | ConvertTo-Json -Depth 5 -Compress) -ceq $before
+  } finally {
+    if ($command) { $command.Dispose() }
+    if ($key) { $key.Dispose() }
+    $user.DeleteSubKeyTree($path, $false)
+    foreach ($parent in @(@{path=$shell; existed=$shellExisted}, @{path=$class; existed=$classExisted})) {
+      if ($parent.existed) { continue }
+      $current = $user.OpenSubKey($parent.path)
+      if (!$current) { continue }
+      try { $empty = !$current.SubKeyCount -and !$current.ValueCount } finally { $current.Dispose() }
+      if ($empty) { $user.DeleteSubKey($parent.path, $false) }
+    }
+    [StudioShell1421]::RefreshAssociations()
+  }
+  $result.removed = !(Has-Key $path) -and !(Find-Verb @($Shortcut.path) $verb)
+  $result.defaultsRestored = (Get-Defaults | ConvertTo-Json -Depth 5 -Compress) -ceq $before
+  return $result
+}
 function Describe-FileMenu([hashtable]$Fixture, [string]$Executable) {
   $extension = [IO.Path]::GetExtension($Fixture.path)
   $verb = $Fixture.verb
@@ -400,6 +456,11 @@ try {
     $caption = Find-Verb @($fixture.path) $fixture.verb $true
     if (!$caption) {
       $report.menuDiagnostic = Describe-FileMenu $fixture $exe
+      if ($fixture.verb -ceq 'ZiCodeStudio.web-shortcut') {
+        $negative = @($fixtures | Where-Object { [IO.Path]::GetExtension($_.path) -in '.html', '.txt' } | ForEach-Object path)
+        try { $report.shortcutCompatibility = Test-ShortcutAppliesTo $fixture $negative }
+        catch { $report.shortcutCompatibility = @{ failed=$_.Exception.Message } }
+      }
       throw "Shell did not enumerate $($fixture.verb) for $($fixture.data.name)"
     }
     $observation = Invoke-Web $fixture.phase $fixture.data
