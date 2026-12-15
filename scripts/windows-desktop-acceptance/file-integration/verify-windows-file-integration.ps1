@@ -205,7 +205,12 @@ function Run-Setup([string]$File, [string]$Arguments) {
     if ($process.ExitCode) { throw "Owned installer exit $($process.ExitCode)" }
   } finally { $process.Dispose() }
 }
+$primaryShellPath = $null
 function Invoke-Web([string]$Phase, [hashtable]$InputData = @{}) {
+  if ($primaryShellPath) {
+    $InputData = $InputData.Clone()
+    $InputData.primaryShellPath = $primaryShellPath
+  }
   $output = & $runtime (Join-Path $PSScriptRoot 'webview-probe.mjs') $repo $debugger.AbsoluteUri $origin.AbsoluteUri $Phase ($InputData | ConvertTo-Json -Compress)
   if ($LASTEXITCODE -ne 0) { throw "Installed WebView probe failed at $Phase" }
   $proof = $output | ConvertFrom-Json -AsHashtable
@@ -339,6 +344,11 @@ try {
   if ($initial.states.Count -ne 8 -or @($initial.states.Values | Where-Object { !$_.supported -or $_.state -cne 'disabled' }).Count) {
     throw 'Expected registration disabled after a fresh install'
   }
+  if ($initial.workspacePath -cnotmatch '^/app/workspaces/[^/]+/sessions/[^/]+$') {
+    throw 'Could not verify the primary Studio route'
+  }
+  $primaryShellPath = $initial.workspacePath
+  $report.primaryShellPath = $primaryShellPath
   $fixtures = @(foreach ($row in $matrix) { New-Fixture $row })
   foreach ($fixture in $fixtures) {
     if (Find-Verb @($fixture.path) $fixture.verb) { throw 'Unexpected Studio association verb before configuration' }

@@ -5,15 +5,21 @@ const [repo, debuggerUrl, hostUrl, phase, inputJson = "{}"] = process.argv.slice
 const { inspectMatchingInstalledShell } = await import(pathToFileURL(resolve(repo, "scripts/verify-windows-installed-shell.mjs")));
 const input = JSON.parse(inputJson);
 const expectToolsWindow = phase !== "registrations";
-// Explorer dispatches into a dedicated tools session, even if the primary window is already open.
+const workspacePath = /^\/app\/workspaces\/[^/]+\/sessions\/[^/]+$/;
+const primaryPath = input.primaryShellPath;
+if ((primaryPath !== undefined || expectToolsWindow) && !workspacePath.test(primaryPath)) {
+  throw new Error("Expected the verified primary workspace path");
+}
 const matches = (url) => {
-  if (!/^\/app\/workspaces\/[^/]+\/sessions\/[^/]+$/.test(url.pathname)) return false;
-  const toolsSession = /\/sessions\/tools-[0-9a-f]{32}$/.test(url.pathname);
-  return toolsSession === expectToolsWindow;
+  if (!workspacePath.test(url.pathname)) return false;
+  // The normal Browser start also uses a tools session. Only the native Explorer label
+  // identifies the dedicated window, after excluding the already verified primary route.
+  return expectToolsWindow ? url.pathname !== primaryPath && /\/sessions\/tools-[0-9a-f]{32}$/.test(url.pathname)
+    : !primaryPath || url.pathname === primaryPath;
 };
 const result = await inspectMatchingInstalledShell(debuggerUrl, hostUrl, matches, async (phase, input, expectToolsWindow) => {
   const label = globalThis.__TAURI__?.window?.getCurrentWindow()?.label;
-  if (typeof label !== "string" || (label === "native-workspace-tools-center") !== expectToolsWindow) {
+  if (!label?.startsWith("native-workspace-") || (label === "native-workspace-tools-center") !== expectToolsWindow) {
     return { error: "Installed shell did not match the expected native window" };
   }
   try {
@@ -43,7 +49,7 @@ const result = await inspectMatchingInstalledShell(debuggerUrl, hostUrl, matches
           }
         }
       }
-      return { states };
+      return { states, workspacePath: location.pathname };
     }
     if (phase === "window-close") {
       await invoke("desktop_window_control", { action: "close" });
