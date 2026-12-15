@@ -33,6 +33,8 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool QueryInformationJobObject(IntPtr job, int type, out Accounting information, int size, IntPtr returned);
     [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool QueryInformationJobObject(IntPtr job, int type, IntPtr buffer, int size, IntPtr returned);
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool TerminateJobObject(IntPtr job, uint code);
@@ -113,13 +115,56 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
         return information.ActiveProcesses;
     }
 
-    public bool OwnsProcess(uint pid) {
+    private string ReadJobWithProcessHandle(uint pid, out int error) {
+        error = 0;
         var process = OpenProcess(0x1000, false, pid);
-        if (process == IntPtr.Zero) return false;
+        if (process == IntPtr.Zero) {
+            error = Marshal.GetLastWin32Error();
+            return "open-process-failed";
+        }
         try {
             bool owned;
-            return IsProcessInJob(process, job, out owned) && owned;
+            if (IsProcessInJob(process, job, out owned)) return owned ? "member" : "not-member";
+            error = Marshal.GetLastWin32Error();
+            return "is-process-in-job-failed";
         } finally { Issue64Gui.CloseHandle(process); }
+    }
+
+    public bool OwnsProcess(uint pid) {
+        return ReadJobWithProcessHandle(pid, out _) == "member";
+    }
+
+    // The Job list helps diagnose the failure. Only the existing handle check authorizes a connection.
+    public string DescribeProcessJob(uint pid) {
+        int error;
+        var handle = ReadJobWithProcessHandle(pid, out error);
+        return handle + ":" + error + ";job-list:" + ReadJobListMembership(pid);
+    }
+
+    private string ReadJobListMembership(uint pid) {
+        if (job == IntPtr.Zero) return "no-job";
+        const int headerSize = 8; // Two DWORDs precede a variable-length ULONG_PTR list.
+        for (var capacity = 32; capacity <= 4096; capacity *= 2) {
+            var size = headerSize + IntPtr.Size * capacity;
+            var buffer = Marshal.AllocHGlobal(size);
+            try {
+                if (!QueryInformationJobObject(job, 3, buffer, size, IntPtr.Zero)) {
+                    var error = Marshal.GetLastWin32Error();
+                    if (error == 234) continue; // ERROR_MORE_DATA
+                    return "query-failed:" + error;
+                }
+                var assigned = Marshal.ReadInt32(buffer);
+                var count = Marshal.ReadInt32(buffer, 4);
+                if (count < 0 || count > capacity || assigned < count) return "invalid-count";
+                if (assigned > count) continue;
+                for (var i = 0; i < count; i++) {
+                    var item = Marshal.ReadIntPtr(buffer, headerSize + i * IntPtr.Size);
+                    if (unchecked((ulong)item.ToInt64()) == pid) return "member";
+                }
+                return "not-member";
+            } finally { Marshal.FreeHGlobal(buffer); }
+        }
+        return "capacity-exceeded";
     }
 
     public uint Stop(IntPtr desktop) {

@@ -54,6 +54,31 @@ public static class StudioShell1421 {
     [DllImport("Shlwapi.dll", CharSet = CharSet.Unicode)]
     static extern int AssocQueryString(uint flags, uint associationString, string type, string extra, StringBuilder result, ref uint size);
 
+    delegate bool EnumerateWindow(IntPtr window, IntPtr unused);
+    [DllImport("User32.dll", SetLastError = true)]
+    static extern bool EnumWindows(EnumerateWindow callback, IntPtr unused);
+    [DllImport("User32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr window, out uint owner);
+    [DllImport("User32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr window, StringBuilder title, int capacity);
+
+    public static IntPtr VisibleOwnedWindow(uint processId, string expectedTitle) {
+        IntPtr found = IntPtr.Zero;
+        bool duplicate = false;
+        var title = new StringBuilder(512);
+        if (!EnumWindows((window, unused) => {
+            GetWindowThreadProcessId(window, out uint owner);
+            if (owner != processId || !IsWindowVisible(window)) return true;
+            title.Clear();
+            if (GetWindowText(window, title, title.Capacity) <= 0 || title.ToString() != expectedTitle) return true;
+            if (found != IntPtr.Zero) duplicate = true;
+            found = window;
+            return true;
+        }, IntPtr.Zero)) throw new System.ComponentModel.Win32Exception();
+        if (duplicate) throw new InvalidOperationException("Multiple owned windows match the Explorer workspace");
+        return found;
+    }
+
     // Match the user's effective ProgID. Compare HRESULTs if a type has no registered app.
     public static string Default(string type) {
         var result = new StringBuilder(4096);
