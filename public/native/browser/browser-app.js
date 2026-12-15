@@ -1,3 +1,4 @@
+import { createBrowserDocumentContent } from "./browser-document-content.js";
 import { copyText } from "../../ui/copy.js";
 import { createBrowserTabActivation } from "./browser-tab-activation.js";
 import { createBrowserStartup } from "./browser-startup.js";
@@ -1847,8 +1848,8 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       const heading = document.createElement("h2");
       heading.textContent = `${t("Local HTML source")} · ${name}`;
       dialog.setAttribute("aria-label", heading.textContent);
-      const content = document.createElement("pre");
-      content.textContent = source;
+      const content = await createBrowserDocumentContent("html", source, current);
+      if (!current()) return;
       const close = document.createElement("button");
       close.className = "ui-button ui-button--secondary";
       close.textContent = t("Close");
