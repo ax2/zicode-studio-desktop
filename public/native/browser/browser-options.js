@@ -3,7 +3,7 @@ import { t } from "../../i18n.js";
 import { decorateBrowserCommands } from "./browser-menu-icons.js";
 import { setupRecentBrowserWindows } from "./browser-recent-windows.js";
 
-export function createBrowserOptions(startup, selectAll, { reopen = () => {}, canReopen = () => false, windows, bookmarks, downloads, history, siteSettings, searchTabs, pageControls, find, fullscreen, searchSettings, pin, reader, openLocalPdf, translateSelection, screenshot, savePdf, print, developerTools, userAgentSettings, proxySettings, profileBackup, profileSync, startupBackup, websiteShortcuts } = {}) {
+export function createBrowserOptions(startup, selectAll, { reopen = () => {}, canReopen = () => false, windows, bookmarks, downloads, history, siteSettings, searchTabs, pageControls, find, fullscreen, searchSettings, pin, reader, openLocalPdf, translateSelection, screenshot, savePdf, print, developerTools, userAgentSettings, proxySettings, profileBackup, sessionTransfer, profileSync, startupBackup, websiteShortcuts } = {}) {
   const menu = document.createElement("details"); menu.className = "browser-options";
   const trigger = document.createElement("summary"); trigger.className = "ui-icon-button ui-icon-button--sm ui-icon-button--ghost";
   trigger.title = t("Browser options"); trigger.setAttribute("aria-label", t("Browser options"));
@@ -191,6 +191,15 @@ export function createBrowserOptions(startup, selectAll, { reopen = () => {}, ca
   if (userAgentSettings) settings.append(userAgentSettings);
   if (proxySettings) settings.append(proxySettings);
   if (searchSettings) settings.append(searchSettings.element);
+  if (sessionTransfer) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ui-button ui-button--secondary browser-regular-option";
+    button.dataset.i18nText = "Exchange saved tabs";
+    button.textContent = t(button.dataset.i18nText);
+    button.onclick = () => { menu.open = false; void sessionTransfer(trigger); };
+    settings.append(button);
+  }
   if (profileBackup) {
     const button = document.createElement("button");
     button.type = "button";
