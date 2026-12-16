@@ -497,12 +497,9 @@ pub(super) fn check_remote(root: &Path) -> Result<serde_json::Value, String> {
         ],
     )?;
     let mut counts = [0usize; 3];
-    for pair in changes
-        .split_terminator('\0')
-        .collect::<Vec<_>>()
-        .chunks_exact(2)
-    {
-        counts[match pair[0] {
+    let mut entries = changes.split_terminator('\0');
+    while let (Some(status), Some(_path)) = (entries.next(), entries.next()) {
+        counts[match status {
             "A" => 0,
             "D" => 2,
             _ => 1,
