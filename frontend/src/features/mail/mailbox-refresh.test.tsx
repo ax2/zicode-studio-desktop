@@ -95,6 +95,67 @@ it("stops publishing results when the window is hidden and refreshes again on re
   }
 });
 
+it("waits for connectivity and discards an in-flight refresh across a disconnect", async () => {
+  vi.useFakeTimers();
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  let finish = (_: boolean) => {};
+  const refresh = vi.fn((_current: () => boolean) => new Promise<boolean>(resolve => { finish = resolve; }));
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const { unmount } = renderHook(() => useMailboxRefresh("inbox", 1, false, refresh));
+  try {
+    await advance(60_000);
+    expect(refresh).not.toHaveBeenCalled();
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await advance(0);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    const oldResponse = refresh.mock.calls[0][0];
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    expect(oldResponse()).toBe(false);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await advance(0);
+    expect(oldResponse()).toBe(false);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    finish(true);
+    await advance(0);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(refresh.mock.calls[1][0]()).toBe(true);
+  } finally {
+    unmount();
+    finish(true);
+    await advance(0);
+    online.mockRestore();
+  }
+});
+
+it("preserves a failed refresh deadline when connectivity changes", async () => {
+  vi.useFakeTimers();
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+  const refresh = vi.fn(async () => false);
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const { unmount } = renderHook(() => useMailboxRefresh("inbox", 1, false, refresh));
+  try {
+    await advance(0);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await advance(10_000);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await advance(289_999);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(refresh).toHaveBeenCalledTimes(2);
+  } finally {
+    unmount();
+    online.mockRestore();
+  }
+});
+
 it.each(["gmail", "alibaba"])("keeps the cache visible and applies only the selected %s folder refresh", async provider => {
   setLocale("en");
   const navigation = document.createElement("aside");

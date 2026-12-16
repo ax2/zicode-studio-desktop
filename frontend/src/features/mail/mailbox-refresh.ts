@@ -36,18 +36,18 @@ export function useMailboxRefresh(scope: string, interval: FolderRefreshInterval
     let due = 0;
     let failures = 0;
     let timer: number | undefined;
-    let visibilityRevision = 0;
+    let availabilityRevision = 0;
     const active = () => live && latest.current.scope === scope && latest.current.interval === interval;
-    const visible = () => document.visibilityState !== "hidden";
+    const available = () => document.visibilityState !== "hidden" && navigator.onLine;
     function schedule(delay: number) {
       window.clearTimeout(timer);
-      if (active() && visible() && pending && !running) timer = window.setTimeout(() => void tick(), delay);
+      if (active() && available() && pending && !running) timer = window.setTimeout(() => void tick(), delay);
     }
     async function tick() {
-      if (!active() || !visible() || running) return;
+      if (!active() || !available() || running) return;
       if (latest.current.busy || refreshInFlight) { schedule(idleRetry); return; }
-      const revision = visibilityRevision;
-      const isCurrent = () => active() && visible() && visibilityRevision === revision;
+      const revision = availabilityRevision;
+      const isCurrent = () => active() && available() && availabilityRevision === revision;
       running = true;
       refreshInFlight = true;
       pending = false;
@@ -68,8 +68,8 @@ export function useMailboxRefresh(scope: string, interval: FolderRefreshInterval
         }
       }
     }
-    function onVisibility() {
-      visibilityRevision++;
+    function onAvailability() {
+      availabilityRevision++;
       schedule(Math.max(0, due - Date.now()));
     }
     request.current = () => {
@@ -77,13 +77,17 @@ export function useMailboxRefresh(scope: string, interval: FolderRefreshInterval
       if (!failures) due = 0;
       schedule(Math.max(0, due - Date.now()));
     };
-    document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("visibilitychange", onAvailability);
+    window.addEventListener("offline", onAvailability);
+    window.addEventListener("online", onAvailability);
     schedule(0);
     return () => {
       live = false;
       request.current = () => {};
       window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("visibilitychange", onAvailability);
+      window.removeEventListener("offline", onAvailability);
+      window.removeEventListener("online", onAvailability);
     };
   }, [scope, interval]);
 
