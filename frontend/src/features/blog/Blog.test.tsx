@@ -934,3 +934,85 @@ it.each([
   fireEvent.click(view.getByRole("button", { name: "New article" }));
   expect(await view.findByLabelText("Title")).toBeTruthy();
 });
+
+it.each(["astro", "hugo"] as const)("recovers an unsaved %s article across a fresh editor mount", async (framework) => {
+  setLocale("en");
+  const site: Site = {
+    root: "C:/fixture/recovery-" + framework, paths: ["recover.md"], framework,
+    homepagePicks: false, changedPaths: [], pendingPush: false,
+  };
+  let disk = "---\ntitle: Original\nslug: recover\n" +
+    (framework === "astro" ? "pubDate: 2026-12-01\n" : "date: 2026-12-01\n") +
+    "custom: keep\n---\nOriginal body\n";
+  const original = disk;
+  const invoke = vi.fn(async (request) => {
+    if (request.action === "list") return site;
+    if (request.action === "read") return disk;
+    if (request.action === "save") {
+      expect(request.expected).toBe(disk);
+      disk = request.text;
+      return disk;
+    }
+    throw Error("unexpected request");
+  });
+  const first = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await first.findByRole("button", { name: "recover.md" }));
+  fireEvent.change(await first.findByLabelText("Markdown text"), {
+    target: { value: "保留 **当前草稿**\n\n<FrameworkComponent />\n" },
+  });
+  expect(first.getByText("Unsaved changes")).toBeTruthy();
+  expect(disk).toBe(original);
+  first.unmount();
+
+  const second = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await second.findByRole("button", { name: "recover.md" }));
+  const restore = await second.findByRole("button", { name: "Restore local copy" });
+  expect((second.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toContain("Original body");
+  fireEvent.click(restore);
+  expect((second.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toContain("<FrameworkComponent />");
+  fireEvent.click(second.getByRole("button", { name: "Save article" }));
+  await second.findByText("Article saved locally");
+  expect(disk).toContain("custom: keep");
+  expect(disk).toContain("保留 **当前草稿**");
+  second.unmount();
+
+  const third = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await third.findByRole("button", { name: "recover.md" }));
+  await third.findByLabelText("Markdown text");
+  expect(third.queryByRole("button", { name: "Restore local copy" })).toBeNull();
+});
+
+it("restores a stale copy for recovery without replacing the current file version", async () => {
+  setLocale("en");
+  const site: Site = {
+    root: "C:/fixture/stale-recovery", paths: ["recover.md"], framework: "astro",
+    homepagePicks: false, changedPaths: [], pendingPush: false,
+  };
+  const original = "---\ntitle: Original\nslug: recover\npubDate: 2026-12-01\n---\nOriginal body\n";
+  let disk = original;
+  const invoke = vi.fn(async (request) => {
+    if (request.action === "list") return site;
+    if (request.action === "read") return disk;
+    if (request.action === "save") {
+      if (request.expected !== disk) throw Error("blog_file_changed");
+      disk = request.text;
+      return disk;
+    }
+    throw Error("unexpected request");
+  });
+  const first = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await first.findByRole("button", { name: "recover.md" }));
+  fireEvent.change(await first.findByLabelText("Markdown text"), { target: { value: "My unsaved copy" } });
+  first.unmount();
+
+  disk = original.replace("Original body", "From another machine");
+  const second = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await second.findByRole("button", { name: "recover.md" }));
+  fireEvent.click(await second.findByRole("button", { name: "Restore local copy" }));
+  expect(second.getByText(/The file changed since this copy/)).toBeTruthy();
+  fireEvent.click(second.getByRole("button", { name: "Save article" }));
+  await second.findByText(/The article changed on disk/);
+  expect(disk).toContain("From another machine");
+  expect((second.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toBe("My unsaved copy");
+  expect(invoke.mock.calls.find(([request]) => request.action === "save")?.[0].expected).toBe(original);
+});
