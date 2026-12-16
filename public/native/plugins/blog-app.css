@@ -224,6 +224,13 @@
   gap: 0.4rem 0.65rem;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
 }
+.blog-recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.6rem;
+  padding-block-end: 0.5rem;
+}
 .blog-body {
   flex: 1;
 }
