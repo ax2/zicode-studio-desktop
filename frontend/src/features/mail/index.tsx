@@ -56,6 +56,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const [refreshInterval, setRefreshInterval] = useState(readFolderRefreshInterval);
   const searchPane = useRef<HTMLDivElement>(null);
   const focusPane = useRef<MailPane | null>(null);
+  const searchReturnPane = useRef<Exclude<MailPane, "search">>("inbox");
   const preferences = useMailPreferences(preferencesTransport);
   const [drafts,setDrafts]=useState<Draft[]>([]), [edit,setEdit]=useState<Draft>(blank);
   const [dirty,setDirty]=useState(false),[busy,setBusy]=useState(true),[error,setError]=useState("");
@@ -258,7 +259,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   });
 
   function toggleSearch() {
-    const target = pane === "search" ? "inbox" : "search";
+    if (pane !== "search") searchReturnPane.current = pane;
+    const target = pane === "search" ? searchReturnPane.current : "search";
     focusPane.current = target;
     setPane(target);
   }
@@ -504,7 +506,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <div className="mail-workspace-search" ref={searchPane} hidden={inWorkspace && pane !== "search"}>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
-      onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy}/>}
+      onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace}/>}
     </div>
     <div className="mail-workspace-inbox" hidden={!showInbox}>
     <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}

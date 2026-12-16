@@ -1,11 +1,20 @@
 import { MailDraftActionButton } from "./MailActionIcon";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../shared/i18n";
 import { MailAttachments } from "./MailAttachments";
 import { type CreateMailReply, gmailReplyNeedsRefresh } from "./GmailInbox";
 import { MailBody } from "./MailBody";
 import { searchBodyAccess, type SearchMailBody } from "./mail-search-body";
 import type { Invoke } from "./index";
+
+function subscribeConnectionChange(update: () => void) {
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
+  };
+}
 
 type Account = { id: string; address: string; provider: string };
 type Folder = { id: string; name: string };
@@ -22,14 +31,16 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false}: {
+export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false}: {
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
   observedReadAccess: ReadonlyMap<string, boolean>;
   onReadRejected?: (account: string, provider: string) => boolean;
   onReply?: CreateMailReply;
   replyBlocked?: boolean;
+  splitPanes?: boolean;
 }) {
+  const online = useSyncExternalStore(subscribeConnectionChange, () => navigator.onLine);
   const [scope, setScope] = useState(current);
   const [folder, setFolder] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -95,6 +106,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const focusOnRemoval = useRef<Element | null>(null);
   const readingArticle = useRef<HTMLElement>(null);
   const readingHeading = useRef<HTMLHeadingElement>(null);
+  const resultToRestore = useRef<{ button?: HTMLButtonElement } | null>(null);
   const openedResult = useRef<{button: HTMLButtonElement; focusPending: boolean} | null>(null);
   useLayoutEffect(() => {
     const previous = focusOnRemoval.current;
@@ -104,6 +116,12 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     if (owner.activeElement !== owner.body) return;
     (firstResult.current ?? queryInput.current)?.focus();
   });
+  useLayoutEffect(() => {
+    const restore = resultToRestore.current;
+    if (reading || !restore) return;
+    resultToRestore.current = null;
+    (restore.button?.isConnected ? restore.button : queryInput.current)?.focus();
+  }, [reading]);
   useLayoutEffect(() => {
     const result = openedResult.current;
     if (!reading || !result?.focusPending) return;
@@ -348,8 +366,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     }
   }
   function returnToResults() {
-    const button = openedResult.current?.button;
-    (button?.isConnected ? button : queryInput.current)?.focus();
+    resultToRestore.current = { button: openedResult.current?.button };
     closeReading();
   }
   async function replyToReading() {
@@ -374,11 +391,22 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       setReplying(false);
     }
   }
-  return <fieldset><legend>{t("Search cached inboxes")}</legend>
-    <form onSubmit={event => {
+  const results = <>
+    <form className={splitPanes ? "mail-search-form" : undefined} onSubmit={event => {
       event.preventDefault();
       if (!searchBlocked && query.trim()) void search(0);
     }}>
+      <div className="mail-search-query">
+        <label>{t("Search cached mail")}
+          <input ref={queryInput} className="ui-input" type="search" maxLength={128} value={query}
+            onChange={event => { clear(); setQuery(event.target.value); }} />
+        </label>
+        <button className={splitPanes ? "ui-button ui-button--primary" : "ui-button"} type="submit"
+          disabled={!query.trim()} aria-disabled={searchBlocked || undefined}>{t("Search")}</button>
+        {splitPanes && <button className="ui-button ui-button--ghost" type="button" disabled={!query}
+          onClick={() => { clear(); setQuery(""); queryInput.current?.focus(); }}>{t("Clear search")}</button>}
+      </div>
+      <div className="mail-search-filters">
       <label>{t("Search scope")}<select className="ui-select" value={scope} onChange={e => changeScope(e.target.value)}>
         {accounts.map(a=><option key={a.id} value={a.id}>{a.address} · {a.provider==="gmail"?t("Gmail"):t("Alibaba Mail")}</option>)}
         <option value="">{t("All local mail accounts")}</option>
@@ -391,26 +419,30 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
             <option key={item.id} value={item.id} translate="no">{item.name}</option>)}
         </select>
       </label>}
+      </div>
       {directoryFailed && <>
         <p role="status">{t("Could not read saved labels or folders.")}</p>
         <button className="ui-button" type="button" disabled={directoryLoading} onClick={() => void readDirectory()}>
           {t("Retry saved labels or folders")}
         </button>
       </>}
-      <label>{t("Search cached mail")}<input ref={queryInput} className="ui-input" type="search" maxLength={128} value={query} onChange={e=>{clear();setQuery(e.target.value)}}/></label>
-      <button className="ui-button" type="submit" disabled={!query.trim()} aria-disabled={searchBlocked || undefined}>
-        {t("Search")}
-      </button>
     </form>
+    {splitPanes && <p className="mail-search-cache-scope" role={online ? undefined : "status"}>
+      {t(online ? "Search covers mail saved on this device." : "Offline. Showing mail saved on this device.")}
+    </p>}
     {busy && <p role="status">{t("Searching messages…")}</p>}
     {error && <p role="alert">{t("Could not access local mail data.")}</p>}
+    {splitPanes && error && failedRefresh === null && !page && <button className="ui-button" type="button"
+      aria-disabled={searchBlocked || undefined} onClick={() => {
+        if (!searchBlocked) { queryInput.current?.focus(); void search(0); }
+      }}>{t("Retry search")}</button>}
     {failedRefresh !== null && <button ref={refreshRetry} className="ui-button" type="button"
       aria-disabled={searchBlocked || undefined} onClick={event => {
         if (!searchBlocked) void search(failedRefresh, true, event.currentTarget);
       }}>{t("Retry cached search")}</button>}
     {page && <>
       {!page.items.length && <p role="status">{t("No matching cached messages.")}</p>}
-      <ul className="mail-inbox-list">{page.items.map((hit, index)=><li key={JSON.stringify([hit.account,hit.folder,hit.epoch,hit.id])}>
+      <ul className="mail-inbox-list">{page.items.map((hit, index)=><li key={JSON.stringify([hit.account,hit.provider,hit.folder,hit.epoch,hit.id])}>
         <button ref={index === 0 ? firstResult : undefined} className="ui-button" type="button" aria-pressed={Boolean(reading && isSameMessage(reading.hit, hit))}
           onClick={event => void open(hit, "cache", event.currentTarget)}><strong translate="no">{hit.subject || t("No subject")}</strong>
           <small>
@@ -421,7 +453,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       {offset>0 && <button className="ui-button" type="button" aria-disabled={searchBlocked || undefined} onClick={event => navigatePage(offset - 40, event.currentTarget)}>{t("Previous")}</button>}
       {page.more && <button className="ui-button" type="button" aria-disabled={searchBlocked || undefined} onClick={event => navigatePage(offset + 40, event.currentTarget)}>{t("Next")}</button>}
     </>}
-    {reading && <article ref={readingArticle} aria-label={t("Cached message")} aria-busy={loadingBody || replying}>
+  </>;
+  const reader = reading && <article ref={readingArticle} aria-label={t("Cached message")} aria-busy={loadingBody || replying}>
       <h3 ref={readingHeading} tabIndex={-1} translate="no">{reading.hit.subject||t("No subject")}</h3>
       <button className="ui-button" type="button" onClick={returnToResults}>{t("Back to search results")}</button>
       <p translate="no">{reading.hit.sender} · {reading.hit.address}</p>
@@ -471,6 +504,13 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
         onClick={() => void open(reading.hit, "reply-refresh")}>
         {t("Refresh message to reply")}
       </button>}
-    </article>}
-  </fieldset>;
+    </article>;
+
+  if (!splitPanes) return <fieldset><legend>{t("Search cached inboxes")}</legend>{results}{reader}</fieldset>;
+  return <div className="mail-inbox-layout mail-search-layout" data-external-directory="" data-reading={reading ? "" : undefined}>
+    <section className="mail-inbox-messages" aria-label={t("Search results")}>{results}</section>
+    <section className="mail-inbox-reader" aria-label={t("Reading pane")}>
+      {reader ?? <p>{t("Choose a search result to read.")}</p>}
+    </section>
+  </div>;
 }
