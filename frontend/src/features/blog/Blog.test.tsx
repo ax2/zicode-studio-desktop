@@ -737,6 +737,7 @@ it("writes locally, then pushes only the article the author selects", async () =
   expect(view.getByText("public/images/sample/diagram.webp")).toBeTruthy();
   expect(view.queryByText("src/content/blog/other.md")).toBeNull();
   fireEvent.click(view.getByRole("checkbox", { name: /Confirm deletion.*old\.png/ }));
+  fireEvent.click(await view.findByRole("checkbox", {name:"I approve this push and any deployment it triggers."}));
   fireEvent.click(push);
   await waitFor(() =>
     expect(requests.at(-1)).toMatchObject({
@@ -888,6 +889,7 @@ it("shows a pending push outside the disclosure on failure, reopening, and retur
   fireEvent.click(sync);
   fireEvent.click(firstView.getByRole("checkbox", { name: "a.md" }));
   fireEvent.click(firstView.getByRole("button", { name: "Review files to sync" }));
+  fireEvent.click(await firstView.findByRole("checkbox", {name:"I approve this push and any deployment it triggers."}));
   fireEvent.click(await firstView.findByRole("button", { name: "Commit and push selected changes" }));
   expect(await firstView.findByText("GitHub did not confirm the push. Check the connection and retry.")).toBeTruthy();
   expect(firstView.getByRole("region", { name: "Sync articles to GitHub" }).closest("details")).toBeNull();
@@ -900,6 +902,7 @@ it("shows a pending push outside the disclosure on failure, reopening, and retur
   expect(await reopened.findByRole("button", { name: "b.md" })).toBeTruthy();
   expect(reopened.queryByRole("button", { name: "Retry push" })).toBeNull();
   fireEvent.click(reopened.getByRole("button", { name: "Choose blog folder" }));
+  fireEvent.click(await reopened.findByRole("checkbox", {name:"I approve this push and any deployment it triggers."}));
   fireEvent.click(await reopened.findByRole("button", { name: "Retry push" }));
   expect(await reopened.findByText("Changes pushed")).toBeTruthy();
   expect(reopened.queryByText("Local commit saved · waiting to push")).toBeNull();
@@ -924,6 +927,7 @@ it.each([
     throw new Error(`Unexpected action ${request.action}`);
   }) as Invoke;
   const view = render(<Blog invoke={invoke} />);
+  fireEvent.click(await view.findByRole("checkbox", {name:"I approve this push and any deployment it triggers."}));
   fireEvent.click(await view.findByRole("button", { name: "Retry push" }));
   await waitFor(() => expect(view.getByRole("status").textContent).toContain(description));
   expect(view.getByText("Local commit saved · waiting to push")).toBeTruthy();
