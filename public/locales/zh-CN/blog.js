@@ -131,6 +131,11 @@ export default {
   "Use a filename-safe slug": "网址标识可使用文字、数字、点、下划线和短横线",
   "Unsupported homepage recommendation format": "本站推荐配置格式暂不支持编辑",
   "Unsupported recommendation slug": "推荐文章的网址标识包含不支持的字符",
+  "A local recovery copy is available.": "有一份本地恢复副本。",
+  "Restore local copy": "恢复本地副本",
+  "Local recovery storage is unavailable.": "本地恢复存储不可用。",
+  "The file changed since this copy. You can copy the recovered text; saving will check the original file.":
+    "这份副本保存后，原文件已经变化。可以复制恢复的文字，保存时仍会核对原文件。",
   "Discard unsaved article changes?": "放弃尚未保存的文章修改？",
   "Article saved locally": "文章已保存到本地",
   "The article changed on disk. Reopen it before saving.": "文章已在磁盘上更新，请重新打开后再保存。",

@@ -224,8 +224,32 @@
   gap: 0.4rem 0.65rem;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
 }
+.blog-recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.6rem;
+  padding-block-end: 0.5rem;
+}
 .blog-body {
   flex: 1;
+}
+.blog-editor fieldset.blog-markdown-tools {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  min-height: auto;
+  gap: 0.15rem;
+}
+.blog-markdown-tools legend {
+  float: inline-start;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  margin-inline-end: 0.35rem;
+}
+.blog-markdown-tools button {
+  min-width: 1.9rem;
+  padding: 0.2rem 0.35rem;
 }
 .blog-body textarea {
   flex: 1;

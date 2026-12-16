@@ -28,6 +28,7 @@ export function SyncArticles({
   refresh,
   onPushed,
 }: Props) {
+  const [approved, setApproved] = useState(false);
   const [owners, setOwners] = useState<string[]>([]);
   const [review, setReview] = useState<Review | null>(null);
   const [deletions, setDeletions] = useState<string[]>([]);
@@ -36,6 +37,7 @@ export function SyncArticles({
   if (!root || !site.gitAvailable || (!choices.length && !site.pendingPush)) return null;
 
   function select(owner: string, enabled: boolean) {
+    setApproved(false);
     setOwners(enabled ? [...owners, owner] : owners.filter((x) => x !== owner));
     setReview(null);
     setDeletions([]);
@@ -43,9 +45,12 @@ export function SyncArticles({
   async function preview() {
     setReview(null);
     setDeletions([]);
+    setApproved(false);
     setReview(await invoke<Review>({ action: "preview", site: root, paths: owners }));
   }
   async function push() {
+    if (!approved) return;
+    setApproved(false);
     try {
       await refresh(
         await invoke<Site>({
@@ -67,15 +72,27 @@ export function SyncArticles({
       throw error;
     }
   }
+  const authorization = (
+    <label>
+      <input
+        type="checkbox"
+        checked={approved}
+        disabled={disabled}
+        onChange={(e) => setApproved(e.target.checked)}
+      />
+      {t("I approve this push and any deployment it triggers.")}
+    </label>
+  );
   if (site.pendingPush) {
     return (
       <section className="ui-panel blog-sync-recovery" aria-label={t("Sync articles to GitHub")}>
         <strong>{t("Local commit saved · waiting to push")}</strong>
         <p>{t("Retry sends the existing commit.")}</p>
+        {authorization}
         <button
           type="button"
           className="ui-button ui-button--secondary"
-          disabled={disabled}
+          disabled={disabled || !approved}
           onClick={() => void run(push)}
         >
           {t("Retry push")}
@@ -97,11 +114,7 @@ export function SyncArticles({
             {owner === "@homepagePicks" ? filename(owner, site.collection) : owner}
           </label>
         ))}
-        <button
-          className="ui-button"
-          disabled={!owners.length}
-          onClick={() => void run(preview)}
-        >
+        <button className="ui-button" disabled={!owners.length} onClick={() => void run(preview)}>
           {t("Review files to sync")}
         </button>
         {review && (
@@ -136,10 +149,13 @@ export function SyncArticles({
               ))}
             </ul>
             {!review.paths.length && <p>{t("No changes to sync for these articles")}</p>}
+            {authorization}
             <button
               className="ui-button"
               disabled={
-                !review.paths.length || review.deletions.some((k) => !deletions.includes(k))
+                !approved ||
+                !review.paths.length ||
+                review.deletions.some((k) => !deletions.includes(k))
               }
               onClick={() => void run(push)}
             >

@@ -1,3 +1,4 @@
+import { GitHubRelease } from "./GitHubRelease";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { t } from "../../shared/i18n";
@@ -10,7 +11,9 @@ import {
   type Framework,
 } from "./article";
 import { BlogDraftPreview } from "./BlogDraftPreview";
+import { BlogMarkdownEditor } from "./BlogMarkdownEditor";
 import { BlogSitePreview } from "./BlogSitePreview";
+import { type BlogEdit as Edit, readBlogDraft, writeBlogDraft } from "./blogDraftRecovery";
 import { LocalSiteBuild } from "./LocalSiteBuild";
 import { LocalSitePublish } from "./LocalSitePublish";
 import { messageForError, type PullDivergence, readPullDivergence } from "./messages";
@@ -58,14 +61,6 @@ type Request = {
   deletions?: string[];
 };
 export type Invoke = <T>(request: Request) => Promise<T>;
-type Edit = {
-  path: string;
-  original: string | null;
-  article: Article;
-  categories: string;
-  tags: string;
-  urlSlug: string;
-};
 
 function editor(path: string, original: string | null, framework: Framework): Edit {
   const { article, urlSlug } =
@@ -136,6 +131,9 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     direction: HTMLTextAreaElement["selectionDirection"];
   } | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [recovery, setRecovery] = useState<ReturnType<typeof readBlogDraft>>(null);
+  const [recoveryError, setRecoveryError] = useState(false);
+  const draftSession = useRef<{ id: string; key?: string; replaced?: string } | null>(null);
   const [query, setQuery] = useState("");
   const [showArticleList, setShowArticleList] = useState(true);
   const articleListId = useId();
@@ -235,6 +233,17 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   }
 
   const framework = site?.framework ?? "astro";
+  const root = site?.root ?? "";
+  useLayoutEffect(() => {
+    const session = draftSession.current;
+    if (!root || !dirty || !edit || !session) return;
+    try {
+      session.key = writeBlogDraft(root, framework, edit, session.id);
+      setRecoveryError(false);
+    } catch {
+      setRecoveryError(true);
+    }
+  }, [dirty, edit, framework, root]);
   function navigate(work: () => Promise<void>) {
     void run(work, undefined, dirty);
   }
@@ -245,6 +254,14 @@ export function Blog({ invoke }: { invoke: Invoke }) {
       const text =
         path === null ? null : await invoke<string>({ action: "read", site: root, path });
       editPosition.current = null;
+      draftSession.current = { id: crypto.randomUUID() };
+      setRecoveryError(false);
+      try {
+        setRecovery(readBlogDraft(root, framework, path ?? ""));
+      } catch {
+        setRecovery(null);
+        setRecoveryError(true);
+      }
       setEdit(editor(path ?? "", text, framework));
       setPreview(false);
       setDirty(false);
@@ -278,6 +295,16 @@ export function Blog({ invoke }: { invoke: Invoke }) {
       }
       throw error;
     }
+    const session = draftSession.current;
+    try {
+      if (session?.key) localStorage.removeItem(session.key);
+      if (session?.replaced) localStorage.removeItem(session.replaced);
+    } catch {
+      // Saving the article already succeeded. A stale local backup is harmless.
+    }
+    draftSession.current = { id: crypto.randomUUID() };
+    setRecovery(null);
+    setRecoveryError(false);
     setEdit(editor(path, raw, framework));
     setDirty(false);
     try {
@@ -300,7 +327,6 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     });
   }, [site, query]);
   const article = edit?.article;
-  const root = site?.root ?? "";
   const registerBuild = useCallback((id: string | null, active: boolean, previewId: string | null) =>
     setBuiltSite({ root, id, previewId, active }), [root]);
   const previewBuildId = builtSite?.root === root ? builtSite.previewId ?? builtSite.id : null;
@@ -527,6 +553,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                     {t("Pull changes")}
                   </button>
                 )}
+                {root && site.gitAvailable && <GitHubRelease key={JSON.stringify([root,revision])} site={root} invoke={invoke} disabled={busy||dirty} />}
                 <SyncArticles
                   key={JSON.stringify([root, revision, edit?.path])}
                   site={site}
@@ -550,6 +577,30 @@ export function Blog({ invoke }: { invoke: Invoke }) {
               }}
             >
               {preview && <BlogDraftPreview title={article.title} body={article.body} />}
+              {recovery && !dirty && !preview && (
+                <div className="blog-recovery">
+                  <span>{t("A local recovery copy is available.")}</span>
+                  <button
+                    className="ui-button"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const session = draftSession.current;
+                      if (!session) return;
+                      session.replaced = recovery.key;
+                      if (recovery.edit.original !== edit.original) {
+                        setStatus(t("The file changed since this copy. You can copy the recovered text; saving will check the original file."));
+                      }
+                      setEdit(recovery.edit);
+                      setRecovery(null);
+                      setDirty(true);
+                    }}
+                  >
+                    {t("Restore local copy")}
+                  </button>
+                </div>
+              )}
+              {recoveryError && !preview && <p role="status">{t("Local recovery storage is unavailable.")}</p>}
               <fieldset disabled={busy || preview} hidden={preview}>
                 <div className="blog-fields">
                   <label>
@@ -605,17 +656,9 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                     />
                   </label>
                 </div>
-                <label className="blog-body">
-                  {t("Markdown text")}
-                  <textarea
-                    ref={markdown}
-                    aria-label={t("Markdown text")}
-                    spellCheck={false}
-                    value={article.body}
-                    onChange={(e) => field("body", e.target.value)}
-                  />
-                </label>
+                <BlogMarkdownEditor textarea={markdown} value={article.body} onChange={(value) => field("body", value)} />
                 <footer>
+                  {dirty && <span>{t("Unsaved changes")}</span>}
                   <label>
                     <input
                       type="checkbox"

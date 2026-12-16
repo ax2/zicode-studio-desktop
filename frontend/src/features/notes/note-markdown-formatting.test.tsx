@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
 import { noteHtmlToMarkdown } from "./note-html-paste";
-import { applyNoteMarkdownEdit } from "./note-markdown-edit";
+import { applyMarkdownTextareaEdit } from "../../shared/markdownTextarea";
 import { NotesContent } from "./NotesApp";
 import type { Note } from "./notesLogic";
 import { createNotesStore, type NotesGatewayLike } from "./notesStore";
@@ -209,7 +209,7 @@ it("passes exactly one native textarea replacement to the editing command", () =
   Object.defineProperty(document, "execCommand", { configurable: true, value: commands });
   try {
     const update = vi.fn();
-    applyNoteMarkdownEdit(textarea, { next: "before **目标** after", cursor: 13 }, update);
+    applyMarkdownTextareaEdit(textarea, { next: "before **目标** after", cursor: 13 }, update);
     expect(commands).toHaveBeenCalledExactlyOnceWith("insertText", false, "**目标**");
     expect(update).toHaveBeenCalledExactlyOnceWith("before **目标** after");
   } finally {

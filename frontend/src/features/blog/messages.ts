@@ -55,6 +55,7 @@ const messages: Record<string, string> = {
   blog_asset_too_large: "An image exceeds the 100 MiB GitHub file limit.",
   blog_file_changed: "The article changed on disk. Reopen it before saving.",
   blog_file_too_large: "This file exceeds the editor size limit.",
+  blog_release_commit_mismatch: "Push the reviewed commit, then check GitHub again.",
   blog_git_dirty: "Save or commit local changes before pulling.",
   blog_git_index_busy: "Finish the staged changes in Git first.",
   blog_git_diverged: fastForwardMessage,

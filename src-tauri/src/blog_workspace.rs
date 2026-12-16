@@ -357,6 +357,7 @@ pub(crate) async fn blog_workspace(
                 )?;
                 listing(Some(&root))
             }
+            "releaseReview" => git::release_review(&root),
             "preview" => Ok(json!(git::preview(&root, &paths.unwrap_or_default())?)),
             _ => Err("blog_unknown_action".into()),
         }

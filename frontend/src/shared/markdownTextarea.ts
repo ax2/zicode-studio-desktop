@@ -1,6 +1,11 @@
-import type { MarkdownEdit } from "../../shared/markdownFormatting";
+import type { MarkdownEdit } from "./markdownFormatting";
 
-export function insertNoteMarkdownBlock(value: string, start: number, end: number, block: MarkdownEdit): MarkdownEdit {
+export function insertMarkdownBlock(
+  value: string,
+  start: number,
+  end: number,
+  block: MarkdownEdit,
+): MarkdownEdit {
   const before = value.slice(0, start);
   const after = value.slice(end);
   const leading = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
@@ -16,7 +21,7 @@ export function insertNoteMarkdownBlock(value: string, start: number, end: numbe
   };
 }
 
-export function applyNoteMarkdownEdit(
+export function applyMarkdownTextareaEdit(
   textarea: HTMLTextAreaElement,
   edit: MarkdownEdit,
   update: (value: string) => void,
@@ -39,7 +44,12 @@ export function applyNoteMarkdownEdit(
   }
   const selection = edit.selection ?? { start: edit.cursor, end: edit.cursor };
   requestAnimationFrame(() => {
-    if (!textarea.isConnected || textarea.value !== edit.next || textarea.ownerDocument.activeElement !== textarea) return;
+    if (
+      !textarea.isConnected ||
+      textarea.value !== edit.next ||
+      textarea.ownerDocument.activeElement !== textarea
+    )
+      return;
     textarea.setSelectionRange(selection.start, selection.end);
     textarea.scrollTop = scrollTop;
     textarea.scrollLeft = scrollLeft;
