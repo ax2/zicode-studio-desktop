@@ -12,6 +12,7 @@ mod directory_metadata;
 pub(crate) mod directory_projection;
 mod engine_compatibility;
 mod execution_revision;
+mod favorite_availability;
 pub(crate) mod file_input;
 pub(crate) mod manual_catalog;
 mod manifest;
@@ -226,6 +227,8 @@ struct RegistryState {
     authorization_migrated: bool,
     #[serde(default)]
     scenes: HashMap<String, HashMap<String, PluginSceneState>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    uninstalled_tools: Vec<favorite_availability::UninstalledTool>,
 }
 
 impl Default for RegistryState {
@@ -234,6 +237,7 @@ impl Default for RegistryState {
             version: REGISTRY_STATE_VERSION,
             authorization_migrated: true,
             scenes: HashMap::new(),
+            uninstalled_tools: Vec::new(),
         }
     }
 }
@@ -993,6 +997,7 @@ impl PluginRegistry {
         if package_parent != managed_root || package_root.file_name().is_none() {
             return Err("Refusing to remove a plugin outside the managed directory".into());
         }
+        let manifest = plugin.manifest.clone();
         fs::remove_dir_all(&package_root)
             .map_err(|error| format!("Cannot uninstall plugin {plugin_id}: {error}"))?;
         if plugin.origin == PluginOrigin::Signed {
@@ -1002,7 +1007,11 @@ impl PluginRegistry {
                     .map_err(|error| format!("Cannot remove signed plugin metadata: {error}"))?;
             }
         }
-        self.reload_developer_plugins()
+        self.reload_developer_plugins()?;
+        if let Err(error) = self.remember_uninstalled_tools(&manifest) {
+            log::warn!("[plugin-favorites] Cannot remember uninstall labels: {error}");
+        }
+        Ok(())
     }
 
     pub fn reload_developer_plugins(&mut self) -> Result<(), String> {
@@ -1034,6 +1043,20 @@ impl PluginRegistry {
         Ok(())
     }
 
+    fn package_directory(&mut self, entry: &fs::DirEntry) -> bool {
+        match entry.file_type() {
+            Ok(kind) => kind.is_dir() && !kind.is_symlink(),
+            Err(error) => {
+                self.diagnostics.push(PluginDiagnostic {
+                    package: entry.file_name().to_string_lossy().into_owned(),
+                    code: "directory_entry_failed".into(),
+                    message: error.to_string(),
+                });
+                false
+            }
+        }
+    }
+
     fn discover_developer_plugins(&mut self) -> Result<(), String> {
         let developer_root = self.root.join("developer");
         let entries = fs::read_dir(&developer_root)
@@ -1051,7 +1074,7 @@ impl PluginRegistry {
                 }
             };
             let package_root = entry.path();
-            if !package_root.is_dir() || entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+            if !self.package_directory(&entry) {
                 continue;
             }
             let package_name = entry.file_name().to_string_lossy().into_owned();
@@ -1109,9 +1132,20 @@ impl PluginRegistry {
             .map_err(|error| format!("Cannot create signed plugin directory: {error}"))?;
         let entries = fs::read_dir(&signed_root)
             .map_err(|error| format!("Cannot read {}: {error}", signed_root.display()))?;
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    self.diagnostics.push(PluginDiagnostic {
+                        package: "signed".into(),
+                        code: "directory_entry_failed".into(),
+                        message: error.to_string(),
+                    });
+                    continue;
+                }
+            };
             let package_root = entry.path();
-            if !package_root.is_dir() || entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+            if !self.package_directory(&entry) {
                 continue;
             }
             let package_name = entry.file_name().to_string_lossy().into_owned();

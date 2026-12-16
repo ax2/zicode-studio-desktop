@@ -49,7 +49,28 @@ pub(super) async fn dispatch(
         None
     };
     let metadata = state.tool_access.clone();
+    let remove_unavailable = matches!(&mutation, Some(Mutation::FavoriteRemoveUnavailable { .. }));
+    let plugins = state.plugins.clone();
     let access = tokio::task::spawn_blocking(move || {
+        // Keep registry validation and scoped storage mutation in one critical section.
+        let _registry = match mutation.as_ref() {
+            Some(Mutation::FavoriteRemoveUnavailable {
+                id,
+                catalog_revision,
+                ..
+            }) => {
+                let registry = plugins
+                    .lock()
+                    .map_err(|_| "tool_access_storage_unavailable")?;
+                if registry.manual_revision(&scene) != *catalog_revision
+                    || !registry.can_remove_unavailable_favorite(id)
+                {
+                    return Err("tool_access_changed".into());
+                }
+                Some(registry)
+            }
+            _ => None,
+        };
         let mut store = metadata
             .lock()
             .map_err(|_| "tool_access_storage_unavailable")?;
@@ -65,6 +86,13 @@ pub(super) async fn dispatch(
             "tool_access_storage_unavailable".into(),
         )
     })?
-    .map_err(|message| ("tool_access_failed", message))?;
+    .map_err(|message| {
+        let code = if remove_unavailable && message == "tool_access_changed" {
+            "tool_access_changed"
+        } else {
+            "tool_access_failed"
+        };
+        (code, message)
+    })?;
     Ok(json!({"type":"host_response","operation":operation,"requestId":request_id,"access":access}))
 }

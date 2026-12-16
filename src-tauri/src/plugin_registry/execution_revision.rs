@@ -47,6 +47,13 @@ impl PluginRegistry {
                 }
             }
         }
+        if let Err(error) = &result {
+            self.diagnostics.push(PluginDiagnostic {
+                package: "registry".into(),
+                code: "registry_reload_failed".into(),
+                message: error.clone(),
+            });
+        }
         result
     }
 }

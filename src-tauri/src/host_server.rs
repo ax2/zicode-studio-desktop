@@ -209,7 +209,7 @@ struct HostState {
     auth: Arc<Mutex<RemoteAuth>>,
     session_owners: Mutex<std::collections::HashMap<RuntimeTarget, String>>,
     data: HostDataPlane,
-    plugins: Mutex<PluginRegistry>,
+    plugins: Arc<Mutex<PluginRegistry>>,
     plugin_catalog_search_slots: Arc<tokio::sync::Semaphore>,
     capability_broker: Mutex<CapabilityBroker>,
     #[cfg(test)]
@@ -569,7 +569,7 @@ impl HostServer {
             auth,
             session_owners: Mutex::new(std::collections::HashMap::new()),
             data,
-            plugins: Mutex::new(plugins),
+            plugins: Arc::new(Mutex::new(plugins)),
             plugin_catalog_search_slots: Arc::new(tokio::sync::Semaphore::new(4)),
             capability_broker: Mutex::new(capability_broker),
             #[cfg(test)]
