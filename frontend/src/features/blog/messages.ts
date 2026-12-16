@@ -69,7 +69,7 @@ const messages: Record<string, string> = {
   blog_git_commit_failed: "Git could not create the commit. Check the author settings.",
   blog_git_timeout: "The Git operation timed out.",
   blog_git_unavailable: "Git is unavailable for this site.",
-  blog_invalid_site: "Choose a supported Astro or Hugo blog folder.",
+  blog_invalid_site: "Select the folder containing the Astro or Hugo configuration and article collection. Open the folder help to check the expected layout.",
   blog_hugo_yaml_required: "This Hugo article requires YAML front matter to edit it in Studio.",
   blog_site_changed: "The selected site changed. Open the folder again.",
   blog_invalid_path: "Choose a Markdown file in the blog collection.",

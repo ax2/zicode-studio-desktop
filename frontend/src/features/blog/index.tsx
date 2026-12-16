@@ -98,6 +98,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   const [query, setQuery] = useState("");
   const [showArticleList, setShowArticleList] = useState(true);
   const articleListId = useId();
+  const directoryHelpId = useId();
   const siteOperationsId = useId();
   const articleList = useRef<HTMLElement>(null);
   const articleListScroll = useRef(0);
@@ -275,6 +276,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
         )}
         <button
           className="ui-button"
+          aria-describedby={directoryHelpId}
           disabled={busy || (builtSite?.root === root && builtSite.active)}
           onClick={() => navigate(async () => {
             const next = await invoke<Site>({ action: "choose" });
@@ -316,6 +318,17 @@ export function Blog({ invoke }: { invoke: Invoke }) {
           </button>
         )}
       </header>
+      <details className="blog-site-details blog-directory-help" open={!root || undefined}>
+        <summary>{t("Which folder should I choose?")}</summary>
+        <div id={directoryHelpId}>
+          <p>{t("Choose the folder with the site configuration. If the site is inside a Git repository, choose the site folder inside it.")}</p>
+          <ul>
+            <li>{t("Astro uses astro.config.* and src/content/blog.")}</li>
+            <li>{t("Hugo uses hugo.toml, hugo.yaml, hugo.yml or hugo.json and content/posts, content/post or content/blog.")}</li>
+          </ul>
+          <p>{t("Select the folder with the configuration above the article collection or generated output such as dist and public.")}</p>
+        </div>
+      </details>
       {status && (
         <p role="status" className="blog-status">
           {status}

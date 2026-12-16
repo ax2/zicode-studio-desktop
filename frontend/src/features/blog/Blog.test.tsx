@@ -5,6 +5,38 @@ import { Blog, type Invoke, type Site } from "./index";
 
 afterEach(cleanup);
 
+it.each(["astro", "hugo"] as const)("guides site selection and preserves the current site when the selected %s directory is invalid", async framework => {
+  setLocale("en");
+  const site: Site = {
+    root: "C:/fixture/current-site", paths: ["current.md"], framework,
+    homepagePicks: false, changedPaths: [], pendingPush: false,
+  };
+  let choices = 0;
+  const invoke = vi.fn(async request => {
+    if (request.action === "list") return site;
+    if (request.action !== "choose") throw Error("unexpected action");
+    if (++choices === 1) throw Error("blog_invalid_site");
+    return { ...site, root: "C:/fixture/monorepo/actual-site", paths: ["selected.md"] };
+  });
+  const view = render(<Blog invoke={invoke as Invoke} />);
+  const button = await view.findByRole("button", { name: "Choose blog folder" });
+  const help = view.getByText("Which folder should I choose?");
+  fireEvent.click(help);
+  expect(help.closest("details")?.open).toBe(true);
+  expect(view.getByText(/if the site is inside a Git repository/i)).toBeTruthy();
+  expect(view.getByText(/Astro uses astro/)).toBeTruthy();
+  expect(view.getByText(/Hugo uses hugo/)).toBeTruthy();
+  expect(invoke.mock.calls.filter(([call]) => call.action === "choose")).toHaveLength(0);
+
+  fireEvent.click(button);
+  await view.findByText(/Select the folder containing the Astro or Hugo configuration/);
+  expect(view.getByRole("button", { name: "current.md" })).toBeTruthy();
+  fireEvent.click(button);
+  expect(await view.findByRole("button", { name: "selected.md" })).toBeTruthy();
+  expect(view.queryByRole("button", { name: "current.md" })).toBeNull();
+});
+
+
 it.each([true, false])("explains unavailable Git while keeping local writing available (homepage status: %s)", async hasHomepage => {
   setLocale("en");
   const site: Site = {
