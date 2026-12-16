@@ -491,17 +491,14 @@ fn review_pushed_commit(
     }
     let tree = run(
         root,
-        &["ls-tree", "-z", &format!("{commit}:.github/workflows")],
-    );
+        &["ls-tree", "--full-tree", "-rz", &commit, "--", ".github/workflows"],
+    )?;
     let workflows: Vec<_> = tree
-        .as_deref()
-        .unwrap_or_default()
         .split_terminator('\0')
         .filter_map(|row| row.split_once('\t'))
-        .filter(|(meta, name)| {
-            meta.starts_with("100") && (name.ends_with(".yml") || name.ends_with(".yaml"))
-        })
-        .map(|(_, name)| name)
+        .filter(|(meta, _)| meta.starts_with("100644 blob ") || meta.starts_with("100755 blob "))
+        .filter_map(|(_, path)| path.strip_prefix(".github/workflows/"))
+        .filter(|name| !name.contains('/') && (name.ends_with(".yml") || name.ends_with(".yaml")))
         .collect();
     Ok(
         serde_json::json!({"repository":repository, "branch":branch, "commit":commit,"workflows":workflows}),
