@@ -14,6 +14,12 @@ pub(super) struct Summary {
     title: String,
     categories: Vec<String>,
     tags: Vec<String>,
+    #[serde(rename = "urlSlug")]
+    url_slug: Option<String>,
+    draft: bool,
+    pinned: bool,
+    recommended: bool,
+    offline: bool,
 }
 
 fn strings(value: &Yaml) -> Vec<String> {
@@ -75,6 +81,16 @@ fn summary(file: File, layout: site::Layout) -> Option<Summary> {
         title: doc["title"].as_str()?.to_owned(),
         categories: strings(&doc[layout.category_field()]),
         tags: strings(&doc["tags"]),
+        url_slug: doc["urlSlug"]
+            .as_str()
+            .or_else(|| doc["slug"].as_str())
+            .map(str::to_owned),
+        draft: doc["draft"].as_bool() == Some(true),
+        pinned: doc["pinned"].as_bool() == Some(true),
+        recommended: doc["featured"].as_bool() == Some(true)
+            || doc["recommended"].as_bool() == Some(true),
+        offline: doc["offline"].as_bool() == Some(true)
+            || matches!(doc["status"].as_str(), Some("offline" | "unpublished")),
     })
 }
 
@@ -101,7 +117,7 @@ mod tests {
     fn reads_multiline_metadata_without_processing_the_body() {
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(
-            b"---\r\ntitle: 'A: B'\r\ncategory: Docs\r\ntags:\r\n  - test\r\n---\r\n\xff",
+            b"---\r\ntitle: 'A: B'\r\ncategory: Docs\r\ntags:\r\n  - test\r\nslug: a-b\r\ndraft: true\r\npinned: true\r\nfeatured: true\r\nstatus: offline\r\n---\r\n\xff",
         )
         .unwrap();
         file.rewind().unwrap();
@@ -109,5 +125,7 @@ mod tests {
         assert_eq!(found.title, "A: B");
         assert_eq!(found.categories, ["Docs"]);
         assert_eq!(found.tags, ["test"]);
+        assert_eq!(found.url_slug.as_deref(), Some("a-b"));
+        assert!(found.draft && found.pinned && found.recommended && found.offline);
     }
 }

@@ -140,7 +140,22 @@
   padding: 0;
   list-style: none;
 }
+.blog-files li {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.blog-article-statuses {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+}
+
 .blog-files button {
+  min-width: 0;
   width: 100%;
   color: inherit;
   background: transparent;

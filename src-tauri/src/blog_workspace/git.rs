@@ -348,6 +348,63 @@ fn plan(
     Ok(plan)
 }
 
+pub(super) fn tracking_changes(
+    root: &Path,
+    layout: site::Layout,
+) -> Option<(Vec<String>, Vec<String>)> {
+    const MAX_DIFF_BYTES: usize = 128 * 1024;
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let local = diagnostic_output(root, &["rev-parse", "--verify", "HEAD"], 128).await?;
+            let local = diagnostic_commit(&local)?;
+            let remote =
+                diagnostic_output(root, &["rev-parse", "--verify", "@{upstream}"], 128).await?;
+            let remote = diagnostic_commit(&remote)?;
+            if local == remote {
+                return Some((Vec::new(), Vec::new()));
+            }
+            let base =
+                diagnostic_output(root, &["merge-base", "--all", local, remote], 256).await?;
+            let base = diagnostic_commit(&base)?;
+            let diff = |head| async move {
+                diagnostic_output(
+                    root,
+                    &[
+                        "diff",
+                        "--relative",
+                        "--name-only",
+                        "--no-renames",
+                        "--no-ext-diff",
+                        "-z",
+                        base,
+                        head,
+                        "--",
+                        ".",
+                    ],
+                    MAX_DIFF_BYTES,
+                )
+                .await
+            };
+            let (local, remote) = tokio::join!(diff(local), diff(remote));
+            let prefix = format!("{}/", layout.collection());
+            let article_paths = |bytes: &[u8]| {
+                changed_display_paths(bytes)
+                    .0
+                    .into_iter()
+                    .filter_map(|name| {
+                        let key = name.strip_prefix(&prefix)?;
+                        layout.relative(key).ok().map(|_| key.to_owned())
+                    })
+                    .collect::<Vec<_>>()
+            };
+            Some((article_paths(&local?), article_paths(&remote?)))
+        })
+        .await
+        .ok()
+        .flatten()
+    })
+}
+
 pub(super) fn status(root: &Path) -> Result<Status, String> {
     let layout = site::Layout::at(root)?;
     let prefix = run(root, &["rev-parse", "--show-prefix"])?;
@@ -620,6 +677,38 @@ mod retry_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn article_tracking_keeps_different_local_and_upstream_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        run(root, &["init", "--initial-branch=main"]).unwrap();
+        run(root, &["config", "user.name", "Blog Test"]).unwrap();
+        run(root, &["config", "user.email", "test@example.invalid"]).unwrap();
+        run(root, &["config", "commit.gpgsign", "false"]).unwrap();
+        let site_root = root.join("site");
+        let posts = site_root.join(site::COLLECTION);
+        std::fs::create_dir_all(&posts).unwrap();
+        std::fs::write(site_root.join("astro.config.mjs"), "").unwrap();
+        for name in ["local.md", "remote.md"] {
+            std::fs::write(posts.join(name), "base").unwrap();
+        }
+        run(root, &["add", "."]).unwrap();
+        run(root, &["commit", "-m", "Base"]).unwrap();
+        run(root, &["branch", "upstream"]).unwrap();
+        assert!(tracking_changes(&site_root, site::Layout::Astro).is_none());
+        std::fs::write(posts.join("local.md"), "local").unwrap();
+        run(root, &["commit", "-am", "Local"]).unwrap();
+        run(root, &["checkout", "upstream"]).unwrap();
+        std::fs::write(posts.join("remote.md"), "upstream").unwrap();
+        run(root, &["commit", "-am", "Remote"]).unwrap();
+        run(root, &["checkout", "main"]).unwrap();
+        run(root, &["branch", "--set-upstream-to=upstream"]).unwrap();
+        assert_eq!(
+            tracking_changes(&site_root, site::Layout::Astro),
+            Some((vec!["local.md".into()], vec!["remote.md".into()]))
+        );
+    }
+
     #[test]
     fn two_checkouts_pull_selected_content_retry_and_protect_divergence() {
         let temp = tempfile::tempdir().unwrap();
