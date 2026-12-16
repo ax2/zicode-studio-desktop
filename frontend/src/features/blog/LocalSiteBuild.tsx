@@ -11,6 +11,7 @@ type Review = {
   source: string;
   configName: string;
   files: string[];
+  previewArticle?: string;
   dependencies?: {
     root: string;
     files: number;
@@ -25,6 +26,8 @@ type Status = {
   error: string | null;
   diagnostics: string;
   buildId: string | null;
+  previewBuildId?: string | null;
+  previewOnly?: boolean;
   files: number | null;
 };
 
@@ -48,6 +51,7 @@ export function LocalSiteBuild({
   invoke,
   run,
   onBuild,
+  previewDraft,
 }: {
   site: string;
   framework: Framework;
@@ -55,7 +59,8 @@ export function LocalSiteBuild({
   disabled: boolean;
   invoke: Invoke;
   run: (action: () => Promise<void>, buildFramework: Framework) => Promise<void>;
-  onBuild: (id: string | null, active: boolean) => void;
+  onBuild: (id: string | null, active: boolean, previewId: string | null) => void;
+  previewDraft?: () => { path: string; text: string; expected: string | null };
 }) {
   const [review, setReview] = useState<Review | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
@@ -75,7 +80,7 @@ export function LocalSiteBuild({
         const next = await invoke<Status>({ action: `${framework}BuildStatus`, site });
         if (!stopped) {
           setStatus(next);
-          onBuild(next.buildId, next.state === "running" || next.state === "cancelling");
+          onBuild(next.buildId, next.state === "running" || next.state === "cancelling", next.previewBuildId ?? null);
           setRefreshError(false);
           if (next.state === "running" || next.state === "cancelling") {
             timer = setTimeout(refresh, 450);
@@ -98,7 +103,7 @@ export function LocalSiteBuild({
   function applyStatus(next: Status) {
     setRefreshError(false);
     setStatus(next);
-    onBuild(next.buildId, next.state === "running" || next.state === "cancelling");
+    onBuild(next.buildId, next.state === "running" || next.state === "cancelling", next.previewBuildId ?? null);
   }
   function finish(confirm: boolean) {
     if (!review) return;
@@ -113,6 +118,17 @@ export function LocalSiteBuild({
     }, framework);
   }
 
+  function prepare(draft?: typeof previewDraft) {
+    void run(async () => {
+      const snapshot = draft?.();
+      setReview(await invoke<Review | null>({
+        action: `prepare${engine}Build`,
+        site,
+        ...(snapshot && { ...snapshot, previewDraft: true }),
+      }));
+    }, framework);
+  }
+
   return (
     <section className="blog-local-publish" aria-label={t("Build site locally")}>
       {!review && !active && (
@@ -121,16 +137,17 @@ export function LocalSiteBuild({
             type="button"
             className="ui-button"
             disabled={disabled || dirty}
-            onClick={() =>
-              void run(async () => {
-                setReview(await invoke<Review | null>({ action: `prepare${engine}Build`, site }));
-              }, framework)
-            }
+            onClick={() => prepare()}
           >
             {framework === "astro"
               ? t("Choose Astro toolchain and review build")
               : t("Choose Hugo and review build")}
           </button>
+          {previewDraft && (
+            <button type="button" className="ui-button" disabled={disabled} onClick={() => prepare(previewDraft)}>
+              {t("Review current article for site preview")}
+            </button>
+          )}
           {framework === "astro" && (
             <>
               <p>
@@ -164,6 +181,12 @@ export function LocalSiteBuild({
               "The build reads a copy of the listed site files and saves the result to Studio’s temporary local storage.",
             )}
           </p>
+          {review.previewArticle && (
+            <p>
+              {t("This preview build includes the current article draft. Its files cannot be published from Studio.")}
+              {" "}<code translate="no">{review.previewArticle}</code>
+            </p>
+          )}
           <p>
             {framework === "astro"
               ? t("Astro runs offline with read-only dependencies.")
@@ -219,17 +242,21 @@ export function LocalSiteBuild({
             <button
               type="button"
               className="ui-button ui-button--primary"
-              disabled={disabled || dirty}
+              disabled={disabled || (dirty && !review.previewArticle)}
               onClick={() => finish(true)}
             >
-              {t("Confirm local build")}
+              {review.previewArticle ? t("Confirm preview build") : t("Confirm local build")}
             </button>
           </div>
         </>
       )}
       {status && status.state !== "idle" && (
         <p role="status">
-          {t(status.error ? messageForError(status.error, framework) : messages[status.state])}
+          {t(status.error
+            ? messageForError(status.error, framework)
+            : status.state === "completed" && status.previewOnly
+              ? "Site preview build is ready"
+              : messages[status.state])}
         </p>
       )}
       {refreshError && <p role="status">{t("Could not refresh the site build status.")}</p>}

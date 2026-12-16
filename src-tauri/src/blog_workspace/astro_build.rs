@@ -248,11 +248,14 @@ pub(super) async fn run(
     site: PathBuf,
     inputs: Inputs,
     tools: Toolchain,
+    draft: Option<super::site_preview::Draft>,
     cancel: CancellationToken,
 ) -> Result<Output, (&'static str, String)> {
-    tokio::task::spawn_blocking(move || run_blocking(&storage, &site, inputs, tools, &cancel))
-        .await
-        .map_err(|_| (DISK, String::new()))?
+    tokio::task::spawn_blocking(move || {
+        run_blocking(&storage, &site, inputs, tools, draft, &cancel)
+    })
+    .await
+    .map_err(|_| (DISK, String::new()))?
 }
 
 fn transfer_generated(
@@ -280,6 +283,7 @@ fn run_blocking(
     site: &Path,
     inputs: Inputs,
     tools: Toolchain,
+    draft: Option<super::site_preview::Draft>,
     cancel: &CancellationToken,
 ) -> Result<Output, (&'static str, String)> {
     let problem = |error| (error, String::new());
@@ -322,6 +326,9 @@ fn run_blocking(
         .files
         .copy_snapshot(site, &source, checkpoint)
         .map_err(problem)?;
+    if let Some(draft) = draft {
+        draft.apply(&source).map_err(problem)?;
+    }
     // Bun's publicDir copy stays within a common parent without probing the storage root.
     let public_dir = source.join("public");
     if public_dir.exists() {

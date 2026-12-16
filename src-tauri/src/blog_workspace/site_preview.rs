@@ -17,6 +17,62 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use tower_http::services::ServeDir;
 
+const MAX_DRAFT_BYTES: usize = 8 * 1024 * 1024;
+
+pub(super) struct Draft {
+    relative: String,
+    text: String,
+    new: bool,
+}
+
+impl Draft {
+    pub(super) fn inspect(
+        root: &Path,
+        path: Option<&str>,
+        text: Option<String>,
+        expected: Option<&str>,
+    ) -> Result<Self, String> {
+        let path = path
+            .filter(|path| path.ends_with(".md"))
+            .ok_or("blog_site_preview_markdown_only")?;
+        let text = text
+            .filter(|text| !text.is_empty())
+            .ok_or("blog_invalid_path")?;
+        if text.len() > MAX_DRAFT_BYTES {
+            return Err("blog_file_too_large".into());
+        }
+        let new = expected.is_none();
+        let layout = site::Layout::at(root)?;
+        let target = layout.resolve(root, path, new)?;
+        if match expected {
+            Some(expected) => site::read(&target)? != expected,
+            None => target.exists(),
+        } {
+            return Err("blog_file_changed".into());
+        }
+        Ok(Self {
+            relative: layout.relative(path)?,
+            text,
+            new,
+        })
+    }
+
+    pub(super) fn relative(&self) -> &str {
+        &self.relative
+    }
+
+    pub(super) fn apply(&self, staged_source: &Path) -> Result<(), &'static str> {
+        let file = site::checked(staged_source, &self.relative, self.new)
+            .map_err(|_| "blog_build_review_changed")?;
+        if self.new {
+            fs::create_dir_all(file.parent().ok_or("blog_invalid_path")?)
+                .map_err(|_| "blog_build_staging_failed")?;
+        }
+        site::replace(&file, self.text.as_bytes(), self.new)
+            .map_err(|_| "blog_build_staging_failed")
+    }
+}
+
 const UNAVAILABLE: &str = "blog_site_preview_unavailable";
 static SESSIONS: LazyLock<Mutex<HashMap<String, (String, CancellationToken)>>> =
     LazyLock::new(Default::default);
@@ -168,6 +224,60 @@ pub(super) fn shutdown() {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn stages_only_the_reviewed_markdown_without_altering_original_articles() {
+        let temp = tempfile::tempdir().unwrap();
+        for (config, collection) in [
+            ("astro.config.mjs", "src/content/blog"),
+            ("hugo.toml", "content/posts"),
+        ] {
+            let outer = temp.path().join(config.replace('.', "_"));
+            let original = outer.join("original");
+            let stage = outer.join("stage");
+            for root in [&original, &stage] {
+                fs::create_dir_all(root.join(collection)).unwrap();
+                fs::write(root.join(config), "").unwrap();
+                fs::write(root.join(collection).join("entry.md"), "old").unwrap();
+            }
+            let preview = Draft::inspect(
+                &original,
+                Some("entry.md"),
+                Some("edited".into()),
+                Some("old"),
+            )
+            .unwrap();
+            preview.apply(&stage).unwrap();
+            assert_eq!(
+                fs::read_to_string(stage.join(collection).join("entry.md")).unwrap(),
+                "edited"
+            );
+            assert_eq!(
+                fs::read_to_string(original.join(collection).join("entry.md")).unwrap(),
+                "old"
+            );
+            assert!(
+                Draft::inspect(&original, Some("entry.md"), Some("edited".into()), None).is_err()
+            );
+            assert!(Draft::inspect(
+                &original,
+                Some("entry.md"),
+                Some("edited".into()),
+                Some("stale")
+            )
+            .is_err());
+            assert!(Draft::inspect(
+                &original,
+                Some("../../config.md"),
+                Some("edited".into()),
+                None
+            )
+            .is_err());
+            assert!(
+                Draft::inspect(&original, Some("entry.mdx"), Some("edited".into()), None).is_err()
+            );
+        }
+    }
 
     #[test]
     fn serves_generated_pages_and_isolates_the_preview_origin() {

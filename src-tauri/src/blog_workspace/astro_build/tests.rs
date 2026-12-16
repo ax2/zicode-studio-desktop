@@ -172,7 +172,7 @@ export default {{ output: 'static' }};
     let source = root.join("src/content/blog/entry.md");
     let original = fs::read(&source).unwrap();
     let owner = "owned-astro-test";
-    let review = hugo_build::prepare_astro(owner, &root, Some(tools))
+    let review = hugo_build::prepare_astro(owner, &root, Some(tools.clone()), None)
         .unwrap()
         .unwrap();
     let data = serde_json::to_value(review).unwrap();
@@ -188,7 +188,7 @@ export default {{ output: 'static' }};
         serde_json::to_value(hugo_build::status(owner, &root).map_err(|error| error.to_string())?)
             .map_err(|error| error.to_string())
     };
-    let ready = match wait_for_terminal(Duration::from_secs(600), poll).await {
+    let ready = match wait_for_terminal(Duration::from_secs(600), &poll).await {
         Ok(status) => status,
         Err(error) => {
             let cancel = hugo_build::cancel(owner, &root, confirmation)
@@ -245,6 +245,33 @@ export default {{ output: 'static' }};
             fs::read(destination.join("blog").join(name)).unwrap()
         );
     }
+    assert_eq!(fs::read(&source).unwrap(), original);
+    let saved_text = String::from_utf8(original.clone()).unwrap();
+    let draft = crate::blog_workspace::site_preview::Draft::inspect(
+        &root,
+        Some("entry.md"),
+        Some(saved_text.replace("Owned original Markdown.", "Unsaved Astro preview proof.")),
+        Some(&saved_text),
+    )
+    .unwrap();
+    let review = hugo_build::prepare_astro(owner, &root, Some(tools), Some(draft))
+        .unwrap()
+        .unwrap();
+    let review = serde_json::to_value(review).unwrap();
+    hugo_build::start(owner, &root, review["id"].as_str().unwrap(), &storage).unwrap();
+    let preview = wait_for_terminal(Duration::from_secs(600), poll)
+        .await
+        .unwrap();
+    assert_eq!(preview["state"], "completed", "{preview:#}");
+    assert_eq!(preview["buildId"], ready["buildId"]);
+    let preview_id = preview["previewBuildId"].as_str().unwrap();
+    assert!(hugo_build::output(owner, &root, preview_id).is_err());
+    let preview = hugo_build::preview_output(owner, &root, preview_id).unwrap();
+    assert!(
+        fs::read_to_string(preview.path().join("public/entry/index.html"))
+            .unwrap()
+            .contains("Unsaved Astro preview proof.")
+    );
     assert_eq!(fs::read(source).unwrap(), original);
     assert!(!root.join("dist").exists());
     hugo_build::detach(owner);

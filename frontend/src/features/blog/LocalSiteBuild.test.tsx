@@ -87,7 +87,7 @@ it("leaves a cancelled picker unopened, discards an unconfirmed Astro review and
   fireEvent.click(view.getByRole("button", { name: prepareName }));
   fireEvent.click(await view.findByRole("button", { name: "确认本地构建" }));
   const cancelBuild = await view.findByRole("button", { name: "取消本地构建" });
-  expect(onBuild).toHaveBeenLastCalledWith(null, true);
+  expect(onBuild).toHaveBeenLastCalledWith(null, true, null);
   expect(view.queryByRole("button", { name: prepareName })).toBeNull();
   fireEvent.click(cancelBuild);
   expect(invoke).toHaveBeenCalledWith({
@@ -96,7 +96,7 @@ it("leaves a cancelled picker unopened, discards an unconfirmed Astro review and
     confirmationId: "review-3",
   });
   expect((await view.findByRole("status")).textContent).toBe("站点构建已取消");
-  expect(onBuild).toHaveBeenLastCalledWith(null, false);
+  expect(onBuild).toHaveBeenLastCalledWith(null, false, null);
 });
 
 it("explains rejected Astro configurations in the blog with the current locale", async () => {

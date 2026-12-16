@@ -81,13 +81,14 @@ pub(crate) async fn blog_workspace(
     expected: Option<String>,
     confirmation_id: Option<String>,
     build_id: Option<String>,
+    preview_draft: Option<bool>,
     publication_id: Option<i64>,
     paths: Option<Vec<String>>,
     owners: Option<Vec<String>>,
     deletions: Option<Vec<String>>,
 ) -> Result<Value, String> {
     #[cfg(not(windows))]
-    let _ = (confirmation_id, build_id, publication_id);
+    let _ = (confirmation_id, build_id, preview_draft, publication_id);
     crate::require_workspace_window(&window)?;
     let config = crate::app_paths::data_root()?.join("blog-workspace.json");
     tauri::async_runtime::spawn_blocking(move || {
@@ -175,7 +176,22 @@ pub(crate) async fn blog_workspace(
                 let engine = picked
                     .map(|file| file.into_path().map_err(|_| "blog_build_engine_unverified"))
                     .transpose()?;
-                Ok(json!(hugo_build::prepare(window.label(), &root, engine)?))
+                let draft = if preview_draft == Some(true) && engine.is_some() {
+                    Some(site_preview::Draft::inspect(
+                        &root,
+                        path.as_deref(),
+                        text,
+                        expected.as_deref(),
+                    )?)
+                } else {
+                    None
+                };
+                Ok(json!(hugo_build::prepare(
+                    window.label(),
+                    &root,
+                    engine,
+                    draft
+                )?))
             }
             #[cfg(windows)]
             "prepareAstroBuild" => {
@@ -186,10 +202,21 @@ pub(crate) async fn blog_workspace(
                             .map_err(|_| "blog_build_engine_unverified")
                     })
                     .transpose()?;
+                let draft = if preview_draft == Some(true) && tools.is_some() {
+                    Some(site_preview::Draft::inspect(
+                        &root,
+                        path.as_deref(),
+                        text,
+                        expected.as_deref(),
+                    )?)
+                } else {
+                    None
+                };
                 Ok(json!(hugo_build::prepare_astro(
                     window.label(),
                     &root,
-                    tools
+                    tools,
+                    draft
                 )?))
             }
             #[cfg(windows)]
@@ -236,7 +263,7 @@ pub(crate) async fn blog_workspace(
             #[cfg(windows)]
             "openBlogSitePreview" => {
                 let generated = if let Some(id) = build_id.as_deref() {
-                    hugo_build::output(window.label(), &root, id)?
+                    hugo_build::preview_output(window.label(), &root, id)?
                 } else {
                     site_preview::snapshot(
                         &root,
