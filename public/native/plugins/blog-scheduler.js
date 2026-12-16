@@ -6,22 +6,41 @@ export function scheduledAction(mode, result, blocked) {
 }
 
 // The host owns the enabled-site list. Browser storage contains only delivery receipts.
-export function startBlogScheduler({ invoke, notify, events = window, storage = localStorage }) {
+export function startBlogScheduler({ invoke, notify, events = window, storage }) {
   let stopped = false,
     running = false,
     timer;
+  const unsavedReceipts = new Map();
+  const receiptKey = (root) => "studio.blog.receipt:" + root;
   const read = (root) => {
+    if (unsavedReceipts.has(root)) return unsavedReceipts.get(root);
     try {
-      return JSON.parse(storage.getItem("studio.blog.receipt:" + root)) || {};
+      return JSON.parse((storage ?? globalThis.localStorage).getItem(receiptKey(root))) || {};
     } catch {
       return {};
     }
+  };
+  const record = (root, receipt) => {
+    try {
+      (storage ?? globalThis.localStorage).setItem(receiptKey(root), JSON.stringify(receipt));
+      unsavedReceipts.delete(root);
+    } catch {
+      // Still honor intervals and suppress duplicate notifications in this process.
+      unsavedReceipts.set(root, receipt);
+    }
+    events.dispatchEvent(new CustomEvent("studio:blog-receipt", {
+      detail: { root, message: receipt.message, persistent: !unsavedReceipts.has(root) },
+    }));
   };
   async function tick() {
     if (stopped || running) return;
     running = true;
     try {
       const sites = await invoke({ action: "listSchedules" });
+      if (unsavedReceipts.size) {
+        const enabled = new Set(sites.map(({ root }) => root));
+        for (const root of unsavedReceipts.keys()) if (!enabled.has(root)) unsavedReceipts.delete(root);
+      }
       for (const { root, mode, minutes } of sites) {
         if (stopped) break;
         const prior = read(root);
@@ -64,11 +83,7 @@ export function startBlogScheduler({ invoke, notify, events = window, storage = 
           message = t("Could not check GitHub. Will retry at the next interval.");
           if (prior.key !== key) notify(root + " · " + message);
         }
-        storage.setItem(
-          "studio.blog.receipt:" + root,
-          JSON.stringify({ key, message, next: Date.now() + minutes * 60000, mode, minutes }),
-        );
-        events.dispatchEvent(new CustomEvent("studio:blog-receipt", { detail: root }));
+        record(root, { key, message, next: Date.now() + minutes * 60000, mode, minutes });
       }
     } catch {
       /* The host may be starting. Retry on the next tick. */

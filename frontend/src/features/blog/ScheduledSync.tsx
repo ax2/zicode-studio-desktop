@@ -1,8 +1,18 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Invoke, Site } from "./index";
 import { t } from "../../shared/i18n";
 type Mode = "off" | "check" | "pull" | "both";
 type Settings = { mode: Mode; minutes: number };
+type ReceiptEvent = { root: string; message: string; persistent: boolean };
+
+function readReceiptMessage(root: string): string {
+  try {
+    const stored = JSON.parse(localStorage.getItem("studio.blog.receipt:" + root) ?? "null")?.message;
+    return typeof stored === "string" ? stored : "";
+  } catch {
+    return "";
+  }
+}
 export function ScheduledSync({
   root,
   blocked,
@@ -19,14 +29,13 @@ export function ScheduledSync({
   const [settings, setSettings] = useState<Settings>({ mode: "off", minutes: 30 });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const temporaryMessage = useRef<string | null>(null);
   const load = async () => {
     setSaving(true);
     try {
       const sites = await invoke<(Settings & { root: string })[]>({ action: "listSchedules" });
       setSettings(sites.find((site) => site.root === root) ?? { mode: "off", minutes: 30 });
-      setMessage(
-        JSON.parse(localStorage.getItem("studio.blog.receipt:" + root) ?? "null")?.message ?? "",
-      );
+      setMessage(temporaryMessage.current ?? readReceiptMessage(root));
     } catch {
       notify(t("Could not load sync settings."));
     } finally {
@@ -58,10 +67,10 @@ export function ScheduledSync({
       if (detail.root === root && !blocked) void refresh(detail.site);
     };
     const receipt = (e: Event) => {
-      if ((e as CustomEvent).detail === root)
-        setMessage(
-          JSON.parse(localStorage.getItem("studio.blog.receipt:" + root) ?? "null")?.message ?? "",
-        );
+      const { detail } = e as CustomEvent<ReceiptEvent>;
+      if (detail?.root !== root) return;
+      temporaryMessage.current = detail.persistent ? null : detail.message;
+      setMessage(detail.message);
     };
     window.addEventListener("studio:blog-before-sync", before);
     window.addEventListener("studio:blog-synced", synced);
