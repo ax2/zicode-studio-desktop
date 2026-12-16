@@ -82,6 +82,47 @@ it("only requests the opted-in account's bounded external images and discards re
   expect(screen.queryByRole("img")).toBeNull();
 });
 
+it("loads only missing authorized images when an offline reader reconnects", async () => {
+  const chart = "https://media.invalid/chart";
+  const logo = "https://media.invalid/logo";
+  const responses: ((rows: { url: string; src: string }[]) => void)[] = [];
+  const invoke = vi.fn(() => new Promise(resolve => { responses.push(resolve); }));
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const connection = (connected: boolean) => {
+    online.mockReturnValue(connected);
+    window.dispatchEvent(new Event(connected ? "online" : "offline"));
+  };
+
+  try {
+    render(<MailImageContext.Provider value={{ accounts: [{ id: "one", remoteImages: true }], invoke: invoke as Invoke }}>
+      <MailBody account="one" text="Message" html={
+        '<p>Cached message</p><img src="' + chart + '" alt="Delivery chart"><img src="' + logo + '" alt="Sender logo">'
+      } />
+    </MailImageContext.Provider>);
+    expect(screen.getByText("Cached message")).toBeTruthy();
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+
+    await act(async () => connection(true));
+    expect(invoke).toHaveBeenCalledExactlyOnceWith({ kind: "fetchRemoteImages", account: "one", urls: [chart, logo] });
+    await act(async () => { connection(false); connection(true); });
+    expect(invoke).toHaveBeenCalledTimes(1);
+
+    await act(async () => responses[0]([{ url: chart, src: gif }]));
+    expect(screen.getByRole("img", { name: "Delivery chart" }).getAttribute("src")).toBe(gif);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenLastCalledWith({ kind: "fetchRemoteImages", account: "one", urls: [logo] });
+    await act(async () => responses[1]([{ url: logo, src: gif }]));
+    expect(screen.getByRole("img", { name: "Sender logo" }).getAttribute("src")).toBe(gif);
+    expect(screen.getByRole("img", { name: "Delivery chart" }).getAttribute("src")).toBe(gif);
+
+    await act(async () => { connection(false); connection(true); });
+    expect(invoke).toHaveBeenCalledTimes(2);
+  } finally {
+    online.mockRestore();
+  }
+});
+
 it("does not spend the external image budget on sender markup discarded by the reader", async () => {
   const visibleUrl = "https://media.invalid/visible";
   const hidden = Array.from({ length: 4 }, (_, index) =>
