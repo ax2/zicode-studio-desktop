@@ -1,5 +1,6 @@
 //! Alibaba enterprise mail: TLS-only transport and account-scoped local state.
 pub mod directory_preferences;
+pub mod inline_images;
 mod forward;
 mod inbox;
 mod journal;

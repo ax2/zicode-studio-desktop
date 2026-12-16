@@ -86,8 +86,25 @@ pub(crate) fn get(
     accept: Option<&'static str>,
     allow_configured_proxy: bool,
 ) -> Result<Page, String> {
+    get_with_scheme(raw_url, max_bytes, timeout, user_agent, accept, allow_configured_proxy, false)
+}
+
+pub(crate) fn get_https_image(raw_url: &str, max_bytes: usize) -> Result<Page, String> {
+    get_with_scheme(
+        raw_url, max_bytes, Duration::from_secs(6), "ZiCode Studio Mail",
+        Some("image/png,image/jpeg,image/webp,image/gif"), false, true,
+    )
+}
+
+fn get_with_scheme(
+    raw_url: &str, max_bytes: usize, timeout: Duration, user_agent: &'static str,
+    accept: Option<&'static str>, allow_configured_proxy: bool, https_only: bool,
+) -> Result<Page, String> {
     let mut url = reqwest::Url::parse(raw_url).map_err(|_| "Enter a valid HTTP(S) URL")?;
     for hop in 0..=MAX_REDIRECTS {
+        if https_only && (url.scheme() != "https" || url.port_or_known_default() != Some(443)) {
+            return Err("Only public HTTPS images are allowed".into());
+        }
         let addresses = public_addresses(&url)?;
         let host = url.host_str().ok_or("URL host is missing")?;
         let mut builder = reqwest::blocking::Client::builder()
@@ -171,5 +188,8 @@ mod tests {
         );
         assert!(public_addresses(&reqwest::Url::parse("file:///tmp/a").unwrap()).is_err());
         assert!(public_addresses(&reqwest::Url::parse("https://8.8.8.8/").unwrap()).is_ok());
+        assert!(get_https_image("http://8.8.8.8/image.png", 32).is_err());
+        assert!(get_https_image("https://127.0.0.1/image.png", 32).is_err());
+        assert!(get_https_image("https://8.8.8.8:8080/image.png", 32).is_err());
     }
 }

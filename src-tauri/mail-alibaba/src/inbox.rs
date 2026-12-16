@@ -50,7 +50,7 @@ pub struct Attachment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source: Option<AttachmentSource>,
 }
-#[derive(PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AttachmentSource {
     section: Vec<u32>,
@@ -60,6 +60,8 @@ pub(crate) struct AttachmentSource {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Letter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline_images: Option<Vec<crate::inline_images::InlineImage>>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     #[serde(default)]

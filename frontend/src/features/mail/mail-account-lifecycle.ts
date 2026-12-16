@@ -7,6 +7,7 @@ import { defaultDirectory, type MailDirectoryChange, type MailSource } from "./m
 export type AccountAction =
   | { kind: "updateAccount"; displayName: string }
   | { kind: "setDefaultAccount" }
+  | { kind: "setRemoteImages"; enabled: boolean }
   | { kind: "disconnect"; clearCache: boolean }
   | { kind: "removeAccount"; confirmDrafts: boolean };
 
@@ -141,6 +142,11 @@ export function mailAccountActions({ source, accounts, setAccounts, account, gma
         cacheCleared();
         if (id === account) await load(preferredAccount(remaining), isCurrent);
         if (isCurrent() && revocationUnconfirmed) setError(t("Disconnected on this device. Review Google account permissions to confirm revocation."));
+      } else if (action.kind === "setRemoteImages") {
+        const receipt = await invoke<{ remoteImages: boolean }>({ ...action, account: id });
+        if (receipt.remoteImages !== action.enabled) throw Error("mail_storage");
+        if (!isCurrent()) return;
+        setAccounts(rows => rows.map(row => row.id === id ? { ...row, remoteImages: receipt.remoteImages } : row));
       } else if (action.kind === "updateAccount") {
         const { displayName } = await invoke<{ displayName: string }>({ ...action, account: id });
         if (!isCurrent()) return;

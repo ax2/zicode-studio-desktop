@@ -63,7 +63,7 @@ fn fixture_with_uid_validity(
         count,
         stride,
         reject_search,
-        ImapContent { headers, uid_validity, legacy_text: false, unsolicited_flags: None, cursor_probe: None },
+        ImapContent { headers, uid_validity, legacy_text: false, unsolicited_flags: None, cursor_probe: None, inline_image: false },
     )
 }
 
@@ -86,6 +86,7 @@ struct ImapContent {
     legacy_text: bool,
     unsolicited_flags: Option<(FetchStage, u32)>,
     cursor_probe: Option<CursorProbe>,
+    inline_image: bool,
 }
 
 fn fixture_with_content(
@@ -178,7 +179,7 @@ fn serve_imap(
     content: ImapContent,
     trace: std::sync::mpsc::Sender<String>,
 ) {
-    let ImapContent { headers, uid_validity, legacy_text, unsolicited_flags, cursor_probe } = content;
+    let ImapContent { headers, uid_validity, legacy_text, unsolicited_flags, cursor_probe, inline_image } = content;
     let default_header = &MSG[..MSG.find("\r\n\r\n").unwrap() + 4];
     let header_for = |uid| {
         headers
@@ -291,6 +292,11 @@ fn serve_imap(
                 let plain = if archive { "T3RoZXI=" } else { "5L2g5aW9" };
                 ("UTF-8", plain, "UTF-8", "8BIT", "<p>HTML fixture</p>")
             };
+            let gif = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+            let html = if inline_image { r#"<p>HTML fixture</p><img src="cid:cover@example.test">"# } else { html };
+            let embedded = if inline_image {
+                format!(r#"("IMAGE" "GIF" NIL "<cover@example.test>" NIL "BASE64" {} NIL ("INLINE" NIL))"#, gif.len())
+            } else { String::new() };
             if upper.contains("BODYSTRUCTURE") {
                 let mut response_uid = a;
                 if let Some((FetchStage::Structure, payload_uid)) = unsolicited_flags {
@@ -298,7 +304,7 @@ fn serve_imap(
                     response_uid = payload_uid;
                 }
                 let header = header_for(response_uid);
-                let tree=format!(r#"((("TEXT" "PLAIN" ("CHARSET" "{plain_charset}") NIL NIL "BASE64" {} 1)("TEXT" "HTML" ("CHARSET" "{html_charset}") NIL NIL "{html_transfer}" {} 1) "ALTERNATIVE")("APPLICATION" "OCTET-STREAM" NIL NIL NIL "BASE64" 8 NIL ("ATTACHMENT" ("FILENAME" "proof.bin")))("APPLICATION" "OCTET-STREAM" NIL NIL NIL "BINARY" {} NIL ("ATTACHMENT" ("FILENAME" "large.bin"))) "MIXED")"#,plain.len(),html.len(),LARGE_ATTACHMENT);
+                let tree=format!(r#"((("TEXT" "PLAIN" ("CHARSET" "{plain_charset}") NIL NIL "BASE64" {} 1)("TEXT" "HTML" ("CHARSET" "{html_charset}") NIL NIL "{html_transfer}" {} 1) "ALTERNATIVE")("APPLICATION" "OCTET-STREAM" NIL NIL NIL "BASE64" 8 NIL ("ATTACHMENT" ("FILENAME" "proof.bin")))("APPLICATION" "OCTET-STREAM" NIL NIL NIL "BINARY" {} NIL ("ATTACHMENT" ("FILENAME" "large.bin"))){embedded} "MIXED")"#,plain.len(),html.len(),LARGE_ATTACHMENT);
                 let sequence = response_uid / stride;
                 emit(s,&format!("* {sequence} FETCH (UID {response_uid} RFC822.SIZE {} BODYSTRUCTURE {tree} BODY[HEADER]<0> {{{}}}\r\n{header})\r\n{tag} OK fetched\r\n",MSG.len()+LARGE_ATTACHMENT,header.len()));
                 continue;
@@ -310,7 +316,7 @@ fn serve_imap(
                     response_uid = payload_uid;
                 }
                 let section=upper.split("BODY.PEEK[").nth(1).unwrap().split(']').next().unwrap();
-                let data=match section {"1.1"=>plain.to_owned(),"1.2"=>html.to_owned(),"2"=>if archive {"QkJCQg=="} else {"AP8BAg=="}.to_owned(),"3"=>"Z".repeat(LARGE_ATTACHMENT),other=>panic!("Unexpected payload fetch {other}")};
+                let data=match section {"1.1"=>plain.to_owned(),"1.2"=>html.to_owned(),"2"=>if archive {"QkJCQg=="} else {"AP8BAg=="}.to_owned(),"3"=>"Z".repeat(LARGE_ATTACHMENT),"4" if inline_image =>gif.to_owned(),other=>panic!("Unexpected payload fetch {other}")};
                 let sequence = response_uid / stride;
                 emit(s,&format!("* {sequence} FETCH (UID {response_uid} BODY[{section}]<0> {{{}}}\r\n{data})\r\n{tag} OK fetched\r\n",data.len()));
                 continue;
@@ -378,6 +384,7 @@ fn fixture_with_unsolicited_flags(stage: FetchStage, payload_uid: u32) -> Fixtur
             legacy_text: false,
             unsolicited_flags: Some((stage, payload_uid)),
             cursor_probe: None,
+            inline_image: false,
         },
     )
 }
@@ -413,6 +420,42 @@ fn imap_unsolicited_fetch_flags_allow_read_and_offline_body() {
         assert!(commands[2].contains("BODY.PEEK[1.2]"));
         assert_eq!(offline.unwrap().text.trim(), "你好");
     }
+}
+
+#[test]
+fn imap_inline_image_shares_only_its_message_cache_and_retains_manual_attachments() {
+    let fixture = fixture_with_content(false, false, 3, 10, false, ImapContent {
+        headers: vec![],
+        uid_validity: 7,
+        legacy_text: false,
+        unsolicited_flags: None,
+        cursor_probe: None,
+        inline_image: true,
+    });
+    let mut db = database();
+    {
+        let mut inbox = Mailbox::open(&mut db, "one", "a").unwrap();
+        let list = sized_fixture(false, false, 3, 10);
+        inbox.sync(&list.adapter, "synthetic", None, 3).unwrap();
+        list.thread.join().unwrap();
+        let body = inbox.read(&fixture.adapter, "synthetic", 7, 30).unwrap();
+        assert_eq!(body.text.trim(), "你好");
+        assert_eq!(body.attachments[0].name, "proof.bin");
+        let images = body.inline_images.unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].cid, "cover@example.test");
+        assert!(images[0].src.starts_with("data:image/gif;base64,"));
+    }
+    fixture.thread.join().unwrap();
+    let commands: Vec<_> = fixture.rx.try_iter().collect();
+    assert!(commands.iter().any(|line| line.contains("BODY.PEEK[4]")));
+    assert!(!commands.iter().any(|line| line.contains("BODY.PEEK[2]") || line.contains("BODY.PEEK[3]")));
+    let offline = Mailbox::open(&mut db, "one", "a").unwrap().cached_body(7, 30).unwrap();
+    let images = offline.inline_images.unwrap();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].cid, "cover@example.test");
+    db.execute("DELETE FROM alibaba_inbox WHERE scope='one' AND account='a' AND epoch=7 AND uid=30", []).unwrap();
+    assert_eq!(db.query_row("SELECT COUNT(*) FROM alibaba_inline_images", [], |row| row.get::<_,i64>(0)).unwrap(), 0);
 }
 
 #[test]
@@ -499,6 +542,7 @@ fn imap_legacy_chinese_text_survives_cache_reopen_without_changing_attachments()
                 legacy_text: true,
                 unsolicited_flags: None,
                 cursor_probe: None,
+                inline_image: false,
             },
         )
     };
@@ -1131,6 +1175,7 @@ fn imap_expunged_cursor_ignores_flags_before_the_sequence_uid() {
                 legacy_text: false,
                 unsolicited_flags: None,
                 cursor_probe: Some(probe),
+                inline_image: false,
             },
         );
         let page = mail.sync(&fixture.adapter, "synthetic", Some(cursor.clone()), 2);

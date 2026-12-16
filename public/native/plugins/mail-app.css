@@ -328,3 +328,4 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-attachment-batch li { margin-block: var(--space-2); }
 .mail-attachment-batch li p { margin-block: var(--space-1); }
 .mail-attachment-batch .ui-toolbar { flex-wrap: wrap; }
+.mail-read-body img { display: block; max-inline-size: 100%; block-size: auto; }

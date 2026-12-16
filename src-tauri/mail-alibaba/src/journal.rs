@@ -46,9 +46,16 @@ fn advance_cache_generation(db: &Connection, scope: &str, account: &str) -> Resu
     Ok(())
 }
 
+const INLINE_CACHE: &str = "CREATE TABLE IF NOT EXISTS alibaba_inline_images(
+    scope TEXT,account TEXT,folder TEXT NOT NULL,epoch INTEGER,uid INTEGER,images TEXT NOT NULL,
+    PRIMARY KEY(scope,account,folder,epoch,uid));
+    CREATE TRIGGER IF NOT EXISTS alibaba_delete_inline_images AFTER DELETE ON alibaba_inbox
+    BEGIN DELETE FROM alibaba_inline_images WHERE scope=OLD.scope AND account=OLD.account
+        AND folder=OLD.folder AND epoch=OLD.epoch AND uid=OLD.uid; END;";
+
 pub fn initialize_cache(db: &mut Connection) -> Result<()> {
     let migrated: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('alibaba_inbox') WHERE name='folder')", [], |r| r.get(0)).map_err(db_err)?;
-    if migrated { return Ok(()); }
+    if migrated { return db.execute_batch(INLINE_CACHE).map_err(db_err); }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_err)?;
     let old: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('alibaba_inbox')) AND NOT EXISTS(SELECT 1 FROM pragma_table_info('alibaba_inbox') WHERE name='folder')", [], |r| r.get(0)).map_err(db_err)?;
     let mut migrated_tables = Vec::new();
@@ -69,6 +76,7 @@ pub fn initialize_cache(db: &mut Connection) -> Result<()> {
         }
     }
     tx.execute_batch(include_str!("folder-cache.sql")).map_err(db_err)?;
+    tx.execute_batch(INLINE_CACHE).map_err(db_err)?;
     for (table, columns) in migrated_tables {
         tx.execute_batch(&format!("INSERT INTO {table}(scope,account,folder,{columns}) SELECT scope,account,'INBOX',{columns} FROM {table}_legacy;
             DROP TABLE {table}_legacy;")).map_err(db_err)?;
@@ -349,10 +357,11 @@ impl<'a> Mailbox<'a> {
     }
     pub fn cached_body(&self, epoch: u32, uid: u32) -> Result<Letter> {
         // Read all fields in one snapshot while another window may be refreshing this message.
-        let (meta, body, html, items) = self.db.query_row(
-            "SELECT meta,body,html,items FROM alibaba_inbox
+        let (meta, body, html, items, images) = self.db.query_row(
+            "SELECT meta,body,html,items,images FROM alibaba_inbox
              LEFT JOIN alibaba_html USING(scope,account,folder,epoch,uid)
              LEFT JOIN alibaba_attachments USING(scope,account,folder,epoch,uid)
+             LEFT JOIN alibaba_inline_images USING(scope,account,folder,epoch,uid)
              WHERE scope=? AND account=? AND folder=? AND epoch=? AND uid=?",
             params![self.scope, self.account.id, self.folder, epoch, uid],
             |row| {
@@ -361,6 +370,7 @@ impl<'a> Mailbox<'a> {
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
                 ))
             },
         )
@@ -368,8 +378,9 @@ impl<'a> Mailbox<'a> {
         .map_err(db_err)?
         .ok_or("mail_cache_empty")?;
         let (body_limited, attachments) = items.map(|json| serde_json::from_str(&json)).transpose().map_err(|_| "mail_storage")?.unwrap_or_default();
+        let inline_images = images.map(|json| serde_json::from_str(&json)).transpose().map_err(|_| "mail_storage")?;
         Ok(Letter {
-            attachments, body_limited,
+            attachments, body_limited, inline_images,
             summary: serde_json::from_str(&meta).map_err(|_| "mail_storage")?,
             html,
             text: body.ok_or("mail_cache_empty")?,
@@ -400,6 +411,12 @@ impl<'a> Mailbox<'a> {
             tx.execute("INSERT OR REPLACE INTO alibaba_html(scope,account,folder,epoch,uid,html) VALUES(?,?,?,?,?,?)",params![self.scope,self.account.id,self.folder,epoch,uid,html]).map_err(db_err)?;
         } else {
             tx.execute("DELETE FROM alibaba_html WHERE scope=? AND account=? AND folder=? AND epoch=? AND uid=?",params![self.scope,self.account.id,self.folder,epoch,uid]).map_err(db_err)?;
+        }
+        if let Some(images) = &letter.inline_images {
+            let images = serde_json::to_string(images).map_err(|_| "mail_storage")?;
+            tx.execute("INSERT OR REPLACE INTO alibaba_inline_images(scope,account,folder,epoch,uid,images) VALUES(?,?,?,?,?,?)", params![self.scope,self.account.id,self.folder,epoch,uid,images]).map_err(db_err)?;
+        } else {
+            tx.execute("DELETE FROM alibaba_inline_images WHERE scope=? AND account=? AND folder=? AND epoch=? AND uid=?", params![self.scope,self.account.id,self.folder,epoch,uid]).map_err(db_err)?;
         }
         tx.commit().map_err(db_err)?;
         Ok(letter)

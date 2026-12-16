@@ -1,3 +1,5 @@
+import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
+import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
 import { MailAttachments, type Attachment } from "./MailAttachments";
@@ -40,7 +42,7 @@ function gmailHeader(message: Message, body?: Message | null) {
 }
 type Page = { items: Message[]; nextCursor: string | null };
 type Label = {id:string; name:string; type?:string};
-type Body = Message & { plainText: string | null; html?: string | null; attachments?: Attachment[] };
+type Body = Message & { plainText: string | null; html?: string | null;inlineImages?: InlineMailImage[]; attachments?: Attachment[] };
 const none: Grant = { connected: false };
 
 export function gmailError(e: unknown): string {
@@ -482,7 +484,14 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           if (isCurrent()) setLocalBodyFailed(true);
           return { body: null, fresh: false };
         }
-        if (cached || mode === "cache" || !autoDownloadMessageBody || !readFromServer || !isCurrent()) return { body: cached, fresh: false };
+        const canRefresh = mode !== "cache" && autoDownloadMessageBody && canAutoReadBody && navigator.onLine && isCurrent();
+        if (cached) {
+          if (!canRefresh || !needsInlineImages(cached)) return { body: cached, fresh: false };
+          // Older cached HTML may reference MIME parts that were never collected.
+          return invoke<Body>({ kind: "read", ...target }).then(body => ({ body, fresh: true }),
+            () => ({ body: cached, fresh: false }));
+        }
+        if (!canRefresh) return { body: null, fresh: false };
       }
       return { body: await invoke<Body>({ kind: "read", ...target }), fresh: true };
     }, result => {
@@ -528,6 +537,15 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     : grant.read === false ? (grant.send ? "Gmail is connected for sending only." : "Reconnect Gmail with the permission needed for this action.")
     : grant.send ? "Gmail is connected for reading and sending." : "Gmail is connected for reading.";
   const readFromServer = serverPage && !disconnected && grant.read === true;
+  const canAutoReadBody = (serverPage || folderRefreshInterval !== undefined) && !disconnected && grant.read === true;
+  const prefetch = body && message && readFromServer && autoDownloadMessageBody && folderRefreshInterval !== undefined && !busy
+    ? nextMessage(page?.items, message, (a, b) => a.id === b.id) : undefined;
+  useMailBodyPrefetch(prefetch && JSON.stringify([id, label, prefetch.id]), async current => {
+    if (!prefetch || operation.current) return;
+    const ref = { accountId: id, id: prefetch.id };
+    const cached = await invoke<Body | null>({ kind: "cachedBody", ...ref });
+    if (!cached && current() && !operation.current) await invoke({ kind: "read", ...ref });
+  });
   const authorizationLabel = (send: boolean, label: string, modify = grant.modify === true) =>
     authorizationFailure?.send === send && authorizationFailure.modify === modify && retryableAuthorization.has(authorizationFailure.code)
       ? t("Retry Gmail sign-in") : label;
@@ -621,7 +639,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
         </>}
         reader={message && <article aria-label={t("Selected message")}><MailMessageHeader details={gmailHeader(message, body)} />
              <MailMessageActions ids={[message.id]} onAction={manage} {...manageOptions} />
-            {body?<><MailBody text={body.plainText} html={body.html}/>
+            {body?<><MailBody text={body.plainText} html={body.html} inlineImages={body.inlineImages} account={id}/>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}} messageTitle={message.subject}
                 canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
                 onReauthorize={() => onGrantLost("connection")} onStale={() => {

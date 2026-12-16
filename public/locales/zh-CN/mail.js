@@ -261,6 +261,8 @@ export default {
   "Manage authorization": "管理授权",
   "Restore mail authorization": "恢复邮箱授权",
   "Open the mailbox to access any cached messages and unsent drafts on this device.": "打开邮箱可查看本机已有的缓存邮件和未发送草稿。",
+  "External images can tell the sender that a message was opened.": "加载外链图片可能让发件人知道邮件已打开。",
+  "Automatically show external images": "自动显示外链图片",
   "Account preferences": "账号偏好",
   "Disconnect or remove account": "断开或移除账号",
   "Default sender": "默认",

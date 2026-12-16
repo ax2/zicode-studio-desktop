@@ -10,6 +10,7 @@ mod accounts;
 #[cfg(test)]
 mod account_tests;
 mod preferences;
+mod remote_images;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -29,6 +30,8 @@ pub(crate) enum Request {
         confirm_drafts: bool,
     },
     ReadPreferences,
+    SetRemoteImages { account: String, enabled: bool },
+    FetchRemoteImages { account: String, urls: Vec<String> },
     WriteDirectoryPreferences {
         account: String,
         generation: i64,
@@ -137,6 +140,7 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
     db.execute_batch("PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS accounts(scope TEXT NOT NULL,id TEXT NOT NULL,provider TEXT NOT NULL,address TEXT NOT NULL,PRIMARY KEY(scope,id),UNIQUE(scope,provider,address));
       CREATE TABLE IF NOT EXISTS drafts(scope TEXT NOT NULL,account TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,recipient TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(scope,account,id),FOREIGN KEY(scope,account) REFERENCES accounts(scope,id));").map_err(|_|"mail_storage")?;
+    db.execute_batch(remote_images::SCHEMA).map_err(|_| "mail_storage")?;
     db.execute_batch(directory_preferences::SCHEMA)
         .map_err(|_| "mail_storage")?;
     db.execute_batch(studio_alibaba_mail::DRAFT_ATTACHMENT_SCHEMA)
@@ -150,6 +154,8 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
     match req {
         Request::PickAttachment { .. } => Err("mail_invalid".into()),
         Request::ReadPreferences => preferences::read(&mut db),
+        Request::SetRemoteImages { account, enabled } => remote_images::set(&db, scope, &account, enabled),
+        Request::FetchRemoteImages { account, urls } => remote_images::fetch(&db, scope, &account, urls),
         Request::WritePreferences { auto_download_message_body, page_size, show_message_snippet } =>
             preferences::write(&mut db, auto_download_message_body, page_size, show_message_snippet),
         Request::WriteDirectoryPreferences { account, generation, current, collapsed, expanded } => {
@@ -185,9 +191,7 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
             Ok(json!({"changed":true,"revision":revision+1}))
         }
         Request::Search { account, label, query, offset } => search_cache(&mut db, scope, account.as_deref(), label.as_deref(), &query, offset),
-        Request::Accounts => Ok(json!(
-            directory_preferences::accounts(&db, scope).map_err(|_| "mail_storage")?
-        )),
+        Request::Accounts => remote_images::annotate_accounts(&db, scope),
         Request::UpdateAccount { account, display_name } => accounts::update(&db, scope, &account, &display_name),
         Request::SetDefaultAccount { account } => accounts::set_default(&mut db, scope, &account),
         Request::RemoveAccount { account, confirm_drafts } => accounts::remove(&mut db, scope, &account, confirm_drafts),

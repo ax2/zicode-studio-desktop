@@ -567,6 +567,36 @@ async fn full_message(client: &Client, base: &str, token: &str, id: &str) -> Res
     }
     Ok(m)
 }
+fn inline_parts<'a>(part: &'a Value, html: &str, depth: u8, found: &mut Vec<(&'a Value, &'a str, &'a str, u64)>) {
+    use studio_alibaba_mail::inline_images as images;
+    if depth > 20 || found.len() >= images::MAX_INLINE_IMAGES { return; }
+    if let Some(mime) = part["mimeType"].as_str() {
+        if mime.starts_with("multipart/") {
+            for child in part["parts"].as_array().into_iter().flatten() {
+                inline_parts(child, html, depth + 1, found);
+            }
+            return;
+        }
+        if !matches!(mime.to_ascii_lowercase().as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/gif") { return; }
+        let find_header = |name: &str| {
+            part["headers"].as_array()?.iter().find_map(|header| {
+                header["name"].as_str().filter(|field| field.eq_ignore_ascii_case(name))?;
+                header["value"].as_str()
+            })
+        };
+        if find_header("Content-Disposition").and_then(|value| value.split(';').next())
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("attachment")) { return; }
+        if let (Some(cid), Some(size)) = (
+            find_header("Content-ID").and_then(images::content_id),
+            part["body"]["size"].as_u64().filter(|size| *size <= images::MAX_INLINE_BYTES as u64),
+        ) {
+            if images::referenced(html, cid) && !found.iter().any(|(_, existing, _, _)| existing.eq_ignore_ascii_case(cid)) {
+                found.push((&part["body"], cid, mime, size));
+            }
+        }
+    }
+}
+
 pub async fn read(client: &Client, base: &str, token: &str, id: &str) -> Result<Value> {
     let m = full_message(client, base, token, id).await?;
     let mut parts = Vec::new();
@@ -583,6 +613,19 @@ pub async fn read(client: &Client, base: &str, token: &str, id: &str) -> Result<
         Err(_) if body.is_some() => None,
         Err(error) => return Err(error),
     };
+    if let Some(html) = html.as_ref().map(|html| html.to_ascii_lowercase()).filter(|html| html.contains("cid:")) {
+        let mut candidates = Vec::new();
+        inline_parts(&m["payload"], &html, 0, &mut candidates);
+        let mut images = Vec::new();
+        for (part, cid, mime, size) in candidates {
+            if let Ok(bytes) = attachment_bytes(client, base, token, id, part, size).await {
+                if let Some(image) = studio_alibaba_mail::inline_images::inline_image(cid, mime, &bytes) {
+                    images.push(image);
+                }
+            }
+        }
+        result["inlineImages"] = json!(images);
+    }
     result["html"] = json!(html);
     result["plainText"] = json!(body);
     Ok(result)
@@ -611,6 +654,12 @@ pub async fn attachment(
     if size > LIMIT {
         return Err("gmail_response_too_large");
     }
+    attachment_bytes(client, base, token, id, body, size).await
+}
+
+async fn attachment_bytes(
+    client: &Client, base: &str, token: &str, id: &str, body: &Value, size: u64,
+) -> Result<Vec<u8>> {
     let remote;
     let encoded = if let Some(key) = body["attachmentId"].as_str() {
         if key.is_empty()
