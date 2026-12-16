@@ -559,7 +559,7 @@ pub(crate) fn write_test_signed_package_with_files(
     };
     let contents = std::iter::once(("plugin.json", plugin_bytes.as_slice()))
         .chain(extra_files.iter().copied());
-    let files = contents
+    let files: Vec<PackageFile> = contents
         .clone()
         .map(|(path, bytes)| PackageFile {
             path: path.into(),
