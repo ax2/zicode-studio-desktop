@@ -13,8 +13,8 @@ import { useDirectoryToolFilter } from "./use-directory-tool-filter";
 import { useFileToolFilter, validEntryName } from "./use-file-tool-filter";
 import { type ManualTool, type ManualToolApi, type ToolAvailability, type ToolPage, type ToolDirectoryView, type ToolOpenRequest, type ToolFileOffer, type ViewOperation, manualToolError, toolDraftContract } from "./manual-tools";
 import { initialTrayToolView, subscribeTrayToolView } from "./tray-tool-view";
-import { resolveWorkbenchDraftReceiver, type OpenWorkbenchDraft } from "./workbench-draft-handoff";
-import { findWorkbenchDraft, isWorkbenchDraftTool, type KeptWorkbenchDrafts, type WorkbenchDraftReader } from "./workbench-session-draft";
+import { resolveWorkbenchDraftReceiver, type ReviewWorkbenchDraft, workbenchDraftReceivers } from "./workbench-draft-handoff";
+import { findWorkbenchDraft, isWorkbenchDraftTool, snapshotWorkbenchDraft, type KeptWorkbenchDrafts, type WorkbenchDraftReader } from "./workbench-session-draft";
 
 type DraftScope = ToolAccessScope & { api: ManualToolApi };
 type OpenedTool = ToolOpenRequest & {
@@ -126,19 +126,55 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         ? { ...item, draft: undefined, reloadCount: (item.reloadCount ?? 0) + 1 } : item)
       : previous);
   }, [draftScope]);
-  function receiverFrom(source: OpenedTool): OpenWorkbenchDraft {
-    return async (receiver, material, isCurrent) => {
-      const available = () => isCurrent() && currentDraftAction.current === draftAction && draftAction.activeTool === source.tool.toolId;
+  function reviewReceivers(source: OpenedTool): ReviewWorkbenchDraft {
+    return async (material, isCurrent) => {
+      const available = () => isCurrent() && currentDraftAction.current === draftAction &&
+        draftAction.activeTool === source.tool.toolId && openedRef.current.includes(source);
       if (!available()) throw new Error("catalog_changed");
-      const target = await resolveWorkbenchDraftReceiver(api, scope, source, receiver, material);
+      const choices = await Promise.all(workbenchDraftReceivers.map(async choice => {
+        const target = await resolveWorkbenchDraftReceiver(api, scope, source, choice.id, material).catch(() => null);
+        if (!target || !available()) return null;
+        const id = target.tool.toolId;
+        const findOpen = () => openedRef.current.find(item => item.tool.toolId === id);
+        const readKept = () => kept.drafts.get(target.tool.capabilityId);
+        const open = findOpen();
+        const saved = readKept();
+        const editor = readers.current.get(id)?.();
+        if (open && (!editor || editor.contract !== target.contract || open.revision !== target.revision)) return null;
+        if (saved && (open || saved.revision !== target.revision || saved.tool.toolId !== id ||
+            saved.tool.version !== target.tool.version || saved.contract !== target.contract)) return null;
+        const original = editor?.values ?? saved?.values;
+        const current = original && snapshotWorkbenchDraft(original);
+        // An oversized or unrecognized draft cannot be safely represented in the review.
+        if (original && (Object.keys(original).some(field => !Object.hasOwn(target.values, field)) ||
+            (Object.values(original).some(Boolean) && !current))) return null;
+        return {
+          ...choice, current: current ?? null, incoming: target.values,
+          async confirm() {
+            if (!available()) throw new Error("catalog_changed");
+            const fresh = await resolveWorkbenchDraftReceiver(api, scope, source, choice.id, material);
+            if (!available() || fresh.contract !== target.contract || fresh.revision !== target.revision ||
+                findOpen() !== open || readKept() !== saved) throw new Error("catalog_changed");
+            if (open) {
+              const live = readers.current.get(id)?.();
+              if (!live || live.values !== editor?.values || live.contract !== fresh.contract ||
+                  !live.replace(fresh.values)) throw new Error("workbench_receiver_changed");
+              focusFromDirectory.current = id;
+            } else {
+              const existing = openedRef.current;
+              if (existing.length >= 8) throw new Error("tool_tabs_full");
+              const opened = [...existing, { tool: fresh.tool, revision: fresh.revision,
+                draft: { scope: draftScope, values: fresh.values } }];
+              openedRef.current = opened;
+              setOpened(opened);
+              if (saved) kept.drafts.delete(fresh.tool.capabilityId);
+            }
+            setActiveTool(id);
+          },
+        };
+      }));
       if (!available()) throw new Error("catalog_changed");
-      const existing = openedRef.current;
-      if (existing.some(item => item.tool.toolId === target.tool.toolId)) throw new Error("workbench_receiver_open");
-      if (findWorkbenchDraft(kept.drafts, target)) throw new Error("workbench_receiver_kept");
-      if (existing.length >= 8) throw new Error("tool_tabs_full");
-      setOpened(previous => previous.length < 8 && !previous.some(item => item.tool.toolId === target.tool.toolId)
-        ? [...previous, { tool: target.tool, revision: target.revision, draft: { scope: draftScope, values: target.values } }] : previous);
-      setActiveTool(target.tool.toolId);
+      return choices.filter(choice => choice !== null);
     };
   }
   const [runningTools, setRunningTools] = useState<string[]>([]);
@@ -257,9 +293,10 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     const entry = opened[index];
     if (!entry) return;
     if (keepDraft) {
-      const values = readers.current.get(closeTarget.toolId)?.();
-      if (closeTarget.keepOwner !== kept || !values || !isWorkbenchDraftTool(entry.tool)) return;
-      kept.drafts.set(entry.tool.capabilityId, { tool: entry.tool, revision: entry.revision, values });
+      const editor = readers.current.get(closeTarget.toolId)?.();
+      const values = editor && snapshotWorkbenchDraft(editor.values);
+      if (closeTarget.keepOwner !== kept || !editor || !values || !isWorkbenchDraftTool(entry.tool)) return;
+      kept.drafts.set(entry.tool.capabilityId, { tool: entry.tool, revision: entry.revision, values, contract: editor.contract });
     } else if (isWorkbenchDraftTool(entry.tool)) {
       kept.drafts.delete(entry.tool.capabilityId);
     }
@@ -448,7 +485,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     <OpenToolTabs opened={opened} active={activeTool} running={runningTools} strip={switcher} selected={selectedButton}
       onSelect={setActiveTool} onClose={(tool, trigger) => setCloseTarget({ toolId: tool.toolId, title: toolDirectoryDisplay(tool).title,
         trigger, sceneId: scope.sceneId, workspaceId: scope.workspaceId,
-        keepOwner: readers.current.get(tool.toolId)?.() ? kept : undefined })} />
+        keepOwner: snapshotWorkbenchDraft(readers.current.get(tool.toolId)?.()?.values ?? {}) ? kept : undefined })} />
     <div hidden={activeTool !== null} className="manual-tool-directory-list">
     <div className="ui-toolbar">
       <input ref={filePicker} type="file" multiple hidden aria-label={t("Choose or drop up to four files")} onChange={event => {
@@ -654,7 +691,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       return <div key={item.tool.toolId} hidden={activeTool !== item.tool.toolId}>
       <ManualToolSession key={JSON.stringify([scope.sceneId, scope.workspaceId, item.tool.toolId, item.revision, reloadCount])}
         onDirectory={() => setActiveTool(null)} api={api} scope={scope} tool={item.tool} revision={item.revision} accessStore={accessStore}
-        initialDraft={seededDraft?.values} focusInitialDraft={seededDraft?.focus} onOpenWorkbenchDraft={receiverFrom(item)}
+        initialDraft={seededDraft?.values} focusInitialDraft={seededDraft?.focus} onReviewWorkbenchDraft={reviewReceivers(item)}
         workbenchDraftActive={activeTool === item.tool.toolId}
         fileOffer={item.fileOffer}
         draftReaderRef={isWorkbenchDraftTool(item.tool) ? reader => {

@@ -1,6 +1,12 @@
 import type { ManualTool, ToolOpenRequest } from "./manual-tools";
 
-export type WorkbenchDraftReader = () => Record<string, string> | null;
+export type WorkbenchDraftEditor = {
+  values: Record<string, string>;
+  contract: string;
+  replace(next: Record<string, string>): boolean;
+};
+
+export type WorkbenchDraftReader = () => WorkbenchDraftEditor | null;
 
 export function isWorkbenchDraftTool(tool: ManualTool): boolean {
   return (
@@ -29,7 +35,7 @@ export function snapshotWorkbenchDraft(
   };
 }
 
-export type KeptWorkbenchDrafts = Map<string, ToolOpenRequest & { values: Record<string, string> }>;
+export type KeptWorkbenchDrafts = Map<string, ToolOpenRequest & { values: Record<string, string>; contract: string }>;
 
 export function findWorkbenchDraft(drafts: KeptWorkbenchDrafts, target: ToolOpenRequest) {
   if (!isWorkbenchDraftTool(target.tool)) return undefined;

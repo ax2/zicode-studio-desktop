@@ -1,7 +1,7 @@
 import type { ToolAccessScope } from "../commandPalette/tool-access";
 import type { WorkbenchDraft } from "./data-workbench-apply";
 import { prepareToolInput, toolFields } from "./manual-tool-fields";
-import type { ManualTool, ManualToolApi, ToolOpenRequest } from "./manual-tools";
+import { type ManualTool, type ManualToolApi, type ToolOpenRequest, toolDraftContract } from "./manual-tools";
 
 const compute = "com.zicode.devtools.compute";
 const version = "0.2.0";
@@ -15,11 +15,18 @@ export const workbenchDraftReceivers = [
 
 export type WorkbenchDraftReceiver = (typeof workbenchDraftReceivers)[number]["id"];
 export type WorkbenchTableMaterial = Pick<WorkbenchDraft, "text" | "format">;
-export type OpenWorkbenchDraft = (
-  target: WorkbenchDraftReceiver,
+export type WorkbenchDraftReview = {
+  id: WorkbenchDraftReceiver;
+  title: string;
+  current: Record<string, string> | null;
+  incoming: Record<string, string>;
+  confirm(): Promise<void>;
+};
+
+export type ReviewWorkbenchDraft = (
   material: WorkbenchTableMaterial,
   isCurrent: () => boolean,
-) => Promise<void>;
+) => Promise<WorkbenchDraftReview[]>;
 
 export async function resolveWorkbenchDraftReceiver(
   api: ManualToolApi,
@@ -27,7 +34,7 @@ export async function resolveWorkbenchDraftReceiver(
   source: ToolOpenRequest,
   receiver: WorkbenchDraftReceiver,
   material: WorkbenchTableMaterial,
-): Promise<ToolOpenRequest & { values: Record<string, string> }> {
+): Promise<ToolOpenRequest & { values: Record<string, string>; contract: string }> {
   const targetId = prefix + receiver;
   if (
     source.tool.pluginId !== compute ||
@@ -68,23 +75,18 @@ export async function resolveWorkbenchDraftReceiver(
     revision: page.revision,
   });
   if (detail.revision !== page.revision) throw new Error("catalog_changed");
+  const contract = toolDraftContract(target, detail, page.revision);
   const fields = toolFields(detail.capability.inputSchema);
   const values = { text: material.text, options: JSON.stringify({ format: material.format }) };
   const prepared = fields && prepareToolInput(fields, values);
   if (
+    !contract ||
+    fields?.length !== 2 ||
     !prepared ||
-    detail.pluginId !== compute ||
-    detail.version !== version ||
-    !detail.enabled ||
-    detail.capability.id !== targetId ||
-    detail.resourceInputProfile ||
-    detail.permissions.some(
-      (permission) => permission.required && permission.name !== "pi.tools.register",
-    ) ||
     "error" in prepared ||
     prepared.input.text !== values.text ||
     prepared.input.options !== values.options
   )
     throw new Error("capability_unavailable");
-  return { tool: target, revision: page.revision, values };
+  return { tool: target, revision: page.revision, values, contract };
 }

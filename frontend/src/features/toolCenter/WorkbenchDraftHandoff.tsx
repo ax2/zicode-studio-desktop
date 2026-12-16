@@ -1,129 +1,116 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
-import {
-  type OpenWorkbenchDraft,
-  type WorkbenchDraftReceiver,
-  type WorkbenchTableMaterial,
-  workbenchDraftReceivers,
-} from "./workbench-draft-handoff";
+import type { ReviewWorkbenchDraft, WorkbenchDraftReview, WorkbenchTableMaterial } from "./workbench-draft-handoff";
 
-export function WorkbenchDraftHandoff({
-  sourceId,
-  material,
-  onOpen,
-}: {
-  sourceId: string;
+const mappings = [
+  { field: "text", label: "Result table → text" },
+  { field: "options", label: "Result format → options" },
+] as const;
+
+export function WorkbenchDraftHandoff({ material, onReview }: {
   material: WorkbenchTableMaterial;
-  onOpen: OpenWorkbenchDraft;
+  onReview: ReviewWorkbenchDraft;
 }) {
   const label = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const active = useRef(true);
+  const token = useRef<object | null>(null);
   const confirming = useRef(false);
+  const [reviews, setReviews] = useState<WorkbenchDraftReview[] | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const choices = workbenchDraftReceivers.filter((choice) => !sourceId.endsWith("." + choice.id));
-  const [receiver, setReceiver] = useState<WorkbenchDraftReceiver>(choices[0].id);
-  useLayoutEffect(() => {
-    active.current = true;
-    return () => {
-      active.current = false;
-    };
-  }, []);
+  const [receiver, setReceiver] = useState("");
+  const selected = reviews?.find(review => review.id === receiver);
+
+  useLayoutEffect(() => () => { token.current = null; }, []);
+
+  async function startReview() {
+    const request = {};
+    token.current = request;
+    setSelecting(true);
+    setBusy(false);
+    setReviews(null);
+    setError("");
+    const current = () => token.current === request;
+    try {
+      const choices = await onReview(material, current);
+      if (!current()) return;
+      setReviews(choices);
+      setReceiver(choices[0]?.id ?? "");
+    } catch {
+      if (current()) {
+        setReviews([]);
+        setError("Could not check receiving tools. Open the review again.");
+      }
+    }
+  }
+
+  function dismiss(restoreFocus = false) {
+    token.current = null;
+    confirming.current = false;
+    setReviews(null);
+    setSelecting(false);
+    if (restoreFocus) window.requestAnimationFrame(() => trigger.current?.focus());
+  }
 
   async function confirm() {
-    if (confirming.current) return;
+    const request = token.current;
+    if (!selected || !request || confirming.current) return;
     confirming.current = true;
     setBusy(true);
     setError("");
     try {
-      await onOpen(
-        receiver,
-        { text: material.text, format: material.format },
-        () => active.current,
-      );
-      if (active.current) setSelecting(false);
+      await selected.confirm();
+      if (token.current === request) dismiss();
     } catch (reason) {
-      if (active.current)
-        setError(
-          reason instanceof Error && reason.message === "workbench_receiver_open"
-            ? "That tool already has an open tab. Close it or choose another receiver."
-            : reason instanceof Error && reason.message === "workbench_receiver_kept"
-              ? "That tool has a kept draft. Reopen it before sending another table."
-              : reason instanceof Error && reason.message === "tool_tabs_full"
-                ? "Close an opened tool before opening another."
-                : "Could not open a receiving draft. Check the tool and try again.",
-        );
+      if (token.current === request) {
+        setError(reason instanceof Error && reason.message === "tool_tabs_full"
+          ? "Close an opened tool before opening another."
+          : "The receiving tool or its draft changed. Open the review again.");
+      }
     } finally {
-      confirming.current = false;
-      if (active.current) setBusy(false);
+      if (token.current === request) {
+        confirming.current = false;
+        setBusy(false);
+      }
     }
   }
 
-  if (!selecting)
-    return (
-      <button
-        ref={trigger}
-        type="button"
-        className="ui-button ui-button--secondary"
-        onClick={() => {
-          setError("");
-          setSelecting(true);
-        }}
-      >
-        {t("Send result as table draft…")}
-      </button>
-    );
-  return (
-    <section className="ui-panel" aria-labelledby={label}>
-      <p id={label} className="tool-center-source">
-        {t("{format} table · {bytes} bytes. The receiving tool opens with an editable draft.")
-          .replace("{format}", material.format.toUpperCase())
-          .replace("{bytes}", String(new TextEncoder().encode(material.text).length))}
-      </p>
-      <label className="tool-input-field">
-        {t("Receiving tool")}
-        <select
-          className="ui-select"
-          value={receiver}
-          disabled={busy}
-          onChange={(event) => {
-            const selected = choices.find((choice) => choice.id === event.target.value);
-            if (selected) setReceiver(selected.id);
-          }}
-        >
-          {choices.map((choice) => (
-            <option key={choice.id} value={choice.id}>
-              {t(choice.title)}
-            </option>
-          ))}
-        </select>
-      </label>
-      {error && <p role="alert">{t(error)}</p>}
-      <div className="ui-toolbar">
-        <button
-          type="button"
-          className="ui-button ui-button--secondary"
-          disabled={busy}
-          onClick={() => {
-            setSelecting(false);
-            window.requestAnimationFrame(() => trigger.current?.focus());
-          }}
-        >
-          {t("Cancel")}
-        </button>
-        <button
-          type="button"
-          className="ui-button ui-button--primary"
-          disabled={busy}
-          onClick={() => {
-            void confirm();
-          }}
-        >
-          <span key={String(busy)}>{t(busy ? "Opening…" : "Open receiving draft")}</span>
-        </button>
-      </div>
-    </section>
-  );
+  if (!selecting) return <button ref={trigger} type="button" className="ui-button ui-button--secondary"
+    onClick={() => { void startReview(); }}>{t("Send result as table draft…")}</button>;
+
+  return <section className="ui-panel" aria-labelledby={label}>
+    <p id={label} className="tool-center-source">
+      {t("{format} table · {bytes} bytes. The receiving tool opens with an editable draft.")
+        .replace("{format}", material.format.toUpperCase())
+        .replace("{bytes}", String(new TextEncoder().encode(material.text).length))}
+    </p>
+    {reviews === null && <p role="status">{t("Checking compatible tools…")}</p>}
+    {reviews?.length === 0 && !error && <p role="status">{t("No compatible receiving tools are available.")}</p>}
+    {!!reviews?.length && <label className="tool-input-field">
+      {t("Receiving tool")}
+      <select className="ui-select" value={receiver} disabled={busy}
+        onChange={event => { setReceiver(event.target.value); setError(""); }}>
+        {reviews.map(review => <option key={review.id} value={review.id}>{t(review.title)}</option>)}
+      </select>
+    </label>}
+    {selected && <section aria-label={t("Receiving field preview")} className="workbench-draft-fields">
+      {mappings.map(({ field, label }) => <div key={field} className="workbench-draft-field">
+        <strong>{t(label)}</strong>
+        <dl>
+          <div><dt>{t("Current value")}</dt><dd><pre translate="no">{selected.current?.[field] || t("Empty")}</pre></dd></div>
+          <div><dt>{t("Incoming value")}</dt><dd><pre translate="no">{selected.incoming[field]}</pre></dd></div>
+        </dl>
+      </div>)}
+      {selected.current && <p>{t("Confirm replacing the receiving tool’s existing draft.")}</p>}
+    </section>}
+    {error && <p role="alert">{t(error)}</p>}
+    <div className="ui-toolbar">
+      <button type="button" className="ui-button ui-button--secondary" onClick={() => dismiss(true)}>{t("Cancel")}</button>
+      {selected && <button type="button" className="ui-button ui-button--primary" disabled={busy}
+        onClick={() => { void confirm(); }}>
+        <span key={String(busy)}>{t(busy ? "Opening…" : selected.current ? "Replace receiving draft" : "Open receiving draft")}</span>
+      </button>}
+    </div>
+  </section>;
 }
