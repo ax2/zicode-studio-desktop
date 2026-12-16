@@ -402,16 +402,16 @@ it("keeps the sidebar outside the inbox and remembers the reading split after re
     fireEvent.keyDown(inbox, { key: "ArrowDown" });
     expect(document.activeElement).toBe(await within(navigation).findByRole("button", { name: "Reference" }));
 
-    const layout = first.container.querySelector(".mail-inbox-layout");
+    const layout = first.container.querySelector(".mail-workspace-inbox .mail-inbox-layout");
     fireEvent.click(await first.findByRole("button", { name: "Stacked mail panes" }));
     expect(layout?.getAttribute("data-reading-layout")).toBe("rows");
-    expect(first.container.querySelector(".mail-inbox-layout")).toBe(layout);
+    expect(first.container.querySelector(".mail-workspace-inbox .mail-inbox-layout")).toBe(layout);
     expect(localStorage.getItem(layoutKey)).toBe("rows");
     first.unmount();
 
     const next = render(view);
     expect((await next.findByRole("button", { name: "Stacked mail panes" })).getAttribute("aria-pressed")).toBe("true");
-    expect(next.container.querySelector(".mail-inbox-layout")?.getAttribute("data-reading-layout")).toBe("rows");
+    expect(next.container.querySelector(".mail-workspace-inbox .mail-inbox-layout")?.getAttribute("data-reading-layout")).toBe("rows");
     next.unmount();
   } finally {
     navigation.remove();

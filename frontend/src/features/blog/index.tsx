@@ -1,4 +1,5 @@
 import { ScheduledSync } from "./ScheduledSync";
+import { GitHubRelease } from "./GitHubRelease";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { t } from "../../shared/i18n";
@@ -510,6 +511,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                 {root && site.gitAvailable && (
                   <ScheduledSync key={root} root={root} blocked={busy || dirty || !!edit} invoke={invoke} refresh={loadSite} notify={setStatus} />
                 )}
+                {root && site.gitAvailable && <GitHubRelease key={JSON.stringify([root,revision])} site={root} invoke={invoke} disabled={busy||dirty} />}
                 <SyncArticles
                   key={JSON.stringify([root, revision, edit?.path])}
                   site={site}
