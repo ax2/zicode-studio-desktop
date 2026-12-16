@@ -137,6 +137,22 @@ fn values(entries: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
+fn add_menu_verb(plan: &mut Registration, path: String, entry: Entry, exe: &str, command: &str) {
+    plan.owned.push(OwnedKey {
+        path: path.clone(),
+        values: values(&[
+            (MARKER, exe),
+            ("MUIVerb", label(entry)),
+            ("Icon", exe),
+            ("MultiSelectModel", "Single"),
+        ]),
+    });
+    plan.owned.push(OwnedKey {
+        path: format!(r"{path}\command"),
+        values: values(&[("", command)]),
+    });
+}
+
 fn registration(group: Group, surface: Surface, exe: &str) -> Result<Registration, String> {
     let mut plan = Registration::default();
     for &(extension, entry) in group.associations() {
@@ -184,19 +200,7 @@ fn registration(group: Group, surface: Surface, exe: &str) -> Result<Registratio
                     r"{CLASSES}\SystemFileAssociations\{extension}\shell\ZiCodeStudio.{}",
                     entry.argument()
                 );
-                plan.owned.push(OwnedKey {
-                    path: path.clone(),
-                    values: values(&[
-                        (MARKER, exe),
-                        ("MUIVerb", label(entry)),
-                        ("Icon", exe),
-                        ("MultiSelectModel", "Single"),
-                    ]),
-                });
-                plan.owned.push(OwnedKey {
-                    path: format!(r"{path}\command"),
-                    values: values(&[("", &command)]),
-                });
+                add_menu_verb(&mut plan, path, entry, exe, &command);
             }
             Surface::ContextMenu => {}
         }
@@ -210,10 +214,18 @@ mod registry {
     use std::sync::Mutex;
 
     use super::*;
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_NONE};
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_NONE};
     use winreg::{RegKey, RegValue};
 
     static UPDATE_LOCK: Mutex<()> = Mutex::new(());
+    const SHORTCUT_CLASS: &str = r"Software\Classes\IE.AssocFile.URL";
+    const SHORTCUT_SHELL: &str = r"Software\Classes\IE.AssocFile.URL\shell";
+    const SHORTCUT_VERB: &str =
+        r"Software\Classes\IE.AssocFile.URL\shell\ZiCodeStudio.web-shortcut";
+    const SHORTCUT_PARENTS: [(&str, &str); 2] = [
+        (SHORTCUT_SHELL, "ZiCodeStudioCreatedShortcutShell"),
+        (SHORTCUT_CLASS, "ZiCodeStudioCreatedShortcutClass"),
+    ];
 
     #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -261,11 +273,85 @@ mod registry {
     }
 
     fn write_values(root: &RegKey, key: &OwnedKey) -> io::Result<()> {
+        let mut created_parents = Vec::new();
+        if key.path == SHORTCUT_VERB && open(root, SHORTCUT_VERB)?.is_none() {
+            for (parent, marker) in SHORTCUT_PARENTS {
+                if open(root, parent)?.is_none() {
+                    created_parents.push(marker);
+                }
+            }
+        }
         let (target, _) = root.create_subkey(&key.path)?;
         for (name, value) in &key.values {
             target.set_value(name, value)?;
         }
+        for marker in created_parents {
+            target.set_value(marker, &"true")?;
+        }
         Ok(())
+    }
+
+    fn remove_owned_key(root: &RegKey, path: &str) -> io::Result<()> {
+        let mut created_parents = Vec::new();
+        if path == SHORTCUT_VERB {
+            if let Some(verb) = open(root, path)? {
+                for (parent, marker) in SHORTCUT_PARENTS {
+                    if same_value(&verb, marker, Some("true"))? {
+                        created_parents.push(parent);
+                    }
+                }
+            }
+        }
+        root.delete_subkey_all(path)?;
+        // Empty per-user ancestors can shadow the system class. Remove only those
+        // created for this verb, and leave all keys containing other data intact.
+        for parent in created_parents {
+            if let Some(key) = open(root, parent)? {
+                let info = key.query_info()?;
+                if info.sub_keys == 0 && info.values == 0 {
+                    drop(key);
+                    root.delete_subkey(parent)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn extend_shortcut_menu(plan: &mut Registration, exe: &str) -> Result<(), String> {
+        let entry = Entry::WebShortcut;
+        add_menu_verb(
+            plan,
+            SHORTCUT_VERB.into(),
+            entry,
+            exe,
+            &command(exe, entry)?,
+        );
+        Ok(())
+    }
+
+    fn available_registration(
+        root: &RegKey,
+        machine: &RegKey,
+        group: Group,
+        surface: Surface,
+        exe: &str,
+    ) -> Result<Registration, String> {
+        let mut plan = registration(group, surface, exe)?;
+        if matches!((group, surface), (Group::Browser, Surface::ContextMenu)) {
+            // Read one allowlisted Windows class. A per-user key left from a
+            // previous configuration must neither enable a new registration
+            // nor prevent this installation from removing its existing verb.
+            let available = open(machine, SHORTCUT_CLASS)
+                .map_err(|error| error.to_string())?
+                .is_some();
+            let already_owned = owner(root, SHORTCUT_VERB, exe)
+                .map_err(|error| error.to_string())?
+                == State::Enabled;
+            if available || already_owned {
+                extend_shortcut_menu(&mut plan, exe)?;
+            }
+        }
+        Ok(plan)
     }
 
     fn check_links(root: &RegKey, entries: &[SharedValue]) -> io::Result<bool> {
@@ -388,72 +474,81 @@ mod registry {
         exe: &str,
         enabled: bool,
     ) -> Result<State, String> {
-        let plan = registration(group, surface, exe)?;
-        let result = (|| -> io::Result<State> {
-            let assoc = matches!(surface, Surface::Association);
-            let state = inspect(root, &plan, surface, exe)?;
-            if state == State::OtherInstallation
-                || (state == State::Disabled
-                    && !enabled
-                    && (!assoc || owner(root, CAPABILITIES, exe)? != State::Enabled))
-                || (state == State::Enabled && enabled)
-            {
-                return Ok(state);
+        let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let plan = available_registration(root, &machine, group, surface, exe)?;
+        apply_plan(root, &plan, surface, exe, enabled)
+            .map_err(|error| format!("Windows file integration: {error}"))
+    }
+
+    fn apply_plan(
+        root: &RegKey,
+        plan: &Registration,
+        surface: Surface,
+        exe: &str,
+        enabled: bool,
+    ) -> io::Result<State> {
+        let assoc = matches!(surface, Surface::Association);
+        let state = inspect(root, plan, surface, exe)?;
+        if state == State::OtherInstallation
+            || (state == State::Disabled
+                && !enabled
+                && (!assoc || owner(root, CAPABILITIES, exe)? != State::Enabled))
+            || (state == State::Enabled && enabled)
+        {
+            return Ok(state);
+        }
+        if enabled {
+            if assoc {
+                write_values(
+                    root,
+                    &OwnedKey {
+                        path: CAPABILITIES.into(),
+                        values: values(&[
+                            (MARKER, exe),
+                            ("ApplicationName", "ZiCode Studio Desktop"),
+                            (
+                                "ApplicationDescription",
+                                "Open browser documents, PDFs or import notes",
+                            ),
+                            ("ApplicationIcon", exe),
+                        ]),
+                    },
+                )?;
             }
-            if enabled {
-                if assoc {
-                    write_values(
-                        root,
-                        &OwnedKey {
-                            path: CAPABILITIES.into(),
-                            values: values(&[
-                                (MARKER, exe),
-                                ("ApplicationName", "ZiCode Studio Desktop"),
-                                (
-                                    "ApplicationDescription",
-                                    "Open browser documents, PDFs or import notes",
-                                ),
-                                ("ApplicationIcon", exe),
-                            ]),
-                        },
-                    )?;
-                }
-                for entry in &plan.owned {
-                    write_values(root, entry)?;
-                }
-                update_links(root, &plan.shared, true)?;
-                if assoc {
-                    update_links(root, &[app_link()], true)?;
-                }
-            } else {
-                update_links(root, &plan.shared, false)?;
-                for entry in &plan.owned {
-                    if entry.values.iter().any(|(name, _)| name == MARKER)
-                        && owner(root, &entry.path, exe)? == State::Enabled
-                    {
-                        root.delete_subkey_all(&entry.path)?;
-                    }
-                }
-                if assoc && owner(root, CAPABILITIES, exe)? == State::Enabled {
-                    let capabilities = [
-                        format!(r"{CAPABILITIES}\FileAssociations"),
-                        format!(r"{CAPABILITIES}\URLAssociations"),
-                    ];
-                    let mut remaining = false;
-                    for path in capabilities {
-                        if let Some(key) = open(root, &path)? {
-                            remaining |= key.query_info()?.values > 0;
-                        }
-                    }
-                    if !remaining {
-                        update_links(root, &[app_link()], false)?;
-                        root.delete_subkey_all(CAPABILITIES)?;
-                    }
+            for entry in &plan.owned {
+                write_values(root, entry)?;
+            }
+            update_links(root, &plan.shared, true)?;
+            if assoc {
+                update_links(root, &[app_link()], true)?;
+            }
+        } else {
+            update_links(root, &plan.shared, false)?;
+            for entry in &plan.owned {
+                if entry.values.iter().any(|(name, _)| name == MARKER)
+                    && owner(root, &entry.path, exe)? == State::Enabled
+                {
+                    remove_owned_key(root, &entry.path)?;
                 }
             }
-            inspect(root, &plan, surface, exe)
-        })();
-        result.map_err(|error| format!("Windows file integration: {error}"))
+            if assoc && owner(root, CAPABILITIES, exe)? == State::Enabled {
+                let capabilities = [
+                    format!(r"{CAPABILITIES}\FileAssociations"),
+                    format!(r"{CAPABILITIES}\URLAssociations"),
+                ];
+                let mut remaining = false;
+                for path in capabilities {
+                    if let Some(key) = open(root, &path)? {
+                        remaining |= key.query_info()?.values > 0;
+                    }
+                }
+                if !remaining {
+                    update_links(root, &[app_link()], false)?;
+                    root.delete_subkey_all(CAPABILITIES)?;
+                }
+            }
+        }
+        inspect(root, plan, surface, exe)
     }
 
     fn notify_shell() {
@@ -487,7 +582,8 @@ mod registry {
             }
             return Ok(state);
         }
-        let plan = registration(group, surface, exe)?;
+        let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let plan = available_registration(&root, &machine, group, surface, exe)?;
         inspect(&root, &plan, surface, exe).map_err(|error| error.to_string())
     }
 
@@ -585,6 +681,47 @@ mod registry {
             )
             .unwrap()
             .is_none());
+        }
+
+        #[test]
+        fn shortcut_class_repairs_legacy_menu_and_removes_only_owned_entries() {
+            let temp = tempfile::tempdir().unwrap();
+            let root = RegKey::load_app_key(temp.path().join("user.dat"), true).unwrap();
+            let machine = RegKey::load_app_key(temp.path().join("machine.dat"), true).unwrap();
+            let surface = Surface::ContextMenu;
+            let group = Group::Browser;
+            let baseline = available_registration(&root, &machine, group, surface, EXE).unwrap();
+            assert!(apply_plan(&root, &baseline, surface, EXE, true).unwrap() == State::Enabled);
+            assert!(open(&root, SHORTCUT_CLASS).unwrap().is_none());
+            let (existing, _) = machine
+                .create_subkey(format!(r"{SHORTCUT_SHELL}\open\command"))
+                .unwrap();
+            existing.set_value("", &"Original shortcut opener").unwrap();
+            let plan = available_registration(&root, &machine, group, surface, EXE).unwrap();
+            assert!(inspect(&root, &plan, surface, EXE).unwrap() == State::Incomplete);
+            assert!(apply_plan(&root, &plan, surface, EXE, true).unwrap() == State::Enabled);
+            assert!(owner(&root, SHORTCUT_VERB, EXE).unwrap() == State::Enabled);
+            assert!(open(&root, &format!(r"{SHORTCUT_SHELL}\open"))
+                .unwrap()
+                .is_none());
+            assert_eq!(
+                existing.get_value::<String, _>("").unwrap(),
+                "Original shortcut opener"
+            );
+
+            // The previously owned verb remains removable if the machine class goes away.
+            drop(existing);
+            machine.delete_subkey_all(SHORTCUT_CLASS).unwrap();
+            let cleanup = available_registration(&root, &machine, group, surface, EXE).unwrap();
+            assert!(apply_plan(&root, &cleanup, surface, EXE, false).unwrap() == State::Disabled);
+            assert!(open(&root, SHORTCUT_CLASS).unwrap().is_none());
+
+            // A pre-existing per-user class is preserved, including its empty shell branch.
+            root.create_subkey(SHORTCUT_SHELL).unwrap();
+            assert!(apply_plan(&root, &plan, surface, EXE, true).unwrap() == State::Enabled);
+            assert!(apply_plan(&root, &plan, surface, EXE, false).unwrap() == State::Disabled);
+            assert!(open(&root, SHORTCUT_SHELL).unwrap().is_some());
+            assert!(open(&root, SHORTCUT_VERB).unwrap().is_none());
         }
 
         #[test]
