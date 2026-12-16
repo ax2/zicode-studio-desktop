@@ -3,12 +3,16 @@ use reqwest::{header, Client, Method, Response, StatusCode, Url};
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
 
+mod nutstore;
+use nutstore::{Creation, Nutstore};
+
 pub(super) struct WebDav {
     client: Client,
     parent: Url,
     root: Url,
     username: Zeroizing<String>,
     password: Zeroizing<String>,
+    nutstore: Option<Nutstore>,
 }
 
 pub(super) struct Resource {
@@ -40,6 +44,7 @@ impl WebDav {
         {
             return Err(SyncError::InvalidConfig);
         }
+        let nutstore = nutstore::supports(&root).then(Nutstore::default);
         let path = format!("{}/", root.path().trim_end_matches('/'));
         root.set_path(&path);
         let mut builder = Client::builder()
@@ -62,6 +67,7 @@ impl WebDav {
             root,
             username: Zeroizing::new(username),
             password: Zeroizing::new(password),
+            nutstore,
         })
     }
 
@@ -74,7 +80,11 @@ impl WebDav {
         self.mkdir(self.root.clone()).await?;
         self.mkdir(self.url("objects/")?).await?;
         // Test conditional semantics on an owned disposable resource before any index write.
-        self.probe().await
+        if let Some(nutstore) = &self.nutstore {
+            nutstore.initialize(self).await
+        } else {
+            self.probe().await
+        }
     }
 
     fn url(&self, path: &str) -> Result<Url, SyncError> {
@@ -146,7 +156,11 @@ impl WebDav {
         if response.status() != StatusCode::OK {
             return Err(response_error(&response));
         }
-        let etag = strong_etag(&response)?;
+        let etag = if self.nutstore.is_some() {
+            nutstore::response_etag(&response)?
+        } else {
+            strong_etag(&response)?
+        };
         if response.content_length().is_some_and(|n| n > limit as u64) {
             return Err(SyncError::TooLarge);
         }
@@ -161,6 +175,13 @@ impl WebDav {
     }
 
     pub async fn create_object(&self, path: &str, bytes: Vec<u8>) -> Result<(), SyncError> {
+        if let Some(nutstore) = &self.nutstore {
+            return match nutstore.create(self, path, &bytes).await? {
+                Creation::Created => Ok(()),
+                Creation::Occupied(existing) if existing.bytes == bytes => Ok(()),
+                Creation::Occupied(_) => Err(SyncError::InvalidData),
+            };
+        }
         let response = self.put(path, bytes.clone(), None).await?;
         if response.status() == StatusCode::PRECONDITION_FAILED {
             let existing = self
@@ -184,6 +205,9 @@ impl WebDav {
     }
 
     pub async fn commit(&self, bytes: Vec<u8>, etag: Option<&str>) -> Result<(), SyncError> {
+        if let Some(nutstore) = &self.nutstore {
+            return nutstore.commit(self, bytes, etag).await;
+        }
         let response = self.put("index.zns", bytes, etag).await?;
         if matches!(
             response.status(),
