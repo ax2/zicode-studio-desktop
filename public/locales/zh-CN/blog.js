@@ -154,7 +154,12 @@ export default {
   "Git could not create the commit. Check the author settings.": "Git 未能创建提交，请检查作者设置。",
   "The Git operation timed out.": "Git 操作超时。",
   "Git is unavailable for this site.": "此站点的 Git 不可用。",
-  "Choose a supported Astro or Hugo blog folder.": "请选择受支持的 Astro 或 Hugo 博客目录。",
+  "Which folder should I choose?": "应该选择哪个目录？",
+  "Choose the folder with the site configuration. If the site is inside a Git repository, choose the site folder inside it.": "请选择包含站点配置的目录。站点位于 Git 仓库的子目录时，请进入该子目录。",
+  "Astro uses astro.config.* and src/content/blog.": "Astro 站点包含 astro.config.* 和 src/content/blog。",
+  "Hugo uses hugo.toml, hugo.yaml, hugo.yml or hugo.json and content/posts, content/post or content/blog.": "Hugo 站点包含 hugo.toml、hugo.yaml、hugo.yml 或 hugo.json，文章位于 content/posts、content/post 或 content/blog。",
+  "Select the folder with the configuration above the article collection or generated output such as dist and public.": "文章目录和 dist、public 等生成目录都位于站点结构内。请选择包含站点配置的目录。",
+  "Select the folder containing the Astro or Hugo configuration and article collection. Open the folder help to check the expected layout.": "请选择包含 Astro 或 Hugo 配置和文章集合的目录。展开目录帮助可查看具体结构。",
   "This Hugo article requires YAML front matter to edit it in Studio.":
     "此 Hugo 文章需要使用 YAML 元数据，才能在 Studio 中编辑。",
   "The selected site changed. Open the folder again.": "所选站点已更改，请重新打开目录。",
