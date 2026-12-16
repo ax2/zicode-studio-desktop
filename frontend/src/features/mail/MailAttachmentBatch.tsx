@@ -65,6 +65,7 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
   const lock = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     active.current = true;
@@ -117,6 +118,17 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
     }
     setReview(undefined);
     void invoke({ kind: "cancel", batchId }).catch(() => {});
+  }
+
+  function discardFailed(index: number, button: HTMLButtonElement) {
+    if (lock.current || review?.rows[index].status !== "failed") return;
+    if (document.activeElement === button) reviewHeading.current?.focus();
+    const { selection } = review.items[index];
+    setItems(previous => previous.filter(item => item.selection !== selection));
+    setReview(current => current && {
+      ...current,
+      rows: current.rows.map((row, rowIndex) => rowIndex === index ? { status: "skipped" } : row),
+    });
   }
 
   async function save() {
@@ -173,7 +185,7 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
     {error && <p role="alert">{error}</p>}
     {review && <dialog ref={dialog} aria-labelledby={heading} className="ui-card mail-attachment-batch"
       onCancel={event => { event.preventDefault(); close(); }}>
-      <h2 id={heading}>{t("Preview attachment filenames")}</h2>
+      <h2 id={heading} ref={reviewHeading} tabIndex={-1}>{t("Preview attachment filenames")}</h2>
       {review.error && <p role="alert">{review.error}</p>}
       <p>{t("Attachments use the displayed filenames. Existing files are preserved.")}</p>
       <ul>
@@ -197,6 +209,8 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
               {row.status === "saved" ? t("Attachment saved.") : row.status === "skipped" ? t("Attachment skipped.")
                 : row.status === "failed" ? row.error : t("Saving attachment…")}
             </p>}
+            {row.status === "failed" && <button className="ui-button ui-button--ghost" type="button" disabled={busy}
+              onClick={event => discardFailed(index, event.currentTarget)}>{t("Remove attachment from queue")}</button>}
           </li>;
         })}
       </ul>

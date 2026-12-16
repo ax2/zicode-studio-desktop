@@ -52,3 +52,42 @@ it("checks both enabled sites from bootstrap and deduplicates after restart", as
   expect(props.notify).toHaveBeenCalledTimes(4);
   stop();
 });
+
+it("keeps both sites on schedule when one receipt cannot be persisted", async () => {
+  vi.useFakeTimers();
+  const sites = ["A", "B"].map(root => ({ root, mode: "check", minutes: 5 }));
+  let full = true;
+  const storage = {
+    getItem: key => localStorage.getItem(key),
+    setItem: (key, value) => {
+      if (full && key === "studio.blog.receipt:A") throw new DOMException("Storage full", "QuotaExceededError");
+      localStorage.setItem(key, value);
+    },
+  };
+  const invoke = vi.fn(async ({ action }) => action === "listSchedules" ? sites : remote);
+  const notify = vi.fn();
+  const events = new EventTarget();
+  const receipt = vi.fn();
+  events.addEventListener("studio:blog-receipt", receipt);
+  const checkRoots = () => invoke.mock.calls.filter(([item]) => item.action === "scheduledCheck").map(([item]) => item.site);
+  const stop = startBlogScheduler({ invoke, notify, events, storage });
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    expect(checkRoots()).toEqual(["A", "B"]);
+    expect(receipt.mock.calls.map(([event]) => event.detail.root)).toEqual(["A", "B"]);
+    expect(receipt.mock.calls[0][0].detail).toMatchObject({ persistent: false, message: expect.stringContaining("+1 ~1 −1") });
+    expect(receipt.mock.calls[1][0].detail.persistent).toBe(true);
+    expect(localStorage.getItem("studio.blog.receipt:A")).toBeNull();
+    expect(localStorage.getItem("studio.blog.receipt:B")).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(checkRoots()).toEqual(["A", "B", "A", "B"]);
+    expect(notify).toHaveBeenCalledTimes(2);
+    full = false;
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(checkRoots()).toEqual(["A", "B", "A", "B", "A", "B"]);
+    expect(localStorage.getItem("studio.blog.receipt:A")).not.toBeNull();
+    expect(notify).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+  }
+});

@@ -76,3 +76,54 @@ it("queues same-named attachments across messages, cancels without writes, skips
   click("Done");
   expect(screen.queryByRole("button", { name: "Review queued attachments (3)" })).toBeNull();
 });
+
+it("removes an inaccessible failed attachment without losing other queued retries", async () => {
+  setLocale("en");
+  const stale = "a".repeat(64);
+  const retry = "b".repeat(64);
+  const batchId = "preview-id";
+  const batch = vi.fn(async (request: Record<string, unknown>) => request.kind === "prepare" ? {
+    batchId,
+    rows: [{ fileName: "stale.pdf", conflict: false }, { fileName: "retry.pdf", conflict: false }],
+  } : null);
+  const staleDownload = vi.fn(async () => { throw Error("mail_attachment_changed"); });
+  const retryDownload = vi.fn()
+    .mockRejectedValueOnce(Error("mail_attachment_save_failed"))
+    .mockResolvedValueOnce({ saved: true });
+
+  function attachments(second: boolean) {
+    return <MailAttachmentBatch invoke={batch as Invoke}>
+      <MailAttachmentBatchButton />
+      {second
+        ? <MailAttachments key="retry" message={{ accountId: "alibaba", uid: 4, uidValidity: 9 }}
+            invoke={retryDownload as Invoke} items={[{ id: 0, name: "retry.pdf", size: 2, selection: retry }]} />
+        : <MailAttachments key="stale" message={{ accountId: "gmail", id: "stale-message" }}
+            invoke={staleDownload as Invoke} items={[{ id: 0, name: "stale.pdf", size: 1, selection: stale }]} />}
+    </MailAttachmentBatch>;
+  }
+  const { rerender } = render(attachments(false));
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  click("Queue attachment stale.pdf");
+  rerender(attachments(true));
+  expect(screen.queryByRole("button", { name: "Remove attachment from queue stale.pdf" })).toBeNull();
+  click("Queue attachment retry.pdf");
+  click("Review queued attachments (2)");
+  const dialog = await screen.findByRole("dialog", { name: "Preview attachment filenames" });
+  click("Save selected attachments");
+  await waitFor(() => expect(within(dialog).getAllByRole("alert")).toHaveLength(2));
+
+  const failedRows = within(dialog).getAllByRole("listitem");
+  const remove = within(failedRows[0]).getByRole("button", { name: "Remove attachment from queue" });
+  remove.focus();
+  fireEvent.click(remove);
+  expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Preview attachment filenames" }));
+  expect(within(failedRows[0]).getByText("Attachment skipped.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Review queued attachments (1)" })).toBeTruthy();
+  click("Retry failed attachments");
+  await within(failedRows[1]).findByText("Attachment saved.");
+  expect(staleDownload).toHaveBeenCalledTimes(1);
+  expect(retryDownload).toHaveBeenCalledTimes(2);
+  expect(retryDownload).toHaveBeenLastCalledWith(expect.objectContaining({ selection: retry, batch: { batchId, index: 1 } }));
+  click("Done");
+  expect(screen.queryByRole("button", { name: /Review queued attachments/ })).toBeNull();
+});
