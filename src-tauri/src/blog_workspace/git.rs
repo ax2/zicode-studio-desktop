@@ -460,6 +460,54 @@ fn sync_branch(root: &Path) -> Result<String, String> {
     Ok(name)
 }
 
+pub(super) fn release_review(root: &Path) -> Result<serde_json::Value, String> {
+    let branch = sync_branch(root)?;
+    let origin = run(root, &["remote", "get-url", "--all", "origin"])?;
+    let origin = origin.trim_end();
+    let repository = [
+        "https://github.com/",
+        "git@github.com:",
+        "ssh://git@github.com/",
+    ]
+    .iter()
+    .find_map(|prefix| origin.strip_prefix(prefix))
+    .filter(|_| github_remote(origin))
+    .ok_or("blog_git_remote")?;
+    let repository = repository.strip_suffix(".git").unwrap_or(repository);
+    review_pushed_commit(root, repository, &branch)
+}
+
+fn review_pushed_commit(
+    root: &Path,
+    repository: &str,
+    branch: &str,
+) -> Result<serde_json::Value, String> {
+    let commit = head(root)?;
+    let reference = format!("refs/heads/{branch}");
+    let published = run(root, &["ls-remote", "--heads", "origin", &reference])
+        .map_err(|_| "blog_git_remote_unavailable")?;
+    if published.split_whitespace().next() != Some(commit.as_str()) {
+        return Err("blog_release_commit_mismatch".into());
+    }
+    let tree = run(
+        root,
+        &["ls-tree", "-z", &format!("{commit}:.github/workflows")],
+    );
+    let workflows: Vec<_> = tree
+        .as_deref()
+        .unwrap_or_default()
+        .split_terminator('\0')
+        .filter_map(|row| row.split_once('\t'))
+        .filter(|(meta, name)| {
+            meta.starts_with("100") && (name.ends_with(".yml") || name.ends_with(".yaml"))
+        })
+        .map(|(_, name)| name)
+        .collect();
+    Ok(
+        serde_json::json!({"repository":repository, "branch":branch, "commit":commit,"workflows":workflows}),
+    )
+}
+
 fn require_upstream(root: &Path, name: &str) -> Result<(), String> {
     let upstream = run(root, &["rev-parse", "--abbrev-ref", "@{upstream}"])
         .map_err(|_| "blog_git_upstream")?;

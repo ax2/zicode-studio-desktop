@@ -433,3 +433,20 @@ fn diagnostic_paths_omit_invalid_and_non_site_relative_entries() {
     assert!(!changed_display_paths(b"single.md\0").1);
     assert!(!changed_display_paths(b"").1);
 }
+
+#[test]
+fn verified_release_links_use_workflows_and_revision_from_pushed_tree() {
+    let checkouts = Checkouts::new();
+    let root = &checkouts.first;
+    fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    fs::write(root.join(".github/workflows/site.yml"), "name: Test only").unwrap();
+    run(root, &["add", ".github/workflows/site.yml"]).unwrap();
+    run(root, &["commit", "-m", "Add fixture workflow"]).unwrap();
+    let review = || super::review_pushed_commit(root, "example/fixture", "main");
+    assert_eq!(review().unwrap_err(), "blog_release_commit_mismatch");
+    run(root, &["push", "origin", "main"]).unwrap();
+    fs::write(root.join(".github/workflows/local.yml"), "untracked").unwrap();
+    let receipt = review().unwrap();
+    assert_eq!(receipt["commit"], head(root).unwrap());
+    assert_eq!(receipt["workflows"], serde_json::json!(["site.yml"]));
+}
