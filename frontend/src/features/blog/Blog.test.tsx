@@ -28,6 +28,56 @@ it.each(["astro", "hugo"] as const)("keeps %s article metadata, Git changes and 
   expect(within(other).getAllByRole("img").map(icon => icon.getAttribute("aria-label"))).toEqual(["Article deployment unknown"]);
 });
 
+it.each(["astro", "hugo"] as const)("previews the %s site separately and restores the article draft", async framework => {
+  setLocale("en");
+  const url = "http://127.0.0.1:49342/";
+  const root = "C:/fixture/site";
+  const site: Site = {
+    root, framework, paths: ["first.md"], localPublishing: true,
+    homepagePicks: false, changedPaths: [], pendingPush: false,
+  };
+  const invoke = vi.fn(async (request) => {
+    switch (request.action) {
+      case "list": return site;
+      case "read": return "---\ntitle: First\n---\nOriginal";
+      case "openBlogSitePreview": return url;
+      case "closeBlogSitePreview": return null;
+      default: throw Error("unexpected action");
+    }
+  });
+  const view = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await view.findByRole("button", { name: "first.md" }));
+  const draft = (await view.findByRole("textbox", { name: "Markdown text" })) as HTMLTextAreaElement;
+  fireEvent.change(draft, { target: { value: "Unpublished edit" } });
+  fireEvent.click(view.getByRole("button", { name: "Site preview" }));
+  const iframe = await view.findByTitle("Site preview");
+  expect(iframe.getAttribute("src")).toBe(url);
+  expect(iframe.getAttribute("sandbox")).toBe("allow-same-origin");
+  expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
+  expect(invoke).toHaveBeenCalledWith({ action: "openBlogSitePreview", site: root, buildId: undefined });
+  fireEvent.click(view.getByRole("button", { name: "Return to article editor" }));
+  expect(view.queryByTitle("Site preview")).toBeNull();
+  expect(draft.value).toBe("Unpublished edit");
+  expect(invoke).toHaveBeenCalledWith({ action: "closeBlogSitePreview", text: url });
+  expect(invoke.mock.calls.map(([request]) => request.action)).not.toContain("confirmLocalPublish");
+});
+
+it("leaves the article visible when site preview fails or returns an unrelated location", async () => {
+  setLocale("en");
+  const invoke = vi.fn(async request => {
+    if (request.action === "list") return {
+      root: "C:/fixture/site", paths: [], localPublishing: true,
+      homepagePicks: false, changedPaths: [], pendingPush: false,
+    };
+    if (request.action === "openBlogSitePreview") return "https://unrelated.example/";
+    throw Error("unexpected action");
+  });
+  const view = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await view.findByRole("button", { name: "Site preview" }));
+  expect((await view.findByRole("alert")).textContent).toContain("The site preview is unavailable");
+  expect(view.queryByTitle("Site preview")).toBeNull();
+});
+
 
 it.each(["astro", "hugo"] as const)("guides site selection and preserves the current site when the selected %s directory is invalid", async framework => {
   setLocale("en");

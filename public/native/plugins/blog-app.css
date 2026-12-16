@@ -274,3 +274,20 @@
 .blog-sync fieldset { margin:.4rem 0; padding:0; border:0; min-width:0; }
 .blog-sync ul { padding-inline-start:1rem; overflow-wrap:anywhere; }
 .blog-sync li { margin-block:.25rem; }
+
+.blog-site-preview-page {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--ui-panel-bg, Canvas);
+}
+.blog-site-preview-page iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: white;
+}

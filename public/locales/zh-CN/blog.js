@@ -187,5 +187,10 @@ export default {
   "A referenced local image is missing from Git. Restore it or update the article.": "文章引用的本地图片尚未纳入 Git。请恢复图片或修改引用。",
   "A deleted image is still referenced by this article.": "文章仍引用一张已删除的图片，请先修改引用。",
   "An image exceeds the 100 MiB GitHub file limit.": "所选图片中有文件超过 GitHub 的 100 MiB 单文件上限。",
+  "Site preview": "站点预览",
+  "Close site preview": "关闭站点预览",
+  "Return to article editor": "返回文章编辑器",
+  "Build the site locally to its default output folder to preview its pages.": "将站点构建到默认输出目录后即可预览页面。",
+  "The site preview is unavailable. Build the site again.": "站点预览当前不可用，请重新构建站点。",
   Description: "描述",
 };

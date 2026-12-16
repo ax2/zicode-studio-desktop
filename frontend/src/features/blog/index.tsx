@@ -10,6 +10,7 @@ import {
   type Framework,
 } from "./article";
 import { BlogDraftPreview } from "./BlogDraftPreview";
+import { BlogSitePreview } from "./BlogSitePreview";
 import { LocalSiteBuild } from "./LocalSiteBuild";
 import { LocalSitePublish } from "./LocalSitePublish";
 import { messageForError, type PullDivergence, readPullDivergence } from "./messages";
@@ -359,6 +360,14 @@ export function Blog({ invoke }: { invoke: Invoke }) {
           >
             {t("Markdown preview")}
           </button>
+        )}
+        {root && site?.localPublishing && (
+          <BlogSitePreview
+            key={root + ":" + (builtSite?.id ?? "")}
+            site={root}
+            buildId={builtSite?.root === root ? builtSite.id : null}
+            invoke={invoke}
+          />
         )}
       </header>
       <details className="blog-site-details blog-directory-help" open={!root || undefined}>

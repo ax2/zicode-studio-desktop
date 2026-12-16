@@ -12,6 +12,8 @@ mod local_publish;
 #[cfg(windows)]
 mod publish_history;
 mod site;
+#[cfg(windows)]
+mod site_preview;
 
 use serde_json::{json, Value};
 use std::{
@@ -137,6 +139,11 @@ pub(crate) async fn blog_workspace(
         }
         let _guard = OPERATIONS.lock().map_err(|_| "blog_busy")?;
         crate::require_workspace_window(&window)?;
+        #[cfg(windows)]
+        if action == "closeBlogSitePreview" {
+            site_preview::close(window.label(), text.as_deref());
+            return Ok(Value::Null);
+        }
         if action == "choose" {
             let Some(directory) = picked else {
                 return listing(selection(&config)?.as_deref());
@@ -147,6 +154,8 @@ pub(crate) async fn blog_workspace(
                 .map_err(|_| "blog_selection_unavailable")?;
             let bytes = serde_json::to_vec(&selected).map_err(|_| "blog_selection_invalid")?;
             site::replace(&config, &bytes, false)?;
+            #[cfg(windows)]
+            site_preview::detach(window.label());
             return Ok(result);
         }
         let root = selection(&config)?;
@@ -223,6 +232,23 @@ pub(crate) async fn blog_workspace(
                         parent.as_deref()
                     )?))
                 }
+            }
+            #[cfg(windows)]
+            "openBlogSitePreview" => {
+                let generated = if let Some(id) = build_id.as_deref() {
+                    hugo_build::output(window.label(), &root, id)?
+                } else {
+                    site_preview::snapshot(
+                        &root,
+                        config.parent().ok_or("blog_site_preview_unavailable")?,
+                    )?
+                };
+                let parent = window.url().map_err(|_| "blog_site_preview_unavailable")?;
+                Ok(json!(site_preview::open(
+                    window.label(),
+                    &parent.origin().ascii_serialization(),
+                    generated
+                )?))
             }
             #[cfg(windows)]
             "prepareHistoricalPublish" => {
@@ -314,12 +340,14 @@ pub(crate) async fn blog_workspace(
 
 #[cfg(windows)]
 pub(crate) fn shutdown() {
+    site_preview::shutdown();
     hugo_build::shutdown();
     local_publish::shutdown();
 }
 
 #[cfg(windows)]
 pub(crate) fn detach(window: &str) {
+    site_preview::detach(window);
     hugo_build::detach(window);
     local_publish::detach(window);
 }
