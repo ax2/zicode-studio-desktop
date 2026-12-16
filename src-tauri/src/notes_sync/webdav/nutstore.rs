@@ -151,7 +151,15 @@ impl Nutstore {
                     if dav.get(&stage.path, stage.length).await?.is_some() {
                         return Err(SyncError::UnsupportedServer);
                     }
-                    Ok(Creation::Created)
+                    let saved = dav
+                        .get(path, folder.limit())
+                        .await?
+                        .ok_or(SyncError::UnsupportedServer)?;
+                    if saved.bytes == bytes {
+                        Ok(Creation::Created)
+                    } else {
+                        Ok(Creation::Occupied(saved))
+                    }
                 }
                 StatusCode::CONFLICT | StatusCode::PRECONDITION_FAILED => {
                     let existing = dav

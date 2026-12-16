@@ -22,6 +22,8 @@ enum Fault {
     PhantomConflict,
     AlteredStage,
     RateLimit,
+    MissingMovedResource,
+    DifferentMovedResource,
 }
 
 #[derive(Default)]
@@ -113,6 +115,15 @@ async fn serve(
                 return response(StatusCode::CONFLICT);
             }
             state.files.remove(path);
+            if state.fault == Fault::MissingMovedResource {
+                return response(StatusCode::CREATED);
+            }
+            if state.fault == Fault::DifferentMovedResource {
+                state
+                    .files
+                    .insert(destination.into(), b"another version".to_vec());
+                return response(StatusCode::CREATED);
+            }
             state.files.insert(destination.into(), current);
             response(StatusCode::CREATED)
         }
@@ -320,6 +331,37 @@ async fn verifies_conflict_and_leaves_any_modified_stage_untouched() {
         .any(|(name, data)| name.starts_with(STAGING_PREFIX)
             && data == &[9]
             && !state.deletes.contains(name)));
+}
+
+#[tokio::test]
+async fn verifies_destinations_after_exclusive_move() {
+    let fixture = Fixture::new(Fault::None).await;
+    let dav = fixture.client(true);
+    dav.initialize().await.unwrap();
+    fixture.state.lock().unwrap().fault = Fault::MissingMovedResource;
+    assert_eq!(
+        dav.commit(vec![1], None).await,
+        Err(SyncError::UnsupportedServer)
+    );
+    assert!(fixture.state.lock().unwrap().files.is_empty());
+
+    fixture.state.lock().unwrap().fault = Fault::DifferentMovedResource;
+    assert_eq!(
+        dav.commit(vec![2], None).await,
+        Err(SyncError::RemoteChanged)
+    );
+    let object = format!("objects/{}", digest(b"fixture"));
+    assert_eq!(
+        dav.create_object(&object, b"sealed".to_vec()).await,
+        Err(SyncError::InvalidData),
+    );
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.files.len(), 2);
+    assert_eq!(state.files["index.zns"], b"another version");
+    assert_eq!(state.files[&object], b"another version");
+    assert!(state.protected_puts.is_empty());
+    assert!(!state.deletes.contains(&object));
+    assert!(!state.deletes.iter().any(|path| path == "index.zns"));
 }
 
 #[tokio::test]
