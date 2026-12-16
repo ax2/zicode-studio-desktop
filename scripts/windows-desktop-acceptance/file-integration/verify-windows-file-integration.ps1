@@ -533,7 +533,7 @@ try {
   $append = Invoke-Web 'notes-append' @{
     name=$appendName; targetNotebook=$backup.data.importTitle
     previousTitle="Shell proof $token"; previousBody="Shell proof $token"
-    appendTitle=$appendTitle; appendBody=$appendBody
+    appendTitle=$appendTitle; appendBody="`n$appendBody`n"
   }
   if ($app.HasExited) { throw 'Markdown append lost the primary installed process' }
   $report.scenarios.Add(@{ shellVerb='ZiCodeStudio.notes-text'; shellCaption=$appendCaption; append=$append })
