@@ -1,3 +1,4 @@
+import { MailDraftActionButton } from "./MailActionIcon";
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
@@ -603,10 +604,10 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
              {onReply && <MailDraftActions disabled={draftBusy} forward={() => {
                void run("forward", active => onReply(id, () => invoke<Draft>({kind:"forwardDraft",accountId:id,id:message.id}), active), () => {});
              }}>
-               <button className="ui-button" type="button" disabled={draftBusy} onClick={()=>{
+               <MailDraftActionButton action="reply" disabled={draftBusy} onClick={()=>{
                  setReplyRefresh(false);
                  void run("reply",active=>onReply(id,()=>invoke<Draft>({kind:"replyDraft",accountId:id,id:message.id}),active),()=>{});
-               }}>{t("Create reply draft")}</button>
+               }} />
              </MailDraftActions>}
             {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message to reply")}</button>}
         </article>}

@@ -1,3 +1,4 @@
+import { MailDraftActionButton } from "./MailActionIcon";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { MailAttachments } from "./MailAttachments";
@@ -461,9 +462,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
           onClick={() => void open(reading.hit, "attachment-refresh")}>{t("Refresh message for attachments")}</button>
       </>}
       {onReply && readingAccess?.replyDraft && (reading.status === "ready" || reading.status === "missing") &&
-        <button className="ui-button" type="button" disabled={loadingBody || replying || replyBlocked} onClick={() => void replyToReading()}>
-          {t("Create reply draft")}
-        </button>}
+        <MailDraftActionButton action="reply" disabled={loadingBody || replying || replyBlocked} onClick={() => void replyToReading()} />}
       {replying && <p role="status">{t("Saving…")}</p>}
       {replyError && <p role="alert">{replyError.message}</p>}
       {replyError?.refresh && readingAccess && <button className="ui-button" type="button"

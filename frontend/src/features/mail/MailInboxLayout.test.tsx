@@ -470,3 +470,33 @@ it("moves keyboard focus only when resizing hides the focused mail control", () 
     vi.unstubAllGlobals();
   }
 });
+
+it.each(["en", "zh-CN"] as const)("distinguishes the new message and drafts folder controls in %s", async locale => {
+  setLocale(locale);
+  const navigation = document.createElement("aside");
+  document.body.append(navigation);
+  const local = (async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return [{ id: "fixture", provider: "gmail", address: "fixture@example.test" }];
+    if (request.kind === "drafts") return [{ id: "saved", recipient: "saved@example.test", subject: "Saved subject", body: "Saved text" }];
+    throw Error("Unexpected fixture request");
+  }) as Invoke;
+  try {
+    const view = render(<Mail invoke={local} navigationTarget={navigation} />);
+    const compose = await view.findByRole("button", { name: t("New") });
+    const search = view.getByRole("button", { name: t("Search") });
+    const folder = within(navigation).getByRole("button", { name: t("Local drafts folder") });
+    expect(compose.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    expect(search.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    fireEvent.click(folder);
+    fireEvent.click(view.getByRole("button", { name: "Saved subject" }));
+    await waitFor(() => expect(view.getByLabelText(t("Mail subject"))).toHaveProperty("value", "Saved subject"));
+    fireEvent.click(compose);
+    await waitFor(() => expect(view.getByLabelText(t("Mail subject"))).toHaveProperty("value", ""));
+    expect(document.activeElement).toBe(view.getByLabelText(t("Message body")));
+    expect(view.getByRole("button", { name: "Saved subject" })).toBeTruthy();
+    fireEvent.click(search);
+    expect(document.activeElement).toBe(view.getByRole("searchbox", { name: t("Search cached mail") }));
+  } finally {
+    navigation.remove();
+  }
+});

@@ -718,7 +718,7 @@ it("keeps accounts and cached mail available while the selected account’s draf
   fireEvent.click(await screen.findByRole("button", { name: /Cached a/ }));
   await screen.findByText("Offline body a");
   expect(screen.queryByLabelText("Message body")).toBeNull();
-  expect(screen.getByRole("button", { name: "Create reply draft" }).matches(":disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "Reply to email" }).matches(":disabled")).toBe(true);
   const account = screen.getByRole("combobox", { name: "Mail account" });
   fireEvent.change(account, { target: { value: "b" } });
   await screen.findByRole("button", { name: "Draft b" });
@@ -789,7 +789,7 @@ it("creates an offline reply on the result's account and opens the saved draft",
   const read = await showCachedAlibabaMessage();
   const edit = screen.getByLabelText<HTMLInputElement>("Mail subject");
   fireEvent.change(edit, { target: { value: "Keep unsaved changes" } });
-  const create = read.getByRole("button", { name: "Create reply draft" });
+  const create = read.getByRole("button", { name: "Reply to email" });
   await act(async () => { fireEvent.click(create); });
   expect(confirm).toHaveBeenCalledWith("Discard unsaved draft changes?");
   expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("current");
@@ -834,7 +834,7 @@ it("does not create a reply after the search source changes during confirmation"
   fireEvent.change(edit, { target: { value: "Existing unsaved draft" } });
   let confirmLater: (choice: boolean) => void = () => {};
   confirm.mockReturnValue(new Promise<boolean>(resolve => { confirmLater = resolve; }) as unknown as boolean);
-  fireEvent.click(read.getByRole("button", { name: "Create reply draft" }));
+  fireEvent.click(read.getByRole("button", { name: "Reply to email" }));
   await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByRole("button", { name: /Gmail message with the same ID/ }));
   await act(async () => confirmLater(true));
@@ -843,7 +843,7 @@ it("does not create a reply after the search source changes during confirmation"
   expect(transport.mock.calls.some(([r]) => r.kind === "replyDraft")).toBe(false);
   const gmail = within(screen.getByRole("article", { name: "Cached message" }));
   expect(gmail.getByText("Gmail message with the same ID")).toBeTruthy();
-  expect(gmail.queryByRole("button", { name: "Create reply draft" })).toBeNull();
+  expect(gmail.queryByRole("button", { name: "Reply to email" })).toBeNull();
 });
 
 it("reports a stale cached source next to the reply action and permits retry", async () => {
@@ -852,12 +852,12 @@ it("reports a stale cached source next to the reply action and permits retry", a
   const backend = transport.getMockImplementation();
   transport.mockImplementation(request => request.kind === "replyDraft"
     ? Promise.reject(Error("mail_cache_empty")) : backend?.(request) ?? Promise.reject(Error("Missing fixture")));
-  fireEvent.click(read.getByRole("button", { name: "Create reply draft" }));
+  fireEvent.click(read.getByRole("button", { name: "Reply to email" }));
   expect((await read.findByRole("alert")).textContent).toBe("This cached message is unavailable. Search again before replying.");
   expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("current");
 
   transport.mockImplementation(request => request.kind === "replyDraft" ? Promise.resolve(reply) : backend?.(request) ?? Promise.reject(Error("Missing fixture")));
-  fireEvent.click(read.getByRole("button", { name: "Create reply draft" }));
+  fireEvent.click(read.getByRole("button", { name: "Reply to email" }));
   await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("source"));
   expect(transport.mock.calls.filter(([r]) => r.kind === "replyDraft")).toHaveLength(2);
 });
@@ -1106,7 +1106,7 @@ it("ignores an expired attachment response from before the Gmail account reconne
 it.each(["inbox", "search"] as const)("opens a Gmail reply from the %s without separate read or send calls", async source => {
   const { gmail, reply } = setupSavedGmailReply();
   const reading = await showGmailMail(source);
-  const create = await reading.findByRole("button", { name: "Create reply draft" });
+  const create = await reading.findByRole("button", { name: "Reply to email" });
   await waitFor(() => expect(create.matches(":disabled")).toBe(false));
   fireEvent.click(create);
   await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("peer"));
@@ -1126,7 +1126,7 @@ it.each(["inbox", "search"] as const)("opens a Gmail reply from the %s without s
 it.each(["inbox", "search"] as const)("refreshes a legacy Gmail message from the %s only after an explicit click", async source => {
   const { gmail, reply } = setupSavedGmailReply(true);
   const reading = await showGmailMail(source);
-  const create = await reading.findByRole("button", { name: "Create reply draft" });
+  const create = await reading.findByRole("button", { name: "Reply to email" });
   await waitFor(() => expect(create.matches(":disabled")).toBe(false));
   fireEvent.click(create);
   const refresh = await reading.findByRole("button", { name: "Refresh message to reply" });
@@ -1135,8 +1135,8 @@ it.each(["inbox", "search"] as const)("refreshes a legacy Gmail message from the
   fireEvent.click(refresh);
   await waitFor(() => expect(gmail.mock.calls.filter(([request]) => request.kind === "read").map(([request]) => request))
     .toEqual([{ kind: "read", accountId: "peer", id: "same" }]));
-  await waitFor(() => expect(reading.getByRole("button", { name: "Create reply draft" }).matches(":disabled")).toBe(false));
-  fireEvent.click(reading.getByRole("button", { name: "Create reply draft" }));
+  await waitFor(() => expect(reading.getByRole("button", { name: "Reply to email" }).matches(":disabled")).toBe(false));
+  fireEvent.click(reading.getByRole("button", { name: "Reply to email" }));
   await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Recipient").value).toBe(reply.recipient));
   expect(gmail.mock.calls.some(([request]) => request.kind === "send")).toBe(false);
 });
@@ -1148,7 +1148,7 @@ it("keeps the cached Gmail search body when a legacy reply refresh needs read ac
   expect(account.value).toBe("peer");
   const reading = await showGmailMail("search");
   await reading.findByText("Cached body");
-  fireEvent.click(reading.getByRole("button", { name: "Create reply draft" }));
+  fireEvent.click(reading.getByRole("button", { name: "Reply to email" }));
   const refresh = await reading.findByRole("button", { name: "Refresh message to reply" });
   expect(refresh.getAttribute("aria-disabled")).toBe("true");
   expect(reading.getByText("Connect this mail account to download the message body.")).toBeTruthy();
@@ -1163,7 +1163,7 @@ it.each(["inbox", "search"] as const)("keeps the cached Gmail %s body and reply 
   const { gmail, reply } = setupSavedGmailReply(true, async attempt => { if (attempt === 1) await first; });
   const reading = await showGmailMail(source);
   await reading.findByText("Cached body");
-  fireEvent.click(reading.getByRole("button", { name: "Create reply draft" }));
+  fireEvent.click(reading.getByRole("button", { name: "Reply to email" }));
   const refresh = await reading.findByRole("button", { name: "Refresh message to reply" });
   expect(gmail.mock.calls.some(([request]) => request.kind === "read")).toBe(false);
 
@@ -1185,7 +1185,7 @@ it.each(["inbox", "search"] as const)("keeps the cached Gmail %s body and reply 
   expect(reading.queryByRole("button", { name: "Refresh message to reply" })).toBeNull();
   const readRequests = gmail.mock.calls.map(([r]) => r).filter(r => r.kind === "read");
   expect(readRequests).toEqual(Array.from({ length: 2 }, () => ({ kind: "read", accountId: "peer", id: "same" })));
-  fireEvent.click(reading.getByRole("button", { name: "Create reply draft" }));
+  fireEvent.click(reading.getByRole("button", { name: "Reply to email" }));
   await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Recipient").value).toBe(reply.recipient));
   expect(gmail.mock.calls.some(([request]) => request.kind === "send")).toBe(false);
 });
@@ -1291,7 +1291,7 @@ it("drops a pending reply refresh when the Gmail search scope changes", async ()
   const { gmail } = setupSavedGmailReply(true, () => deferred);
   const reading = await showGmailMail("search");
   await reading.findByText("Cached body");
-  fireEvent.click(reading.getByRole("button", { name: "Create reply draft" }));
+  fireEvent.click(reading.getByRole("button", { name: "Reply to email" }));
   fireEvent.click(await reading.findByRole("button", { name: "Refresh message to reply" }));
   fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "primary" } });
   await act(async () => finish());
