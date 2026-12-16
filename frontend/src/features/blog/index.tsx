@@ -1,3 +1,4 @@
+import { ScheduledSync } from "./ScheduledSync";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { t } from "../../shared/i18n";
@@ -505,6 +506,9 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                   >
                     {t("Pull changes")}
                   </button>
+                )}
+                {root && site.gitAvailable && (
+                  <ScheduledSync key={root} root={root} blocked={busy || dirty || !!edit} invoke={invoke} refresh={loadSite} notify={setStatus} />
                 )}
                 <SyncArticles
                   key={JSON.stringify([root, revision, edit?.path])}

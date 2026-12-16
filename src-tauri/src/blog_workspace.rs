@@ -294,6 +294,7 @@ pub(crate) async fn blog_workspace(
                 site::save(&root, key, &new, expected.as_deref())?;
                 Ok(json!(new))
             }
+            "checkRemote" => git::check_remote(&root),
             "pull" | "push" => {
                 git::sync(
                     &root,
