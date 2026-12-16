@@ -32,7 +32,7 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, autoDownloadMessageBody = false}: {
+export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, active = true, autoDownloadMessageBody = false}: {
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
   observedReadAccess: ReadonlyMap<string, boolean>;
@@ -40,6 +40,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   onReply?: CreateMailReply;
   replyBlocked?: boolean;
   splitPanes?: boolean;
+  active?: boolean;
   autoDownloadMessageBody?: boolean;
 }) {
   const online = useSyncExternalStore(subscribeConnectionChange, () => navigator.onLine);
@@ -99,6 +100,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const searchBlocked = busy || loadingBody;
   const updatedAccounts = useRef(new Set<string>());
   const requestedOffset = useRef<number | null>(null);
+  const wasActive = useRef(active);
   const displayedOffset = useRef<number | null>(null);
   const queryInput = useRef<HTMLInputElement>(null);
   const refreshRetry = useRef<HTMLButtonElement>(null);
@@ -278,6 +280,16 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       }
     }
   }, [invoke, scope, query, folder, closeReading]);
+  useEffect(() => {
+    const resumed = active && !wasActive.current;
+    wasActive.current = active;
+    const offset = requestedOffset.current;
+    if (!resumed || offset === null) return;
+    // A body can enter the cache while the search pane is hidden.
+    const selectedAccount = readingRequest.current?.hit.account;
+    if (selectedAccount) updatedAccounts.current.add(selectedAccount);
+    void search(offset, true);
+  }, [active, search]);
   function navigatePage(start: number, button: HTMLButtonElement) {
     if (searchBlocked || requestedOffset.current !== displayedOffset.current) return;
     void search(start, false, button);

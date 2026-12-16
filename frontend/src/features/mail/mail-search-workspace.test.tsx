@@ -152,3 +152,62 @@ it("shares account and folder scope with search and keeps clear, offline, empty 
     navigation.remove();
   }
 });
+
+it("reruns the submitted cache query when returning from the inbox", async () => {
+  setLocale("en");
+  const navigation = document.body.appendChild(document.createElement("aside"));
+  const account = { id: "fixture", provider: "gmail", address: "fixture@example.test" };
+  const message = { id: "row", from: "Sender", subject: "Quarterly report", date: "Today", snippet: "" };
+  const hit = { id: message.id, account: account.id, provider: account.provider, address: account.address,
+    sender: message.from, folder: "INBOX", epoch: null, subject: message.subject };
+  let savedText = "";
+  const searches: Record<string, unknown>[] = [];
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return [account];
+    if (request.kind === "search") {
+      searches.push(request);
+      return { items: savedText.includes(String(request.query)) ? [hit] : [], more: false };
+    }
+    return [];
+  });
+  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+    switch (request.kind) {
+      case "status": return { connected: false };
+      case "cachedLabels": return [];
+      case "cachedPage": return { items: [message], nextCursor: null };
+      case "cachedBody": return { ...message, plainText: savedText };
+      default: throw Error("Unexpected mailbox request");
+    }
+  });
+  const view = render(<Mail invoke={local as Invoke} gmailTransport={gmail as Invoke} navigationTarget={navigation}/>);
+  try {
+    const inboxRow = await screen.findByRole("button", { name: /Quarterly report/ });
+    const toggle = screen.getByRole("button", { name: "Search" });
+    fireEvent.click(toggle);
+    const controls = within(screen.getByRole("region", { name: "Search results" }));
+    const query = controls.getByRole("searchbox", { name: "Search cached mail" });
+    fireEvent.change(query, { target: { value: "latest cached text" } });
+    fireEvent.click(controls.getByRole("button", { name: "Search" }));
+    await screen.findByText("No matching cached messages.");
+    expect(searches).toHaveLength(1);
+
+    fireEvent.click(toggle);
+    // A local inbox read or another Studio window can populate the cache without a list update.
+    savedText = "latest cached text";
+    fireEvent.click(inboxRow);
+    await screen.findByText(savedText);
+    fireEvent.click(toggle);
+
+    const results = within(screen.getByRole("region", { name: "Search results" }));
+    await results.findByRole("button", { name: /Quarterly report/ });
+    expect(query).toHaveProperty("value", savedText);
+    expect(document.activeElement).toBe(query);
+    expect(searches).toEqual([
+      { kind: "search", account: "fixture", query: savedText, offset: 0 },
+      { kind: "search", account: "fixture", query: savedText, offset: 0 },
+    ]);
+  } finally {
+    view.unmount();
+    navigation.remove();
+  }
+});
