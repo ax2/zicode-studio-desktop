@@ -5,6 +5,30 @@ import { Blog, type Invoke, type Site } from "./index";
 
 afterEach(cleanup);
 
+it.each(["astro", "hugo"] as const)("keeps %s article metadata, Git changes and deployments distinct", async framework => {
+  setLocale("en");
+  const site: Site = {
+    root: "C:/fixture/blog", framework, paths: ["article.md", "other.md"],
+    catalog: {
+      "article.md": { title: "Article", categories: [], tags: [], draft: true, pinned: true, offline: true, recommended: true },
+      "other.md": { title: "Other article", categories: [], tags: [] },
+    },
+    changedPaths: ["article.md"], localCommitPaths: ["article.md"], upstreamChangedPaths: ["article.md"],
+    pendingPush: false, homepagePicks: false,
+  };
+  const view = render(<Blog invoke={vi.fn(async () => site) as Invoke} />);
+  const row = (await view.findByRole("button", { name: "Article" })).closest("li");
+  if (!row) throw Error("Missing article row");
+  expect(within(row).getAllByRole("img").map(icon => icon.getAttribute("aria-label"))).toEqual([
+    "Draft article", "Local article changes", "Local article commits awaiting push", "Article changed in last fetched upstream",
+    "Pinned article", "Recommended article", "Article marked offline in source", "Article deployment unknown",
+  ]);
+  const other = view.getByRole("button", { name: "Other article" }).closest("li");
+  if (!other) throw Error("Missing second article row");
+  expect(within(other).getAllByRole("img").map(icon => icon.getAttribute("aria-label"))).toEqual(["Article deployment unknown"]);
+});
+
+
 it.each(["astro", "hugo"] as const)("guides site selection and preserves the current site when the selected %s directory is invalid", async framework => {
   setLocale("en");
   const site: Site = {

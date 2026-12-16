@@ -47,6 +47,10 @@ fn listing(root: Option<&Path>) -> Result<Value, String> {
     let paths = site::list(root)?;
     let state = git::status(root);
     let catalog = catalog::summaries(root, layout, &paths);
+    let tracking = state
+        .as_ref()
+        .ok()
+        .and_then(|_| git::tracking_changes(root, layout));
     Ok(json!({
         "root": crate::process_command::working_directory(root),
         "paths": paths,
@@ -58,6 +62,8 @@ fn listing(root: Option<&Path>) -> Result<Value, String> {
         "homepagePicks": site::resolve(root, "@homepagePicks", false).is_ok(),
         "changedPaths": state.as_ref().map(|s| &s.changed).cloned().unwrap_or_default(),
         "pendingPush": state.as_ref().is_ok_and(|s| s.pending),
+        "localCommitPaths": tracking.as_ref().map(|(local, _)| local),
+        "upstreamChangedPaths": tracking.as_ref().map(|(_, upstream)| upstream),
         "gitAvailable": state.is_ok()
     }))
 }

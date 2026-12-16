@@ -21,7 +21,9 @@ export type Site = {
   paths: string[];
   framework?: Framework;
   collection?: string;
-  catalog?: Record<string, { title: string; categories: string[]; tags: string[] }>;
+  catalog?: Record<string, ArticleSummary>;
+  localCommitPaths?: string[] | null;
+  upstreamChangedPaths?: string[] | null;
   defaultHomepage?: DefaultHomepage;
   localPublishing?: boolean;
   homepagePicks: boolean;
@@ -29,6 +31,17 @@ export type Site = {
   pendingPush: boolean;
   gitAvailable?: boolean;
 };
+type ArticleSummary = {
+  title: string;
+  categories: string[];
+  tags: string[];
+  urlSlug?: string | null;
+  draft?: boolean;
+  pinned?: boolean;
+  recommended?: boolean;
+  offline?: boolean;
+};
+
 type Request = {
   action: string;
   site?: string;
@@ -78,6 +91,32 @@ function terms(s: string) {
 }
 function normalizeSearch(value: string) {
   return value.normalize("NFKC").toLocaleLowerCase();
+}
+
+function ArticleStatusIcons({
+  summary, workingChange, localCommit, upstreamChange, recommended,
+}: {
+  summary?: ArticleSummary;
+  workingChange: boolean;
+  localCommit: boolean;
+  upstreamChange: boolean;
+  recommended: boolean;
+}) {
+  const states = [
+    ["▤", "Draft article", summary?.draft],
+    ["✎", "Local article changes", workingChange],
+    ["↑", "Local article commits awaiting push", localCommit],
+    ["↓", "Article changed in last fetched upstream", upstreamChange],
+    ["◆", "Pinned article", summary?.pinned],
+    ["★", "Recommended article", recommended || summary?.recommended],
+    ["⊘", "Article marked offline in source", summary?.offline],
+    ["?", "Article deployment unknown", true],
+  ] as const;
+  return <span className="blog-article-statuses">
+    {states.map(([icon, label, active]) => active && (
+      <span key={label} role="img" aria-label={t(label)} title={t(label)}>{icon}</span>
+    ))}
+  </span>;
 }
 
 export function Blog({ invoke }: { invoke: Invoke }) {
@@ -261,7 +300,11 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   const article = edit?.article;
   const root = site?.root ?? "";
   const registerBuild = useCallback((id: string | null, active: boolean) => setBuiltSite({ root, id, active }), [root]);
-  const recommended = !!(picks && edit && homepagePicks(picks).slugs.includes(edit.urlSlug));
+  const homes = useMemo(() => new Set(picks ? homepagePicks(picks).slugs : []), [picks]);
+  const workingChanges = useMemo(() => new Set(site?.changedPaths), [site?.changedPaths]);
+  const localCommits = useMemo(() => new Set(site?.localCommitPaths), [site?.localCommitPaths]);
+  const upstreamChanges = useMemo(() => new Set(site?.upstreamChangedPaths), [site?.upstreamChangedPaths]);
+  const recommended = !!(edit && homes.has(edit.urlSlug));
   return (
     <section className="blog-workspace" aria-label={t("Blog")}>
       <header>
@@ -377,6 +420,13 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                   >
                     {site.catalog?.[path]?.title || path}
                   </button>
+                  <ArticleStatusIcons
+                    summary={site.catalog?.[path]}
+                    workingChange={workingChanges.has(path) || (dirty && edit?.path === path)}
+                    localCommit={localCommits.has(path)}
+                    upstreamChange={upstreamChanges.has(path)}
+                    recommended={homes.has(site.catalog?.[path]?.urlSlug ?? path.replace(/\.mdx?$/i, ""))}
+                  />
                 </li>
               ))}
             </ul>
