@@ -190,8 +190,9 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     recentClear.store === accessStore && recentClear.revision === access.state.revision;
   const canOrderFavorites = effectiveView === "favorites" && !(fileToolsOnly && (fileName || fileNames));
   const directory = useRef<HTMLDivElement>(null);
+  const includeViewOperations = Boolean(openViewOperation) && !fileToolsOnly && !directoryToolsOnly;
   const searchOptions = useMemo(() => ({ query,
-    ...(openViewOperation && !fileToolsOnly && !directoryToolsOnly ? { includeViewOperations: true } : {}),
+    ...(includeViewOperations ? { includeViewOperations: true } : {}),
     ...(fileToolsOnly ? { resourceOnly: true } : {}),
     ...(directoryToolsOnly ? { directoryOnly: true } : {}),
     ...(fileToolsOnly && fileName ? { fileName } : {}),
@@ -201,7 +202,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     ...(availability ? { availability } : {}),
     ...(category ? { categoryId: category } : {}),
     ...(effectiveView !== "all" ? { view: effectiveView, workspaceId: scope.workspaceId } : {}),
-  }), [query, openViewOperation, fileToolsOnly, directoryToolsOnly, fileName, selectedFileCount, fileNames, source,
+  }), [query, includeViewOperations, fileToolsOnly, directoryToolsOnly, fileName, selectedFileCount, fileNames, source,
     availability, category, effectiveView, scope.workspaceId]);
   const searchInput = useRef<HTMLInputElement>(null);
   const returnPosition = useRef<{
