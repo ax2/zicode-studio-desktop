@@ -14,7 +14,8 @@ fn migrate(db: &Transaction<'_>) -> rusqlite::Result<()> {
             singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
             auto_download_message_body INTEGER NOT NULL CHECK(auto_download_message_body IN (0, 1)),
             page_size INTEGER NOT NULL DEFAULT 20 CHECK(page_size IN (10, 20, 30)),
-            show_message_snippet INTEGER NOT NULL DEFAULT 1 CHECK(show_message_snippet IN (0, 1))
+            show_message_snippet INTEGER NOT NULL DEFAULT 1 CHECK(show_message_snippet IN (0, 1)),
+            folder_refresh_minutes INTEGER CHECK(folder_refresh_minutes IN (0, 1, 5, 15))
         );",
     )?;
     let mut query = db.prepare("PRAGMA table_info(mail_preferences)")?;
@@ -35,6 +36,15 @@ fn migrate(db: &Transaction<'_>) -> rusqlite::Result<()> {
         db.execute_batch(
             "ALTER TABLE mail_preferences ADD COLUMN
             show_message_snippet INTEGER NOT NULL DEFAULT 1 CHECK(show_message_snippet IN (0, 1));",
+        )?;
+    }
+    if !columns
+        .iter()
+        .any(|column| column == "folder_refresh_minutes")
+    {
+        db.execute_batch(
+            "ALTER TABLE mail_preferences ADD COLUMN
+            folder_refresh_minutes INTEGER CHECK(folder_refresh_minutes IN (0, 1, 5, 15));",
         )?;
     }
     Ok(())
@@ -98,4 +108,94 @@ pub(super) fn write(
     ).map_err(|_| "mail_storage")?;
     tx.commit().map_err(|_| "mail_storage")?;
     Ok(value)
+}
+
+pub(super) fn read_folder_refresh(
+    db: &mut Connection,
+    legacy_minutes: Option<u8>,
+) -> Result<Value, String> {
+    if let Some(minutes) = legacy_minutes {
+        return store_folder_refresh(db, minutes, true);
+    }
+    let tx = transaction(db).map_err(|_| "mail_storage")?;
+    let minutes = tx
+        .query_row(
+            "SELECT folder_refresh_minutes FROM mail_preferences WHERE singleton = 1",
+            [],
+            |row| row.get::<_, Option<u8>>(0),
+        )
+        .optional()
+        .map_err(|_| "mail_storage")?
+        .flatten();
+    tx.commit().map_err(|_| "mail_storage")?;
+    Ok(json!({ "minutes": minutes.unwrap_or(5) }))
+}
+
+pub(super) fn store_folder_refresh(
+    db: &mut Connection,
+    minutes: u8,
+    migrate_only: bool,
+) -> Result<Value, String> {
+    if !matches!(minutes, 0 | 1 | 5 | 15) {
+        return Err("mail_invalid".into());
+    }
+    let tx = transaction(db).map_err(|_| "mail_storage")?;
+    let stored: u8 = tx.query_row(
+        "INSERT INTO mail_preferences(singleton, auto_download_message_body, folder_refresh_minutes)
+         VALUES(1, 1, ?1)
+         ON CONFLICT(singleton) DO UPDATE SET folder_refresh_minutes =
+            CASE WHEN ?2 THEN COALESCE(folder_refresh_minutes, excluded.folder_refresh_minutes)
+                 ELSE excluded.folder_refresh_minutes END
+         RETURNING folder_refresh_minutes",
+        params![minutes, migrate_only],
+        |row| row.get(0),
+    ).map_err(|_| "mail_storage")?;
+    tx.commit().map_err(|_| "mail_storage")?;
+    Ok(json!({ "minutes": stored }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_refresh_persists_and_does_not_replace_other_preferences() {
+        let mut db = Connection::open_in_memory().unwrap();
+        assert_eq!(
+            read_folder_refresh(&mut db, None).unwrap(),
+            json!({ "minutes": 5 })
+        );
+        let original = write(&mut db, Some(false), Some(json!(30)), Some(false)).unwrap();
+        assert_eq!(
+            read_folder_refresh(&mut db, Some(0)).unwrap(),
+            json!({ "minutes": 0 })
+        );
+        assert_eq!(
+            read_folder_refresh(&mut db, None).unwrap(),
+            json!({ "minutes": 0 })
+        );
+        assert_eq!(
+            read_folder_refresh(&mut db, Some(15)).unwrap(),
+            json!({ "minutes": 0 })
+        );
+        assert_eq!(
+            store_folder_refresh(&mut db, 15, false).unwrap(),
+            json!({ "minutes": 15 })
+        );
+        assert_eq!(
+            store_folder_refresh(&mut db, 2, false).unwrap_err(),
+            "mail_invalid"
+        );
+        assert_eq!(
+            read_folder_refresh(&mut db, None).unwrap(),
+            json!({ "minutes": 15 })
+        );
+        assert_eq!(read(&mut db).unwrap(), original);
+        let updated = write(&mut db, None, Some(json!(10)), Some(true)).unwrap();
+        assert_eq!(read(&mut db).unwrap(), updated);
+        assert_eq!(
+            read_folder_refresh(&mut db, None).unwrap(),
+            json!({ "minutes": 15 })
+        );
+    }
 }
