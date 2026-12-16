@@ -114,7 +114,7 @@ fn dispatch(
     root: &Path,
     owner: String,
 ) -> Result<Value, String> {
-    let mut store = Store::open(&root)?;
+    let mut store = Store::open(root)?;
     let state = store.state(&owner)?;
     match request {
         Request::Export {
