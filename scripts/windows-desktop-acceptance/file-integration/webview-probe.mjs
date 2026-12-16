@@ -145,8 +145,8 @@ const result = await inspect(debuggerUrl, hostUrl, matches, async (phase, input,
         // Selecting a note opens Preview. Verify the saved Markdown in Edit mode.
         const edit = await until(() => document.querySelector("button.notes-edit-tab"), "The active note had no Edit action");
         edit.click();
-        await until(() => document.querySelector("textarea.notes-content-input")?.value.trimEnd() === expected,
-          "Reloaded note did not contain the exact fixture body");
+        await until(() => document.querySelector("textarea.notes-content-input")?.value === expected,
+          `Reloaded fixture ${title} did not contain the exact source body`);
       };
       await checkBody(input.previousTitle, input.previousBody);
       await checkBody(input.appendTitle, input.appendBody);
