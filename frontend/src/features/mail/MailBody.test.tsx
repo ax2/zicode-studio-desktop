@@ -82,6 +82,22 @@ it("only requests the opted-in account's bounded external images and discards re
   expect(screen.queryByRole("img")).toBeNull();
 });
 
+it("does not spend the external image budget on sender markup discarded by the reader", async () => {
+  const visibleUrl = "https://media.invalid/visible";
+  const hidden = Array.from({ length: 4 }, (_, index) =>
+    `<button><img src="https://media.invalid/ignored-${index}" alt="Ignored sender image"></button>`
+  ).join("");
+  const invoke = vi.fn(async () => [{ url: visibleUrl, src: gif }]);
+  render(<MailImageContext.Provider value={{ accounts: [{ id: "one", remoteImages: true }], invoke: invoke as Invoke }}>
+    <MailBody account="one" text="Message" html={`${hidden}<p><img src="${visibleUrl}" alt="Delivery chart"></p>`} />
+  </MailImageContext.Provider>);
+
+  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+  expect(invoke).toHaveBeenCalledWith({ kind: "fetchRemoteImages", account: "one", urls: [visibleUrl] });
+  expect((await screen.findByRole("img", { name: "Delivery chart" })).getAttribute("src")).toBe(gif);
+  expect(screen.queryByText("Ignored sender image")).toBeNull();
+});
+
 it("prefetches the one current neighbor once and retires the prior selection", async () => {
   vi.useFakeTimers();
   const latest = vi.fn(async (_current: () => boolean) => {});

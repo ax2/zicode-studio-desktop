@@ -4,6 +4,7 @@ import { allowedImageData, type InlineMailImage, inlineImageId, maxRemoteImages,
 
 const formatting = new Set("p div span br hr b strong i em u s small sub sup h1 h2 h3 h4 h5 h6 ul ol li blockquote pre code table thead tbody tfoot tr th td".split(" "));
 const skip = new Set("script style template head title noscript iframe object embed form input button select textarea audio video source link meta base".split(" "));
+const remoteImageExclusions = [...skip, "svg", "math"].join(",");
 
 function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], remote: Map<string, string> | undefined): ReactNode {
   const local = new Map(inline.map(image => [image.cid.toLowerCase(), image.src]));
@@ -73,7 +74,7 @@ export function MailBody({ text, html, inlineImages = noInlineImages, account }:
     const urls = new Set<string>();
     for (const element of template?.content.querySelectorAll("img[src]") ?? []) {
       if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" ||
-          element.closest("script,style,template,head,noscript,iframe,object,embed,form,audio,video,svg,math")) continue;
+          element.closest(remoteImageExclusions)) continue;
       const url = remoteImageUrl(element.getAttribute("src")?.trim() ?? "");
       if (url) urls.add(url);
       if (urls.size === maxRemoteImages) break;
