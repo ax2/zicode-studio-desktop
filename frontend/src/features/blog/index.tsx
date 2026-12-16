@@ -13,6 +13,7 @@ import {
 } from "./article";
 import { BlogDraftPreview } from "./BlogDraftPreview";
 import { BlogMarkdownEditor } from "./BlogMarkdownEditor";
+import { BlogSitePreview } from "./BlogSitePreview";
 import { type BlogEdit as Edit, readBlogDraft, writeBlogDraft } from "./blogDraftRecovery";
 import { LocalSiteBuild } from "./LocalSiteBuild";
 import { LocalSitePublish } from "./LocalSitePublish";
@@ -54,6 +55,7 @@ type Request = {
   expected?: string | null;
   confirmationId?: string;
   buildId?: string;
+  previewDraft?: boolean;
   publicationId?: number;
   paths?: string[];
   owners?: string[];
@@ -146,7 +148,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   const [status, setStatus] = useState("");
   const [pullDivergence, setPullDivergence] = useState<PullDivergence | null>(null);
   const [busy, setBusy] = useState(false);
-  const [builtSite, setBuiltSite] = useState<{ root: string; id: string | null; active: boolean } | null>(null);
+  const [builtSite, setBuiltSite] = useState<{ root: string; id: string | null; previewId: string | null; active: boolean } | null>(null);
   const lock = useRef(false);
 
   const run = useCallback(async (work: () => Promise<void>, buildFramework?: Framework, confirmDiscard = false) => {
@@ -326,7 +328,17 @@ export function Blog({ invoke }: { invoke: Invoke }) {
     });
   }, [site, query]);
   const article = edit?.article;
-  const registerBuild = useCallback((id: string | null, active: boolean) => setBuiltSite({ root, id, active }), [root]);
+  const registerBuild = useCallback((id: string | null, active: boolean, previewId: string | null) =>
+    setBuiltSite({ root, id, previewId, active }), [root]);
+  const previewBuildId = builtSite?.root === root ? builtSite.previewId ?? builtSite.id : null;
+  function articleForSitePreview() {
+    if (!edit) throw new Error("Choose an article to preview.");
+    const article = { ...edit.article, category: terms(edit.categories), tags: terms(edit.tags), draft: false };
+    if (edit.original === null && !/^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(article.slug))
+      throw new Error("Use a filename-safe slug");
+    const path = edit.original === null ? `${article.slug}.md` : edit.path;
+    return { path, text: writeArticle(edit.original, path, article, framework), expected: edit.original };
+  }
   const homes = useMemo(() => new Set(picks ? homepagePicks(picks).slugs : []), [picks]);
   const workingChanges = useMemo(() => new Set(site?.changedPaths), [site?.changedPaths]);
   const localCommits = useMemo(() => new Set(site?.localCommitPaths), [site?.localCommitPaths]);
@@ -386,6 +398,14 @@ export function Blog({ invoke }: { invoke: Invoke }) {
           >
             {t("Markdown preview")}
           </button>
+        )}
+        {root && site?.localPublishing && (
+          <BlogSitePreview
+            key={root + ":" + (previewBuildId ?? "")}
+            site={root}
+            buildId={previewBuildId}
+            invoke={invoke}
+          />
         )}
       </header>
       <details className="blog-site-details blog-directory-help" open={!root || undefined}>
@@ -487,6 +507,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                             invoke={invoke}
                             run={run}
                             onBuild={registerBuild}
+                            previewDraft={edit && !edit.path.endsWith(".mdx") ? articleForSitePreview : undefined}
                           />
                         )}
                         <LocalSitePublish

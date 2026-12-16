@@ -6,7 +6,7 @@ mod runner;
 #[path = "hugo_build/tests.rs"]
 mod tests;
 
-use super::{astro_build, local_publish, site::Layout};
+use super::{astro_build, local_publish, site::Layout, site_preview::Draft};
 use inputs::Inputs;
 use serde::Serialize;
 use std::{
@@ -29,12 +29,14 @@ struct Workspace {
     pending: Option<Pending>,
     latest: Option<Run>,
     good: Option<Build>,
+    preview: Option<Build>,
 }
 
 struct Pending {
     id: Uuid,
     root: PathBuf,
     plan: Plan,
+    draft: Option<Draft>,
     expires: Instant,
 }
 
@@ -59,6 +61,8 @@ pub(super) struct Review {
     config_name: String,
     files: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    preview_article: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     dependencies: Option<serde_json::Value>,
 }
 
@@ -67,6 +71,7 @@ struct Run {
     root: PathBuf,
     state: &'static str,
     cancel: Option<CancellationToken>,
+    preview_only: bool,
     error: Option<&'static str>,
     diagnostics: String,
 }
@@ -92,6 +97,8 @@ pub(super) struct Status {
     error: Option<&'static str>,
     diagnostics: String,
     build_id: Option<String>,
+    preview_build_id: Option<String>,
+    preview_only: bool,
     files: Option<usize>,
 }
 
@@ -110,6 +117,7 @@ pub(super) fn prepare(
     owner: &str,
     root: &Path,
     engine: Option<PathBuf>,
+    draft: Option<Draft>,
 ) -> Result<Option<Review>, String> {
     ready_hugo(root)?;
     clear_pending(owner)?;
@@ -122,13 +130,14 @@ pub(super) fn prepare(
     let engine = fs::canonicalize(engine).map_err(|_| "blog_build_engine_unverified")?;
     let inputs = Inputs::inspect(root)?;
     drop(runner::engine_bytes(&engine)?);
-    prepare_plan(owner, root, Plan::Hugo { engine, inputs }).map(Some)
+    prepare_plan(owner, root, Plan::Hugo { engine, inputs }, draft).map(Some)
 }
 
 pub(super) fn prepare_astro(
     owner: &str,
     root: &Path,
     selected_tools: Option<PathBuf>,
+    draft: Option<Draft>,
 ) -> Result<Option<Review>, String> {
     astro_build::ensure_layout(root)?;
     clear_pending(owner)?;
@@ -137,7 +146,7 @@ pub(super) fn prepare_astro(
     };
     let inputs = astro_build::Inputs::inspect(root)?;
     let tools = astro_build::Toolchain::inspect(&selected_tools, root)?;
-    prepare_plan(owner, root, Plan::Astro { inputs, tools }).map(Some)
+    prepare_plan(owner, root, Plan::Astro { inputs, tools }, draft).map(Some)
 }
 
 fn clear_pending(owner: &str) -> Result<(), String> {
@@ -154,7 +163,12 @@ fn clear_pending(owner: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn prepare_plan(owner: &str, root: &Path, plan: Plan) -> Result<Review, String> {
+fn prepare_plan(
+    owner: &str,
+    root: &Path,
+    plan: Plan,
+    draft: Option<Draft>,
+) -> Result<Review, String> {
     let id = Uuid::new_v4();
     let (engine, executable, config_name, files, dependencies) = match &plan {
         Plan::Hugo { engine, inputs } => (
@@ -179,12 +193,14 @@ fn prepare_plan(owner: &str, root: &Path, plan: Plan) -> Result<Review, String> 
         source: crate::process_command::working_directory(root),
         config_name,
         files,
+        preview_article: draft.as_ref().map(|article| article.relative().to_owned()),
         dependencies,
     };
     workspaces()?.entry(owner.into()).or_default().pending = Some(Pending {
         id,
         root: root.to_owned(),
         plan,
+        draft,
         expires: Instant::now() + EXPIRES_AFTER,
     });
     Ok(review)
@@ -220,13 +236,21 @@ pub(super) fn start(owner: &str, root: &Path, id: &str, storage: &Path) -> Resul
     {
         return Err("blog_build_busy".into());
     }
-    let Pending { id, root, plan, .. } = take(current, root, id)?;
+    let Pending {
+        id,
+        root,
+        plan,
+        draft,
+        ..
+    } = take(current, root, id)?;
+    let preview_only = draft.is_some();
     let cancel = CancellationToken::new();
     current.latest = Some(Run {
         id,
         root: root.clone(),
         state: "running",
         cancel: Some(cancel.clone()),
+        preview_only,
         error: None,
         diagnostics: String::new(),
     });
@@ -236,10 +260,10 @@ pub(super) fn start(owner: &str, root: &Path, id: &str, storage: &Path) -> Resul
     runtime.spawn(async move {
         let result = match plan {
             Plan::Hugo { engine, inputs } => {
-                runner::run(storage, root.clone(), engine, inputs, cancel.clone()).await
+                runner::run(storage, root.clone(), engine, inputs, draft, cancel.clone()).await
             }
             Plan::Astro { tools, inputs } => {
-                astro_build::run(storage, root.clone(), inputs, tools, cancel.clone()).await
+                astro_build::run(storage, root.clone(), inputs, tools, draft, cancel.clone()).await
             }
         };
         let Ok(mut states) = workspaces() else { return };
@@ -258,7 +282,13 @@ pub(super) fn start(owner: &str, root: &Path, id: &str, storage: &Path) -> Resul
             Ok(output) => {
                 active.state = "completed";
                 active.diagnostics = output.diagnostics.clone();
-                current.good = Some(Build { id, root, output });
+                let build = Build { id, root, output };
+                if preview_only {
+                    current.preview = Some(build);
+                } else {
+                    current.good = Some(build);
+                    current.preview = None;
+                }
             }
             Err((error, diagnostics)) => {
                 active.state = if error == runner::CANCELLED {
@@ -313,6 +343,12 @@ impl Workspace {
             error: run.and_then(|run| run.error),
             diagnostics: run.map_or_else(String::new, |run| run.diagnostics.clone()),
             build_id: good.map(|build| build.id.to_string()),
+            preview_build_id: self
+                .preview
+                .as_ref()
+                .filter(|build| matches_site(&build.root, root))
+                .map(|build| build.id.to_string()),
+            preview_only: run.is_some_and(|run| run.preview_only),
             files: good.map(|build| build.output.files),
         }
     }
@@ -338,6 +374,25 @@ pub(super) fn output(owner: &str, root: &Path, id: &str) -> Result<Arc<tempfile:
         .get(owner)
         .and_then(|workspace| workspace.good.as_ref())
         .filter(|build| build.id == id && build.root == root)
+        .map(|build| build.output.directory.clone())
+        .ok_or_else(|| REQUEST_CHANGED.into())
+}
+
+pub(super) fn preview_output(
+    owner: &str,
+    root: &Path,
+    id: &str,
+) -> Result<Arc<tempfile::TempDir>, String> {
+    let id = Uuid::parse_str(id).map_err(|_| REQUEST_CHANGED)?;
+    workspaces()?
+        .get(owner)
+        .and_then(|workspace| {
+            workspace
+                .preview
+                .iter()
+                .chain(workspace.good.iter())
+                .find(|build| build.id == id && build.root == root)
+        })
         .map(|build| build.output.directory.clone())
         .ok_or_else(|| REQUEST_CHANGED.into())
 }

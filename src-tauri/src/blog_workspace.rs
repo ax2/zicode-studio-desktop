@@ -12,6 +12,8 @@ mod local_publish;
 #[cfg(windows)]
 mod publish_history;
 mod site;
+#[cfg(windows)]
+mod site_preview;
 
 use serde_json::{json, Value};
 use std::{
@@ -94,13 +96,14 @@ pub(crate) async fn blog_workspace(
     expected: Option<String>,
     confirmation_id: Option<String>,
     build_id: Option<String>,
+    preview_draft: Option<bool>,
     publication_id: Option<i64>,
     paths: Option<Vec<String>>,
     owners: Option<Vec<String>>,
     deletions: Option<Vec<String>>,
 ) -> Result<Value, String> {
     #[cfg(not(windows))]
-    let _ = (confirmation_id, build_id, publication_id);
+    let _ = (confirmation_id, build_id, preview_draft, publication_id);
     crate::require_workspace_window(&window)?;
     let config = crate::app_paths::data_root()?.join("blog-workspace.json");
     tauri::async_runtime::spawn_blocking(move || {
@@ -152,6 +155,11 @@ pub(crate) async fn blog_workspace(
         }
         let _guard = OPERATIONS.lock().map_err(|_| "blog_busy")?;
         crate::require_workspace_window(&window)?;
+        #[cfg(windows)]
+        if action == "closeBlogSitePreview" {
+            site_preview::close(window.label(), text.as_deref());
+            return Ok(Value::Null);
+        }
         if action == "choose" {
             let Some(directory) = picked else {
                 return listing(selection(&config)?.as_deref());
@@ -162,6 +170,8 @@ pub(crate) async fn blog_workspace(
                 .map_err(|_| "blog_selection_unavailable")?;
             let bytes = serde_json::to_vec(&selected).map_err(|_| "blog_selection_invalid")?;
             site::replace(&config, &bytes, false)?;
+            #[cfg(windows)]
+            site_preview::detach(window.label());
             return Ok(result);
         }
         let schedule_file = config.with_file_name("blog-schedules.json");
@@ -214,7 +224,22 @@ pub(crate) async fn blog_workspace(
                 let engine = picked
                     .map(|file| file.into_path().map_err(|_| "blog_build_engine_unverified"))
                     .transpose()?;
-                Ok(json!(hugo_build::prepare(window.label(), &root, engine)?))
+                let draft = if preview_draft == Some(true) && engine.is_some() {
+                    Some(site_preview::Draft::inspect(
+                        &root,
+                        path.as_deref(),
+                        text,
+                        expected.as_deref(),
+                    )?)
+                } else {
+                    None
+                };
+                Ok(json!(hugo_build::prepare(
+                    window.label(),
+                    &root,
+                    engine,
+                    draft
+                )?))
             }
             #[cfg(windows)]
             "prepareAstroBuild" => {
@@ -225,10 +250,21 @@ pub(crate) async fn blog_workspace(
                             .map_err(|_| "blog_build_engine_unverified")
                     })
                     .transpose()?;
+                let draft = if preview_draft == Some(true) && tools.is_some() {
+                    Some(site_preview::Draft::inspect(
+                        &root,
+                        path.as_deref(),
+                        text,
+                        expected.as_deref(),
+                    )?)
+                } else {
+                    None
+                };
                 Ok(json!(hugo_build::prepare_astro(
                     window.label(),
                     &root,
-                    tools
+                    tools,
+                    draft
                 )?))
             }
             #[cfg(windows)]
@@ -271,6 +307,23 @@ pub(crate) async fn blog_workspace(
                         parent.as_deref()
                     )?))
                 }
+            }
+            #[cfg(windows)]
+            "openBlogSitePreview" => {
+                let generated = if let Some(id) = build_id.as_deref() {
+                    hugo_build::preview_output(window.label(), &root, id)?
+                } else {
+                    site_preview::snapshot(
+                        &root,
+                        config.parent().ok_or("blog_site_preview_unavailable")?,
+                    )?
+                };
+                let parent = window.url().map_err(|_| "blog_site_preview_unavailable")?;
+                Ok(json!(site_preview::open(
+                    window.label(),
+                    &parent.origin().ascii_serialization(),
+                    generated
+                )?))
             }
             #[cfg(windows)]
             "prepareHistoricalPublish" => {
@@ -384,12 +437,14 @@ pub(crate) async fn blog_workspace(
 
 #[cfg(windows)]
 pub(crate) fn shutdown() {
+    site_preview::shutdown();
     hugo_build::shutdown();
     local_publish::shutdown();
 }
 
 #[cfg(windows)]
 pub(crate) fn detach(window: &str) {
+    site_preview::detach(window);
     hugo_build::detach(window);
     local_publish::detach(window);
 }

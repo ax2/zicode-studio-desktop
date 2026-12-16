@@ -59,6 +59,7 @@ impl Workspace {
         root: &Path,
         engine: &Path,
         review: &Inputs,
+        draft: Option<&crate::blog_workspace::site_preview::Draft>,
         cancel: &CancellationToken,
     ) -> Result<Self, &'static str> {
         let changed = Inputs::inspect(root).map_err(|_| CHANGED)? != *review;
@@ -93,6 +94,9 @@ impl Workspace {
             handles.push(crate::windows_directory::open(directory, false).map_err(|_| DISK)?);
         }
         review.files.copy_pinned(root, &source, checkpoint)?;
+        if let Some(draft) = draft {
+            draft.apply(&source)?;
+        }
         write_new(&source.join("hugo.json"), &review.config)?;
         write_new(&runtime.join("hugo.exe"), &engine)?;
         drop(engine);
@@ -190,11 +194,19 @@ pub(super) async fn run(
     site: PathBuf,
     engine: PathBuf,
     inputs: Inputs,
+    draft: Option<crate::blog_workspace::site_preview::Draft>,
     cancel: CancellationToken,
 ) -> Result<Output, (&'static str, String)> {
     let stage_cancel = cancel.clone();
     let workspace = tokio::task::spawn_blocking(move || {
-        Workspace::stage(&storage, &site, &engine, &inputs, &stage_cancel)
+        Workspace::stage(
+            &storage,
+            &site,
+            &engine,
+            &inputs,
+            draft.as_ref(),
+            &stage_cancel,
+        )
     })
     .await
     .map_err(|_| (DISK, String::new()))?

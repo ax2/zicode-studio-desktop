@@ -11,6 +11,9 @@ const divergencePathLimit = 20;
 export type PullDivergence = { paths: string[] | null; truncated: boolean; message: string };
 
 const messages: Record<string, string> = {
+  blog_site_preview_markdown_only: "Use a Markdown article to build a draft site preview.",
+  blog_site_preview_no_output: "Build the site locally to its default output folder to preview its pages.",
+  blog_site_preview_unavailable: "The site preview is unavailable. Build the site again.",
   blog_build_unsupported_config:
     "Local Hugo builds require a simple JSON or TOML config and site layouts. Themes, modules, additional configs and custom paths use your external build tools.",
   blog_build_engine_unverified: "Choose the official Hugo 0.170.1 Windows x64 executable.",

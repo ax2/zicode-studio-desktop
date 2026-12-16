@@ -96,13 +96,17 @@ async fn real_verified_windows_hugo_build_and_local_publication() {
         .unwrap();
     let owner = "owned-pass";
 
-    let review = prepare(owner, &root, Some(exe.clone())).unwrap().unwrap();
+    let review = prepare(owner, &root, Some(exe.clone()), None)
+        .unwrap()
+        .unwrap();
     assert!(start("another-window", &root, &review.id, &storage).is_err());
     discard(owner, &root, &review.id).unwrap();
     assert!(start(owner, &root, &review.id, &storage).is_err());
     assert_eq!(storage.read_dir().unwrap().count(), 0);
 
-    let review = prepare(owner, &root, Some(exe.clone())).unwrap().unwrap();
+    let review = prepare(owner, &root, Some(exe.clone()), None)
+        .unwrap()
+        .unwrap();
     let running = start(owner, &root, &review.id, &storage).unwrap();
     assert_eq!(running.state, "running");
     assert!(start(owner, &root, &review.id, &storage).is_err());
@@ -145,7 +149,38 @@ async fn real_verified_windows_hugo_build_and_local_publication() {
     assert_eq!(fs::read(&saved).unwrap(), source_bytes);
     assert!(!root.join("public").exists());
 
-    let review = prepare(owner, &root, Some(exe.clone())).unwrap().unwrap();
+    let saved_text = String::from_utf8(source_bytes.clone()).unwrap();
+    let draft = Draft::inspect(
+        &root,
+        Some("entry.md"),
+        Some(saved_text.replace("Owned article body.", "Unsaved Hugo preview proof.")),
+        Some(&saved_text),
+    )
+    .unwrap();
+    let review = prepare(owner, &root, Some(exe.clone()), Some(draft))
+        .unwrap()
+        .unwrap();
+    start(owner, &root, &review.id, &storage).unwrap();
+    let preview = finished(owner, &root).await;
+    assert_eq!(
+        preview.state, "completed",
+        "{:?} {}",
+        preview.error, preview.diagnostics
+    );
+    assert_eq!(preview.build_id.as_deref(), Some(id.as_str()));
+    let preview_id = preview.preview_build_id.unwrap();
+    assert!(output(owner, &root, &preview_id).is_err());
+    let preview = preview_output(owner, &root, &preview_id).unwrap();
+    assert!(
+        fs::read_to_string(preview.path().join("public/blog/entry/index.html"))
+            .unwrap()
+            .contains("Unsaved Hugo preview proof.")
+    );
+    assert_eq!(fs::read(&saved).unwrap(), source_bytes);
+
+    let review = prepare(owner, &root, Some(exe.clone()), None)
+        .unwrap()
+        .unwrap();
     start(owner, &root, &review.id, &storage).unwrap();
     assert!(cancel(owner, &parent, &review.id).is_err());
     let original_site = crate::process_command::working_directory(&root);
@@ -164,7 +199,7 @@ async fn real_verified_windows_hugo_build_and_local_publication() {
     receiver.set_nonblocking(true).unwrap();
     let port = receiver.local_addr().unwrap().port();
     fs::write(root.join("layouts/home.html"), format!(r#"{{{{ with resources.GetRemote "http://localhost:{port}/owned-fixture" }}}}{{{{ .Content }}}}{{{{ end }}}}"#)).unwrap();
-    let review = prepare(owner, &root, Some(exe)).unwrap().unwrap();
+    let review = prepare(owner, &root, Some(exe), None).unwrap().unwrap();
     start(owner, &root, &review.id, &storage).unwrap();
     let failed = finished(owner, &root).await;
     assert_eq!(failed.state, "failed");
@@ -177,4 +212,35 @@ async fn real_verified_windows_hugo_build_and_local_publication() {
     assert_eq!(fs::read(&saved).unwrap(), source_bytes);
     let mut registry = workspaces().unwrap();
     registry.remove(owner);
+}
+
+#[test]
+fn a_preview_build_id_is_never_available_for_publication() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = test_site(temp.path());
+    let preview_id = Uuid::new_v4();
+    let normal_id = Uuid::new_v4();
+    let make_build = |id| Build {
+        id,
+        root: root.clone(),
+        output: Output {
+            directory: Arc::new(tempfile::tempdir().unwrap()),
+            files: 1,
+            diagnostics: String::new(),
+        },
+    };
+    let owner = "preview-build-cannot-publish";
+    workspaces().unwrap().insert(
+        owner.to_owned(),
+        Workspace {
+            good: Some(make_build(normal_id)),
+            preview: Some(make_build(preview_id)),
+            ..Workspace::default()
+        },
+    );
+    assert!(preview_output(owner, &root, &preview_id.to_string()).is_ok());
+    assert!(output(owner, &root, &preview_id.to_string()).is_err());
+    assert!(preview_output("another-owner", &root, &preview_id.to_string()).is_err());
+    assert!(output(owner, &root, &normal_id.to_string()).is_ok());
+    detach(owner);
 }

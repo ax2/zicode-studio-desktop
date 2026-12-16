@@ -28,6 +28,109 @@ it.each(["astro", "hugo"] as const)("keeps %s article metadata, Git changes and 
   expect(within(other).getAllByRole("img").map(icon => icon.getAttribute("aria-label"))).toEqual(["Article deployment unknown"]);
 });
 
+it.each(["astro", "hugo"] as const)("builds a reviewed preview of the unsaved %s article and keeps separate publishing output", async framework => {
+  setLocale("en");
+  const root = "C:/fixture/site";
+  const engine = framework === "astro" ? "Astro" : "Hugo";
+  const source = "---\ntitle: First\nslug: first\npubDate: 2025-01-01\ndate: 2025-01-01\ndraft: true\n---\nOriginal";
+  let building = false;
+  const invoke = vi.fn(async request => {
+    switch (request.action) {
+      case "list":
+        return { root, framework, paths: ["first.md"], localPublishing: true, homepagePicks: false,
+          changedPaths: [], pendingPush: false, defaultHomepage: { path: "index.html", status: "missing" },
+        };
+      case "read": return source;
+      case `${framework}BuildStatus`:
+        return building
+          ? { state: "completed", buildId: "publishable-id", previewBuildId: "preview-id", previewOnly: true }
+          : { state: "idle", buildId: "publishable-id" };
+      case `prepare${engine}Build`:
+        return { id: "review-id", engine, executable: "fixture", source: root, configName: "fixture",
+          files: ["first.md"], previewArticle: "first.md" };
+      case `start${engine}Build`:
+        building = true;
+        return { id: "run", state: "running", buildId: "publishable-id", previewOnly: true };
+      case "openBlogSitePreview": return "http://127.0.0.1:49342/";
+      case "closeBlogSitePreview": return null;
+      case "prepareLocalPublish": return null;
+      default: throw Error("unexpected action");
+    }
+  });
+  const view = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await view.findByRole("button", { name: "first.md" }));
+  const draft = (await view.findByRole("textbox", { name: "Markdown text" })) as HTMLTextAreaElement;
+  fireEvent.change(draft, { target: { value: "Unsaved article body" } });
+  fireEvent.click(view.getByText("Site details"));
+  fireEvent.click(view.getByRole("button", { name: "Review current article for site preview" }));
+  const confirm = await view.findByRole("button", { name: "Confirm preview build" });
+  const prepare = invoke.mock.calls.find(([request]) => request.action === `prepare${engine}Build`)?.[0];
+  expect(prepare).toMatchObject({ path: "first.md", expected: source, previewDraft: true });
+  expect(prepare?.text).toContain("draft: false");
+  expect(prepare?.text).toContain("Unsaved article body");
+  expect(invoke.mock.calls.some(([request]) => request.action === `start${engine}Build`)).toBe(false);
+  fireEvent.click(confirm);
+  await view.findByText("Site preview build is ready");
+  expect(invoke).toHaveBeenCalledWith({ action: `start${engine}Build`, site: root, confirmationId: "review-id" });
+  fireEvent.click(view.getByRole("button", { name: "Site preview" }));
+  await view.findByTitle("Site preview");
+  expect(invoke).toHaveBeenCalledWith({ action: "openBlogSitePreview", site: root, buildId: "preview-id" });
+  fireEvent.click(view.getByRole("button", { name: "Return to article editor" }));
+  expect(draft.value).toBe("Unsaved article body");
+  expect(invoke.mock.calls.some(([request]) => ["save", "prepareLocalPublish", "confirmLocalPublish"].includes(request.action))).toBe(false);
+});
+
+
+it.each(["astro", "hugo"] as const)("previews the %s site separately and restores the article draft", async framework => {
+  setLocale("en");
+  const url = "http://127.0.0.1:49342/";
+  const root = "C:/fixture/site";
+  const site: Site = {
+    root, framework, paths: ["first.md"], localPublishing: true,
+    homepagePicks: false, changedPaths: [], pendingPush: false,
+  };
+  const invoke = vi.fn(async (request) => {
+    switch (request.action) {
+      case "list": return site;
+      case "read": return "---\ntitle: First\n---\nOriginal";
+      case "openBlogSitePreview": return url;
+      case "closeBlogSitePreview": return null;
+      default: throw Error("unexpected action");
+    }
+  });
+  const view = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await view.findByRole("button", { name: "first.md" }));
+  const draft = (await view.findByRole("textbox", { name: "Markdown text" })) as HTMLTextAreaElement;
+  fireEvent.change(draft, { target: { value: "Unpublished edit" } });
+  fireEvent.click(view.getByRole("button", { name: "Site preview" }));
+  const iframe = await view.findByTitle("Site preview");
+  expect(iframe.getAttribute("src")).toBe(url);
+  expect(iframe.getAttribute("sandbox")).toBe("allow-same-origin");
+  expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
+  expect(invoke).toHaveBeenCalledWith({ action: "openBlogSitePreview", site: root, buildId: undefined });
+  fireEvent.click(view.getByRole("button", { name: "Return to article editor" }));
+  expect(view.queryByTitle("Site preview")).toBeNull();
+  expect(draft.value).toBe("Unpublished edit");
+  expect(invoke).toHaveBeenCalledWith({ action: "closeBlogSitePreview", text: url });
+  expect(invoke.mock.calls.map(([request]) => request.action)).not.toContain("confirmLocalPublish");
+});
+
+it("leaves the article visible when site preview fails or returns an unrelated location", async () => {
+  setLocale("en");
+  const invoke = vi.fn(async request => {
+    if (request.action === "list") return {
+      root: "C:/fixture/site", paths: [], localPublishing: true,
+      homepagePicks: false, changedPaths: [], pendingPush: false,
+    };
+    if (request.action === "openBlogSitePreview") return "https://unrelated.example/";
+    throw Error("unexpected action");
+  });
+  const view = render(<Blog invoke={invoke as Invoke} />);
+  fireEvent.click(await view.findByRole("button", { name: "Site preview" }));
+  expect((await view.findByRole("alert")).textContent).toContain("The site preview is unavailable");
+  expect(view.queryByTitle("Site preview")).toBeNull();
+});
+
 
 it.each(["astro", "hugo"] as const)("guides site selection and preserves the current site when the selected %s directory is invalid", async framework => {
   setLocale("en");
