@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/dom";
 import { setupWindowChrome } from "./window-chrome.js";
@@ -15,6 +16,11 @@ it("shares controls outside the changing page content and calls only the owning 
   close.click(); await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('desktop_window_control', { action: 'close' }));
   document.body.dataset.activePlugin = 'com.zicode.notes'; expect(close.isConnected).toBe(true);
 });
+it("keeps the native caption drag region outside the reserved slot and every window control", () => {
+  const styles = readFileSync("public/native/workspace/window-chrome.css", "utf8");
+  expect(styles).toMatch(/\.window-controls-slot\s*\{[^}]*-webkit-app-region:\s*no-drag;/);
+  expect(styles).toMatch(/\.window-controls\s*\{[^}]*-webkit-app-region:\s*no-drag;/);
+});
 it("keeps drag gestures out of tool buttons and tab content", () => {
   const h = setup(); h.invoke.mockClear();
   const press = (selector, button = 0) => document.querySelector(selector).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button, detail: 1 }));
@@ -23,9 +29,11 @@ it("keeps drag gestures out of tool buttons and tab content", () => {
   press('.browser-tab-strip', 2);
   expect(h.invoke).not.toHaveBeenCalled();
   expect(document.querySelector('#page-header-actions').previousElementSibling.matches('.window-drag-handle')).toBe(true);
+  press('.session-header');
   press('.window-drag-handle');
   press('.browser-tab-strip');
   expect(h.invoke.mock.calls).toEqual([
+    ['desktop_window_control', { action: 'drag' }],
     ['desktop_window_control', { action: 'drag' }],
     ['desktop_window_control', { action: 'drag' }],
   ]);
