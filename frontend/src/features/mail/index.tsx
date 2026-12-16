@@ -1,4 +1,5 @@
 import { MailActionIcon } from "./MailActionIcon";
+import { readFolderRefreshInterval, saveFolderRefreshInterval } from "./mailbox-refresh";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { MailReadingLayout } from "./MailInboxLayout";
@@ -43,8 +44,8 @@ function localMailError(reason: unknown) {
   return t(code ? localMailErrors[code] : "Could not access local mail data.");
 }
 
-export function Mail({invoke,transport,gmailTransport,preferencesTransport,navigationTarget}:{
-  invoke:Invoke;transport?:Invoke;gmailTransport?:Invoke;preferencesTransport?:Invoke;navigationTarget?:HTMLElement;
+export function Mail({invoke,transport,gmailTransport,preferencesTransport,navigationTarget,workspaceActive = true}:{
+  invoke:Invoke;transport?:Invoke;gmailTransport?:Invoke;preferencesTransport?:Invoke;navigationTarget?:HTMLElement;workspaceActive?:boolean;
 }) {
   const [accounts,setAccounts]=useState<MailAccount[]>([]), [account,setAccount]=useState("");
   // Opening a reply can switch the draft account while the same search stays open.
@@ -52,6 +53,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const [view, setView] = useState<"mail" | "accounts" | "settings">("mail");
   const [pane, setPane] = useState<MailPane>("inbox");
   const [readingLayout, setReadingLayout] = useState(readReadingLayout);
+  const [refreshInterval, setRefreshInterval] = useState(readFolderRefreshInterval);
   const searchPane = useRef<HTMLDivElement>(null);
   const focusPane = useRef<MailPane | null>(null);
   const preferences = useMailPreferences(preferencesTransport);
@@ -459,6 +461,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     : alibaba ? passwordOwner === account && !alibabaAuthorization?.readRejected : undefined;
   const inWorkspace = navigationTarget !== undefined;
   const showInbox = !inWorkspace || pane === "inbox";
+  const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? refreshInterval : undefined;
   return <section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
     <header className="ui-toolbar mail-header">
       <h2>{t("Mail")}</h2>
@@ -494,7 +497,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       connectionRevision={id => connectionRevisions.get(id) ?? 0} feedback={accountFeedback}
       busy={accountSwitchBlocked} addingBlocked={busy || mailBusy} onOpen={openManagedMailbox} onAdd={addManagedAccount} onAction={manageAccount}
     />}
-    {view === "settings" && <MailSettings preferences={preferences} />}
+    {view === "settings" && <MailSettings preferences={preferences} folderRefresh={inWorkspace ? {
+      value: refreshInterval, change: value => { setRefreshInterval(value); saveFolderRefreshInterval(value); },
+    } : undefined} />}
     <div className="mail-workspace-body" hidden={view !== "mail"} ref={mailBody}>
     <div className="mail-workspace-search" ref={searchPane} hidden={inWorkspace && pane !== "search"}>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
@@ -517,11 +522,11 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       }}>
     {!alibaba&&!gmail&&<p>{t("Local drafts only. No mailbox is connected.")}</p>}
     {!preferences.initializing&&gmail&&owner&&<GmailInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} address={owner.address} label={directory.current} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
-      readingLayout={readingLayout} onOpenFolder={openInbox}
+      readingLayout={readingLayout} onOpenFolder={openInbox} folderRefreshInterval={folderRefreshInterval}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked} {...preferences.inbox}/>}
     {!preferences.initializing&&alibaba&&<AlibabaInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
-      readingLayout={readingLayout} onOpenFolder={openInbox}
+      readingLayout={readingLayout} onOpenFolder={openInbox} folderRefreshInterval={folderRefreshInterval}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       onConfigured={reportAlibabaCredential} readRejected={alibabaAuthorization?.readRejected} onReadRejection={reportAlibabaReadRejection}
       onReply={openReply} draftBusy={draftBlocked} {...preferences.inbox}/>}
@@ -588,8 +593,9 @@ export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Inv
   let root:Root|null=null;
   let mount:HTMLElement|null=null;
   let navigationTarget:HTMLElement|undefined;
+  let active = false;
   function render() {
-    const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget}/>;
+    const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} workspaceActive={active}/>;
     const workspace = batch?.workspace();
     root?.render(workspace && batch ? <MailAttachmentBatch key={workspace} invoke={batch.invoke}>{mail}</MailAttachmentBatch> : mail);
   }
@@ -600,11 +606,12 @@ export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Inv
       if (navigationTarget.parentElement !== el) el.append(navigationTarget);
     },
     renderContent(el:HTMLElement){
+      active = true;
       if(!mount){mount=document.createElement("div");mount.className="plugin-app-mount";root=createRoot(mount)}
       if(mount.parentNode!==el)el.append(mount);
       render();
     },
-    deactivate(){},destroy(){root?.unmount();root=null;mount?.remove();mount=null;navigationTarget?.remove();navigationTarget=undefined},
+    deactivate(){active = false;render()},destroy(){active = false;root?.unmount();root=null;mount?.remove();mount=null;navigationTarget?.remove();navigationTarget=undefined},
     handlesCommand(id:string){return id==="mail.open"},executeCommand(){},async refresh(){},async setTarget(){render()}
   };
 }
