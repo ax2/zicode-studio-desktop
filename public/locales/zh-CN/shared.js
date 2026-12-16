@@ -7,7 +7,7 @@ export default {
   "Local commits": "本地领先",
   "Branches diverged": "分支已分叉",
   "Could not check GitHub. Will retry at the next interval.": "GitHub 检查失败，将在下个周期重试。",
-  "Fast-forward and remind me to push": "快进并提醒手动推送",
+  "Fast-forward and remind me to review and push manually": "快进并提醒审核后手动推送",
   "Review changes before pushing": "请审核本地提交后手动推送",
   "Fast-forward clean workspace": "工作区干净时快进",
   "Check changes": "获取远端差异",

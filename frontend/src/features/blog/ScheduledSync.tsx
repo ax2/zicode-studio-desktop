@@ -90,7 +90,7 @@ export function ScheduledSync({
           <option value="off">{t("Off")}</option>
           <option value="check">{t("Check changes")}</option>
           <option value="pull">{t("Fast-forward clean workspace")}</option>
-          <option value="both">{t("Fast-forward and remind me to push")}</option>
+          <option value="both">{t("Fast-forward and remind me to review and push manually")}</option>
         </select>
       </label>
       <label>

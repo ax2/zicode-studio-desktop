@@ -164,24 +164,37 @@ pub(crate) async fn blog_workspace(
             site::replace(&config, &bytes, false)?;
             return Ok(result);
         }
-        let schedule_file=config.with_file_name("blog-schedules.json");
-        if action=="listSchedules" {
-            return Ok(json!(schedules(&schedule_file)?.into_iter().map(|(root,settings)|json!({
-                "root":crate::process_command::working_directory(&root),"mode":settings.mode,"minutes":settings.minutes
-            })).collect::<Vec<_>>()));
+        let schedule_file = config.with_file_name("blog-schedules.json");
+        if action == "listSchedules" {
+            let entries = schedules(&schedule_file)?
+                .into_iter()
+                .map(|(root, settings)| {
+                    json!({
+                        "root": crate::process_command::working_directory(&root),
+                        "mode": settings.mode,
+                        "minutes": settings.minutes,
+                    })
+                })
+                .collect::<Vec<_>>();
+            return Ok(json!(entries));
         }
-        if matches!(action.as_str(),"scheduledCheck"|"scheduledPull"){
-            let configured=schedules(&schedule_file)?;
-            let (root,settings)=configured.iter().find(|(root,_)|Some(crate::process_command::working_directory(root).as_path())==site.as_deref().map(Path::new)).ok_or("blog_site_changed")?;
-            if &site::detect(root)? != root {return Err("blog_site_changed".into())}
-            match action.as_str(){
-                "scheduledCheck"=>return git::check_remote(root),
-                "scheduledPull" if matches!(settings.mode.as_str(),"pull"|"both")=>{
-                    git::sync(root,"pull",vec![],vec![],vec![])?;
-                }
-
-                _=>return Err("blog_site_changed".into())
+        if matches!(action.as_str(), "scheduledCheck" | "scheduledPull") {
+            let requested = Path::new(site.as_deref().ok_or("blog_site_changed")?);
+            let configured = schedules(&schedule_file)?;
+            let (root, settings) = configured
+                .iter()
+                .find(|(root, _)| crate::process_command::working_directory(root) == requested)
+                .ok_or("blog_site_changed")?;
+            if site::detect(root)?.as_path() != root.as_path() {
+                return Err("blog_site_changed".into());
             }
+            if action == "scheduledCheck" {
+                return git::check_remote(root);
+            }
+            if !matches!(settings.mode.as_str(), "pull" | "both") {
+                return Err("blog_site_changed".into());
+            }
+            git::sync(root, "pull", vec![], vec![], vec![])?;
             return listing(Some(root));
         }
         let root = selection(&config)?;
@@ -329,12 +342,24 @@ pub(crate) async fn blog_workspace(
                 site::save(&root, key, &new, expected.as_deref())?;
                 Ok(json!(new))
             }
-            "configureSchedule"=>{
-                let settings:Schedule=serde_json::from_str(text.as_deref().unwrap_or("")).map_err(|_|"blog_selection_invalid")?;
-                if !matches!(settings.mode.as_str(),"off"|"check"|"pull"|"both")||![5,15,30,60,240].contains(&settings.minutes){return Err("blog_selection_invalid".into())}
-                let mut entries=schedules(&schedule_file)?;
-                if settings.mode=="off"{entries.remove(&root);}else{entries.insert(root,settings);}
-                site::replace(&schedule_file,&serde_json::to_vec(&entries).map_err(|_|"blog_selection_invalid")?,false)?;
+            "configureSchedule" => {
+                let settings: Schedule = serde_json::from_str(
+                    text.as_deref().ok_or("blog_selection_invalid")?,
+                )
+                .map_err(|_| "blog_selection_invalid")?;
+                if !matches!(settings.mode.as_str(), "off" | "check" | "pull" | "both")
+                    || ![5, 15, 30, 60, 240].contains(&settings.minutes)
+                {
+                    return Err("blog_selection_invalid".into());
+                }
+                let mut entries = schedules(&schedule_file)?;
+                if settings.mode == "off" {
+                    entries.remove(&root);
+                } else {
+                    entries.insert(root, settings);
+                }
+                let bytes = serde_json::to_vec(&entries).map_err(|_| "blog_selection_invalid")?;
+                site::replace(&schedule_file, &bytes, false)?;
                 Ok(Value::Null)
             }
             "checkRemote" => git::check_remote(&root),
