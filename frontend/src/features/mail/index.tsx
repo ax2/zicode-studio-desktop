@@ -507,6 +507,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <div className="mail-workspace-search" ref={searchPane} hidden={inWorkspace && pane !== "search"}>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
+      active={!inWorkspace || (workspaceActive && view === "mail" && pane === "search")}
       autoDownloadMessageBody={inWorkspace && workspaceActive && pane === "search" && preferences.inbox.autoDownloadMessageBody}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace}/>}
     </div>
