@@ -1924,7 +1924,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       const dialog = document.createElement("dialog");
       dialog.className = "browser-associated-html-dialog ui-panel";
       const heading = document.createElement("h2");
-      heading.textContent = `${t("Local HTML source")} · ${name}`;
+      heading.textContent = `${t("Local HTML preview")} · ${name}`;
       dialog.setAttribute("aria-label", heading.textContent);
       const content = await createBrowserDocumentContent("html", source, current);
       if (!current()) return;

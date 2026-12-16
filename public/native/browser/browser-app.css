@@ -225,12 +225,22 @@ body[data-active-plugin="com.zicode.browser"] .main .plugin-main-view { padding-
   max-height: calc(100vh - 2rem);
 }
 
+.browser-associated-html-dialog .markdown-output-document,
 .browser-associated-html-dialog pre {
   overflow: auto;
   max-height: 60vh;
+}
+.browser-associated-html-dialog pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.browser-html-source {
+  border-block-start: 1px solid var(--border);
+  margin-block-start: var(--space-3);
+  padding-block-start: var(--space-2);
+}
+.browser-html-source > summary { cursor: pointer; }
 
 .browser-document-drop-target {
   color: var(--text-secondary);
