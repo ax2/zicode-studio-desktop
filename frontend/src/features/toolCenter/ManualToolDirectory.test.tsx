@@ -1120,7 +1120,7 @@ it.each([false, true])("restores a filtered middle page and its scroll anchor; n
       categories: [{ id: "text", count: items.length }],
     };
   });
-  const container = await mount(gateway);
+  const container = await mount(gateway, undefined, undefined, vi.fn());
   const waitForSearch = () => act(async () => { await vi.advanceTimersByTimeAsync(220); });
   const category = container.querySelector<HTMLSelectElement>('select[aria-label="Tool category"]')!;
   const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -1164,7 +1164,8 @@ it.each([false, true])("restores a filtered middle page and its scroll anchor; n
       removed = true;
       width = 360;
       await act(async () => roots.at(-1)?.render(
-        <ManualToolDirectory api={gateway} scope={scope} catalogRevision={1} openApplication={() => undefined} />,
+        <ManualToolDirectory api={gateway} scope={scope} catalogRevision={1}
+          openApplication={() => undefined} openViewOperation={vi.fn()} />,
       ));
       await waitForSearch();
       await act(async () => opened.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })));
@@ -1176,7 +1177,7 @@ it.each([false, true])("restores a filtered middle page and its scroll anchor; n
     await waitForSearch();
 
     expect(gateway.searchTools.mock.lastCall?.[1]).toMatchObject({
-      offset: 80, revision: narrow ? "new" : "revision", query: "word", categoryId: "text",
+      offset: 80, revision: narrow ? "new" : "revision", query: "word", categoryId: "text", includeViewOperations: true,
     });
     expect(search.value).toBe("word");
     expect(category.value).toBe("text");
