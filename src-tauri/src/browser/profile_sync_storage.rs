@@ -106,13 +106,14 @@ impl Store {
             Operation::Receive {
                 peer,
                 sequence,
+                fields,
                 preview,
             } => {
                 let pair = current_pair(pair, &peer)?;
                 if sequence <= pair.received {
                     return Err(STALE.into());
                 }
-                let changed = self.apply_portable_settings_in_transaction(&profile, preview)?;
+                let changed = self.apply_sync_patch_in_transaction(&profile, preview, &fields)?;
                 self.finish_sync_receive(&profile, sequence)?;
                 Ok(json!({ "kind": "receive", "changed": changed }))
             }
