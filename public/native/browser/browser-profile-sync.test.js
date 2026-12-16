@@ -410,3 +410,52 @@ it("reviews device-wide identity recovery, permits cancellation and only rebuild
     { kind: "approveRecovery", profileId: source, reviewId: "recovery-2", confirmed: true },
   ]);
 });
+
+it("revokes a local pairing when the peer is unavailable, after explicit local fingerprint review", async () => {
+  const { screen, requests } = await openSync(({ kind, profileId }) => {
+    if (kind === "state")
+      return {
+        deviceFingerprint: "b".repeat(64),
+        card: "public-code",
+        peerFingerprint: fingerprint,
+      };
+    if (kind === "previewRevoke")
+      return {
+        reviewId: "revoke-local",
+        profileId,
+        peerFingerprint: fingerprint,
+        peerProfileId: peer,
+        preview: { kind: "revoke" },
+      };
+    if (kind === "approve") return { kind: "revoke" };
+    return null;
+  });
+  const review = await screen.findByRole("button", { name: "Review revocation" });
+  fireEvent.click(review);
+  const approve = await screen.findByRole("button", { name: "Revoke pairing" });
+  expect(approve.disabled).toBe(true);
+  expect(
+    screen.queryByText("I verified this complete fingerprint with the other device."),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(requests).toContainEqual({ kind: "cancel", reviewId: "revoke-local" }),
+  );
+  expect(requests.some((request) => request.kind === "approve")).toBe(false);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Revoke pairing" })).toBeNull());
+  fireEvent.click(review);
+  const confirm = await screen.findByRole("checkbox", {
+    name: "I reviewed the displayed fingerprint and want to revoke this pairing on this device.",
+  });
+  confirm.click();
+  fireEvent.click(screen.getByRole("button", { name: "Revoke pairing" }));
+  await waitFor(() =>
+    expect(requests).toContainEqual({
+      kind: "approve",
+      profileId: source,
+      reviewId: "revoke-local",
+      fingerprint,
+      confirmed: true,
+    }),
+  );
+});
