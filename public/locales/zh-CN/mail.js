@@ -292,6 +292,7 @@ export default {
   "Alibaba Mail": "阿里邮箱",
   "Email address": "邮箱地址",
   "Add local account": "添加本地账号",
+  "Could not load or save the mail refresh interval.": "无法读取或保存邮件刷新间隔。",
   "Refresh the open mail folder": "定期刷新当前邮件文件夹",
   "Every {minutes} min": "每 {minutes} 分钟",
   "No periodic refresh": "关闭定期刷新",

@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { Invoke } from "./index";
 
 const minute = 60_000;
 const idleRetry = 1000;
@@ -9,17 +10,69 @@ const refreshKey = "studio.mail.folderRefreshMinutes";
 // The active provider can remount when the selected account changes.
 let refreshInFlight = false;
 
-export function readFolderRefreshInterval(): FolderRefreshInterval {
+function readLegacyFolderRefresh(): FolderRefreshInterval | undefined {
   try {
     const value = localStorage.getItem(refreshKey);
-    return folderRefreshIntervals.find(interval => String(interval) === value) ?? 5;
-  } catch { return 5; }
+    return folderRefreshIntervals.find(interval => String(interval) === value);
+  } catch { return undefined; }
 }
 
-export function saveFolderRefreshInterval(value: FolderRefreshInterval) {
+function saveLegacyFolderRefresh(value: FolderRefreshInterval) {
   try { localStorage.setItem(refreshKey, String(value)); }
   catch { /* Mail can still refresh for the current window when storage is unavailable. */ }
 }
+
+export function useFolderRefreshPreference(transport?: Invoke) {
+  const [localValue, setLocalValue] = useState(() => readLegacyFolderRefresh() ?? 5);
+  type Snapshot = { transport: Invoke; value: FolderRefreshInterval | null; phase: "ready" | "saving" | "error" };
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const state = snapshot?.transport === transport ? snapshot : null;
+
+  useEffect(() => {
+    if (!transport) return;
+    let current = true;
+    const read = async () => {
+      const legacyMinutes = readLegacyFolderRefresh();
+      try {
+        const stored = await transport<{ minutes: FolderRefreshInterval }>({ kind: "readFolderRefresh", legacyMinutes });
+        if (!folderRefreshIntervals.includes(stored?.minutes)) throw Error("mail_invalid");
+        if (current) setSnapshot({ transport, value: stored.minutes, phase: "ready" });
+      } catch {
+        if (current) setSnapshot({ transport, value: null, phase: "error" });
+      }
+    };
+    void read();
+    return () => { current = false; };
+  }, [transport]);
+
+  async function change(value: FolderRefreshInterval) {
+    if (!transport) {
+      setLocalValue(value);
+      saveLegacyFolderRefresh(value);
+      return;
+    }
+    if (!state || state.phase === "saving") return;
+    const pending: Snapshot = { ...state, phase: "saving" };
+    setSnapshot(pending);
+    try {
+      const stored = await transport<{ minutes: FolderRefreshInterval }>({ kind: "writeFolderRefresh", minutes: value });
+      if (stored?.minutes !== value) throw Error("mail_invalid");
+      setSnapshot(previous => previous === pending ? { ...pending, value, phase: "ready" } : previous);
+    } catch {
+      setSnapshot(previous => previous === pending ? { ...pending, phase: "error" } : previous);
+    }
+  }
+
+  return {
+    value: state?.value ?? localValue,
+    scheduledInterval: transport ? state?.value ?? undefined : localValue,
+    loading: Boolean(transport && !state),
+    saving: state?.phase === "saving",
+    error: state?.phase === "error",
+    change,
+  };
+}
+
 
 export function useMailboxRefresh(scope: string, interval: FolderRefreshInterval | undefined, busy: boolean,
   refresh: (isCurrent: () => boolean) => Promise<boolean>) {

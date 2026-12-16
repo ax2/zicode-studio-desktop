@@ -1,12 +1,73 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Mail, setupMailApp, type Invoke } from "./index";
 import { setLocale } from "../../shared/i18n";
-import { useMailboxRefresh } from "./mailbox-refresh";
+import { useFolderRefreshPreference, useMailboxRefresh } from "./mailbox-refresh";
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+});
+
+it("keeps the refresh interval across Host origins without overwriting saved preferences with legacy values", async () => {
+  const key = "studio.mail.folderRefreshMinutes";
+  let stored: number | undefined;
+  const invoke = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "readFolderRefresh" && stored === undefined && typeof request.legacyMinutes === "number") {
+      stored = request.legacyMinutes;
+    }
+    if (request.kind === "writeFolderRefresh") {
+      if (request.minutes === 1) throw Error("mail_storage");
+      stored = Number(request.minutes);
+    }
+    return { minutes: stored ?? 5 };
+  }) as Invoke;
+  localStorage.setItem(key, "0");
+  try {
+    const before = renderHook(() => useFolderRefreshPreference(invoke));
+    await waitFor(() => expect(before.result.current.loading).toBe(false));
+    expect(before.result.current.value).toBe(0);
+    await act(() => before.result.current.change(15));
+    before.unmount();
+
+    // An occupied preferred Host port loads a fresh origin with no local storage.
+    localStorage.removeItem(key);
+    const after = renderHook(() => useFolderRefreshPreference(invoke));
+    await waitFor(() => expect(after.result.current.value).toBe(15));
+    await act(() => after.result.current.change(1));
+    expect(after.result.current.value).toBe(15);
+    expect(after.result.current.error).toBe(true);
+    after.unmount();
+
+    localStorage.setItem(key, "5");
+    const stale = renderHook(() => useFolderRefreshPreference(invoke));
+    await waitFor(() => expect(stale.result.current.value).toBe(15));
+    expect(stored).toBe(15);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("does not schedule background refresh when the profile interval cannot be read", async () => {
+  vi.useFakeTimers();
+  const invoke = (async (request: Record<string, unknown>) => {
+    if (request.kind === "readFolderRefresh") throw Error("mail_storage");
+    return { minutes: request.minutes };
+  }) as Invoke;
+  const refresh = vi.fn(async () => true);
+  const { result } = renderHook(() => {
+    const preference = useFolderRefreshPreference(invoke);
+    useMailboxRefresh("inbox", preference.scheduledInterval, false, refresh);
+    return preference;
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+  expect(result.current.error).toBe(true);
+  expect(refresh).not.toHaveBeenCalled();
+
+  await act(() => result.current.change(1));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current.error).toBe(false);
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
 
 it("waits for the initial cache, never overlaps refreshes, and retries failures conservatively", async () => {
@@ -214,6 +275,7 @@ it("pauses when the Studio mail application is left mounted in another workspace
   const local = vi.fn(async (request: Record<string, unknown>) => {
     if (request.kind === "accounts") return [{ id: "mail", provider: "gmail", address: "mail@example.test" }];
     if (request.kind === "readPreferences") return { autoDownloadMessageBody: false, pageSize: 20, showMessageSnippet: true };
+    if (request.kind === "readFolderRefresh") return { minutes: 5 };
     return [];
   });
   const page = (subject: string) => ({ items: [{ id: "row", from: "Sender", subject, date: "", snippet: "" }], nextCursor: null });

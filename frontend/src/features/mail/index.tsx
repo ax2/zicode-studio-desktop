@@ -1,6 +1,6 @@
 import { MailImageContext } from "./mail-body-images";
 import { MailActionIcon } from "./MailActionIcon";
-import { readFolderRefreshInterval, saveFolderRefreshInterval } from "./mailbox-refresh";
+import { useFolderRefreshPreference } from "./mailbox-refresh";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { MailReadingLayout } from "./MailInboxLayout";
@@ -54,7 +54,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const [view, setView] = useState<"mail" | "accounts" | "settings">("mail");
   const [pane, setPane] = useState<MailPane>("inbox");
   const [readingLayout, setReadingLayout] = useState(readReadingLayout);
-  const [refreshInterval, setRefreshInterval] = useState(readFolderRefreshInterval);
+  const folderRefresh = useFolderRefreshPreference(preferencesTransport);
   const searchPane = useRef<HTMLDivElement>(null);
   const focusPane = useRef<MailPane | null>(null);
   const searchReturnPane = useRef<Exclude<MailPane, "search">>("inbox");
@@ -464,7 +464,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     : alibaba ? passwordOwner === account && !alibabaAuthorization?.readRejected : undefined;
   const inWorkspace = navigationTarget !== undefined;
   const showInbox = !inWorkspace || pane === "inbox";
-  const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? refreshInterval : undefined;
+  const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? folderRefresh.scheduledInterval : undefined;
   return <MailImageContext.Provider value={{ accounts, invoke }}><section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
     <header className="ui-toolbar mail-header">
       <h2>{t("Mail")}</h2>
@@ -500,9 +500,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       connectionRevision={id => connectionRevisions.get(id) ?? 0} feedback={accountFeedback}
       busy={accountSwitchBlocked} addingBlocked={busy || mailBusy} onOpen={openManagedMailbox} onAdd={addManagedAccount} onAction={manageAccount}
     />}
-    {view === "settings" && <MailSettings preferences={preferences} folderRefresh={inWorkspace ? {
-      value: refreshInterval, change: value => { setRefreshInterval(value); saveFolderRefreshInterval(value); },
-    } : undefined} />}
+    {view === "settings" && <MailSettings preferences={preferences} folderRefresh={inWorkspace ? folderRefresh : undefined} />}
     <div className="mail-workspace-body" hidden={view !== "mail"} ref={mailBody}>
     <div className="mail-workspace-search" ref={searchPane} hidden={inWorkspace && pane !== "search"}>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}

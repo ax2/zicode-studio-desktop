@@ -30,6 +30,11 @@ pub(crate) enum Request {
         confirm_drafts: bool,
     },
     ReadPreferences,
+    ReadFolderRefresh {
+        #[serde(rename = "legacyMinutes")]
+        legacy_minutes: Option<u8>,
+    },
+    WriteFolderRefresh { minutes: u8 },
     SetRemoteImages { account: String, enabled: bool },
     FetchRemoteImages { account: String, urls: Vec<String> },
     WriteDirectoryPreferences {
@@ -154,6 +159,8 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
     match req {
         Request::PickAttachment { .. } => Err("mail_invalid".into()),
         Request::ReadPreferences => preferences::read(&mut db),
+        Request::ReadFolderRefresh { legacy_minutes } => preferences::read_folder_refresh(&mut db, legacy_minutes),
+        Request::WriteFolderRefresh { minutes } => preferences::store_folder_refresh(&mut db, minutes, false),
         Request::SetRemoteImages { account, enabled } => remote_images::set(&db, scope, &account, enabled),
         Request::FetchRemoteImages { account, urls } => remote_images::fetch(&db, scope, &account, urls),
         Request::WritePreferences { auto_download_message_body, page_size, show_message_snippet } =>
