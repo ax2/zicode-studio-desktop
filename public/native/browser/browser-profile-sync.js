@@ -112,8 +112,10 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     }
   }
 
-  function checkDevice(fingerprint) {
-    const text = node("label", "I verified this complete fingerprint with the other device.");
+  function checkDevice(fingerprint, operation) {
+    const text = node("label", operation === "revoke"
+      ? "I reviewed the displayed fingerprint and want to revoke this pairing on this device."
+      : "I verified this complete fingerprint with the other device.");
     const input = document.createElement("input");
     input.type = "checkbox";
     text.prepend(input);
@@ -151,7 +153,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     if (bookmarkSend) preview.replaceChildren();
     review = result;
     const { peerFingerprint, peerProfileId, preview: details, reviewId } = result;
-    const peer = checkDevice(peerFingerprint);
+    const peer = checkDevice(peerFingerprint, details.kind);
     let bookmarkSelection;
     const information = node("p", "Other device's browser profile");
     const profile = node("code");
@@ -215,7 +217,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
       preview.append(node("p", "This pairing can transfer bookmarks in this window."));
     }
     if (details.kind === "revoke") {
-      preview.append(node("p", "Revoke the pairing on the other device too."));
+      preview.append(node("p", "This revokes the local pairing. If you still have the other device, revoke its pairing there too."));
     }
     const actions = node("div");
     actions.className = "ui-toolbar";
