@@ -29,7 +29,8 @@ export interface ToolFileOffer {
   discard?: () => void;
 }
 export interface ToolSource { pluginId: string; publisher?: string; title: string; count: number; enabled: boolean }
-export interface ToolPage { items: DirectoryItem[]; total: number; revision: string; nextOffset: number | null; accessRevision?: number | null; sources?: ToolSource[]; categories?: { id: string; count: number }[] }
+export interface UnavailableToolFavorite { id: string; position: number; title?: string; source?: string }
+export interface ToolPage { items: DirectoryItem[]; total: number; revision: string; nextOffset: number | null; accessRevision?: number | null; sources?: ToolSource[]; categories?: { id: string; count: number }[]; unavailableFavorites?: UnavailableToolFavorite[] }
 export interface ToolDetail {
   resourceInputProfile?: string | null;
   pluginId: string; version: string; revision: string; enabled: boolean;

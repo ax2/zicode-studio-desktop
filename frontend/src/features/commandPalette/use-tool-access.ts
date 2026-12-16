@@ -46,7 +46,7 @@ export function useToolAccess(store?: ToolAccessStore, scope?: ToolAccessScope) 
     return () => { current = false; if (retryTimer) clearTimeout(retryTimer); };
   }, [store, scope, owner, reload]);
 
-  const mutate = async (mutation: ToolAccessMutation) => {
+  const mutate = async (mutation: ToolAccessMutation, onUnavailableChanged?: () => void) => {
     if (!store || !scope || loading || pending) return;
     setPending(true);
     try {
@@ -55,8 +55,16 @@ export function useToolAccess(store?: ToolAccessStore, scope?: ToolAccessScope) 
       setState(value);
       setError(false);
       return value;
-    } catch {
-      if (currentOwner.current === owner) setError(true);
+    } catch (reason) {
+      if (currentOwner.current === owner) {
+        const message = reason instanceof Error ? reason.message : String(reason);
+        if (mutation.kind === "favoriteRemoveUnavailable" && message === "tool_access_changed") {
+          onUnavailableChanged?.();
+          setReload(value => value + 1);
+        } else {
+          setError(true);
+        }
+      }
     } finally {
       if (currentOwner.current === owner) setPending(false);
     }

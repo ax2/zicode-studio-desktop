@@ -786,6 +786,73 @@ it("removing a favorite restarts its personalized page", async () => {
   expect(gateway.searchTools).toHaveBeenLastCalledWith("programming", { query: "", offset: 0, revision: null, view: "favorites", workspaceId: "workspace" }, expect.any(AbortSignal));
 });
 
+it("removes only an unavailable favorite with the presented catalog and access revisions", async () => {
+  const gateway = api();
+  const healthy = tool(0);
+  const removed = tool(1);
+  let state = { ...emptyAccess(), revision: 3, favorites: [removed.accessId, healthy.accessId] };
+  const store = { read: vi.fn(async () => state), mutate: vi.fn<ToolAccessStore["mutate"]>(async (_scope, mutation) => {
+    if (mutation.kind !== "favoriteRemoveUnavailable" || mutation.id !== removed.accessId) throw Error("Unexpected deletion");
+    state = { ...state, revision: 4, favorites: [healthy.accessId] };
+    return state;
+  }) };
+  gateway.searchTools.mockImplementation(async () => ({
+    items: [healthy], total: 1, revision: "catalog-r1", accessRevision: state.revision, nextOffset: null,
+    ...(state.revision === 3 ? { unavailableFavorites: [{ id: removed.accessId, position: 1, title: "Removed Text Tool",
+      source: "Demo Tools" }, { id: healthy.accessId, position: 1, title: "Stale position" }] } : {}),
+  }));
+  const container = await mount(gateway, store);
+  expect(container.textContent).not.toContain("Unavailable favorite tools");
+  await click(container, "Favorite tools");
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  const details = container.querySelector<HTMLDetailsElement>("details");
+  expect(details?.textContent).toContain("Demo Tools");
+  expect(details?.textContent).not.toContain("Stale position");
+  if (!details) throw new Error("Unavailable favorite section missing");
+  details.open = true;
+  const removal = container.querySelector<HTMLButtonElement>('button[aria-label="Remove favorite: Removed Text Tool"]');
+  if (!removal) throw new Error("Unavailable favorite control missing");
+  removal.focus();
+  await act(async () => removal.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  expect(store.mutate).toHaveBeenCalledExactlyOnceWith(scope, {
+    kind: "favoriteRemoveUnavailable", id: removed.accessId, revision: 3, catalogRevision: "catalog-r1",
+  });
+  expect(state.favorites).toEqual([healthy.accessId]);
+  expect(container.textContent).not.toContain("Unavailable favorite tools");
+  expect(document.activeElement).toBe(container.querySelector('input[aria-label="Search individual tools"]'));
+});
+
+it("refreshes favorites when an unavailable tool has returned before removal", async () => {
+  const gateway = api();
+  const restored = tool(1);
+  const state = { ...emptyAccess(), revision: 3, favorites: [restored.accessId] };
+  let available = false;
+  const store = { read: vi.fn(async () => state), mutate: vi.fn<ToolAccessStore["mutate"]>(async () => {
+    available = true;
+    throw new Error("tool_access_changed");
+  }) };
+  gateway.searchTools.mockImplementation(async () => ({
+    items: available ? [restored] : [], total: available ? 1 : 0, revision: available ? "new" : "old",
+    accessRevision: state.revision, nextOffset: null,
+    ...(!available ? { unavailableFavorites: [{ id: restored.accessId, position: 1 }] } : {}),
+  }));
+  const container = await mount(gateway, store);
+  await click(container, "Favorite tools");
+  await act(async () => { await vi.advanceTimersByTimeAsync(201); });
+  const removal = container.querySelector<HTMLButtonElement>('button[aria-label="Remove favorite: Favorite at position 1"]');
+  if (!removal) throw new Error("Legacy unavailable favorite control missing");
+  await act(async () => removal.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(401); });
+  expect(store.read).toHaveBeenCalledTimes(2);
+  expect(store.mutate).toHaveBeenCalledTimes(1);
+  expect(state.favorites).toEqual([restored.accessId]);
+  expect(container.textContent).toContain("Favorites changed. Review the updated list before removing another tool.");
+  expect(container.querySelector('[aria-label="Favorite: Text 1"]')).toBeTruthy();
+  expect(container.querySelector('[aria-label="Remove favorite: Favorite at position 1"]')).toBeNull();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
 it("keeps browsing available when access metadata fails and offers a retry", async () => {
   const gateway = api();
   const store = { read: vi.fn<ToolAccessStore["read"]>(async () => { throw new Error("unavailable"); }), mutate: vi.fn(async () => emptyAccess()) };

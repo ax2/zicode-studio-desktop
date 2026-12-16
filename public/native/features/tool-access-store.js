@@ -16,7 +16,7 @@ export function createToolAccessStore(control) {
     read: async scope => validate((await control.toolAccess(scope)).access),
     mutate: async (scope, mutation) => {
       const access = validate((await control.toolAccess(scope, mutation)).access);
-      if (mutation.kind === "favoriteSet" || mutation.kind === "favoriteSwap") {
+      if (mutation.kind === "favoriteSet" || mutation.kind === "favoriteSwap" || mutation.kind === "favoriteRemoveUnavailable") {
         window.dispatchEvent(new Event("zicode:tool-access-changed"));
       }
       return access;

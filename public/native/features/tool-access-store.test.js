@@ -15,3 +15,22 @@ it("keeps routing outside caller-supplied metadata and validates saved snapshots
   const invalid = createToolAccessStore({ toolAccess: vi.fn().mockResolvedValue({ access: { schemaVersion: 2 } }) });
   await expect(invalid.read({ sceneId: "s", workspaceId: "w" })).rejects.toThrow("tool_access_incompatible");
 });
+
+it("invalidates cached shortcut projections only after a successful unavailable-favorite removal", async () => {
+  const scope = { sceneId: "s", workspaceId: "w" };
+  const mutation = { kind: "favoriteRemoveUnavailable", id: "manual.tool:stale", revision: 3, catalogRevision: "catalog-r1" };
+  const control = { toolAccess: vi.fn().mockRejectedValueOnce(new Error("tool_access_changed"))
+    .mockResolvedValueOnce({ access: { schemaVersion: 1, revision: 4, favorites: [], recent: [] } }) };
+  const listener = vi.fn();
+  window.addEventListener("zicode:tool-access-changed", listener);
+  try {
+    const store = createToolAccessStore(control);
+    await expect(store.mutate(scope, mutation)).rejects.toThrow("tool_access_changed");
+    expect(listener).not.toHaveBeenCalled();
+    await expect(store.mutate(scope, mutation)).resolves.toMatchObject({ revision: 4, favorites: [] });
+    expect(control.toolAccess).toHaveBeenLastCalledWith(scope, mutation);
+    expect(listener).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener("zicode:tool-access-changed", listener);
+  }
+});

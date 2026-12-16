@@ -211,6 +211,12 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     position: ReturnType<typeof captureToolDirectoryPosition>;
   } | null>(null);
   const loadedPage = useRef<{ cursor: typeof cursor; searchOptions: typeof searchOptions; catalogRevision: typeof catalogRevision } | null>(null);
+  const [changedUnavailable, setChangedUnavailable] = useState<DraftScope | null>(null);
+  const unavailableFavorites = effectiveView === "favorites" && !fileToolsOnly && !directoryToolsOnly &&
+    access.isCurrent && pageScope.current === draftScope && page?.accessRevision === access.state.revision
+    ? (page.unavailableFavorites ?? []).filter(entry => access.state.favorites[entry.position - 1] === entry.id) : [];
+  const unavailableBusy = loading || recentBusy || movingFavorite || Boolean(error) ||
+    loadedPage.current?.searchOptions !== searchOptions || loadedPage.current?.catalogRevision !== catalogRevision;
   const favoriteView = useRef({ scope: draftScope, searchOptions, page, offset: cursor.offset });
   favoriteView.current = { scope: draftScope, searchOptions, page, offset: cursor.offset };
   const switcher = useRef<HTMLFieldSetElement>(null);
@@ -309,6 +315,16 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     if (value === query) return;
     setQuery(value);
     setCursor({ offset: 0, revision: null });
+  }
+  async function removeUnavailableFavorite(id: string, trigger: HTMLButtonElement) {
+    if (unavailableBusy || !page || !unavailableFavorites.some(entry => entry.id === id)) return;
+    setChangedUnavailable(null);
+    const updated = await access.mutate({ kind: "favoriteRemoveUnavailable", id, revision: access.state.revision,
+      catalogRevision: page.revision }, () => {
+      setChangedUnavailable(draftScope);
+      setCursor({ offset: 0, revision: null });
+    });
+    if (updated && trigger.ownerDocument.activeElement === trigger) searchInput.current?.focus();
   }
   function changePage(offset: number, revision: string) {
     returnPosition.current = null;
@@ -600,7 +616,22 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     {!intake && fileFilter.enabled && fileFilter.selectedFileCount && <p className="tool-center-source">{t("Showing tools that declare support for at least {count} input files. Confirm formats and sharing before use.").replace("{count}", String(fileFilter.selectedFileCount))}</p>}
     {fileFilter.failed && <p role="status">{t("The opened file could not be checked. You can select the file tool filter manually.")}</p>}
     {directoryFilter.failed && <p role="status">{t("The opened folder could not be checked. You can select the directory tool filter manually.")}</p>}
-    {effectiveView !== "all" && <p className="tool-center-source">{t("This list belongs to the current workspace. Removed tools are hidden.")}</p>}
+    {effectiveView === "recent" && <p className="tool-center-source">{t("This list belongs to the current workspace. Removed tools are hidden.")}</p>}
+    {effectiveView === "favorites" && changedUnavailable === draftScope && <p role="status">
+      {t("Favorites changed. Review the updated list before removing another tool.")}</p>}
+    {unavailableFavorites.length > 0 && <details>
+      <summary>{t("Unavailable favorite tools")}</summary>
+      <ul>{unavailableFavorites.map(entry => {
+        const name = entry.title || t("Favorite at position {position}").replace("{position}", String(entry.position));
+        return <li key={entry.id} className="ui-toolbar">
+          <span>{name}{!entry.title && <> · <code>{entry.id.slice(-8)}</code></>}</span>
+          {entry.source && <span className="tool-center-source">{entry.source}</span>}
+          <button type="button" className="ui-button ui-button--secondary" disabled={unavailableBusy}
+            aria-label={`${t("Remove favorite")}: ${name}`}
+            onClick={event => void removeUnavailableFavorite(entry.id, event.currentTarget)}>{t("Remove favorite")}</button>
+        </li>;
+      })}</ul>
+    </details>}
     {access.error && <p role="alert">{t("Tool history could not be loaded or saved.")}
       <button type="button" className="ui-button ui-button--secondary" onClick={access.retry}>{t("Retry")}</button></p>}
     {(loading || !fileFilter.ready || !directoryFilter.ready) && <p role="status">{t("Loading tools…")}</p>}
