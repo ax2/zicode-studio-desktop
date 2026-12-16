@@ -271,6 +271,9 @@ pub struct HostServer {
     state: Arc<HostState>,
 }
 
+#[cfg(test)]
+type ConfigureTestBroker = Box<dyn FnOnce(&mut CapabilityBroker) + Send>;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HostMode {
     Desktop,
@@ -367,7 +370,7 @@ impl HostServer {
         auth: Arc<Mutex<RemoteAuth>>,
         workspace_roots: HashMap<String, PathBuf>,
         mode: HostMode,
-        #[cfg(test)] configure_test_broker: Option<Box<dyn FnOnce(&mut CapabilityBroker) + Send>>,
+        #[cfg(test)] configure_test_broker: Option<ConfigureTestBroker>,
     ) -> Result<Self, String> {
         let lifecycle = lifecycle::HostLifecycle::default();
         let mut startup = lifecycle.startup_guard();
