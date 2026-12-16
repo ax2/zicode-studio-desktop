@@ -461,6 +461,57 @@ it.each(["draft", "version", "permissions"] as const)(
   },
 );
 
+it.each(["disabled", "needsPermission", "upgraded"] as const)(
+  "requires a fresh choice and confirmation after a %s receiver recovers",
+  async change => {
+    const { api } = setup();
+    await runQuery();
+    await chooseDraft("csv");
+    const search = api.searchTools.getMockImplementation()!;
+    api.searchTools.mockImplementationOnce(async (...args) => {
+      const page = await search(...args);
+      return {
+        ...page,
+        items: page.items.map(tool => tool.toolId === "csv"
+          ? change === "upgraded"
+            ? { ...tool, version: "0.3.0" }
+            : { ...tool, enabled: false, availability: change }
+          : tool),
+      };
+    });
+    await click("Open receiving draft");
+    const message = change === "disabled"
+      ? "The receiving tool was disabled."
+      : change === "needsPermission"
+        ? "The receiving tool’s permissions changed."
+        : "The receiving tool or its draft changed.";
+    expect((await screen.findByRole("alert")).textContent).toContain(message);
+    expect(screen.queryByRole("button", { name: "Open receiving draft" })).toBeNull();
+    expect(editor("text").value).toBe(instance);
+    expect(api.invoke).toHaveBeenCalledTimes(1);
+
+    api.searchTools.mockImplementation(async (...args) => ({
+      ...await search(...args),
+      revision: "catalog-after-restore",
+    }));
+    if (change === "disabled") {
+      await click("Check receiving tools again");
+    } else {
+      await click("Cancel");
+      await click("Send result as table draft…");
+    }
+    const receivers = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Receiving tool" });
+    expect(receivers.value).toBe("");
+    expect(screen.queryByRole("button", { name: "Open receiving draft" })).toBeNull();
+    expect(api.invoke).toHaveBeenCalledTimes(1);
+    fireEvent.change(receivers, { target: { value: "csv" } });
+    await click("Open receiving draft");
+    await waitFor(() => expect(editor("text").value).toContain("18446744073709551615"));
+    expect(editor("options").value).toBe('{"format":"json"}');
+    expect(api.invoke).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("does not retain a draft over the workbench UTF-8 limit", async () => {
   const { api } = setup();
   await open("query");

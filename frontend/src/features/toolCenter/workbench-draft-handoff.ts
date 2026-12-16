@@ -57,17 +57,17 @@ export async function resolveWorkbenchDraftReceiver(
     offset: 0,
     revision: null,
   });
-  if (page.revision !== source.revision) throw new Error("catalog_changed");
+  // The locally captured source result can survive a catalog change. Each target is read at the current revision.
   const target = page.items.find(
     (item): item is ManualTool =>
       item.kind !== "view-operation" &&
       item.pluginId === compute &&
       item.capabilityId === targetId &&
-      item.enabled &&
-      item.version === version &&
       item.runtime === "wasi",
   );
-  if (!target) throw new Error("capability_unavailable");
+  if (!target || target.version !== version) throw new Error("capability_unavailable");
+  if (target.availability === "needsPermission") throw new Error("permission_denied");
+  if (!target.enabled) throw new Error("plugin_disabled");
 
   const detail = await api.loadTool(scope.sceneId, {
     pluginId: compute,
@@ -75,6 +75,8 @@ export async function resolveWorkbenchDraftReceiver(
     revision: page.revision,
   });
   if (detail.revision !== page.revision) throw new Error("catalog_changed");
+  if (detail.permissions.some(permission => permission.required && !permission.granted)) throw new Error("permission_denied");
+  if (!detail.enabled) throw new Error("plugin_disabled");
   const contract = toolDraftContract(target, detail, page.revision);
   const fields = toolFields(detail.capability.inputSchema);
   const values = { text: material.text, options: JSON.stringify({ format: material.format }) };

@@ -15,6 +15,7 @@ export function WorkbenchDraftHandoff({ material, onReview }: {
   const trigger = useRef<HTMLButtonElement>(null);
   const token = useRef<object | null>(null);
   const confirming = useRef(false);
+  const selectionExpired = useRef(false);
   const [reviews, setReviews] = useState<WorkbenchDraftReview[] | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,7 +37,7 @@ export function WorkbenchDraftHandoff({ material, onReview }: {
       const choices = await onReview(material, current);
       if (!current()) return;
       setReviews(choices);
-      setReceiver(choices[0]?.id ?? "");
+      setReceiver(selectionExpired.current ? "" : choices[0]?.id ?? "");
     } catch {
       if (current()) {
         setReviews([]);
@@ -61,12 +62,25 @@ export function WorkbenchDraftHandoff({ material, onReview }: {
     setError("");
     try {
       await selected.confirm();
-      if (token.current === request) dismiss();
+      if (token.current === request) {
+        selectionExpired.current = false;
+        dismiss();
+      }
     } catch (reason) {
       if (token.current === request) {
-        setError(reason instanceof Error && reason.message === "tool_tabs_full"
-          ? "Close an opened tool before opening another."
-          : "The receiving tool or its draft changed. Open the review again.");
+        const code = reason instanceof Error ? reason.message : "";
+        if (code === "tool_tabs_full") {
+          setError("Close an opened tool before opening another.");
+        } else {
+          selectionExpired.current = true;
+          setReviews([]);
+          setReceiver("");
+          setError(code === "permission_denied"
+            ? "The receiving tool’s permissions changed. Choose a tool again."
+            : code === "plugin_disabled"
+              ? "The receiving tool was disabled. Choose a tool again."
+              : "The receiving tool or its draft changed. Open the review again.");
+        }
       }
     } finally {
       if (token.current === request) {
@@ -91,6 +105,7 @@ export function WorkbenchDraftHandoff({ material, onReview }: {
       {t("Receiving tool")}
       <select className="ui-select" value={receiver} disabled={busy}
         onChange={event => { setReceiver(event.target.value); setError(""); }}>
+        <option value="" disabled>{t("Choose a receiving tool")}</option>
         {reviews.map(review => <option key={review.id} value={review.id}>{t(review.title)}</option>)}
       </select>
     </label>}
@@ -107,6 +122,8 @@ export function WorkbenchDraftHandoff({ material, onReview }: {
     {error && <p role="alert">{t(error)}</p>}
     <div className="ui-toolbar">
       <button type="button" className="ui-button ui-button--secondary" onClick={() => dismiss(true)}>{t("Cancel")}</button>
+      {reviews?.length === 0 && error && <button type="button" className="ui-button ui-button--secondary"
+        onClick={() => { void startReview(); }}>{t("Check receiving tools again")}</button>}
       {selected && <button type="button" className="ui-button ui-button--primary" disabled={busy}
         onClick={() => { void confirm(); }}>
         <span key={String(busy)}>{t(busy ? "Opening…" : selected.current ? "Replace receiving draft" : "Open receiving draft")}</span>
