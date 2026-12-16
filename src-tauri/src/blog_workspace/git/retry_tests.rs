@@ -85,11 +85,48 @@ impl Checkouts {
 
 fn push_article(repo: &Path) -> Result<(), String> {
     let article = vec!["one.md".to_owned()];
-    sync_reviewed(repo, "main", "push", article.clone(), &article, &[])
+    let review = super::reviewed_preview(repo, &article)?;
+    sync_reviewed(
+        repo,
+        "main",
+        "push",
+        article.clone(),
+        &article,
+        &[],
+        Some(&review.review_id),
+    )
+}
+
+#[test]
+fn reviewed_push_rejects_same_size_edits_and_changed_destination() {
+    let checkouts = Checkouts::new();
+    let repo = &checkouts.first;
+    let base = head(repo).unwrap();
+    let owners = vec!["one.md".to_owned()];
+    fs::write(repo.join(ARTICLE), "Review A.\n").unwrap();
+    let first = super::reviewed_preview(repo, &owners).unwrap();
+    let attempt =
+        |id: &str| sync_reviewed(repo, "main", "push", owners.clone(), &owners, &[], Some(id));
+    fs::write(repo.join(ARTICLE), "Review B.\n").unwrap();
+    assert_eq!(attempt(&first.review_id).unwrap_err(), "blog_git_refresh");
+    let second = super::reviewed_preview(repo, &owners).unwrap();
+    checkouts.push_url(&checkouts.origin.with_file_name("different.git"));
+    assert_eq!(attempt(&second.review_id).unwrap_err(), "blog_git_refresh");
+    assert_eq!(head(repo).unwrap(), base);
+    assert_eq!(head(&checkouts.origin).unwrap(), base);
+    assert_eq!(
+        fs::read_to_string(repo.join(ARTICLE)).unwrap(),
+        "Review B.\n"
+    );
+    checkouts.push_url(&checkouts.origin);
+    let fresh = super::reviewed_preview(repo, &owners).unwrap();
+    attempt(&fresh.review_id).unwrap();
+    assert_eq!(head(repo).unwrap(), head(&checkouts.origin).unwrap());
+    assert_ne!(head(repo).unwrap(), base);
 }
 
 fn retry_push(repo: &Path) -> Result<(), String> {
-    sync_reviewed(repo, "main", "push", vec![], &[], &[])
+    sync_reviewed(repo, "main", "push", vec![], &[], &[], None)
 }
 
 fn pending_first(checkouts: &Checkouts) -> String {
@@ -122,7 +159,7 @@ fn acknowledged_pending_revision_unblocks_after_the_peer_pushes_again() {
     // Model a lost push acknowledgement: the pending state stays on the
     // first checkout, but a real Git transmission adds its exact OID upstream.
     run(&checkouts.first, &["push", "origin", "main"]).unwrap();
-    sync_reviewed(&checkouts.second, "main", "pull", vec![], &[], &[]).unwrap();
+    sync_reviewed(&checkouts.second, "main", "pull", vec![], &[], &[], None).unwrap();
     assert_eq!(head(&checkouts.second).unwrap(), first_commit);
     assert_eq!(
         fs::read_to_string(checkouts.second.join(ARTICLE)).unwrap(),
@@ -134,7 +171,7 @@ fn acknowledged_pending_revision_unblocks_after_the_peer_pushes_again() {
     assert_ne!(remote_tip, first_commit);
 
     assert_eq!(
-        sync_reviewed(&checkouts.first, "main", "pull", vec![], &[], &[]).unwrap_err(),
+        sync_reviewed(&checkouts.first, "main", "pull", vec![], &[], &[], None).unwrap_err(),
         "blog_git_dirty"
     );
     assert!(status(&checkouts.first).unwrap().pending);
@@ -171,7 +208,7 @@ fn acknowledged_pending_revision_unblocks_after_the_peer_pushes_again() {
     let draft = checkouts.first.join("private-draft.txt");
     let moved_draft = checkouts.first.with_file_name("retained-draft.txt");
     fs::rename(&draft, &moved_draft).unwrap();
-    sync_reviewed(&checkouts.first, "main", "pull", vec![], &[], &[]).unwrap();
+    sync_reviewed(&checkouts.first, "main", "pull", vec![], &[], &[], None).unwrap();
     assert_eq!(head(&checkouts.first).unwrap(), remote_tip);
     assert_eq!(
         fs::read_to_string(checkouts.first.join(ARTICLE)).unwrap(),
@@ -307,7 +344,7 @@ fn commit_files(repo: &Path, files: &[(&str, &str)]) -> String {
 }
 
 fn pull(repo: &Path) -> Result<(), String> {
-    sync_reviewed(repo, "main", "pull", vec![], &[], &[])
+    sync_reviewed(repo, "main", "pull", vec![], &[], &[], None)
 }
 
 fn pull_details(repo: &Path) -> serde_json::Value {
@@ -453,7 +490,10 @@ fn verified_release_links_use_workflows_and_revision_from_pushed_tree() {
     fs::write(root.join(".github/workflows/local.yml"), "untracked").unwrap();
     let receipt = review().unwrap();
     assert_eq!(receipt["commit"], head(root).unwrap());
-    assert_eq!(receipt["workflows"], serde_json::json!(["manual.yaml", "site.yml"]));
+    assert_eq!(
+        receipt["workflows"],
+        serde_json::json!(["manual.yaml", "site.yml"])
+    );
     let nested = super::review_pushed_commit(&root.join("src"), "example/fixture", "main").unwrap();
     assert_eq!(nested, receipt);
 }

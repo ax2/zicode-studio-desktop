@@ -2,7 +2,7 @@ import { useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke, Site } from "./index";
 
-type Review = { paths: string[]; deletions: string[]; sizes?: Record<string, number> };
+type Review = { reviewId: string; paths: string[]; deletions: string[]; sizes?: Record<string, number> };
 type Props = {
   site: Site;
   activeArticle: string | null;
@@ -49,7 +49,7 @@ export function SyncArticles({
     setReview(await invoke<Review>({ action: "preview", site: root, paths: owners }));
   }
   async function push() {
-    if (!approved) return;
+    if (!approved || (!site.pendingPush && !review?.reviewId)) return;
     setApproved(false);
     try {
       await refresh(
@@ -59,6 +59,7 @@ export function SyncArticles({
           owners: site.pendingPush ? [] : owners,
           paths: site.pendingPush ? [] : (review?.paths ?? []),
           deletions: site.pendingPush ? [] : deletions,
+          ...(site.pendingPush ? {} : { confirmationId: review?.reviewId }),
         }),
       );
       onPushed();
@@ -155,7 +156,7 @@ export function SyncArticles({
               disabled={
                 !approved ||
                 !review.paths.length ||
-                review.deletions.some((k) => !deletions.includes(k))
+                !review.reviewId || review.deletions.some((k) => !deletions.includes(k))
               }
               onClick={() => void run(push)}
             >

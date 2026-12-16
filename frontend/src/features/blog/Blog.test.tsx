@@ -591,7 +591,7 @@ it("reviews image-only changes for the open article and clears review when switc
     if (request.action === "read")
       return "---\ntitle: Example\nslug: one\npubDate: 2024-01-01\n---\n";
     if (request.action === "preview")
-      return { paths: [image], deletions: [], sizes: { [image]: 1200 } };
+      return { reviewId: "sync-review", paths: [image], deletions: [], sizes: { [image]: 1200 } };
     return site;
   }) as Invoke;
   const view = render(<Blog invoke={invoke} />);
@@ -807,6 +807,7 @@ it("writes locally, then pushes only the article the author selects", async () =
           "@asset/public/images/sample/diagram.webp",
           "@asset/public/images/sample/old.png",
         ],
+        reviewId: "sync-review",
         deletions: ["@asset/public/images/sample/old.png"],
         sizes: { "@asset/public/images/sample/diagram.webp": 2064 },
       };
@@ -845,6 +846,7 @@ it("writes locally, then pushes only the article the author selects", async () =
   await waitFor(() =>
     expect(requests.at(-1)).toMatchObject({
       action: "push",
+      confirmationId: "sync-review",
       owners: ["sample.md"],
       paths: [
         "sample.md",
@@ -876,7 +878,7 @@ it("uses Hugo fields for newly saved articles and previews the matching sync pat
       site.changedPaths = ["note.md"];
       return request.text;
     }
-    if (request.action === "preview") return { paths: ["note.md"], deletions: [] };
+    if (request.action === "preview") return { reviewId: "sync-review", paths: ["note.md"], deletions: [] };
     return { ...site };
   }) as Invoke;
   const view = render(<Blog invoke={invoke} />);
@@ -976,7 +978,7 @@ it("shows a pending push outside the disclosure on failure, reopening, and retur
       case "choose":
         current = current.root === first.root ? other : pending;
         return current;
-      case "preview": return { paths: ["a.md"], deletions: [] };
+      case "preview": return { reviewId: "sync-review", paths: ["a.md"], deletions: [] };
       case "push":
         if (++pushes === 1) {
           current = pending;
@@ -1010,7 +1012,7 @@ it("shows a pending push outside the disclosure on failure, reopening, and retur
   expect(await reopened.findByText("Changes pushed")).toBeTruthy();
   expect(reopened.queryByText("Local commit saved · waiting to push")).toBeNull();
   expect(vi.mocked(invoke).mock.calls.map(([request]) => request).filter(request => request.action === "push")).toEqual([
-    { action: "push", site: first.root, owners: ["a.md"], paths: ["a.md"], deletions: [] },
+    { action: "push", site: first.root, confirmationId: "sync-review", owners: ["a.md"], paths: ["a.md"], deletions: [] },
     { action: "push", site: first.root, owners: [], paths: [], deletions: [] },
   ]);
   expect(vi.mocked(invoke).mock.calls.every(([{ action }]) => !/publish|deploy/i.test(action))).toBe(true);
