@@ -42,6 +42,12 @@ pub enum Mutation {
         id: String,
         enabled: bool,
     },
+    FavoriteRemoveUnavailable {
+        id: String,
+        revision: u64,
+        #[serde(rename = "catalogRevision")]
+        catalog_revision: String,
+    },
     FavoriteSwap {
         id: String,
         #[serde(rename = "neighborId")]
@@ -144,6 +150,12 @@ impl MetadataStore {
                 } else if !enabled {
                     state.favorites.retain(|entry| entry != &id);
                 }
+            }
+            Mutation::FavoriteRemoveUnavailable { id, revision, .. } => {
+                if state.revision != revision || !state.favorites.contains(&id) {
+                    return Err("tool_access_changed".into());
+                }
+                state.favorites.retain(|entry| entry != &id);
             }
             Mutation::FavoriteSwap {
                 id,

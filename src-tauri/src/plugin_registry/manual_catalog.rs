@@ -459,13 +459,16 @@ impl PluginRegistry {
             .collect();
         let next = (request.offset.saturating_add(items.len()) < total)
             .then_some(request.offset + items.len());
-        Ok(
-            json!({"schemaVersion":1,"sceneId":request.scene_id,"revision":revision,
+        let mut page = json!({"schemaVersion":1,"sceneId":request.scene_id,"revision":revision,
             "items":items,"total":total,"offset":request.offset,"pageSize":PAGE_SIZE,"nextOffset":next,
             "accessRevision":access.map(|state|state.revision),
             "sources":sources.into_values().collect::<Vec<_>>(),
-            "categories":categories.into_iter().map(|(id,count)| json!({"id":id,"count":count})).collect::<Vec<_>>()}),
-        )
+            "categories":categories.into_iter().map(|(id,count)| json!({"id":id,"count":count})).collect::<Vec<_>>()});
+        if let Some(favorites) = access.filter(|_| request.view == CatalogView::Favorites)
+            .and_then(|access| self.unavailable_favorites(&access.favorites)) {
+            page["unavailableFavorites"] = json!(favorites);
+        }
+        Ok(page)
     }
 
     pub(crate) fn manual_tool_detail(&self, request: &DetailQuery) -> Result<Value, &'static str> {

@@ -472,3 +472,67 @@ fn host_resource_receiver_is_only_offered_for_explicit_resource_sharing() {
         resource_mime_type: None, ..query };
     assert_eq!(registry.manual_catalog(&directory).unwrap()["total"], 0);
 }
+
+#[test]
+fn unavailable_favorites_ignore_filters_pages_and_disabled_manifests() {
+    let mut registry = registry();
+    let removed = tool_access_id("com.zicode.removed-catalog", "text.retired");
+    let current_view = view_operation_access_id("com.zicode.catalog-fixture", "text.view");
+    let legacy = tool_access_id("com.zicode.old", "text.legacy");
+    let installed = registry.plugins.values_mut().next().unwrap();
+    installed.enabled_by_default = false;
+    installed.manifest.contributes["viewOperations"] = json!([{"id":"text.view"}]);
+    let mut favorites: Vec<_> = (0..45).map(access_id).collect();
+    favorites.insert(41, removed.clone());
+    favorites.extend([current_view.clone(), "application:open".into(), legacy.clone()]);
+    let access = ToolAccess { favorites, ..Default::default() };
+    let mut query = CatalogQuery {
+        scene_id: "programming".into(), view: CatalogView::Favorites, ..Default::default()
+    };
+    let expected = json!([{"id":removed,"position":42},{"id":legacy,"position":49}]);
+    let first = registry.manual_catalog_with_access(&query, Some(&access)).unwrap();
+    assert_eq!(first["nextOffset"], 40);
+    assert_eq!(first["unavailableFavorites"], expected);
+    query.offset = 40;
+    query.revision = Some(first["revision"].as_str().unwrap().into());
+    query.access_revision = Some(access.revision);
+    query.query = "exclude every result".into();
+    query.availability = Some(CatalogAvailability::Available);
+    let empty = registry.manual_catalog_with_access(&query, Some(&access)).unwrap();
+    assert_eq!(empty["total"], 0);
+    assert_eq!(empty["unavailableFavorites"], expected);
+    assert!(!registry.can_remove_unavailable_favorite(&current_view));
+    assert!(!registry.can_remove_unavailable_favorite(&access_id(44)));
+    assert!(registry.can_remove_unavailable_favorite(&removed));
+    registry.diagnostics.push(PluginDiagnostic {
+        package: "temporarily unreadable".into(), code: "directory_entry_failed".into(), message: String::new(),
+    });
+    assert!(registry.manual_catalog_with_access(&query, Some(&access)).unwrap().get("unavailableFavorites").is_none());
+    assert!(!registry.can_remove_unavailable_favorite(&removed));
+}
+
+#[test]
+fn managed_uninstall_remembers_labels_and_reinstall_supersedes_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let package = temp.path().join("developer/catalog");
+    std::fs::create_dir_all(&package).unwrap();
+    let mut registry = registry();
+    registry.root = temp.path().into();
+    let (plugin_id, installed) = registry.plugins.iter_mut().next().unwrap();
+    installed.package_root = Some(package);
+    let plugin_id = plugin_id.clone();
+    let original = installed.clone();
+    let id = access_id(4);
+    let access = ToolAccess { favorites: vec![id.clone()], ..Default::default() };
+    let query = CatalogQuery { scene_id: "programming".into(), view: CatalogView::Favorites, ..Default::default() };
+    registry.uninstall_developer(&plugin_id).unwrap();
+    let mut reopened = PluginRegistry::open(temp.path().into()).unwrap();
+    let page = reopened.manual_catalog_with_access(&query, Some(&access)).unwrap();
+    assert_eq!(page["unavailableFavorites"], json!([{"id":id,"position":1,"title":"转换 004","source":"目录 Fixture"}]));
+    assert_eq!(access.favorites, vec![id.clone()]);
+    reopened.plugins.insert(plugin_id, original);
+    let page = reopened.manual_catalog_with_access(&query, Some(&access)).unwrap();
+    assert_eq!(page["unavailableFavorites"], json!([]));
+    assert_eq!(page["items"][0]["accessId"], id);
+    assert!(!reopened.can_remove_unavailable_favorite(&id));
+}

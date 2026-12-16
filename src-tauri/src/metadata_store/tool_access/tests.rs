@@ -294,3 +294,28 @@ fn rejects_corruption_without_overwriting_it_or_accepting_payload_fields() {
     drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn removing_an_unavailable_favorite_requires_current_access_revision() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("metadata.sqlite3");
+    let [first, removed, last] = ["first", "removed", "last"];
+    let remove = |revision| Mutation::FavoriteRemoveUnavailable {
+        id: removed.into(), revision, catalog_revision: "checked by Host".into(),
+    };
+    let mut store = MetadataStore::open(&file).unwrap();
+    for id in [first, removed, last] {
+        store.mutate_tool_access("scene", "a", Mutation::FavoriteSet { id: id.into(), enabled: true }).unwrap();
+    }
+    store.mutate_tool_access("scene", "b", Mutation::FavoriteSet { id: removed.into(), enabled: true }).unwrap();
+    let original = store.read_tool_access("scene", "a").unwrap();
+    assert_eq!(store.mutate_tool_access("scene", "a", remove(original.revision - 1)).unwrap_err(), "tool_access_changed");
+    assert_eq!(store.read_tool_access("scene", "a").unwrap(), original);
+    let current = store.mutate_tool_access("scene", "a", remove(original.revision)).unwrap();
+    assert_eq!(current.favorites, [first, last]);
+    assert_eq!(store.mutate_tool_access("scene", "a", remove(current.revision)).unwrap_err(), "tool_access_changed");
+    drop(store);
+    let reopened = MetadataStore::open(&file).unwrap();
+    assert_eq!(reopened.read_tool_access("scene", "a").unwrap(), current);
+    assert_eq!(reopened.read_tool_access("scene", "b").unwrap().favorites, [removed]);
+}

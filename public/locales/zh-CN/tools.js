@@ -351,6 +351,9 @@ export default {
   "The input is unchanged. Edit the row and run the tool again.": "输入保持原样。修改该行后可重新执行。",
   "Enable this plugin in Plugin Manager before running its tools.":
     "请先在插件管理中启用此插件，再运行其工具。",
+  "Favorites changed. Review the updated list before removing another tool.": "收藏已变化，请先核对更新后的列表再移除工具。",
+  "Unavailable favorite tools": "不可用的收藏工具",
+  "Favorite at position {position}": "第 {position} 项收藏",
   "This list belongs to the current workspace. Removed tools are hidden.":
     "列表按当前工作区保存；已移除的工具不再显示。",
   "Tool history could not be loaded or saved.": "无法读取或保存工具使用记录。",
