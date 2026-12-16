@@ -1,4 +1,5 @@
 import { MailDraftActionButton } from "./MailActionIcon";
+import { needsInlineImages } from "./mail-body-images";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../shared/i18n";
 import { MailAttachments } from "./MailAttachments";
@@ -31,7 +32,7 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false}: {
+export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, autoDownloadMessageBody = false}: {
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
   observedReadAccess: ReadonlyMap<string, boolean>;
@@ -39,6 +40,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   onReply?: CreateMailReply;
   replyBlocked?: boolean;
   splitPanes?: boolean;
+  autoDownloadMessageBody?: boolean;
 }) {
   const online = useSyncExternalStore(subscribeConnectionChange, () => navigator.onLine);
   const [scope, setScope] = useState(current);
@@ -332,8 +334,21 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       return;
     }
     setReading(original ? { ...original, refreshing: true } : { hit, status: "loading" });
+    let remoteRead = download;
     try {
-      const body = await access.read(download);
+      let body = await access.read(download);
+      if ((!body || needsInlineImages(body)) && !download && autoDownloadMessageBody && navigator.onLine && readingRequest.current === request) {
+        const allowed = canDownloadFrom(hit.account) ||
+          (hit.account !== current && !observedReadAccess.has(hit.account) && await access.canReadRemotely().catch(() => false));
+        if (allowed && readingRequest.current === request) {
+          remoteRead = true;
+          const cached = body;
+          body = await access.read(true).catch(error => {
+            if (cached) return cached;
+            throw error;
+          });
+        }
+      }
       if (readingRequest.current !== request) return;
       if (original && !body) throw Error(replyRefresh ? "gmail_reply_metadata_missing" : "mail_cache_empty");
       request.canDownload = !body;
@@ -344,22 +359,22 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       setReading(body ? { hit, status: "ready", body } : { hit, status: "missing" });
     } catch (reason) {
       if (readingRequest.current !== request) return;
-      if (download && /^(?:Error:\s*)?(?:gmail_reauthorize|mail_client_password_or_admin_policy)$/.test(String(reason))) {
+      if (remoteRead && /^(?:Error:\s*)?(?:gmail_reauthorize|mail_client_password_or_admin_policy)$/.test(String(reason))) {
         if (onReadRejected && !onReadRejected(hit.account, hit.provider)) {
           request.canDownload = previous?.canDownload ?? false;
           setReading(original ?? { hit, status: "missing" });
           return;
         }
       }
-      const message = download ? access.error(reason) : t("Could not access local mail data.");
+      const message = remoteRead ? access.error(reason) : t("Could not access local mail data.");
       if (original) {
         request.canDownload = previous?.canDownload ?? false;
         setReading(original);
         if (refreshingAttachments) setAttachmentRefresh({ error: message });
         else setReplyError({ message, refresh: true });
       } else {
-        request.canDownload = download;
-        setReading({ hit, status: download ? "missing" : "failed", error: message });
+        request.canDownload = remoteRead;
+        setReading({ hit, status: remoteRead ? "missing" : "failed", error: message });
       }
     } finally {
       request.pending = false;
@@ -478,7 +493,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       </>}
       {reading.status === "ready" && <>
         {reading.body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}
-        <MailBody text={reading.body.text} html={reading.body.html}/>
+        <MailBody text={reading.body.text} html={reading.body.html} inlineImages={reading.body.inlineImages} account={reading.hit.account}/>
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
           invoke={readingAccess.invoke} message={readingAccess.message} messageTitle={reading.hit.subject}
           canDownload={canDownloadReading} stale={attachmentRefresh !== null}

@@ -1,3 +1,4 @@
+import type { InlineMailImage } from "./mail-body-images";
 import { mailError } from "./AlibabaInbox";
 import { gmailError } from "./GmailInbox";
 import type { Attachment, MessageRef } from "./MailAttachments";
@@ -7,6 +8,7 @@ export type SearchMailBody = {
   text: string | null;
   html?: string | null;
   attachments?: Attachment[];
+  inlineImages?: InlineMailImage[];
   bodyLimited?: boolean;
 };
 
@@ -34,7 +36,7 @@ export function searchBodyAccess(hit: SearchMessage, gmail?: Invoke, alibaba?: I
         const body = await gmail<(Omit<SearchMailBody, "text"> & { plainText: string | null }) | null>({
           kind: download ? "read" : "cachedBody", ...message,
         });
-        return body ? { text: body.plainText, html: body.html, attachments: body.attachments } : null;
+        return body ? { text: body.plainText, html: body.html, attachments: body.attachments, inlineImages: body.inlineImages } : null;
       },
     };
   }

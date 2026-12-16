@@ -1,14 +1,13 @@
 import { createElement, useMemo, type ReactNode } from "react";
 import { t } from "../../shared/i18n";
+import { allowedImageData, type InlineMailImage, inlineImageId, maxRemoteImages, remoteImageUrl, useRemoteMailImages } from "./mail-body-images";
 
 const formatting = new Set("p div span br hr b strong i em u s small sub sup h1 h2 h3 h4 h5 h6 ul ol li blockquote pre code table thead tbody tfoot tr th td".split(" "));
 const skip = new Set("script style template head title noscript iframe object embed form input button select textarea audio video source link meta base".split(" "));
 
-function formatBody(html: string): ReactNode {
-  // Template contents belong to an inert document. Only new, attribute-free
-  // React elements and text are placed in the application document.
-  const template = document.createElement("template");
-  template.innerHTML = html;
+function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], remote: Map<string, string> | undefined): ReactNode {
+  const local = new Map(inline.map(image => [image.cid.toLowerCase(), image.src]));
+  let images = 0;
   let remaining = 20000;
   let readable = false;
   function children(parent: ParentNode, depth: number): ReactNode[] {
@@ -27,8 +26,18 @@ function formatBody(html: string): ReactNode {
       if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" || skip.has(tag)) continue;
       if (tag === "img") {
         const alt = element.getAttribute("alt") ?? "";
-        if (alt.trim()) readable = true;
-        result.push(alt || t("Image blocked"));
+        const source = element.getAttribute("src")?.trim() ?? "";
+        const cid = inlineImageId(source);
+        const url = remoteImageUrl(source);
+        const src = images < 8 && allowedImageData(cid ? local.get(cid) : url ? remote?.get(url) : source);
+        if (src) {
+          images++;
+          readable = true;
+          result.push(<img key={result.length} src={src} alt={alt} loading="lazy" />);
+        } else {
+          if (alt.trim()) readable = true;
+          result.push(alt || t("Image blocked"));
+        }
       } else if (tag === "br" || tag === "hr") {
         result.push(createElement(tag, { key: result.length }));
       } else {
@@ -48,8 +57,31 @@ function formatBody(html: string): ReactNode {
   }
 }
 
-export function MailBody({ text, html }: { text: string | null; html?: string | null }) {
-  const formatted = useMemo(() => html ? formatBody(html) : null, [html]);
+const noInlineImages: InlineMailImage[] = [];
+
+export function MailBody({ text, html, inlineImages = noInlineImages, account }: {
+  text: string | null; html?: string | null; inlineImages?: InlineMailImage[]; account?: string;
+}) {
+  const template = useMemo(() => {
+    if (!html) return null;
+    // Sender markup stays in an inert document. Render a small set of new elements.
+    const documentTemplate = document.createElement("template");
+    documentTemplate.innerHTML = html;
+    return documentTemplate;
+  }, [html]);
+  const remoteUrls = useMemo(() => {
+    const urls = new Set<string>();
+    for (const element of template?.content.querySelectorAll("img[src]") ?? []) {
+      if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" ||
+          element.closest("script,style,template,head,noscript,iframe,object,embed,form,audio,video,svg,math")) continue;
+      const url = remoteImageUrl(element.getAttribute("src")?.trim() ?? "");
+      if (url) urls.add(url);
+      if (urls.size === maxRemoteImages) break;
+    }
+    return [...urls];
+  }, [template]);
+  const remote = useRemoteMailImages(account, html, remoteUrls);
+  const formatted = useMemo(() => template ? formatBody(template, inlineImages, remote) : null, [template, inlineImages, remote]);
   if (formatted) return <div className="mail-read-body" translate="no">{formatted}</div>;
   if (text === null) return <p>{t("This email has no plain-text body. Remote content is not loaded.")}</p>;
   return <pre className="mail-read-body" translate="no">{text || t("Empty message")}</pre>;

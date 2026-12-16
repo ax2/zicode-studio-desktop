@@ -13,6 +13,7 @@ export type MailAccount = {
   directory?: MailDirectory;
   displayName?: string;
   isDefault?: boolean;
+  remoteImages?: boolean;
   draftCount?: number;
 };
 type SupportedProvider = "gmail" | "alibaba";

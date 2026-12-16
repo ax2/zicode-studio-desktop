@@ -9,6 +9,7 @@ struct Part {
     header: String,
     kind: String,
     name: Option<String>,
+    inline: bool,
     octets: usize,
 }
 
@@ -60,7 +61,8 @@ fn collect(tree: &BodyStructure<'_>, path: &mut Vec<u32>, parts: &mut Vec<Part>)
         content_id: other.id.map(str::to_owned),
         md5: other.md5.map(str::to_owned),
     };
-    parts.push(Part{source,header,kind,name,octets:other.octets as usize});
+    let inline = source.content_id.is_some() && !common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"));
+    parts.push(Part{source,header,kind,name,inline,octets:other.octets as usize});
     Ok(())
 }
 
@@ -105,22 +107,44 @@ impl Alibaba {
         let (summary,parts)=structure(&mut session,uid)?;
         let mut text=None;let mut html=None;let mut html_as_text=None;
         let mut attachments=Vec::new();let mut remaining=MAX_MESSAGE;let mut body_limited=false;
-        for part in parts {
-            if let Some(name)=part.name {
-                attachments.push(Attachment{id:attachments.len(),name,size:part.octets,source:Some(part.source)});continue;
+        for part in &parts {
+            if let Some(name)=&part.name {
+                attachments.push(Attachment{id:attachments.len(),name:name.clone(),size:part.octets,source:Some(part.source.clone())});continue;
             }
             let is_html=part.kind=="text/html";
             if (is_html && html.is_some()) || (!is_html && text.is_some()){continue;}
             if part.octets>remaining {body_limited=true;continue;}
             remaining-=part.octets;
-            let mime=fetch_part(&mut session,uid,&part)?;
+            let mime=fetch_part(&mut session,uid,part)?;
             let m=MessageParser::new().parse(&mime).ok_or("mail_mime_invalid")?;
             if is_html {
                 html=m.root_part().text().map(|v|v.into_owned());
                 html_as_text=m.body_text(0).map(|v|v.into_owned());
             } else { text=m.body_text(0).map(|v|v.into_owned()); }
         }
-        Ok(Letter{summary,text:text.or(html_as_text).unwrap_or_default(),html,attachments,body_limited})
+        let mut inline_images = None;
+        if let Some(html) = html.as_ref().map(|html| html.to_ascii_lowercase()).filter(|html| html.contains("cid:")) {
+            let mut collected = Vec::new();
+            let candidates = parts.iter().filter_map(|part| {
+                if !part.inline || !matches!(part.kind.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/gif")
+                    || part.octets > inline_images::MAX_INLINE_BYTES * 2 { return None; }
+                let cid = inline_images::content_id(part.source.content_id.as_deref()?)?;
+                inline_images::referenced(&html, cid).then_some((part, cid))
+            });
+            for (part, cid) in candidates.take(inline_images::MAX_INLINE_IMAGES) {
+                if collected.iter().any(|image: &inline_images::InlineImage| image.cid.eq_ignore_ascii_case(cid)) { continue; }
+                let Ok(mime) = fetch_part(&mut session, uid, part) else { break };
+                let Some(message) = MessageParser::new().parse(&mime) else { continue };
+                let (bytes, problems) = message.root_part().decoded_checked();
+                if problems.is_empty() {
+                    if let Some(image) = inline_images::inline_image(cid, &part.kind, &bytes) {
+                        collected.push(image);
+                    }
+                }
+            }
+            inline_images = Some(collected);
+        }
+        Ok(Letter{summary,text:text.or(html_as_text).unwrap_or_default(),html,attachments,body_limited,inline_images})
     }
     pub fn attachment(&self,address:&str,password:&str,folder:&str,validity:u32,uid:u32,expected:&Attachment)->Result<Vec<u8>>{
         if uid==0 || validity==0{return Err("mail_invalid_uid");}

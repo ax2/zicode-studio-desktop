@@ -98,6 +98,11 @@ export function MailAccountActions({ account, provider, busy, canDisconnect, onA
           {t("Set as default")}
         </button>
       </div>
+      {(account.provider === "gmail" || account.provider === "alibaba") && <label title={t("External images can tell the sender that a message was opened.")}>
+        <input type="checkbox" checked={account.remoteImages === true} disabled={busy}
+          onChange={event => { void onAction(account, { kind: "setRemoteImages", enabled: event.target.checked }); }} />
+        {t("Automatically show external images")}
+      </label>}
       {name !== null && <form id={nameForm} onSubmit={event => {
         event.preventDefault();
         void onAction(account, { kind: "updateAccount", displayName: name }).then(done => {

@@ -1,6 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { MailBody } from "./MailBody";
+import { MailImageContext } from "./mail-body-images";
+import { useMailBodyPrefetch } from "./mail-body-prefetch";
+import type { Invoke } from "./index";
 
 afterEach(cleanup);
 
@@ -34,4 +37,74 @@ it("keeps old cached plain text literal and uses it when the HTML exceeds the de
   expect(container.querySelector("pre")?.textContent).toBe(text);
   rerender(<MailBody html={"<div>".repeat(80)+"deep"+"</div>".repeat(80)} text={text}/>);
   expect(container.querySelector("pre")?.textContent).toBe(text);
+});
+
+const gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+it("renders matching local CID and data images while keeping active HTML and remote URLs inert", () => {
+  const { container } = render(<MailBody text="正文" inlineImages={[{ cid: "photo@example.test", src: gif }]}
+    html={`<p>简讯</p><img src="cid:photo%40example.test" alt="内嵌照片" onerror="alert(1)">
+      <img src="${gif}" alt="本地图片"><img src="data:image/svg+xml;base64,PHN2Zy8+" alt="SVG blocked">
+      <img src="https://mail.invalid/unused" alt="远程图片"><img srcset="https://mail.invalid/not-loaded" alt="Alternate source">`}/>);
+  expect(screen.getByText("简讯")).toBeTruthy();
+  expect(screen.getByRole("img", { name: "内嵌照片" }).getAttribute("src")).toBe(gif);
+  expect(screen.getByRole("img", { name: "本地图片" }).getAttribute("src")).toBe(gif);
+  expect(container.textContent).toContain("SVG blocked");
+  expect(container.textContent).toContain("远程图片");
+  expect(container.querySelector("[srcset],[onerror],img[src^='https:']")).toBeNull();
+});
+
+it("only requests the opted-in account's bounded external images and discards revoked results", async () => {
+  const url = "https://media.invalid/a";
+  const html = `<p>Message</p><img src="${url}" alt="Remote chart"><img src="http://unsafe.invalid/blocked">
+    <img src="https://user@credentials.invalid/blocked"><form><img src="https://hidden.invalid/blocked"></form>`;
+  let finish = (_rows: { url: string; src: string }[]) => {};
+  const invoke = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  const view = (enabled: boolean, account: string) => <MailImageContext.Provider
+    value={{ accounts: [{ id: "one", remoteImages: enabled }, { id: "two" }], invoke: invoke as Invoke }}>
+    <MailBody account={account} text="Message" html={html}/>
+  </MailImageContext.Provider>;
+  const rendered = render(view(false, "one"));
+  expect(invoke).not.toHaveBeenCalled();
+  rendered.rerender(view(true, "two"));
+  expect(invoke).not.toHaveBeenCalled();
+  rendered.rerender(view(true, "one"));
+  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+  expect(invoke).toHaveBeenCalledWith({ kind: "fetchRemoteImages", account: "one", urls: [url] });
+  await act(async () => { finish([{ url, src: gif }, { url: "https://unrequested.invalid/", src: gif }]); });
+  expect(screen.getByRole("img", { name: "Remote chart" }).getAttribute("src")).toBe(gif);
+  rendered.rerender(view(false, "one"));
+  expect(screen.queryByRole("img")).toBeNull();
+  rendered.rerender(view(true, "one"));
+  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+  rendered.rerender(view(true, "two"));
+  await act(async () => { finish([{ url, src: gif }]); });
+  expect(screen.queryByRole("img")).toBeNull();
+});
+
+it("prefetches the one current neighbor once and retires the prior selection", async () => {
+  vi.useFakeTimers();
+  const latest = vi.fn(async (_current: () => boolean) => {});
+  try {
+    const { rerender, unmount } = renderHook(({ key }) => useMailBodyPrefetch(key, latest),
+      { initialProps: { key: "mailbox-one:next" } });
+    const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+    await advance(1000);
+    expect(latest).not.toHaveBeenCalled();
+    rerender({ key: "mailbox-two:next" });
+    await advance(2000);
+    expect(latest).toHaveBeenCalledTimes(1);
+    const current = latest.mock.calls[0][0];
+    expect(current()).toBe(true);
+    rerender({ key: "mailbox-one:next" });
+    expect(current()).toBe(false);
+    await advance(2000);
+    expect(latest).toHaveBeenCalledTimes(2);
+    rerender({ key: "mailbox-two:next" });
+    await advance(2000);
+    expect(latest).toHaveBeenCalledTimes(2);
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });

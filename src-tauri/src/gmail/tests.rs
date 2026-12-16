@@ -1256,3 +1256,51 @@ async fn gmail_reply_considers_an_unambiguous_recipient_from_cached_mail() {
     }
     server.abort();
 }
+
+#[tokio::test]
+async fn gmail_cid_image_survives_offline_cache_without_fetching_other_attachments() {
+    use axum::{extract::Path as RoutePath, routing::get, Json, Router};
+    use base64::{engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}, Engine as _};
+    let image = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    let bytes = STANDARD.decode(image).unwrap();
+    let size = bytes.len();
+    let encoded = URL_SAFE_NO_PAD.encode(bytes);
+    let app = Router::new()
+        .route("/messages/{id}", get(move |RoutePath(id): RoutePath<String>| async move {
+            Json(json!({"id": id, "labelIds": ["INBOX"], "payload": {
+                "headers": [{"name": "Subject", "value": "合成邮件"}],
+                "mimeType": "multipart/related",
+                "parts": [
+                    {"mimeType": "text/plain", "body": {"data": URL_SAFE_NO_PAD.encode("正文")}},
+                    {"mimeType": "text/html", "body": {"data": URL_SAFE_NO_PAD.encode("<p>正文</p><img src='cid:photo@example.test'>")}},
+                    {"mimeType": "image/gif", "filename": "cover.gif", "headers": [{"name": "Content-ID", "value": "<photo@example.test>"}], "body": {"size": size, "attachmentId": "inline_fixture"}},
+                    {"mimeType": "application/octet-stream", "filename": "manual.bin", "body": {"size": 4, "attachmentId": "manual_fixture"}}
+                ]
+            }}))
+        }))
+        .route("/messages/{id}/attachments/{key}", get(move |RoutePath((id, key)): RoutePath<(String, String)>| {
+            let encoded = encoded.clone();
+            async move {
+                assert_eq!(id, "42");
+                assert_eq!(key, "inline_fixture");
+                Json(json!({"size": size, "data": encoded}))
+            }
+        }));
+    let socket = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = socket.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let body = api::read(&client, &format!("http://{address}"), "fixture", "42").await.unwrap();
+    assert_eq!(body["plainText"], "正文");
+    assert_eq!(body["inlineImages"][0]["cid"], "photo@example.test");
+    assert_eq!(body["inlineImages"][0]["src"], format!("data:image/gif;base64,{image}"));
+    assert_eq!(body["attachments"][1]["name"], "manual.bin");
+    server.abort();
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mail.sqlite3");
+    drop(rusqlite::Connection::open(&path).unwrap());
+    store::cache(&path, "profile", "a", 0, "body", "42", &body).unwrap();
+    assert_eq!(store::cached(&path, "profile", "a", "body", "42").unwrap()["inlineImages"], body["inlineImages"]);
+    assert!(store::cached(&path, "profile", "other", "body", "42").unwrap().is_null());
+}

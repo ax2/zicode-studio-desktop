@@ -1,3 +1,4 @@
+import { MailImageContext } from "./mail-body-images";
 import { MailActionIcon } from "./MailActionIcon";
 import { readFolderRefreshInterval, saveFolderRefreshInterval } from "./mailbox-refresh";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -464,7 +465,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const inWorkspace = navigationTarget !== undefined;
   const showInbox = !inWorkspace || pane === "inbox";
   const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? refreshInterval : undefined;
-  return <section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
+  return <MailImageContext.Provider value={{ accounts, invoke }}><section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
     <header className="ui-toolbar mail-header">
       <h2>{t("Mail")}</h2>
       <div className="ui-toolbar mail-header-actions">
@@ -506,6 +507,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <div className="mail-workspace-search" ref={searchPane} hidden={inWorkspace && pane !== "search"}>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
+      autoDownloadMessageBody={inWorkspace && workspaceActive && pane === "search" && preferences.inbox.autoDownloadMessageBody}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace}/>}
     </div>
     <div className="mail-workspace-inbox" hidden={!showInbox}>
@@ -568,7 +570,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     })}}>{t("Delete draft")}</button>}</fieldset>}
     </div>
     </div>
-    {error&&<p role="alert">{error}</p>}</section>;
+    {error&&<p role="alert">{error}</p>}</section></MailImageContext.Provider>;
 }
 function MailLayoutControls({ layout, onChange }: {
   layout: MailReadingLayout;

@@ -1,3 +1,5 @@
+import { useMailBodyPrefetch } from "./mail-body-prefetch";
+import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
 import { MailAttachments, type Attachment } from "./MailAttachments";
@@ -15,7 +17,7 @@ export type MessageRef={folder?:string;uidValidity:number,uid:number};
 type Cursor={folder?:string;uidValidity:number,before:number};
 type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean,unread?:boolean,snippet?:string,hasAttachments?:boolean};
 type Page={pending?:boolean;uidValidity:number,messages:Summary[],next:Cursor|null};
-type Body={summary:Summary,text:string,html?:string|null;bodyLimited?:boolean;attachments?:Attachment[]};
+type Body={summary:Summary,text:string,html?:string|null;inlineImages?: InlineMailImage[];bodyLimited?:boolean;attachments?:Attachment[]};
 type Folder = DirectoryEntry & { moveSupported?: boolean };
 
 function specialFolder(folders: Folder[], role: "archive" | "trash") {
@@ -350,7 +352,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     // Opening the same cached body would bring back the rejected attachment metadata.
     if (!page || (attachmentRefresh === selected && selected?.uid === m.uid && selected.uidValidity === page.uidValidity)) return;
     readCached({ ...(folder === "INBOX" ? {} : { folder }), uidValidity: page.uidValidity, uid: m.uid },
-      autoDownloadMessageBody && online && canReadFromServer && !useCachedInbox);
+      autoDownloadMessageBody && (online || folderRefreshInterval !== undefined) && navigator.onLine && canReadFromServer && !useCachedInbox);
   }
   function readCached(ref: MessageRef, allowServer: boolean) {
     if (lock.current || ref.uidValidity !== page?.uidValidity || (ref.folder ?? "INBOX") !== folder ||
@@ -361,7 +363,9 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     setLocalBodyFailed(false);
     void run(async isCurrent => {
       try {
-        return await req<Body>("cachedBody",ref);
+        const cached = await req<Body>("cachedBody",ref);
+        if (cached && allowServer && isCurrent() && needsInlineImages(cached)) return req<Body>("read",ref).catch(() => cached);
+        return cached;
       } catch (error) {
         if (String(error).replace(/^Error:\s*/, "") === "mail_cache_empty") {
           return allowServer && isCurrent() ? req<Body>("read",ref) : null;
@@ -371,6 +375,18 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       }
     }, setBody, { activity: allowServer ? "blocking" : "offline-body", readError: allowServer });
   }
+  const prefetchIndex = body && selected && page && online && canReadFromServer && !useCachedInbox &&
+    autoDownloadMessageBody && folderRefreshInterval !== undefined && !busy
+    ? page.messages.findIndex(item => item.uid === selected.uid) : -1;
+  const prefetch = prefetchIndex >= 0 && page?.messages[prefetchIndex + 1];
+  useMailBodyPrefetch(prefetch && page ? JSON.stringify([id, folder, page.uidValidity, prefetch.uid]) : undefined, async current => {
+    if (!prefetch || !page || lock.current) return;
+    const ref = { ...(folder === "INBOX" ? {} : { folder }), uidValidity: page.uidValidity, uid: prefetch.uid };
+    try { await req<Body>("cachedBody", ref); }
+    catch (error) {
+      if (mailErrorCode(error) === "mail_cache_empty" && current() && !lock.current) await req<Body>("read", ref);
+    }
+  });
   function refreshMessageAttachments(ref: MessageRef) {
     if (!canReadFromServer || attachmentRefresh !== ref) return;
     void run(() => req<Body>("read", ref), fresh => {
@@ -488,7 +504,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
              <MailMessageActions ids={[chosen.uid]} onAction={manage} {...manageOptions} />
             {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
             {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}
-            {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody text={body.text} html={body.html}/>
+            {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody text={body.text} html={body.html} inlineImages={body.inlineImages} account={id}/>
               <MailAttachments key={JSON.stringify(selected)} items={body.attachments} invoke={invoke} message={{accountId:id,...selected}} messageTitle={body.summary?.subject ?? chosen.subject}
                 canDownload={canReadFromServer} stale={attachmentRefresh === selected}
                 onReauthorize={onReadRejection && (() => { if (live.current) onReadRejection(true); })} onStale={() => {
