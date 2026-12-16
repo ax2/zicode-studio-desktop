@@ -8,6 +8,8 @@ pub(crate) mod bookmark_files;
 mod profile_backup_dialog;
 #[cfg(windows)]
 mod startup_backup_dialog;
+#[cfg(windows)]
+mod session_transfer;
 #[cfg(any(windows, test))]
 mod startup_backup_review;
 #[cfg(any(windows, test))]
@@ -141,6 +143,8 @@ pub enum Request {
     ProfileSettings { request: profile_backup_dialog::Request },
     #[cfg(windows)]
     ProfileSync { request: crate::browser_store::profile_sync::Request },
+    #[cfg(windows)]
+    SessionTransfer { request: session_transfer::Request },
     #[cfg(windows)]
     StartupSettings { request: startup_backup_dialog::Request },
     GetHttpProxy,
@@ -277,6 +281,8 @@ async fn handle_browser_request(
                 store.handle_profile_sync(&owner, request, &mut reviews)
             }).await.map_err(|_| "Browser sync worker stopped")?;
         },
+        Request::SessionTransfer { request } => return session_transfer::handle(window, request).await,
+        #[cfg(windows)]
         Request::StartupSettings { request } => return startup_backup_dialog::handle(window, request).await,
         action @ (Request::GetUserAgent | Request::SetUserAgent { .. }) => {
             let owner = window.label().to_owned();

@@ -1,3 +1,4 @@
+import { showSessionTransfer } from "./browser-session-transfer.js";
 import { createBrowserDocumentContent } from "./browser-document-content.js";
 import { bindBrowserDocumentDrop, openDroppedBrowserDocuments } from "./browser-document-drop.js";
 import { copyText } from "../../ui/copy.js";
@@ -1280,6 +1281,26 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
           if (!surfaceUnavailable()) returnFocus.focus({ preventScroll: true });
           void run(syncSurface);
         } });
+      }),
+      sessionTransfer: returnFocus => act(async () => {
+        if (tabSearch || surfaceUnavailable() || root.hasAttribute("data-private-browser")) return;
+        await saveTail;
+        const state = await invoke("browser_get_state");
+        const available = () => !tabSearch && !surfaceUnavailable() && !root.hasAttribute("data-private-browser");
+        await hide(true, available);
+        if (!available() || state.private) return;
+        tabSearch = showSessionTransfer({
+          state, request: request => control({ kind: "sessionTransfer", request }),
+          restored: (session, added) => {
+            revision = session.revision;
+            tabs = groupBrowserTabs([...tabs, ...added]);
+            closedTabs = session.closedTabs ?? [];
+            active ??= session.activeTab;
+            for (const tab of added) restoredTabs.set(tab.id, tab.url);
+            paint();
+          },
+          onClose: () => { tabSearch = null; if (!surfaceUnavailable()) returnFocus.focus({ preventScroll: true }); void run(syncSurface); },
+        });
       }),
       startupBackup: returnFocus => act(async () => {
         if (tabSearch || surfaceUnavailable() || root.hasAttribute("data-private-browser")) return;

@@ -89,6 +89,10 @@ pub(super) fn preview_file(store: &Store, profile: String, path: &Path) -> Resul
 }
 
 pub(super) fn read_file(path: &Path) -> Result<String, String> {
+    read_file_limited(path, MAX_BACKUP_BYTES)
+}
+
+pub(super) fn read_file_limited(path: &Path, max_bytes: usize) -> Result<String, String> {
     if !json_path(path) {
         return Err("Choose a browser profile settings JSON file".into());
     }
@@ -99,14 +103,14 @@ pub(super) fn read_file(path: &Path) -> Result<String, String> {
     if !metadata.is_file() {
         return Err("Choose a browser profile settings JSON file".into());
     }
-    if metadata.len() > MAX_BACKUP_BYTES as u64 {
+    if metadata.len() > max_bytes as u64 {
         return Err("Browser profile settings backup is too large".into());
     }
     let mut bytes = Vec::new();
-    file.take(MAX_BACKUP_BYTES as u64 + 1)
+    file.take(max_bytes as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "Could not read browser profile settings file")?;
-    if bytes.len() > MAX_BACKUP_BYTES {
+    if bytes.len() > max_bytes {
         return Err("Browser profile settings backup is too large".into());
     }
     String::from_utf8(bytes).map_err(|_| "Choose a UTF-8 browser profile settings JSON file".into())
