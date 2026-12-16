@@ -1,3 +1,4 @@
+import { MailDraftActionButton } from "./MailActionIcon";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../../shared/i18n";
 
@@ -130,7 +131,7 @@ export function MailMessageActions<T extends MailId>({ ids, batch, onAction, sco
 export function MailDraftActions({ children, disabled, forward }: { children?: ReactNode; disabled?: boolean; forward: () => void }) {
   return <section className="ui-toolbar mail-message-actions" aria-label={t("Draft actions")}>
     {children}
-    <button className="ui-button" type="button" disabled={disabled} onClick={forward}>{t("Create forward draft")}</button>
+    <MailDraftActionButton action="forward" disabled={disabled} onClick={forward} />
     <span>{t("The forward draft quotes saved text. Attachments are not included.")}</span>
   </section>;
 }

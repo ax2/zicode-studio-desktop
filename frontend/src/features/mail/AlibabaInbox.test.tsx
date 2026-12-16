@@ -79,7 +79,7 @@ it("uses advertised IMAP move support and the declared Trash, with scoped reread
   expect(within(firstRow).getByText("Has attachments")).toBeTruthy();
   fireEvent.click(firstRow);
   await screen.findByText("Saved body");
-  fireEvent.click(button("Create forward draft"));
+  fireEvent.click(button("Forward email"));
   await waitFor(() => expect(screen.getByLabelText("Message body")).toHaveProperty("value", "> Saved body"));
   expect(transport).toHaveBeenCalledWith({ kind: "forwardDraft", accountId: "a", uidValidity: 7, uid: 30 });
   const select = (subject: string) => fireEvent.click(screen.getByRole("checkbox", { name: `Select message: ${subject}` }));
@@ -557,7 +557,7 @@ it("explains why a clipped header cannot be used to create a reply", async () =>
   fireEvent.click(await screen.findByRole("button", { name: /Inbox fixture/ }));
   await screen.findByText("Clipped message body");
   expect(screen.getByText("Only part of the message header could be read. Reply is unavailable.")).toBeTruthy();
-  const reply = button("Create reply draft") as HTMLButtonElement;
+  const reply = button("Reply to email") as HTMLButtonElement;
   expect(reply.disabled).toBe(true);
   fireEvent.click(reply);
   expect(read.mock.calls.map(([request]) => request.kind)).not.toContain("replyDraft");
@@ -702,8 +702,8 @@ it("reads cached headers without network, paginates only on demand, and creates 
   expect(a.kinds().filter(k=>k==="read")).toHaveLength(2);
   fireEvent.change(screen.getByLabelText("Message body"),{target:{value:"Keep editing"}});
   const confirm=vi.spyOn(window,"confirm").mockReturnValue(Promise.resolve(false) as unknown as boolean);
-  await act(async()=>fireEvent.click(button("Create reply draft")));expect(a.kinds()).not.toContain("replyDraft");
-  confirm.mockReturnValue(true);fireEvent.click(button("Create reply draft"));await waitFor(()=>expect((screen.getByLabelText("Recipient") as HTMLInputElement).value).toBe("reply@example.test"));
+  await act(async()=>fireEvent.click(button("Reply to email")));expect(a.kinds()).not.toContain("replyDraft");
+  confirm.mockReturnValue(true);fireEvent.click(button("Reply to email"));await waitFor(()=>expect((screen.getByLabelText("Recipient") as HTMLInputElement).value).toBe("reply@example.test"));
   expect(a.kinds()).not.toContain("send");
 });
 it("reviews the saved recipient and blocks resubmission after an unknown delivery outcome",async()=>{

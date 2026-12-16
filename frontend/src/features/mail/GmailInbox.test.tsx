@@ -70,7 +70,7 @@ it("scopes Gmail actions, reloads partial failures, and creates a forward withou
   const row = await screen.findByRole("button", { name: /Inbox fixture/ });
   fireEvent.click(row);
   await screen.findByText("Saved body");
-  fireEvent.click(screen.getByRole("button", { name: "Create forward draft" }));
+  fireEvent.click(screen.getByRole("button", { name: "Forward email" }));
   await waitFor(() => expect(screen.getByLabelText("Message body")).toHaveProperty("value", forward.body));
   const select = (subject: string) => fireEvent.click(screen.getByRole("checkbox", { name: `Select message: ${subject}` }));
   select("Inbox fixture"); select("Second fixture");

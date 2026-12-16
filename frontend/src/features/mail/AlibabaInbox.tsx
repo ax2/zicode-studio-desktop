@@ -1,3 +1,4 @@
+import { MailDraftActionButton } from "./MailActionIcon";
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
@@ -473,7 +474,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
                void run(async active => await discard() && active() ? req<Draft>("forwardDraft", selected) : null,
                  draft => { if (draft) onReply(draft); }, { scopeCurrent: () => activeFolder.current === folder });
              }}>
-               <button className="ui-button" type="button" disabled={headerLimited||!chosen.replyTo||draftBusy} onClick={()=>{void run(async()=>await discard()?await req<Draft>("replyDraft",selected):null,d=>{if(d)onReply(d)})}}>{t("Create reply draft")}</button>
+               <MailDraftActionButton action="reply" disabled={headerLimited||!chosen.replyTo||draftBusy} onClick={()=>{void run(async()=>await discard()?await req<Draft>("replyDraft",selected):null,d=>{if(d)onReply(d)})}} />
              </MailDraftActions>
         </article>}
       />

@@ -151,7 +151,7 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
   </li>;
 }
 
-export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, connection, onSelect, onChange, navigationTarget, navigationHidden, children }: {
+export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, connection, onSelect, onChange, navigationTarget, navigationHidden, openDrafts, draftsActive, children }: {
   accounts: MailAccount[];
   current: string;
   gmail?: Invoke;
@@ -162,6 +162,8 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
   onChange: (id: string, change: MailDirectoryChange) => void;
   navigationTarget?: HTMLElement;
   navigationHidden?: boolean;
+  openDrafts?: () => void;
+  draftsActive?: boolean;
   children?: ReactNode;
 }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
@@ -197,6 +199,8 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
           connection={connection(account)} invoke={account.provider === "gmail" ? gmail : account.provider === "alibaba" ? alibaba : undefined}
           onSelect={onSelect} onChange={change => onChange(account.id, change)} directoryTarget={setTarget} />)}
       </ul>
+      {openDrafts && <button type="button" className="ui-button ui-button--ghost mail-directory-open"
+        aria-current={draftsActive ? "true" : undefined} onClick={openDrafts}>{t("Local drafts folder")}</button>}
     </nav>;
   return <section className="mail-account-workspace" aria-label={region} data-has-accounts={accounts.length ? "" : undefined}
     data-workspace-sidebar={navigationTarget ? "" : undefined} onKeyDown={event => navigateTree(event, navigationTarget)}>

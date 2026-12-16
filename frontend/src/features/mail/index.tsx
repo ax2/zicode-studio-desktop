@@ -1,3 +1,4 @@
+import { MailActionIcon } from "./MailActionIcon";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { MailReadingLayout } from "./MailInboxLayout";
@@ -248,14 +249,14 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if (next && doc.activeElement !== next) next.focus();
   }, [account, edit.id, attachmentRefresh, busy, mailBusy]);
   useLayoutEffect(() => {
-    if (view !== "mail" || focusPane.current !== pane) return;
+    if (busy || view !== "mail" || focusPane.current !== pane) return;
     focusPane.current = null;
     if (pane === "search") searchPane.current?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
     if (pane === "drafts") composeBody.current?.focus();
-  }, [pane, view]);
+  });
 
-  function togglePane(next: "search" | "drafts") {
-    const target = pane === next ? "inbox" : next;
+  function toggleSearch() {
+    const target = pane === "search" ? "inbox" : "search";
     focusPane.current = target;
     setPane(target);
   }
@@ -268,6 +269,16 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
 
   const openInbox = useCallback(() => setPane("inbox"), []);
   const discard=async()=>!dirty||await window.confirm(t("Discard unsaved draft changes?"));
+  function startNewDraft() {
+    if (draftBlocked || mailBusy) return;
+    void run(async isCurrent => {
+      if (!await discard() || !isCurrent()) return;
+      setEdit(blank());
+      setDirty(false);
+      focusPane.current = "drafts";
+      setPane("drafts");
+    });
+  }
   async function switchAccount(id: string, change?: MailDirectoryChange) {
     const target = accounts.find(row => row.id === id);
     if (!target || id === account || accountSwitchBlocked) return false;
@@ -454,10 +465,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <div className="ui-toolbar mail-header-actions">
         <MailAttachmentBatchButton />
         {inWorkspace && view === "mail" && account && <>
-          <button className="ui-button ui-button--primary" type="button" aria-pressed={pane === "drafts"}
-            onClick={() => togglePane("drafts")}>{t("Mail drafts")}</button>
-          <button className="ui-button ui-button--secondary" type="button" aria-pressed={pane === "search"}
-            onClick={() => togglePane("search")}>{t("Search")}</button>
+          <button className="ui-button ui-button--primary mail-header-action" type="button" disabled={draftBlocked || mailBusy}
+            onClick={startNewDraft}><MailActionIcon kind="compose" />{t("New")}</button>
+          <button className="ui-button ui-button--secondary mail-header-action" type="button" aria-pressed={pane === "search"}
+            onClick={toggleSearch}><MailActionIcon kind="search" />{t("Search")}</button>
         </>}
         <button
           className="ui-button ui-button--secondary"
@@ -493,6 +504,11 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <div className="mail-workspace-inbox" hidden={!showInbox}>
     <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}
       navigationTarget={navigationTarget} navigationHidden={view !== "mail"}
+      openDrafts={inWorkspace && account ? () => {
+        focusPane.current = "drafts";
+        setPane("drafts");
+        navigationTarget.ownerDocument.dispatchEvent(new CustomEvent("zicode:function-area-request", { detail: { open: false } }));
+      } : undefined} draftsActive={pane === "drafts"}
       onSelect={switchAccount} onChange={(id, change) => changeDirectory(change, undefined, id)}
       connection={({ id, provider }) => {
         const grant = gmailAuthorizations.get(id), credential = alibabaAuthorizations.get(id);
@@ -518,7 +534,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     </fieldset>}
     {account&&!draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
     {edit.gmailReply&&<p>{t("Changing the recipient or subject sends this as a new message.")}</p>}
-    <div className="mail-list"><button className="ui-button" type="button" disabled={recoveringAttachments} onClick={()=>void run(async()=>{if(await discard()){setEdit(blank());setDirty(false)}})}>{t("New draft")}</button>
+    <div className="mail-list">{!inWorkspace && <button className="ui-button" type="button" disabled={recoveringAttachments} onClick={startNewDraft}>{t("New draft")}</button>}
     <button className="ui-button" type="button" ref={reloadDraftButton} onClick={()=>void run(async isCurrent=>{
       if (attachmentRefresh) await readDraftAttachments(attachmentRefresh, isCurrent);
       else if(await discard()) await load(account,isCurrent,edit.id);
