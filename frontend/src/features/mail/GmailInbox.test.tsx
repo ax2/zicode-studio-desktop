@@ -7,14 +7,14 @@ const account=(id:string)=>({id,provider:"gmail",address:id+"@example.test"});
 const draft={id:"d",revision:4,recipient:"recipient@example.test",subject:"Saved subject",body:"Body checked before sending"};
 const entry={id:"abc",from:"News <sender@example.test>",subject:"Inbox fixture",date:"today",snippet:"preview"};
 afterEach(()=>{cleanup();vi.restoreAllMocks();setLocale("en")});
-function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")],prepare?: (request: Input) => Promise<unknown>){
+function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")],prepare?: (request: Input) => Promise<unknown>, openDefaultBrowserSettings?: () => Promise<void>){
   setLocale("en");
   const local=vi.fn(async(r:Input)=>r.kind==="accounts"?accounts:[draft]);
   let attempts = 0;
   const transport = vi.fn(async (request: Input) => request.kind === "prepareConnect"
     ? prepare?.(request) ?? { attemptId: `attempt-${++attempts}` }
     : remote(request));
-  const view=render(<Mail invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
+  const view=render(<Mail openDefaultBrowserSettings={openDefaultBrowserSettings} invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
 it("asks for Gmail management permission without sending or crossing equal account message IDs", async () => {
@@ -1209,6 +1209,42 @@ it.each([
     expect(v.calls.mock.calls.filter(([request]) => request.kind === "prepareConnect")).toHaveLength(2);
     expect(v.calls.mock.calls.filter(([request]) => request.kind === "connect")).toHaveLength(2);
   }
+});
+
+it.each([true, false])("offers explicit Windows browser recovery when settings can open=%s", async settingsOpen => {
+  const openDefaultBrowserSettings = vi.fn(async () => {
+    if (!settingsOpen) throw Error("Windows Default Apps unavailable");
+  });
+  let connectionAttempts = 0;
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "cachedPage" || request.kind === "cachedLabels") return null;
+    if (request.kind === "connect") {
+      if (++connectionAttempts === 1) throw Error("gmail_browser_unavailable");
+      return { connected: true, read: true };
+    }
+    throw Error("Unexpected Gmail request");
+  }, undefined, undefined, openDefaultBrowserSettings);
+  const signIn = await screen.findByRole("button", { name: "Sign in to read Gmail" });
+  await waitFor(() => expect(signIn.matches(":disabled")).toBe(false));
+  fireEvent.click(signIn);
+  const recovery = await screen.findByRole("button", { name: "Open Windows Default Apps" });
+  expect(openDefaultBrowserSettings).not.toHaveBeenCalled();
+  recovery.focus();
+  fireEvent.click(recovery);
+  if (!settingsOpen) {
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Open Settings, then Apps and Default apps/);
+  }
+  expect(document.activeElement).toBe(recovery);
+  expect(openDefaultBrowserSettings).toHaveBeenCalledExactlyOnceWith();
+  expect(connectionAttempts).toBe(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry Gmail sign-in" }));
+  await screen.findByText("Gmail is connected for reading.");
+  expect(calls.mock.calls.filter(([request]) => request.kind === "connect").map(([request]) => request)).toEqual([
+    { kind: "connect", accountId: "one", attemptId: "attempt-1", send: false },
+    { kind: "connect", accountId: "one", attemptId: "attempt-2", send: false },
+  ]);
 });
 
 it("opens and focuses OAuth settings when Gmail has no client, then allows explicit sign-in", async () => {

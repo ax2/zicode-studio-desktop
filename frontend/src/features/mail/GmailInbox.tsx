@@ -69,7 +69,7 @@ export function gmailError(e: unknown): string {
     default:return t("Mail operation failed. Check the account and try again.");
   }
 }
-export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder,folderRefreshInterval}:{
+export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder,folderRefreshInterval,openDefaultBrowserSettings}:{
   id:string;address:string;label:string;setLabel:(label:string)=>void;invoke:Invoke;onGrant:(access: GmailAccess, authorized?: boolean) => void;
   onGrantLost:(loss:GmailGrantLoss)=>void;onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;autoDownloadMessageBody?:boolean;
   pageSize?: number; showMessageSnippet?: boolean;
@@ -79,6 +79,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   readingLayout?: MailReadingLayout;
   onOpenFolder?: () => void;
   folderRefreshInterval?: FolderRefreshInterval;
+  openDefaultBrowserSettings?: () => Promise<void>;
 }) {
   const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
   const [clientId, setClientId] = useState("");
@@ -86,6 +87,8 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   const confirmingClientRemoval = useRef(false);
   const [authorizationFailure, setAuthorizationFailure] = useState<{ code: string; send: boolean; modify: boolean } | null>(null);
   const [savedGrantUnavailable, setSavedGrantUnavailable] = useState(false);
+  const [browserSettingsUnavailable, setBrowserSettingsUnavailable] = useState(false);
+  const openingBrowserSettings = useRef(false);
   const grant = grantLoss === "connection" ? none :
     grantLoss === "sending" ? { ...savedGrant, send: false } : savedGrant;
   const [labels,setLabels]=useState<Label[]>([]);
@@ -298,7 +301,22 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       saveGrant(status);
     }, origin);
   }
+  async function recoverDefaultBrowser() {
+    if (!openDefaultBrowserSettings || openingBrowserSettings.current) return;
+    openingBrowserSettings.current = true;
+    const generation = epoch.current;
+    setBrowserSettingsUnavailable(false);
+    try {
+      await openDefaultBrowserSettings();
+    } catch {
+      if (epoch.current === generation) setBrowserSettingsUnavailable(true);
+    } finally {
+      openingBrowserSettings.current = false;
+    }
+  }
+
   function connect(send: boolean, origin: HTMLButtonElement, modify = grant.modify === true) {
+    setBrowserSettingsUnavailable(false);
     void run("connect", async isCurrent => {
       const { attemptId } = await invoke<{ attemptId: string }>({ kind: "prepareConnect", accountId: id });
       if (!isCurrent()) {
@@ -566,6 +584,14 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
         </button>
       </div>}
       {authorizationFailure && notice && <p role="status">{notice}</p>}
+      {authorizationFailure?.code === "gmail_browser_unavailable" && openDefaultBrowserSettings && <>
+        <button className="ui-button ui-button--secondary" type="button" onClick={() => void recoverDefaultBrowser()}>
+          {t("Open Windows Default Apps")}
+        </button>
+        {browserSettingsUnavailable && <p role="alert">
+          {t("Could not open Windows Default Apps. Open Settings, then Apps and Default apps, to choose a web browser.")}
+        </p>}
+      </>}
       <details ref={clientSettings}>
         <summary>{t("Gmail OAuth client settings")}</summary>
         <p>{t("Enter the Desktop app client credentials from Google Cloud. They are saved in this device's credential store.")}</p>
