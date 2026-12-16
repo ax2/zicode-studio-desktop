@@ -1,12 +1,37 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
+import { MailActionIcon } from "./MailActionIcon";
 
 export type DirectoryEntry = { id: string; name: string; delimiter?: string | null; type?: string; specialUse?: string };
 export type MailReadingLayout = "columns" | "rows";
 type DirectoryProvider = "gmail" | "imap";
 type DirectoryNode = { row: DirectoryEntry; index: number; caption: string; children: DirectoryNode[] };
 export const MailDirectoryTarget = createContext<HTMLElement | null | undefined>(undefined);
+
+function folderIcon(row: DirectoryEntry, provider: DirectoryProvider) {
+  if (row.id === "INBOX") return "inbox";
+  if (provider === "gmail") {
+    if (row.type === "system") {
+      switch (row.id) {
+        case "SENT": return "sent";
+        case "DRAFT": return "drafts";
+        case "ALL": return "archive";
+        case "SPAM": return "junk";
+        case "TRASH": return "trash";
+      }
+    }
+    return "label";
+  }
+  switch (row.specialUse) {
+    case "sent": return "sent";
+    case "drafts": return "drafts";
+    case "archive": return "archive";
+    case "junk": return "junk";
+    case "trash": return "trash";
+    default: return "folder";
+  }
+}
 
 function shortcutRank(row: DirectoryEntry, provider: DirectoryProvider) {
   if (row.id === "INBOX") return 0;
@@ -128,9 +153,9 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
             aria-controls={groupId}
             aria-label={t(expanded ? "Collapse {folder}" : "Expand {folder}").replace("{folder}", () => folderLabel(row))}
             onClick={() => toggleBranch(row.id)}
-          ><span aria-hidden="true">{expanded ? "▾" : "▸"}</span></button>}
+          ><MailActionIcon kind="chevron" /></button>}
           <button
-            className="ui-button ui-button--ghost mail-directory-open"
+            className="ui-button ui-button--ghost mail-directory-open mail-directory-folder"
             type="button"
             data-keep-function-area-open={inactive || undefined}
             aria-label={caption === row.name ? undefined : folderLabel(row)}
@@ -138,8 +163,11 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
             aria-current={!inactive && current === row.id ? "page" : undefined}
             onClick={() => chooseFolder(row.id)}
           >
-            <span translate={row.id === "INBOX" ? undefined : "no"}>{caption}</span>
-            {labels.get(row.name) !== 1 && <small translate="no">{row.id}</small>}
+            <MailActionIcon kind={folderIcon(row, provider)} />
+            <span className="mail-directory-title">
+              <span translate={row.id === "INBOX" ? undefined : "no"}>{caption}</span>
+              {labels.get(row.name) !== 1 && <small translate="no">{row.id}</small>}
+            </span>
             {current === row.id && unreadDescription && (
               <span className="ui-badge mail-directory-unread" title={unreadDescription} aria-hidden="true">{unreadCount}</span>
             )}
@@ -164,10 +192,13 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
         <ul className="mail-directory-list">
           {roots.filter(node => Number.isFinite(shortcutRank(node.row, provider))).map(branch)}
           {shortcuts.map(row =>
-            <li key={row.id}><button className="ui-button ui-button--ghost mail-directory-open" type="button"
+            <li key={row.id}><button className="ui-button ui-button--ghost mail-directory-open mail-directory-folder" type="button"
               data-keep-function-area-open={inactive || undefined}
               aria-label={t("Open shortcut to {folder}").replace("{folder}", () => folderLabel(row))}
-              onClick={() => chooseFolder(row.id)}>{folderLabel(row)}</button></li>)}
+              onClick={() => chooseFolder(row.id)}>
+              <MailActionIcon kind={folderIcon(row, provider)} />
+              <span className="mail-directory-title">{folderLabel(row)}</span>
+            </button></li>)}
           {roots.filter(node => !Number.isFinite(shortcutRank(node.row, provider))).map(branch)}
         </ul>
         {children}

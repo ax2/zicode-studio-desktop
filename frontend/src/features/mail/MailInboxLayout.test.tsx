@@ -4,7 +4,7 @@ import { setLocale, t } from "../../shared/i18n";
 import { Mail, type Invoke } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
 import { defaultDirectory, type MailDirectory } from "./mail-directory-state";
-import { MailInboxLayout } from "./MailInboxLayout";
+import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
 
 afterEach(() => { cleanup(); setLocale("en"); });
 
@@ -499,4 +499,21 @@ it.each(["en", "zh-CN"] as const)("distinguishes the new message and drafts fold
   } finally {
     navigation.remove();
   }
+});
+
+it.each([
+  { provider: "gmail", row: { id: "SPAM", name: "Junk mail", type: "system" }, expected: "junk" },
+  { provider: "imap", row: { id: "Server-Spam", name: "Junk mail", specialUse: "junk" }, expected: "junk" },
+  { provider: "gmail", row: { id: "Label_58", name: "Projects", type: "user" }, expected: "label" },
+  { provider: "imap", row: { id: "Projects", name: "Projects" }, expected: "folder" },
+] as const)("assigns $expected from $provider metadata without changing the selected folder or unread count", ({ provider, row, expected }) => {
+  const choose = vi.fn();
+  render(<MailboxDirectory directories={[row]} provider={provider} current={row.id} label="Folders" unreadCount={3} onSelect={choose} />);
+  const folder = screen.getByRole("button", { name: row.name });
+  expect(folder.querySelector("[data-mail-icon]")?.getAttribute("data-mail-icon")).toBe(expected);
+  expect(folder.getAttribute("aria-current")).toBe("page");
+  expect(folder.getAttribute("aria-description")).toBe("3 confirmed unread in loaded messages");
+  expect(within(folder).getByText("3")).toBeTruthy();
+  fireEvent.click(folder);
+  expect(choose).toHaveBeenCalledWith(row.id, undefined);
 });

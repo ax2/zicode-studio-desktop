@@ -156,6 +156,8 @@ mod folder_metadata_tests {
         let saved = serde_json::to_string(&folders).unwrap();
         let reopened: Vec<Folder> = serde_json::from_str(&saved).unwrap();
         assert_eq!(reopened.iter().find(|row| row.id == child.id).unwrap().delimiter.as_deref(), Some("."));
+        let junk = Alibaba::parse_folder_list(b"* LIST (\\JuNk) \"/\" \"Provider Junk\"\r\nA1 OK completed\r\n").unwrap();
+        assert_eq!(junk[0].special_use.as_deref(), Some("junk"));
         let legacy: Folder = serde_json::from_value(serde_json::json!({"id":"Old/Archive","name":"Old/Archive"})).unwrap();
         assert_eq!(legacy.delimiter, None);
         assert_eq!(legacy.special_use, None);
@@ -293,7 +295,7 @@ impl Alibaba {
                 delimiter: delimiter.and_then(unescape_mailbox_name).filter(|value| {
                     value.chars().count() == 1 && !value.chars().any(char::is_control)
                 }),
-                special_use: ["trash", "archive", "sent", "drafts"].into_iter()
+                special_use: ["trash", "archive", "sent", "drafts", "junk"].into_iter()
                     .find(|role| flags.iter().filter_map(|flag| flag.strip_prefix('\\'))
                         .any(|flag| flag.eq_ignore_ascii_case(role)))
                     .map(str::to_owned),
