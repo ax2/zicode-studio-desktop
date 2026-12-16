@@ -515,6 +515,7 @@ export default {
   "Browser tabs": "浏览器标签页",
   "Browser is available in the Windows desktop app": "请在 Windows 桌面版中使用浏览器",
   "Local HTML source": "本地 HTML 源码",
+  "Local HTML preview": "本地 HTML 预览",
   "Drop documents here": "拖入文档",
   "Folders cannot be opened as documents.": "无法将文件夹作为文档打开。",
   "Could not open these documents": "无法打开这些文档",
