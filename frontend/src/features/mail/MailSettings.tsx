@@ -1,3 +1,4 @@
+import { type FolderRefreshInterval, folderRefreshIntervals } from "./mailbox-refresh";
 import { useEffect, useId, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
@@ -83,7 +84,10 @@ export function useMailPreferences(transport?: Invoke) {
   };
 }
 
-export function MailSettings({ preferences }: { preferences: ReturnType<typeof useMailPreferences> }) {
+export function MailSettings({ preferences, folderRefresh }: {
+  preferences: ReturnType<typeof useMailPreferences>;
+  folderRefresh?: { value: FolderRefreshInterval; change: (value: FolderRefreshInterval) => void };
+}) {
   const title = useId();
   const [draft, setDraft] = useState<Preferences | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -157,6 +161,16 @@ export function MailSettings({ preferences }: { preferences: ReturnType<typeof u
           </div>
         </form>
       )}
+      {folderRefresh && <label>{t("Refresh the open mail folder")}
+        <select className="ui-select" value={folderRefresh.value} onChange={event => {
+          const interval = folderRefreshIntervals.find(value => String(value) === event.target.value);
+          if (interval !== undefined) folderRefresh.change(interval);
+        }}>
+          {folderRefreshIntervals.map(interval => <option key={interval} value={interval}>
+            {interval ? t("Every {minutes} min").replace("{minutes}", String(interval)) : t("No periodic refresh")}
+          </option>)}
+        </select>
+      </label>}
       <p role="status">{status && t(status)}</p>
       {preferences.phase === "save-error" && dirty && <p role="alert">{t("Could not confirm the saved setting. Retry or reopen Mail to check.")}</p>}
     </section>

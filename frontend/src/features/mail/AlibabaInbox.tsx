@@ -1,4 +1,5 @@
 import { MailDraftActionButton } from "./MailActionIcon";
+import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
@@ -39,7 +40,7 @@ function alibabaHeader(summary: Summary, body?: Summary) {
   };
 }
 type CredentialStatus = { configured: boolean; enabled: boolean };
-export type AlibabaActivity = "blocking" | "offline-body" | null;
+export type AlibabaActivity = "blocking" | "offline-body" | "background-sync" | null;
 
 const mailErrorCode = (error: unknown) => String(error).replace(/^Error:\s*/, "");
 const imapAvailabilityErrors = new Set([
@@ -77,7 +78,7 @@ export function mailError(error:unknown) {
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
 }
-export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder}:{
+export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder,folderRefreshInterval}:{
   id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
   onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean,connection?:MailConnection)=>void;onBusy:(activity:AlibabaActivity)=>void;
   readRejected?:boolean;onReadRejection?:(rejected:boolean)=>void;autoDownloadMessageBody?:boolean;
@@ -87,6 +88,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   embedded?: boolean;
   readingLayout?: MailReadingLayout;
   onOpenFolder?: () => void;
+  folderRefreshInterval?: FolderRefreshInterval;
 }) {
   const [folders,setFolders]=useState<Folder[]>([]);
   const [savedFoldersState, setSavedFoldersState] = useState<"failed" | "empty" | null>(null);
@@ -130,6 +132,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const busy = activity !== null;
   const live=useRef(false),lock=useRef(false),generation=useRef(0),onConfig=useRef(onConfigured);
   const activeFolder = useRef(folder);
+  const cachedNavigation = useRef(0);
   const activePageSize = useRef(pageSize);
   activePageSize.current = pageSize;
   const activeMessage = useRef(selected);
@@ -229,7 +232,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     }
     finally{if(live.current&&epoch===generation.current){lock.current=false;setActivity(null)}}
   }
-  function load(network:boolean,cursor:Cursor|null=null,target=folder){
+  function load(network:boolean,cursor:Cursor|null=null,target=folder,automatic?:()=>boolean){
     const args={limit:pageSize,...(target==="INBOX"?{}:{folder:target})};
     async function cachedFirstPage() {
       try {
@@ -239,7 +242,8 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         throw error;
       }
     }
-    void run(async isCurrent => {
+    const navigation = cachedNavigation.current;
+    const work = async (isCurrent: () => boolean) => {
       if (!network && !cursor) return {page:await cachedFirstPage(),append:false,interrupted:null};
       let page: Page;
       try {
@@ -259,7 +263,8 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         return {page,append:false,interrupted:code};
       }
       return {page,append:Boolean(cursor),interrupted:null};
-    }, ({page:p,append,interrupted}) => {
+    };
+    const apply = ({page:p,append,interrupted}: Awaited<ReturnType<typeof work>>) => {
       if (target !== folder) setFolder(target);
       if (target !== folder || (network && !interrupted)) {
         setUseCachedInbox(false);
@@ -267,9 +272,13 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         setUseCachedInbox(true);
       }
       if (!append) setCatchUpInterrupted(Boolean(interrupted));
-      const keepReading = (network || !cursor) && target === folder && selected && p &&
-        (selected.folder ?? "INBOX") === target && selected.uidValidity === p.uidValidity &&
-        p.messages.some(message => message.uid === selected.uid);
+      const keepTail = Boolean(automatic && online && !useCachedInbox && page && p?.next && page.uidValidity === p.uidValidity && page.messages.length > pageSize);
+      const refreshed = p && keepTail && page
+        ? { ...p, messages: retainLoadedMessages(p.messages, page.messages, pageSize, row => row.uid), next: page.next }
+        : p;
+      const keepReading = (network || !cursor) && target === folder && selected && refreshed &&
+        (selected.folder ?? "INBOX") === target && selected.uidValidity === refreshed.uidValidity &&
+        refreshed.messages.some(message => message.uid === selected.uid);
       if ((!append || !p) && !keepReading) {
         setSelected(null);
         setBody(null);
@@ -281,15 +290,36 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         setOnline(false);
         return;
       }
-      setPage(old=>append&&old&&old.uidValidity===p.uidValidity?{...p,messages:[...old.messages,...p.messages.filter(n=>!old.messages.some(m=>m.uid===n.uid))]}:p);
+      setPage(old=>append&&old&&old.uidValidity===p.uidValidity?{...p,messages:[...old.messages,...p.messages.filter(n=>!old.messages.some(m=>m.uid===n.uid))]}:refreshed);
       setOnline(network);
       if (network) {
         if (interrupted && localCredentialErrors.has(interrupted)) markLocalCredentialUnavailable(interrupted);
         else onReadRejection?.(interrupted === "mail_client_password_or_admin_policy");
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated",{detail:id}));
       }
-    }, { scopeCurrent: () => activeFolder.current === folder, readError: network });
+    };
+    // Cache navigation may proceed while the server finishes the previous folder.
+    if (!network && !cursor && target !== folder && activity === "background-sync") {
+      const request = ++cachedNavigation.current;
+      const generationAtRequest = generation.current;
+      const isCurrent = () => live.current && generation.current === generationAtRequest && cachedNavigation.current === request;
+      return work(isCurrent).then(result => {
+        if (!isCurrent()) return false;
+        setError("");
+        apply(result);
+        return true;
+      }, error => {
+        if (isCurrent()) setError(mailError(error));
+        return false;
+      });
+    }
+    return run(work, apply, { scopeCurrent: () => activeFolder.current === folder &&
+      (automatic ? automatic() && cachedNavigation.current === navigation : true), readError: network,
+      activity: automatic ? "background-sync" : "blocking" });
   }
+  const refreshFolderNow = useMailboxRefresh(JSON.stringify([id, folder]),
+    canReadFromServer && enabled && !credentialPending ? folderRefreshInterval : undefined, busy,
+    isCurrent => load(true, null, folder, isCurrent));
   function retrySavedFolders() {
     void run(() => req<Folder[]>("cachedFolders"), applySavedFolders, { reportError: () => setSavedFoldersState("failed") });
   }
@@ -417,7 +447,10 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     <fieldset className="mail-inbox-frame" disabled={busy}><legend>{t("Inbox")}</legend>
       <MailInboxLayout
         layout={readingLayout}
-        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => { onOpenFolder?.(); load(false, null, id); }} keepCurrent disabled={busy} unreadCount={loadedUnreadCount(page?.messages)}>
+        directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => {
+          onOpenFolder?.();
+          void load(false, null, id).then(ok => { if (ok && id === folder) refreshFolderNow(); });
+        }} keepCurrent disabled={busy && activity !== "background-sync"} unreadCount={loadedUnreadCount(page?.messages)}>
           <button className="ui-button" type="button" disabled={!canReadFromServer} data-keep-function-area-open onClick={refreshFolders}>{t("Refresh folder list")}</button>
           {savedFoldersState === "failed" && <>
             <p role="status">{t("Could not read saved IMAP folders.")}</p>
