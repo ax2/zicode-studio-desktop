@@ -10,6 +10,7 @@ import {
   type Framework,
 } from "./article";
 import { BlogDraftPreview } from "./BlogDraftPreview";
+import { BlogMarkdownEditor } from "./BlogMarkdownEditor";
 import { LocalSiteBuild } from "./LocalSiteBuild";
 import { LocalSitePublish } from "./LocalSitePublish";
 import { messageForError, type PullDivergence, readPullDivergence } from "./messages";
@@ -584,16 +585,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                     />
                   </label>
                 </div>
-                <label className="blog-body">
-                  {t("Markdown text")}
-                  <textarea
-                    ref={markdown}
-                    aria-label={t("Markdown text")}
-                    spellCheck={false}
-                    value={article.body}
-                    onChange={(e) => field("body", e.target.value)}
-                  />
-                </label>
+                <BlogMarkdownEditor textarea={markdown} value={article.body} onChange={(value) => field("body", value)} />
                 <footer>
                   <label>
                     <input

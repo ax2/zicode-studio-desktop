@@ -5,7 +5,7 @@ import { NoteDraftRecovery } from "./NoteDraftRecovery";
 import { NotePreview } from "./NotePreview";
 import { noteHtmlToMarkdown } from "./note-html-paste";
 import { colorMarkdownSelection } from "./note-markdown-color";
-import { applyNoteMarkdownEdit, insertNoteMarkdownBlock } from "./note-markdown-edit";
+import { applyMarkdownTextareaEdit, insertMarkdownBlock } from "../../shared/markdownTextarea";
 import { NoteRelationshipStatus } from "./NoteRelationshipStatus";
 import { NoteQuickAccess } from "./NoteQuickAccess";
 import { NoteSourceDetails } from "./NoteSourceDetails";
@@ -1545,7 +1545,7 @@ function NoteEditor({ store }: { store: NotesStore }) {
   const applyMarkdownEdit = (edit: MarkdownEdit) => {
     const textarea = contentRef.current;
     if (!textarea || composingRef.current) return;
-    applyNoteMarkdownEdit(textarea, edit, (value) => setDraft({ content: value }));
+    applyMarkdownTextareaEdit(textarea, edit, (value) => setDraft({ content: value }));
   };
 
   const wrapSelection = (wrapper: string) => {
@@ -1566,7 +1566,7 @@ function NoteEditor({ store }: { store: NotesStore }) {
     if (!textarea) return;
     const { value, selectionStart: start, selectionEnd: end } = textarea;
     const block = wrapMarkdownCodeBlock(value.slice(start, end), 0, end - start);
-    applyMarkdownEdit(insertNoteMarkdownBlock(value, start, end, block));
+    applyMarkdownEdit(insertMarkdownBlock(value, start, end, block));
   };
 
   const insertPrefix = (prefix: string) => {
@@ -1581,7 +1581,7 @@ function NoteEditor({ store }: { store: NotesStore }) {
     const textarea = contentRef.current;
     if (!textarea) return;
     const block = insertMarkdownTable("", 0, [t("Column 1"), t("Column 2")]);
-    applyMarkdownEdit(insertNoteMarkdownBlock(textarea.value, textarea.selectionStart, textarea.selectionStart, block));
+    applyMarkdownEdit(insertMarkdownBlock(textarea.value, textarea.selectionStart, textarea.selectionStart, block));
   };
 
   const insertLinkMarkdown = () => {
@@ -1606,7 +1606,7 @@ function NoteEditor({ store }: { store: NotesStore }) {
     const block = table
       ? { next: table, cursor: table.length }
       : insertMarkdownTable("", 0, [t("Column 1"), t("Column 2")]);
-    applyMarkdownEdit(insertNoteMarkdownBlock(textarea.value, start, table ? end : start, block));
+    applyMarkdownEdit(insertMarkdownBlock(textarea.value, start, table ? end : start, block));
   };
 
   return (
@@ -1876,7 +1876,7 @@ function NoteEditor({ store }: { store: NotesStore }) {
               event.preventDefault();
               const { value, selectionStart: start, selectionEnd: end } = textarea;
               applyMarkdownEdit(pasted.markdown.includes("\n")
-                ? insertNoteMarkdownBlock(value, start, end, { next: pasted.markdown, cursor: pasted.markdown.length })
+                ? insertMarkdownBlock(value, start, end, { next: pasted.markdown, cursor: pasted.markdown.length })
                 : replaceSelection(value, start, end, pasted.markdown));
             } else if (image && !clipboardData.getData("text/plain").trim()) {
               event.preventDefault();

@@ -227,6 +227,23 @@
 .blog-body {
   flex: 1;
 }
+.blog-editor fieldset.blog-markdown-tools {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  min-height: auto;
+  gap: 0.15rem;
+}
+.blog-markdown-tools legend {
+  float: inline-start;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  margin-inline-end: 0.35rem;
+}
+.blog-markdown-tools button {
+  min-width: 1.9rem;
+  padding: 0.2rem 0.35rem;
+}
 .blog-body textarea {
   flex: 1;
   min-height: 12rem;
