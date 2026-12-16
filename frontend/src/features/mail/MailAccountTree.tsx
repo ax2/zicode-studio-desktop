@@ -2,6 +2,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, 
 import { createPortal } from "react-dom";
 import { isImeComposing } from "../../shared/ime";
 import { t } from "../../shared/i18n";
+import { MailActionIcon } from "./MailActionIcon";
 import { type MailAccount, type MailConnection, mailConnectionCopy, providerName, readConnection } from "./MailAccountManagement";
 import { type DirectoryEntry, MailboxDirectory, MailDirectoryTarget } from "./MailInboxLayout";
 import { defaultDirectory, type MailDirectoryChange } from "./mail-directory-state";
@@ -116,9 +117,9 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
         data-keep-function-area-open aria-expanded={expanded} aria-controls={id}
         aria-label={t(expanded ? "Collapse account {account}" : "Expand account {account}").replace("{account}", () => name)}
         onClick={() => onChange({ expanded: !expanded })}>
-        <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+        <MailActionIcon kind="chevron" />
       </button>
-      <button className="ui-button ui-button--ghost mail-directory-open" type="button" ref={button}
+      <button className="ui-button ui-button--ghost mail-directory-open mail-directory-account" type="button" ref={button}
         data-keep-function-area-open
         aria-current={active ? "true" : undefined} aria-disabled={!active && blocked || undefined}
         aria-label={t("Open mailbox {address} ({provider})").replace("{address}", () => name).replace("{provider}", () => service)}
@@ -128,9 +129,12 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
           if (active) onChange({ expanded: !expanded });
           else if (!blocked) void onSelect(account.id);
         }}>
-        <bdi translate="no">{name}</bdi>
-        <span className="mail-account-meta"><small>{service}</small>
-          {account.isDefault && <span className="ui-badge" id={`${id}-default`}>{t("Default sender")}</span>}
+        <MailActionIcon kind="account" />
+        <span className="mail-directory-title">
+          <bdi translate="no">{name}</bdi>
+          <span className="mail-account-meta"><small>{service}</small>
+            {account.isDefault && <span className="ui-badge" id={`${id}-default`}>{t("Default sender")}</span>}
+          </span>
         </span>
       </button>
     </div>
@@ -198,9 +202,14 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
         {accounts.map(account => <AccountNode key={account.id} account={account} active={current === account.id} blocked={blocked}
           connection={connection(account)} invoke={account.provider === "gmail" ? gmail : account.provider === "alibaba" ? alibaba : undefined}
           onSelect={onSelect} onChange={change => onChange(account.id, change)} directoryTarget={setTarget} />)}
+        {openDrafts && <li><div className="mail-directory-item">
+          <button type="button" className="ui-button ui-button--ghost mail-directory-open mail-directory-folder"
+            aria-current={draftsActive ? "true" : undefined} onClick={openDrafts}>
+            <MailActionIcon kind="drafts" />
+            <span className="mail-directory-title">{t("Local drafts folder")}</span>
+          </button>
+        </div></li>}
       </ul>
-      {openDrafts && <button type="button" className="ui-button ui-button--ghost mail-directory-open"
-        aria-current={draftsActive ? "true" : undefined} onClick={openDrafts}>{t("Local drafts folder")}</button>}
     </nav>;
   return <section className="mail-account-workspace" aria-label={region} data-has-accounts={accounts.length ? "" : undefined}
     data-workspace-sidebar={navigationTarget ? "" : undefined} onKeyDown={event => navigateTree(event, navigationTarget)}>
