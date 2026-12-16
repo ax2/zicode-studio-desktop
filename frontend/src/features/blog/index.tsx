@@ -1,3 +1,4 @@
+import { ScheduledSync } from "./ScheduledSync";
 import { GitHubRelease } from "./GitHubRelease";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -531,6 +532,9 @@ export function Blog({ invoke }: { invoke: Invoke }) {
                   >
                     {t("Pull changes")}
                   </button>
+                )}
+                {root && site.gitAvailable && (
+                  <ScheduledSync key={root} root={root} blocked={busy || dirty || !!edit} invoke={invoke} refresh={loadSite} notify={setStatus} />
                 )}
                 {root && site.gitAvailable && <GitHubRelease key={JSON.stringify([root,revision])} site={root} invoke={invoke} disabled={busy||dirty} />}
                 <SyncArticles

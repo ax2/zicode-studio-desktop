@@ -1,3 +1,4 @@
+import { startBlogScheduler } from "./plugins/blog-scheduler.js";
 import { openAssociatedEntry } from "./associated-entry.js";
 import { setupVisualAssetsApp } from "./visual-assets/visual-assets-loader.js";
 import { setupWindowChrome } from "./workspace/window-chrome.js";
@@ -185,6 +186,7 @@ const convNav = new ConvNav({
   badgeEl: scrollBottomBadge,
 });
 const notifications = createNotificationCenter();
+
 
 setupMessagesInsets({
   main: document.querySelector(".main"),
@@ -410,6 +412,13 @@ const dispatchedSummaries = new Map();
 const dispatchedErrors = new Map();
 
 const remoteAuth = await resolveRemoteAuth();
+if (globalThis.__TAURI__?.core && remoteAuth.clientType === "desktop") {
+  const stopBlogScheduler = startBlogScheduler({
+    invoke: request => globalThis.__TAURI__.core.invoke("blog_workspace", request),
+    notify: notifications.notify,
+  });
+  window.addEventListener("pagehide", stopBlogScheduler, { once: true });
+}
 const hostFetch = createAuthenticatedHostFetch({
   deviceToken: remoteAuth.deviceToken,
   desktopToken: remoteAuth.desktopToken,

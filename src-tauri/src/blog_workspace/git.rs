@@ -460,6 +460,58 @@ fn sync_branch(root: &Path) -> Result<String, String> {
     Ok(name)
 }
 
+pub(super) fn check_remote(root: &Path) -> Result<serde_json::Value, String> {
+    let name = sync_branch(root)?;
+    run(
+        root,
+        &[
+            "fetch",
+            "--no-tags",
+            "origin",
+            &format!("refs/heads/{name}"),
+        ],
+    )?;
+    let remote = run(root, &["rev-parse", "--verify", "FETCH_HEAD"])?;
+    let remote = remote.trim();
+    let local = head(root)?;
+    let base = run(root, &["merge-base", &local, remote]).map_err(|_| "blog_git_diverged")?;
+    let state = if local == remote {
+        "current"
+    } else if base.trim() == local {
+        "behind"
+    } else if base.trim() == remote {
+        "ahead"
+    } else {
+        "diverged"
+    };
+    let changes = run(
+        root,
+        &[
+            "diff",
+            "--name-status",
+            "--no-renames",
+            "-z",
+            base.trim(),
+            remote,
+            "--",
+        ],
+    )?;
+    let mut counts = [0usize; 3];
+    let mut entries = changes.split_terminator('\0');
+    while let (Some(status), Some(_path)) = (entries.next(), entries.next()) {
+        counts[match status {
+            "A" => 0,
+            "D" => 2,
+            _ => 1,
+        }] += 1;
+    }
+    Ok(
+        serde_json::json!({"local":local,"remote":remote,"branch":name,"state":state,
+        "added":counts[0],"modified":counts[1],"deleted":counts[2],"clean":records(root)?.is_empty(),
+        "pending":pending(root,&name).as_deref()==Some(local.as_str())}),
+    )
+}
+
 pub(super) fn release_review(root: &Path) -> Result<serde_json::Value, String> {
     let branch = sync_branch(root)?;
     let origin = run(root, &["remote", "get-url", "--all", "origin"])?;
