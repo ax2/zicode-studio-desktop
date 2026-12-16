@@ -50,18 +50,48 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
   const allowed = Boolean(account && policy?.accounts.some(row => row.id === account && row.remoteImages === true));
   const [images, setImages] = useState<{ account: string; html: string | null | undefined; sources: Map<string, string> } | null>(null);
   useEffect(() => {
-    if (!allowed || !invoke || !account || !urls.length || !navigator.onLine) return;
+    if (!allowed || !invoke || !account || !urls.length) return;
+    const sources = new Map<string, string>();
     let current = true;
-    void invoke<{ url: string; src: string }[]>({ kind: "fetchRemoteImages", account, urls }).then(rows => {
-      if (!current || !Array.isArray(rows)) return;
-      const sources = new Map<string, string>();
-      for (const row of rows) {
-        const image = allowedImageData(row.src);
-        if (image && urls.includes(row.url)) sources.set(row.url, image);
+    let loading = false;
+    let retryAfterLoad = false;
+
+    const loadMissingImages = async () => {
+      if (!current || !navigator.onLine) return;
+      if (loading) {
+        retryAfterLoad = true;
+        return;
       }
-      setImages({ account, html, sources });
-    }).catch(() => { /* Missing images retain their alternative text. */ });
-    return () => { current = false; };
+      const missing = urls.filter(url => !sources.has(url));
+      if (!missing.length) return;
+      loading = true;
+      try {
+        const rows = await invoke<{ url: string; src: string }[]>({ kind: "fetchRemoteImages", account, urls: missing });
+        if (!current || !Array.isArray(rows)) return;
+        const previousCount = sources.size;
+        for (const row of rows) {
+          const image = allowedImageData(row.src);
+          if (image && missing.includes(row.url)) sources.set(row.url, image);
+        }
+        if (sources.size !== previousCount) setImages({ account, html, sources: new Map(sources) });
+      } catch {
+        // Missing images keep their alternative text until the connection returns.
+      } finally {
+        loading = false;
+        if (retryAfterLoad) {
+          retryAfterLoad = false;
+          void loadMissingImages();
+        }
+      }
+    };
+
+    const onOnline = () => { void loadMissingImages(); };
+    window.addEventListener("online", onOnline);
+    void loadMissingImages();
+    return () => {
+      current = false;
+      window.removeEventListener("online", onOnline);
+    };
   }, [account, allowed, html, invoke, urls]);
   return allowed && images?.account === account && images?.html === html ? images?.sources : undefined;
 }
