@@ -575,26 +575,23 @@ async fn real_http_manual_directory_pages_and_loads_without_worker_or_pi() {
 
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires the retained Windows Worker and receiver-signed text package"]
+#[ignore = "requires an attested Windows Worker build"]
 async fn cold_directory_isolates_corrupt_signed_package_before_first_worker() {
     const CATALOG: &str = "com.zicode.manual-catalog";
-    const BAD: &str = "com.zicode.devtools.text";
+    const BAD: &str = "com.zicode.catalog-integrity-fixture";
+    const BAD_CAPABILITY: &str = "devtools.json.object.inspect";
+    const WASI: &str = "runtime/tools.wasm";
     const HEALTHY: &str = "com.zicode.devtools.json-object";
     let worker = PathBuf::from(std::env::var_os("ZICODE_TEST_WORKER_EXE").expect("retained Windows Worker path"));
     let worker_sha = sha256_hex(&std::fs::read(&worker).unwrap());
-    assert!(
-        matches!(
-            worker_sha.as_str(),
-            "e2e85f8fc120c083c833fe7fc3af895ae3e0ba90cd6cdcd5973dd4b31d3ba70d"
-                | "a0cae159e71966eb6887443f67aba48eb02019c45998ce9b287e0313f7a482fc"
-        ),
-        "Worker must match a retained candidate receipt"
-    );
-    let signed = PathBuf::from(std::env::var_os("ZICODE_TEST_SIGNED_ROOT").expect("retained receiver-signed fixture root"))
-        .join("first.zicode-plugin");
+    const WORKER_SOURCE: &str = "52144d65328608fa409987e02ab28ef0a28a1d4c";
+    const WORKER_RUN: &str = "49693170796";
+    // This digest comes from the installed executable receipt for the attested
+    // Windows candidate, not from an argument supplied alongside the executable.
     assert_eq!(
-        sha256_hex(&std::fs::read(&signed).unwrap()),
-        "99aca06d74fe5566866a0a3c314d1b0db310faf1a6441c86398d3ab3bd9efc0b"
+        worker_sha,
+        "b75d28828901ce66fa93405ac4240b40600dbdc3d82e0ff6994ca2d55194be4b",
+        "Worker must match the attested Windows candidate"
     );
 
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -614,37 +611,93 @@ async fn cold_directory_isolates_corrupt_signed_package_before_first_worker() {
         assert_eq!(bytes.len() as u64, file["size"].as_u64().unwrap());
         assert_eq!(sha256_hex(&bytes), file["sha256"].as_str().unwrap());
     }
+    let module = std::fs::read(healthy_fixture.join(WASI)).unwrap();
+    let signed = crate::plugin_package::write_test_signed_package_with_files(
+        &root.join("signed-fixture"),
+        &json!({
+            "schemaVersion": 2,
+            "id": BAD,
+            "name": "Catalog Integrity Fixture",
+            "description": "Test-only signed fixture for catalog integrity checks",
+            "version": "0.1.0",
+            "publisher": "Studio isolated catalog fixture",
+            "engines": {"zicode": ">=0.8.0 <1.0.0", "pluginApi": "^1.0.0"},
+            "activationEvents": [],
+            "requiredProfiles": {"tool.directory.v1": "=1.0.0-preview.1"},
+            "runtime": {"wasi": WASI},
+            "permissions": {"required": [], "optional": []},
+            "contributes": {
+                "capabilities": [{
+                    "id": BAD_CAPABILITY,
+                    "title": "Integrity Fixture",
+                    "directory": {"categoryId": "data"},
+                    "inputSchema": {"type": "object", "properties": {"value": {}}, "required": ["value"]}
+                }]
+            }
+        }),
+        "catalog-integrity.zicode-plugin",
+        &[11; 32],
+        &[(WASI, module.as_slice())],
+    );
+    let signed_fixture_sha = sha256_hex(&std::fs::read(&signed).unwrap());
     let registry_root = root.join("test-plugin-registry");
     {
         let mut seed = PluginRegistry::open(registry_root.clone()).unwrap();
         assert_eq!(seed.install_developer(&catalog_fixture).unwrap(), CATALOG);
         assert_eq!(seed.install_developer(&healthy_fixture).unwrap(), HEALTHY);
+        let preview = seed.preview_signed(&signed).unwrap();
+        assert!(!preview.trusted);
         assert_eq!(seed.install_signed(&signed, true).unwrap(), BAD);
         for id in [CATALOG, HEALTHY, BAD] {
             seed.set_enabled("programming", id, true).unwrap();
         }
         seed.verify_current_integrity(BAD).unwrap();
+        let (entry, runtime) = seed.plugin_runtime_entry("programming", BAD).unwrap();
+        assert_eq!(runtime, "wasi");
+        assert_eq!(std::fs::read(entry).unwrap(), module);
+        let page = seed
+            .manual_catalog(&crate::plugin_registry::manual_catalog::CatalogQuery {
+                scene_id: "programming".into(),
+                plugin_id: Some(BAD.into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["items"][0]["capabilityId"], BAD_CAPABILITY);
+        assert_eq!(page["items"][0]["categoryId"], "data");
+        assert_eq!(page["items"][0]["runtime"], "wasi");
+        assert_eq!(page["items"][0]["enabled"], true);
     }
-    let broken_runtime = registry_root.join("signed").join(BAD).join("runtime/tools.wasm");
-    let mut bytes = std::fs::read(&broken_runtime).unwrap();
-    *bytes.last_mut().unwrap() ^= 1;
-    std::fs::write(&broken_runtime, bytes).unwrap();
+    let installed_manifest = registry_root.join("signed").join(BAD).join("plugin.json");
+    let mut bytes = std::fs::read(&installed_manifest).unwrap();
+    // The manifest remains valid and has the same semantics. Its changed bytes
+    // must still fail the signed integrity check when the Host opens the registry.
+    bytes.push(b'\n');
+    serde_json::from_slice::<Value>(&bytes).unwrap();
+    std::fs::write(&installed_manifest, bytes).unwrap();
 
     let metadata = crate::metadata_store::MetadataStore::open(&root.join("metadata.sqlite3")).unwrap();
     let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(metadata)))));
-    let cold = std::time::Instant::now();
-    let host = HostServer::start_with_mode(public, NativePiManager::new(16), auth, HashMap::new(), HostMode::IsolatedDesktop)
-        .await
-        .unwrap();
-    let cold_ms = cold.elapsed().as_millis();
     let (events_tx, events_rx) = std::sync::mpsc::channel();
-    {
-        let mut broker = host.state.capability_broker.lock().unwrap();
-        broker.worker_executable = Some(worker);
-        broker.worker_observer = Some(Arc::new(move |phase, pid| {
-            let _ = events_tx.send((phase, pid));
-        }));
-    }
+    let cold = std::time::Instant::now();
+    let host = HostServer::start_with_mode_inner(
+        public,
+        NativePiManager::new(16),
+        auth,
+        HashMap::new(),
+        HostMode::IsolatedDesktop,
+        Some(Box::new(move |broker| {
+            broker.worker_executable = Some(worker);
+            broker.worker_observer = Some(Arc::new(move |phase, pid| {
+                let _ = events_tx.send((phase, pid));
+            }));
+        })),
+    )
+    .await
+    .unwrap();
+    let cold_ms = cold.elapsed().as_millis();
+    let startup_events = events_rx.try_iter().count();
+    assert_eq!(startup_events, 0, "cold Host startup started a Worker");
     let token = &host.state.desktop_token;
     let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(8)).build().unwrap();
     let diagnostics: Value = client
@@ -656,6 +709,19 @@ async fn cold_directory_isolates_corrupt_signed_package_before_first_worker() {
     ));
 
     let url = format!("{}/v2/plugin-tool-directory", host.origin());
+    let quarantined: Value = client
+        .get(&url)
+        .header("x-zicode-desktop-token", token)
+        .query(&[("sceneId", "programming"), ("pluginId", BAD)])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(quarantined["total"], 0, "damaged package remained in the catalogue");
     let search = std::time::Instant::now();
     let page: Value = client.get(&url)
         .header("x-zicode-desktop-token", token)
@@ -664,6 +730,11 @@ async fn cold_directory_isolates_corrupt_signed_package_before_first_worker() {
     let search_ms = search.elapsed().as_millis();
     assert_eq!(page["total"], 205);
     assert!(!page.to_string().contains("inputSchema"));
+    assert!(!page["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|source| source["pluginId"] == BAD));
     let revision = page["revision"].as_str().unwrap();
     let detail: Value = client.get(format!("{url}/detail"))
         .header("x-zicode-desktop-token", token)
@@ -684,7 +755,7 @@ async fn cold_directory_isolates_corrupt_signed_package_before_first_worker() {
             "input": input
         }))
     };
-    let bad: Value = request(BAD, "devtools.text.base64.encode", json!({"text":"must not execute"}))
+    let bad: Value = request(BAD, BAD_CAPABILITY, json!({"value":{"fixture":"must not execute"}}))
         .send().await.unwrap().json().await.unwrap();
     assert!(bad["error"]["code"].is_string());
     assert!(bad.get("result").is_none());
@@ -705,15 +776,22 @@ async fn cold_directory_isolates_corrupt_signed_package_before_first_worker() {
         assert_eq!(events.iter().filter(|(name, _)| *name == phase).count(), 2);
     }
     println!("{}", json!({
-        "surface": "cold isolated Windows Host, catalog HTTP, retained signed fixture and Worker",
+        "surface": "cold isolated Windows Host, catalog HTTP, generated test-signed fixture and attested Worker",
+        "signedFixtureSha256": signed_fixture_sha,
+        "workerSourceCommit": WORKER_SOURCE,
+        "workerRunId": WORKER_RUN,
         "workerSha256": worker_sha,
         "metadataFixtureTools": 205,
         "realOperationsExecuted": 2,
         "hostStartMs": cold_ms,
         "searchMs": search_ms,
         "firstExecutionMs": first_execution_ms,
-        "workerCounts": {"listAndDetail":0,"rejectedPackage":0,"explicitHealthyCalls":2},
-        "startupWorkerCountMeasured": false
+        "workerCounts": {
+            "startup":startup_events,
+            "listAndDetail":0,
+            "rejectedPackage":0,
+            "explicitHealthyCalls":2
+        }
     }));
     host.stop_and_wait().await.unwrap();
     assert!(root.canonicalize().unwrap().starts_with(scratch.canonicalize().unwrap()));

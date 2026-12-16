@@ -534,6 +534,17 @@ pub(crate) fn write_test_signed_package_with_key(
     file_name: &str,
     seed: &[u8; 32],
 ) -> PathBuf {
+    write_test_signed_package_with_files(directory, manifest, file_name, seed, &[])
+}
+
+#[cfg(test)]
+pub(crate) fn write_test_signed_package_with_files(
+    directory: &Path,
+    manifest: &serde_json::Value,
+    file_name: &str,
+    seed: &[u8; 32],
+    extra_files: &[(&str, &[u8])],
+) -> PathBuf {
     use ed25519_dalek::{Signer, SigningKey};
     use zip::write::SimpleFileOptions;
 
@@ -546,11 +557,16 @@ pub(crate) fn write_test_signed_package_with_key(
         key_id: hex_sha256(&public_key),
         public_key: BASE64.encode(public_key),
     };
-    let files = vec![PackageFile {
-        path: "plugin.json".into(),
-        sha256: hex_sha256(&plugin_bytes),
-        size: plugin_bytes.len() as u64,
-    }];
+    let contents = std::iter::once(("plugin.json", plugin_bytes.as_slice()))
+        .chain(extra_files.iter().copied());
+    let files = contents
+        .clone()
+        .map(|(path, bytes)| PackageFile {
+            path: path.into(),
+            sha256: hex_sha256(bytes),
+            size: bytes.len() as u64,
+        })
+        .collect();
     let payload = serde_json::to_vec(&SignaturePayload {
         schema_version: 1,
         publisher: &publisher,
@@ -570,8 +586,10 @@ pub(crate) fn write_test_signed_package_with_key(
     zip.start_file("package.json", options).unwrap();
     zip.write_all(&serde_json::to_vec_pretty(&signed).unwrap())
         .unwrap();
-    zip.start_file("plugin.json", options).unwrap();
-    zip.write_all(&plugin_bytes).unwrap();
+    for (path, bytes) in contents {
+        zip.start_file(path, options).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
     zip.finish().unwrap();
     package
 }
