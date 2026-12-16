@@ -2,7 +2,6 @@ export default {
   "Could not load sync settings.": "读取同步设置失败。",
   "Could not save sync settings.": "保存同步设置失败。",
   "Synchronized": "已同步",
-  "Up to date": "已是最新",
   "Remote changes": "远端领先",
   "Local commits": "本地领先",
   "Branches diverged": "分支已分叉",
