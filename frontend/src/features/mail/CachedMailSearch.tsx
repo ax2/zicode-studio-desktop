@@ -44,6 +44,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   autoDownloadMessageBody?: boolean;
 }) {
   const online = useSyncExternalStore(subscribeConnectionChange, () => navigator.onLine);
+  const automaticRead = useRef({ enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess });
+  automaticRead.current = { enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess };
   const [scope, setScope] = useState(current);
   const [folder, setFolder] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -346,13 +348,19 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       return;
     }
     setReading(original ? { ...original, refreshing: true } : { hit, status: "loading" });
+    function mayDownloadAutomatically() {
+      const policy = automaticRead.current;
+      const knownDenied = hit.account === policy.current ? policy.canDownloadFromCurrent === false
+        : policy.observedReadAccess.get(hit.account) === false;
+      return !download && policy.enabled && !knownDenied && navigator.onLine && readingRequest.current === request;
+    }
     let remoteRead = download;
     try {
       let body = await access.read(download);
-      if ((!body || needsInlineImages(body)) && !download && autoDownloadMessageBody && navigator.onLine && readingRequest.current === request) {
+      if ((!body || needsInlineImages(body)) && mayDownloadAutomatically()) {
         const allowed = canDownloadFrom(hit.account) ||
           (hit.account !== current && !observedReadAccess.has(hit.account) && await access.canReadRemotely().catch(() => false));
-        if (allowed && readingRequest.current === request) {
+        if (allowed && mayDownloadAutomatically()) {
           remoteRead = true;
           const cached = body;
           body = await access.read(true).catch(error => {

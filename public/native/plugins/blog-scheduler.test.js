@@ -91,3 +91,73 @@ it("keeps both sites on schedule when one receipt cannot be persisted", async ()
     stop();
   }
 });
+
+it("ignores an in-flight check when its schedule is turned off and checks the remaining sites immediately", async () => {
+  vi.useFakeTimers();
+  let sites = [
+    { root: "A", mode: "pull", minutes: 5 },
+    { root: "B", mode: "check", minutes: 5 },
+  ];
+  let completeOldCheck;
+  const oldCheck = new Promise(resolve => { completeOldCheck = resolve; });
+  const invoke = vi.fn(async ({ action, site }) => {
+    if (action === "listSchedules") return sites;
+    if (action === "scheduledCheck") return site === "A" ? oldCheck : remote;
+    throw new Error("Disabled schedule cannot pull");
+  });
+  const events = new EventTarget();
+  const notify = vi.fn();
+  const stop = startBlogScheduler({ invoke, notify, events });
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    expect(invoke).toHaveBeenLastCalledWith({ action: "scheduledCheck", site: "A" });
+    sites = [sites[1]];
+    events.dispatchEvent(new Event("studio:blog-schedule-changed"));
+    completeOldCheck(remote);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(invoke.mock.calls.map(([request]) => request)).toEqual([
+      { action: "listSchedules" },
+      { action: "scheduledCheck", site: "A" },
+      { action: "listSchedules" },
+      { action: "scheduledCheck", site: "B" },
+    ]);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("B · "));
+    expect(localStorage.getItem("studio.blog.receipt:A")).toBeNull();
+    expect(localStorage.getItem("studio.blog.receipt:B")).not.toBeNull();
+  } finally {
+    stop();
+  }
+});
+
+it("refreshes the visible site if a pull already completed, without saving an obsolete schedule receipt", async () => {
+  vi.useFakeTimers();
+  let sites = [{ root: "A", mode: "pull", minutes: 5 }];
+  let completePull;
+  const pendingPull = new Promise(resolve => { completePull = resolve; });
+  const invoke = vi.fn(async ({ action }) => {
+    if (action === "listSchedules") return sites;
+    if (action === "scheduledCheck") return remote;
+    return pendingPull;
+  });
+  const events = new EventTarget();
+  const synced = vi.fn();
+  events.addEventListener("studio:blog-synced", synced);
+  const notify = vi.fn();
+  const stop = startBlogScheduler({ invoke, notify, events });
+  try {
+    await vi.advanceTimersByTimeAsync(1);
+    expect(invoke).toHaveBeenLastCalledWith({ action: "scheduledPull", site: "A" });
+    sites = [];
+    events.dispatchEvent(new Event("studio:blog-schedule-changed"));
+    completePull({ root: "A" });
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(synced).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: { root: "A", site: { root: "A" } } }));
+    expect(invoke).toHaveBeenLastCalledWith({ action: "listSchedules" });
+    expect(localStorage.getItem("studio.blog.receipt:A")).toBeNull();
+    expect(notify).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});

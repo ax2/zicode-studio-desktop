@@ -1283,3 +1283,51 @@ it("keeps the cached search submit action focusable and blocks resubmission whil
     [{ kind: "search", account: "one", query: "invoice", offset: 0 }],
   ]);
 });
+
+it.each(["inactive view", "disabled setting", "offline device", "revoked grant", "unchanged access"] as const)(
+  "rechecks automatic search-result download after an asynchronous grant check with %s", async change => {
+    setLocale("en");
+    const first = { id: "a", address: "first@example.test", provider: "gmail" };
+    const second = { id: "b", address: "second@example.test", provider: "gmail" };
+    const hit = { account: second.id, address: second.address, provider: second.provider, id: "mail", epoch: null,
+      subject: "Cached search match", sender: "Fixture" };
+    const invoke = vi.fn(async () => ({ items: [hit], more: false }));
+    let finishGrant!: (grant: { connected: boolean; read: boolean }) => void;
+    const grant = new Promise<{ connected: boolean; read: boolean }>(resolve => { finishGrant = resolve; });
+    const gmail = vi.fn(async (request: Record<string, unknown>) => {
+      switch (request.kind) {
+        case "cachedLabels": return [];
+        case "cachedBody": return null;
+        case "status": return grant;
+        case "read": return { plainText: "Downloaded fixture body" };
+        default: throw Error("Unexpected Gmail request");
+      }
+    });
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    try {
+      const props = { accounts: [first, second], current: first.id, observedReadAccess, active: true,
+        invoke: invoke as Invoke, gmail: gmail as Invoke, autoDownloadMessageBody: true };
+      const view = render(<CachedMailSearch {...props} />);
+      fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
+      fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "invoice" } });
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      fireEvent.click(await screen.findByRole("button", { name: /Cached search match/ }));
+      await waitFor(() => expect(gmail).toHaveBeenCalledWith({ kind: "status", accountId: second.id }));
+      if (change === "inactive view") view.rerender(<CachedMailSearch {...props} active={false} />);
+      if (change === "disabled setting") view.rerender(<CachedMailSearch {...props} autoDownloadMessageBody={false} />);
+      if (change === "revoked grant") view.rerender(<CachedMailSearch {...props} observedReadAccess={new Map([[second.id, false]])} />);
+      if (change === "offline device") online.mockReturnValue(false);
+      await act(async () => { finishGrant({ connected: true, read: true }); });
+      const providerReads = gmail.mock.calls.filter(([request]) => request.kind === "read");
+      if (change === "unchanged access") {
+        expect(providerReads).toEqual([[{ kind: "read", accountId: second.id, id: hit.id }]]);
+        expect(await screen.findByText("Downloaded fixture body")).toBeTruthy();
+      } else {
+        expect(providerReads).toEqual([]);
+        expect(screen.getByRole("button", { name: "Download message body" })).toBeTruthy();
+      }
+    } finally {
+      online.mockRestore();
+    }
+  },
+);
