@@ -66,6 +66,52 @@ it("keeps same-name tray favorites distinct after disabling the first source", a
   expect(openTool).toHaveBeenCalledTimes(2);
 });
 
+it("updates and opens tray favorites when a plugin title contains line breaks and controls", async () => {
+  let menu = [];
+  const invoke = vi.fn(async (_command, { shortcuts }) => {
+    if (shortcuts.some(({ title }) => !title.trim() || /\p{Cc}/u.test(title) || new TextEncoder().encode(title).length > 256)) {
+      throw Error("Invalid quick tool");
+    }
+    menu = shortcuts;
+  });
+  const { api, handle, openTool, onError, tool: first } = setup({ invoke });
+  await settle();
+  const multiline = { accessId: "manual.tool:multiline", pluginId: "org.example.format",
+    title: "\r\n  格式化\t👩‍💻\u2028验证\u0085JSON\u0000", enabled: true };
+  const second = { ...first, accessId: "tool:two", title: "SHA-256" };
+  const firstEntry = { id: first.accessId, title: first.title };
+  const multilineEntry = { id: multiline.accessId, title: "格式化 👩‍💻 验证 JSON · org.example.format" };
+  const secondEntry = { id: second.accessId, title: second.title };
+
+  api.searchTools.mockResolvedValue({ items: [first, multiline, second], revision: "r2" });
+  await handle.refresh();
+  expect(menu).toEqual([firstEntry, multilineEntry, secondEntry]);
+
+  api.searchTools.mockResolvedValue({ items: [second, first, multiline], revision: "r3" });
+  await handle.refresh();
+  expect(menu).toEqual([secondEntry, firstEntry, multilineEntry]);
+  for (const [index, tool] of [second, first, multiline].entries()) {
+    window.dispatchEvent(new CustomEvent("zicode:open-quick-tool", { detail: menu[index].id }));
+    await settle();
+    expect(openTool).toHaveBeenLastCalledWith(tool, "r3", { sceneId: "programming", workspaceId: "project" });
+  }
+
+  api.searchTools.mockResolvedValue({ items: [second, multiline], revision: "r4" });
+  await handle.refresh();
+  expect(menu).toEqual([secondEntry, multilineEntry]);
+  expect(await handle.launcher.openFavorite(first.accessId)).toBe(false);
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it("uses a stable ID for a source-less title made entirely of separators", async () => {
+  const { api, handle, invoke, tool } = setup();
+  api.searchTools.mockResolvedValue({ items: [{ ...tool, title: "\n\u2029\u0085" }], revision: "r2" });
+  await handle.refresh();
+  expect(invoke).toHaveBeenLastCalledWith("set_desktop_tool_shortcuts", {
+    shortcuts: [{ id: tool.accessId, title: tool.accessId }],
+  });
+});
+
 it("ignores arbitrary IDs and tools unfavorited since the menu was drawn", async () => {
   const { api, openTool } = setup(); await settle();
   window.dispatchEvent(new CustomEvent("zicode:open-quick-tool", { detail: "untrusted" })); await settle();

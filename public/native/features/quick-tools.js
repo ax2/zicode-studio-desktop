@@ -3,7 +3,9 @@ import { createToolLauncher, launcherInvalidations } from "./tool-launcher.js";
 import { toolDirectoryDisplay } from "../plugins/tool-directory-display.js";
 
 const labelBytes = new TextEncoder();
-function shortcutTitle({ id, title, sourceLabel, sourceId }) {
+function shortcutTitle({ id, title: displayTitle, sourceLabel, sourceId }) {
+  // Keep menu labels single-line and compatible with the native control-character check.
+  const title = displayTitle.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim() || id;
   const source = [sourceLabel, sourceId].filter(Boolean).join(" · ");
   const suffix = source.length > 180 ? ` · ${source.slice(0, 94)}… ${id.slice(-64)}` : source ? ` · ${source}` : "";
   if (labelBytes.encode(title + suffix).length <= 256) return title + suffix;
