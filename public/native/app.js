@@ -1320,6 +1320,7 @@ pluginShell = setupPluginShell({
           workspace: () => target?.workspaceId ?? "",
           invoke: request => globalThis.__TAURI__.core.invoke("mail_attachment_batch", { workspaceId: target.workspaceId, request }),
         },
+        navigator.platform.startsWith("Win") ? () => globalThis.__TAURI__.core.invoke("desktop_open_default_apps") : undefined,
       ),
     }),
     "com.zicode.habits": habitsApp,

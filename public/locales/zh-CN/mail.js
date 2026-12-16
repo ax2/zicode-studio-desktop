@@ -181,6 +181,8 @@ export default {
   "Choose the same Google account as this local mail address.": "请选择与本地邮箱地址一致的 Google 账号。",
   "Could not open Google sign-in.": "无法打开 Google 登录页。",
   "Could not open your default browser for Google sign-in.": "无法打开默认浏览器进行 Google 登录。",
+  "Open Windows Default Apps": "打开 Windows 默认应用设置",
+  "Could not open Windows Default Apps. Open Settings, then Apps and Default apps, to choose a web browser.": "无法打开 Windows 默认应用设置。请在系统设置中依次打开“应用”和“默认应用”，选择网页浏览器。",
   "Retry Gmail sign-in": "重试 Gmail 登录",
   "Check the recipient address and saved draft before sending.": "请检查收件地址和已保存的草稿后再发送。",
   "Google has limited requests. Try again later.": "Google 限制了请求频率，请稍后再试。",

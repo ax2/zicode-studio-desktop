@@ -103,7 +103,7 @@ pub(crate) async fn blog_workspace(
     deletions: Option<Vec<String>>,
 ) -> Result<Value, String> {
     #[cfg(not(windows))]
-    let _ = (confirmation_id, build_id, preview_draft, publication_id);
+    let _ = (build_id, preview_draft, publication_id);
     crate::require_workspace_window(&window)?;
     let config = crate::app_paths::data_root()?.join("blog-workspace.json");
     tauri::async_runtime::spawn_blocking(move || {
@@ -204,7 +204,7 @@ pub(crate) async fn blog_workspace(
             if !matches!(settings.mode.as_str(), "pull" | "both") {
                 return Err("blog_site_changed".into());
             }
-            git::sync(root, "pull", vec![], vec![], vec![])?;
+            git::sync(root, "pull", vec![], vec![], vec![], None)?;
             return listing(Some(root));
         }
         let root = selection(&config)?;
@@ -423,11 +423,12 @@ pub(crate) async fn blog_workspace(
                     paths.unwrap_or_default(),
                     owners.unwrap_or_default(),
                     deletions.unwrap_or_default(),
+                    confirmation_id.as_deref(),
                 )?;
                 listing(Some(&root))
             }
             "releaseReview" => git::release_review(&root),
-            "preview" => Ok(json!(git::preview(&root, &paths.unwrap_or_default())?)),
+            "preview" => Ok(json!(git::reviewed_preview(&root, &paths.unwrap_or_default())?)),
             _ => Err("blog_unknown_action".into()),
         }
     })

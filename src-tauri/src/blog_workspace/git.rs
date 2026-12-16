@@ -1,7 +1,8 @@
 use super::{assets, site};
 use crate::process_command::{new_command, working_directory};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     process::{Command, Stdio},
     time::Duration,
@@ -270,9 +271,110 @@ fn key(layout: site::Layout, prefix: &str, path: &str) -> Option<String> {
     layout.relative(key).ok().map(|_| key.to_owned())
 }
 
-pub(super) fn preview(root: &Path, owners: &[String]) -> Result<assets::Preview, String> {
-    let changes = records(root)?;
-    plan(root, &changes, owners)
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ReviewedPreview {
+    #[serde(flatten)]
+    plan: assets::Preview,
+    review_id: String,
+}
+
+type ReviewedBlobs = BTreeMap<String, Option<String>>;
+
+fn reviewed_blobs(root: &Path, plan: &assets::Preview) -> Result<ReviewedBlobs, String> {
+    let layout = site::Layout::at(root)?;
+    let mut blobs = BTreeMap::new();
+    let mut files = Vec::new();
+    for item in &plan.paths {
+        let file = match item.strip_prefix(assets::PREFIX) {
+            Some(file) => file.to_owned(),
+            None => layout.relative(item)?,
+        };
+        if plan.deletions.contains(item) {
+            blobs.insert(file, None);
+        } else {
+            files.push(file);
+        }
+    }
+    for chunk in files.chunks(16) {
+        let mut args = vec!["hash-object", "--"];
+        args.extend(chunk.iter().map(String::as_str));
+        let output = run(root, &args)?;
+        let ids: Vec<_> = output.lines().collect();
+        if ids.len() != chunk.len() {
+            return Err("blog_git_refresh".into());
+        }
+        for (file, id) in chunk.iter().zip(ids) {
+            let blob = diagnostic_commit(id.as_bytes()).ok_or("blog_git_refresh")?;
+            blobs.insert(file.clone(), Some(blob.to_owned()));
+        }
+    }
+    Ok(blobs)
+}
+
+fn review_origin(root: &Path) -> Result<(String, String), String> {
+    Ok((
+        run(root, &["remote", "get-url", "--all", "origin"]).map_err(|_| "blog_git_remote")?,
+        run(root, &["remote", "get-url", "--push", "--all", "origin"])
+            .map_err(|_| "blog_git_remote")?,
+    ))
+}
+
+fn review_id(
+    root: &Path,
+    name: &str,
+    local: &str,
+    origin: &(String, String),
+    blobs: &ReviewedBlobs,
+) -> Result<String, String> {
+    let encoded =
+        serde_json::to_vec(&(root, name, local, origin, blobs)).map_err(|_| "blog_git_refresh")?;
+    Ok(format!("{:x}", Sha256::digest(encoded)))
+}
+
+#[cfg(test)]
+fn preview(root: &Path, owners: &[String]) -> Result<assets::Preview, String> {
+    plan(root, &records(root)?, owners)
+}
+
+pub(super) fn reviewed_preview(root: &Path, owners: &[String]) -> Result<ReviewedPreview, String> {
+    let name = branch(root)?;
+    let local = head(root)?;
+    let origin = review_origin(root)?;
+    let plan = plan(root, &records(root)?, owners)?;
+    let blobs = reviewed_blobs(root, &plan)?;
+    Ok(ReviewedPreview {
+        review_id: review_id(root, &name, &local, &origin, &blobs)?,
+        plan,
+    })
+}
+
+fn verify_reviewed_commit(root: &Path, oid: &str, expected: &ReviewedBlobs) -> Result<(), String> {
+    let prefix = run(root, &["rev-parse", "--show-prefix"])?;
+    let prefix = prefix.trim_end_matches(['\r', '\n']);
+    let files: Vec<_> = expected.keys().map(String::as_str).collect();
+    for chunk in files.chunks(16) {
+        let mut args = vec!["ls-tree", "--full-name", "-rz", oid, "--"];
+        args.extend_from_slice(chunk);
+        let tree = run(root, &args)?;
+        let mut actual = BTreeMap::new();
+        for entry in tree.split_terminator('\0') {
+            let (object, path) = entry.split_once('\t').ok_or("blog_git_unpublished")?;
+            let path = path.strip_prefix(prefix).ok_or("blog_git_unpublished")?;
+            let blob = object
+                .strip_prefix("100644 blob ")
+                .or_else(|| object.strip_prefix("100755 blob "))
+                .ok_or("blog_git_unpublished")?;
+            actual.insert(path, blob);
+        }
+        if chunk
+            .iter()
+            .any(|file| actual.get(file).copied() != expected[*file].as_deref())
+        {
+            return Err("blog_git_unpublished".into());
+        }
+    }
+    Ok(())
 }
 
 fn plan(
@@ -448,10 +550,7 @@ fn github_remote(value: &str) -> bool {
 }
 
 fn sync_branch(root: &Path) -> Result<String, String> {
-    let fetch =
-        run(root, &["remote", "get-url", "--all", "origin"]).map_err(|_| "blog_git_remote")?;
-    let push = run(root, &["remote", "get-url", "--push", "--all", "origin"])
-        .map_err(|_| "blog_git_remote")?;
+    let (fetch, push) = review_origin(root)?;
     if fetch != push || !github_remote(&fetch) {
         return Err("blog_git_remote".into());
     }
@@ -543,7 +642,14 @@ fn review_pushed_commit(
     }
     let tree = run(
         root,
-        &["ls-tree", "--full-tree", "-rz", &commit, "--", ".github/workflows"],
+        &[
+            "ls-tree",
+            "--full-tree",
+            "-rz",
+            &commit,
+            "--",
+            ".github/workflows",
+        ],
     )?;
     let workflows: Vec<_> = tree
         .split_terminator('\0')
@@ -648,9 +754,18 @@ pub(super) fn sync(
     selection: Vec<String>,
     owners: Vec<String>,
     deletions: Vec<String>,
+    confirmation_id: Option<&str>,
 ) -> Result<(), String> {
     let name = sync_branch(root)?;
-    sync_reviewed(root, &name, action, selection, &owners, &deletions)
+    sync_reviewed(
+        root,
+        &name,
+        action,
+        selection,
+        &owners,
+        &deletions,
+        confirmation_id,
+    )
 }
 
 fn sync_reviewed(
@@ -660,6 +775,7 @@ fn sync_reviewed(
     selection: Vec<String>,
     owners: &[String],
     deletions: &[String],
+    confirmation_id: Option<&str>,
 ) -> Result<(), String> {
     let branch_ref = format!("refs/heads/{name}");
     let local = head(root)?;
@@ -691,6 +807,24 @@ fn sync_reviewed(
         }
         return Ok(());
     }
+    let review = if pending.is_none() {
+        let origin = review_origin(root)?;
+        let changes = records(root)?;
+        let latest = plan(root, &changes, owners)?;
+        if latest.paths != selection.iter().cloned().collect()
+            || latest.deletions != deletions.iter().cloned().collect()
+        {
+            return Err("blog_git_refresh".into());
+        }
+        let blobs = reviewed_blobs(root, &latest)?;
+        let current = review_id(root, name, &local, &origin, &blobs)?;
+        if confirmation_id != Some(current.as_str()) {
+            return Err("blog_git_refresh".into());
+        }
+        Some((origin, changes, blobs))
+    } else {
+        None
+    };
     let remote = run(root, &["ls-remote", "--heads", "origin", &branch_ref])
         .map_err(|_| "blog_git_remote_unavailable")?;
     let remote = remote
@@ -742,14 +876,15 @@ fn sync_reviewed(
         if local != remote {
             return Err("blog_git_push_diverged".into());
         }
-        let changes = records(root)?;
-        let latest = plan(root, &changes, owners)?;
-        if latest.paths != selection.iter().cloned().collect()
-            || latest.deletions != deletions.iter().cloned().collect()
-        {
+        let (origin, changes, blobs) = review.as_ref().ok_or("blog_git_refresh")?;
+        if &review_origin(root)? != origin || branch(root)? != name {
             return Err("blog_git_refresh".into());
         }
-        let oid = commit_selected(root, &local, &changes, &selection)?;
+        let oid = commit_selected(root, &local, changes, &selection)?;
+        verify_reviewed_commit(root, &oid, blobs)?;
+        if &review_origin(root)? != origin || branch(root)? != name {
+            return Err("blog_git_unpublished".into());
+        }
         run(root, &["update-ref", &reference, &oid, ""])?;
         oid
     };
@@ -839,17 +974,18 @@ mod tests {
         assert_eq!(sync_branch(&first).unwrap_err(), "blog_git_remote");
         let push = |repo: &Path, keys: &[&str]| {
             let owners: Vec<String> = keys.iter().map(|s| s.to_string()).collect();
-            let plan = preview(repo, &owners)?;
+            let reviewed = reviewed_preview(repo, &owners)?;
             sync_reviewed(
                 repo,
                 "main",
                 "push",
-                plan.paths.into_iter().collect(),
+                reviewed.plan.paths.into_iter().collect(),
                 &owners,
                 &[],
+                Some(&reviewed.review_id),
             )
         };
-        let pull = |repo: &Path| sync_reviewed(repo, "main", "pull", vec![], &[], &[]);
+        let pull = |repo: &Path| sync_reviewed(repo, "main", "pull", vec![], &[], &[], None);
         let article="---\nslug: one\nheroImage: /heroes/one-hero.png\n---\n![shared](/images/shared/explicit.png)\n`![example](/images/other/unrelated.png)`";
         std::fs::write(first.join(file), article).unwrap();
         let owners = vec!["one.md".to_owned()];
@@ -880,7 +1016,7 @@ mod tests {
         assert_eq!(initial.paths.len(), 4);
         assert_eq!(initial.sizes.len(), 3);
         assert_eq!(
-            sync_reviewed(&first, "main", "push", owners.clone(), &owners, &[]).unwrap_err(),
+            sync_reviewed(&first, "main", "push", owners.clone(), &owners, &[], None).unwrap_err(),
             "blog_git_refresh"
         );
         std::fs::write(first.join("local-only.txt"), "local only").unwrap();
@@ -940,14 +1076,32 @@ mod tests {
         // An image-only edit has an unchanged Markdown owner. Dropping an
         // obsolete source image requires its own explicit removal approval.
         std::fs::remove_file(peer.join(images[1])).unwrap();
-        let deletion = preview(&peer, &owners).unwrap();
-        let removing: Vec<_> = deletion.paths.into_iter().collect();
+        let deletion = reviewed_preview(&peer, &owners).unwrap();
+        let removing: Vec<_> = deletion.plan.paths.into_iter().collect();
         assert_eq!(removing, vec![format!("@asset/{}", images[1])]);
         assert_eq!(
-            sync_reviewed(&peer, "main", "push", removing.clone(), &owners, &[]).unwrap_err(),
+            sync_reviewed(
+                &peer,
+                "main",
+                "push",
+                removing.clone(),
+                &owners,
+                &[],
+                Some(&deletion.review_id)
+            )
+            .unwrap_err(),
             "blog_git_refresh"
         );
-        sync_reviewed(&peer, "main", "push", removing.clone(), &owners, &removing).unwrap();
+        sync_reviewed(
+            &peer,
+            "main",
+            "push",
+            removing.clone(),
+            &owners,
+            &removing,
+            Some(&deletion.review_id),
+        )
+        .unwrap();
         assert!(!peer.join("local-only.txt").exists());
         std::fs::write(peer.join(file), "machine two").unwrap();
         push(&peer, &["one.md"]).unwrap();
@@ -1078,18 +1232,19 @@ mod tests {
         fs::write(root.join("content/about.md"), "unsynced").unwrap();
         assert_eq!(status(&root).unwrap().changed, [key.as_str()]);
         let owners = vec![key.clone()];
-        let reviewed = preview(&root, &owners).unwrap();
-        assert_eq!(reviewed.paths.iter().collect::<Vec<_>>(), [&key]);
+        let reviewed = reviewed_preview(&root, &owners).unwrap();
+        assert_eq!(reviewed.plan.paths.iter().collect::<Vec<_>>(), [&key]);
         sync_reviewed(
             &root,
             "main",
             "push",
-            reviewed.paths.into_iter().collect(),
+            reviewed.plan.paths.into_iter().collect(),
             &owners,
             &[],
+            Some(&reviewed.review_id),
         )
         .unwrap();
-        sync_reviewed(&peer, "main", "pull", vec![], &[], &[]).unwrap();
+        sync_reviewed(&peer, "main", "pull", vec![], &[], &[], None).unwrap();
         assert_eq!(fs::read_to_string(peer.join(relative)).unwrap(), updated);
         assert!(!peer.join("content/about.md").exists());
         assert_eq!(

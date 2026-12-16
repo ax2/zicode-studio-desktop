@@ -22,7 +22,7 @@ mod storage;
 
 use identity::{Identity, RecoveryReview};
 
-const STALE: &str = "Browser sync changed; review the operation again";
+pub(super) const STALE: &str = "Browser sync changed; review the operation again";
 const APPROVAL: &str = "Confirm the reviewed browser sync operation and device fingerprint";
 const NO_PEER: &str = "Pair both browser profiles before transferring settings";
 const WRONG_LIBRARY: &str =
@@ -38,7 +38,7 @@ pub(crate) enum Field {
 }
 
 impl Field {
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             Self::UserAgent => "userAgent",
             Self::SearchEngine => "searchEngine",
@@ -134,6 +134,7 @@ enum Operation {
     Receive {
         peer: Endpoint,
         sequence: i64,
+        fields: Vec<Field>,
         preview: Preview,
     },
     BookmarkSend {
@@ -433,6 +434,7 @@ impl Store {
                                 .iter()
                                 .map(|change| (change.field.key(), change.value.clone())),
                         )?;
+                        let fields = changes.iter().map(|change| change.field).collect();
                         let rows: Vec<_> = changes.into_iter().map(|change| json!({
                     "field": change.field, "current": &values[change.field.key()], "value": change.value,
                 })).collect();
@@ -442,6 +444,7 @@ impl Store {
                             Operation::Receive {
                                 peer,
                                 sequence,
+                                fields,
                                 preview,
                             },
                             json!({ "kind": "receive", "changes": rows }),

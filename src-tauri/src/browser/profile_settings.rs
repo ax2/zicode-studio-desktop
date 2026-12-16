@@ -1,6 +1,8 @@
 //! Settings portability never reads browser engine data or session metadata.
 #![cfg_attr(not(any(windows, test)), allow(dead_code))]
 
+#[cfg(windows)]
+use super::profile_sync::{Field, STALE};
 use super::{profile_preferences::Overrides, validate_user_agent, SearchEngine, Store};
 use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -289,6 +291,49 @@ impl Store {
             replacement: Settings::Profile(replacement),
             inherited: Some(self.inherited_portable_settings()?),
         })
+    }
+
+    #[cfg(windows)]
+    pub(super) fn apply_sync_patch_in_transaction(
+        &self,
+        profile_id: &str,
+        preview: Preview,
+        fields: &[Field],
+    ) -> Result<bool, String> {
+        let current = self.read_portable_settings(profile_id, BACKUP_VERSION)?;
+        let reviewed = serde_json::to_value(&preview.current).map_err(|_| STALE)?;
+        let incoming = serde_json::to_value(&preview.replacement).map_err(|_| STALE)?;
+        let mut merged = serde_json::to_value(&current).map_err(|_| STALE)?;
+        let inherited = self.inherited_portable_settings()?;
+        let reviewed_inherited = preview.inherited.ok_or(STALE)?;
+
+        for field in fields {
+            let name = field.key();
+            let inherited_changed = match field {
+                Field::UserAgent => false,
+                Field::SearchEngine => inherited.search_engine != reviewed_inherited.search_engine,
+                Field::VerticalTabs => inherited.vertical_tabs != reviewed_inherited.vertical_tabs,
+            };
+            if (merged[name] != reviewed[name] && merged[name] != incoming[name])
+                || (inherited_changed && (reviewed[name].is_null() || incoming[name].is_null()))
+            {
+                return Err(STALE.into());
+            }
+            merged[name] = incoming[name].clone();
+        }
+
+        // Preserve unselected edits in the current settings and keep the normal
+        // backup validator and transactional writes as the only apply path.
+        let replacement = serde_json::from_value(merged).map_err(|_| STALE)?;
+        self.apply_portable_settings_in_transaction(
+            profile_id,
+            Preview {
+                profile_id: preview.profile_id,
+                current,
+                replacement: Settings::Profile(replacement),
+                inherited: Some(inherited),
+            },
+        )
     }
 
     pub(crate) fn export_portable_settings(&self, profile_id: &str) -> Result<Value, String> {

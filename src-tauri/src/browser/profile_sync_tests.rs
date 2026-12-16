@@ -239,6 +239,61 @@ fn profile_sync_cancel_and_stale_preview_preserve_changes() {
     assert_eq!(b.settings(), newer);
 }
 
+#[test]
+fn profile_sync_approval_preserves_an_independent_edit_and_rejects_a_selected_edit() {
+    use super::super::profile_preferences::Overrides;
+
+    let (mut source, mut target) = (Device::new(), Device::new());
+    let source_id = source.profile.to_string();
+    let target_id = target.profile.to_string();
+    source
+        .store
+        .set_user_agent(&source_id, Some("Studio/Incoming"))
+        .unwrap();
+    target
+        .store
+        .set_user_agent(&target_id, Some("Studio/Original"))
+        .unwrap();
+    pair(&mut source, &mut target);
+    let send = source
+        .request(json!({ "kind": "previewSend", "fields": ["userAgent"] }))
+        .unwrap();
+    let transfer = source.approve(&send, true).unwrap()["transfer"].clone();
+    let receive = |device: &mut Device| {
+        device
+            .request(json!({ "kind": "previewReceive", "transfer": transfer }))
+            .unwrap()
+    };
+
+    let stale = receive(&mut target);
+    target
+        .store
+        .set_user_agent(&target_id, Some("Studio/Local newer"))
+        .unwrap();
+    assert_eq!(target.approve(&stale, true), Err(STALE.into()));
+    assert_eq!(target.settings()["userAgent"], "Studio/Local newer");
+
+    let fresh = receive(&mut target);
+    target
+        .store
+        .set_profile_overrides(
+            &target_id,
+            &Overrides {
+                search_engine: Some(super::super::SearchEngine::Baidu),
+                vertical_tabs: Some(true),
+            },
+        )
+        .unwrap();
+    assert_eq!(target.approve(&fresh, true).unwrap()["changed"], true);
+    target.open();
+    assert_eq!(target.settings()["userAgent"], "Studio/Incoming");
+    assert_eq!(target.settings()["searchEngine"], "baidu");
+    assert_eq!(target.settings()["verticalTabs"], true);
+    assert!(target
+        .request(json!({ "kind": "previewReceive", "transfer": transfer }))
+        .is_err());
+}
+
 const OWNER: &str = "normal-workspace";
 
 fn folder(id: Uuid, title: &str, parent: Option<Uuid>, position: u32) -> bookmarks::Folder {
