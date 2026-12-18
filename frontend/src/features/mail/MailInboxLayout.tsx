@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
 import { MailActionIcon } from "./MailActionIcon";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
+import { MailSearchSurface } from "./MailListActions";
 
 export type DirectoryEntry = { id: string; name: string; delimiter?: string | null; type?: string; specialUse?: string };
 export type MailReadingLayout = "columns" | "rows";
@@ -212,10 +213,12 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   );
 }
 
-export function MailInboxLayout({ directory, messages, reader, layout = "columns" }: {
+export function MailInboxLayout({ directory, messages, reader, header, directoryKey, layout = "columns" }: {
   directory: ReactNode;
   messages: (openReader: (origin: HTMLButtonElement) => void) => ReactNode;
   reader: ReactNode;
+  header?: ReactNode;
+  directoryKey?: string;
   layout?: MailReadingLayout;
 }) {
   const [reading, setReading] = useState(false);
@@ -227,8 +230,31 @@ export function MailInboxLayout({ directory, messages, reader, layout = "columns
   const focusTarget = useRef<"reader" | "messages" | null>(null);
   const hasReader = Boolean(reader);
   const target = useContext(MailDirectoryTarget);
+  const search = useContext(MailSearchSurface);
+  const setSearchTargets = search?.setTargets;
+  const searchActive = search?.active === true;
+  const searchList = useRef<HTMLDivElement>(null);
+  const searchReader = useRef<HTMLDivElement>(null);
+  const inboxList = useRef<HTMLDivElement>(null);
+  const inboxScroll = useRef(0);
+  const scrollDirectory = useRef(directoryKey);
   const listId = useId();
   const sizing = useMailPaneStyle(layout);
+  useLayoutEffect(() => {
+    if (!setSearchTargets || !searchList.current || !searchReader.current) return;
+    setSearchTargets({ list: searchList.current, reader: searchReader.current });
+    return () => setSearchTargets(null);
+  }, [setSearchTargets]);
+  useLayoutEffect(() => {
+    if (scrollDirectory.current === directoryKey) return;
+    scrollDirectory.current = directoryKey;
+    inboxScroll.current = 0;
+    if (inboxList.current) inboxList.current.scrollTop = 0;
+  }, [directoryKey]);
+  useLayoutEffect(() => {
+    const compactReader = reading && Boolean(compactBack.current?.getClientRects().length);
+    if (!searchActive && !compactReader && inboxList.current) inboxList.current.scrollTop = inboxScroll.current;
+  }, [searchActive, reading]);
 
   useLayoutEffect(() => {
     if (reading && !hasReader) {
@@ -285,17 +311,26 @@ export function MailInboxLayout({ directory, messages, reader, layout = "columns
 
   return (
     <div ref={surface} className="mail-inbox-layout" style={sizing} data-resizable={sizing ? "" : undefined} data-reading-layout={layout}
-      data-external-directory={target !== undefined ? "" : undefined} data-reading={reading && hasReader ? "" : undefined}>
+      data-external-directory={target !== undefined ? "" : undefined} data-shared-mail-search={search ? "" : undefined}
+      data-reading={(searchActive ? search?.hasResult : reading && hasReader) ? "" : undefined}>
       {target === undefined ? directory : target && createPortal(directory, target)}
-      <section id={listId} className="mail-inbox-messages" aria-label={t("Message list")} ref={listPane} tabIndex={-1}>
+      <section id={listId} className="mail-inbox-messages" aria-label={t(searchActive ? "Search results" : "Message list")} ref={listPane} tabIndex={-1}>
+        {header}
+        {search && <div ref={searchList} className="mail-list-mode" hidden={!searchActive}/>}
+        <div ref={inboxList} className="mail-list-mode" hidden={searchActive} onScroll={event => {
+          if (!searchActive) inboxScroll.current = event.currentTarget.scrollTop;
+        }}>
         {messages(button => {
           origin.current = button;
           focusTarget.current = "reader";
           setReading(true);
         })}
+        </div>
       </section>
       {target !== undefined && <MailPaneDivider key={layout} pane={layout} controls={listId} />}
       <section className="mail-inbox-reader" aria-label={t("Reading pane")} ref={readerPane} tabIndex={-1}>
+        {search && <div ref={searchReader} hidden={!searchActive}/>}
+        <div hidden={searchActive}>
         {hasReader ? <>
           <button
             className="ui-button ui-button--secondary mail-inbox-back"
@@ -308,6 +343,7 @@ export function MailInboxLayout({ directory, messages, reader, layout = "columns
           >{t("Back to message list")}</button>
           {reader}
         </> : <p>{t("Choose a message to read.")}</p>}
+        </div>
       </section>
     </div>
   );

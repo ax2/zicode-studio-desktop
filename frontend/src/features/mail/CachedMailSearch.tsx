@@ -1,12 +1,14 @@
 import { MailDraftActionButton } from "./MailActionIcon";
 import { needsInlineImages } from "./mail-body-images";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
 import { MailAttachments } from "./MailAttachments";
 import { type CreateMailReply, gmailReplyNeedsRefresh } from "./GmailInbox";
 import { MailBody } from "./MailBody";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import type { MailReadingLayout } from "./MailInboxLayout";
+import type { SearchTargets } from "./MailListActions";
 import { searchBodyAccess, type SearchMailBody } from "./mail-search-body";
 import type { Invoke } from "./index";
 
@@ -34,7 +36,7 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false}: {
+export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false, sharedSurface, onReadingChange}: {
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
   observedReadAccess: ReadonlyMap<string, boolean>;
@@ -43,6 +45,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   replyBlocked?: boolean;
   splitPanes?: boolean;
   readingLayout?: MailReadingLayout;
+  sharedSurface?: SearchTargets | null;
+  onReadingChange?: (reading: boolean) => void;
   active?: boolean;
   autoDownloadMessageBody?: boolean;
 }) {
@@ -64,6 +68,11 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const [page, setPage] = useState<Page | null>(null);
   const [offset, setOffset] = useState(0);
   const [reading, setReading] = useState<Reading | null>(null);
+  const hasSearchResult = Boolean(reading);
+  useLayoutEffect(() => {
+    onReadingChange?.(hasSearchResult);
+    return () => { onReadingChange?.(false); };
+  }, [hasSearchResult, onReadingChange]);
   const [attachmentRefresh, setAttachmentRefresh] = useState<{ error?: string } | null>(null);
   const [replying, setReplying] = useState(false);
   const [replyError, setReplyError] = useState<{message:string; refresh?:boolean} | null>(null);
@@ -548,6 +557,10 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     </article>;
 
   if (!splitPanes) return <fieldset><legend>{t("Search cached inboxes")}</legend>{results}{reader}</fieldset>;
+  if (sharedSurface !== undefined) return sharedSurface && <>
+    {createPortal(results, sharedSurface.list)}
+    {createPortal(reader ?? <p>{t("Choose a search result to read.")}</p>, sharedSurface.reader)}
+  </>;
   return <div className="mail-inbox-layout mail-search-layout" style={sizing} data-resizable={sizing ? "" : undefined}
     data-external-directory="" data-reading-layout={readingLayout} data-reading={reading ? "" : undefined}>
     <section id={listId} className="mail-inbox-messages" aria-label={t("Search results")}>{results}</section>

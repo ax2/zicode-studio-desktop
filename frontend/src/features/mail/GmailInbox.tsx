@@ -4,6 +4,7 @@ import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
+import { MailListActions } from "./MailListActions";
 import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
 import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
@@ -376,16 +377,27 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     automatic?: () => boolean,
   ) {
     const resumeFromCache = append && serverPage && !server;
+    let fallback = "";
     const readPage = (position: string | null) => invoke<Page | null>({
       kind: server ? "list" : "cachedPage", accountId: id, label: selected, cursor: position, limit: pageSize,
     });
     const navigation = cachedNavigation.current;
     const work = async (isCurrent: () => boolean) => {
-      let result = await readPage(resumeFromCache ? null : cursor).catch((error: unknown) => {
-        if (isCurrent() && server && cursor) {
-          const code = String(error).replace(/^Error:\s*/, "");
-          if (code === "gmail_page_expired") setPageRecovery({ cursor, next: "refresh" });
-          else if (code === "gmail_network" || code === "gmail_api_failed") setPageRecovery({ cursor, next: "cache" });
+      let result = await readPage(resumeFromCache ? null : cursor).catch(async (error: unknown) => {
+        if (isCurrent() && server) {
+          const code = gmailErrorCode(error);
+          if (cursor && code === "gmail_page_expired") setPageRecovery({ cursor, next: "refresh" });
+          else if (code === "gmail_network" || code === "gmail_api_failed") {
+            const next = cursor ?? page?.nextCursor;
+            if (next) setPageRecovery({ cursor: next, next: "cache" });
+            if (!cursor && !page) {
+              const cached = await invoke<Page | null>({ kind: "cachedPage", accountId: id, label: selected, cursor: null, limit: pageSize }).catch(() => null);
+              if (cached && isCurrent()) {
+                fallback = gmailError(error);
+                return cached;
+              }
+            }
+          }
         }
         throw error;
       });
@@ -426,8 +438,9 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
         setPage(old => old && { ...old, nextCursor: null });
         setNotice(t("No older cached page is available."));
       }
-      if(server)window.dispatchEvent(new CustomEvent("studio-mail-cache-updated",{detail:id}));
-      setServerPage(server);
+      if (fallback) setNotice(fallback);
+      else if (server) window.dispatchEvent(new CustomEvent("studio-mail-cache-updated",{detail:id}));
+      setServerPage(server && !fallback);
     };
     // Cache navigation may proceed while the server finishes the previous folder.
     if (!server && !append && selected !== label && operation.current === "background-sync") {
@@ -626,9 +639,13 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     {busy === "refresh" && <div role="status">
       <button className="ui-button" type="button" ref={cancelOperation} onClick={() => void cancel()}>{t("Cancel Gmail refresh")}</button>
     </div>}
-    <fieldset className="mail-inbox-frame" disabled={Boolean(busy)}><legend>{t("Inbox")}</legend>
+    <fieldset className="mail-inbox-frame" disabled={Boolean(busy)}>
       <MailInboxLayout
         layout={readingLayout}
+          directoryKey={label}
+          header={<MailListActions name={label === "INBOX" ? t("Inbox") : labels.find(item => item.id === label)?.name ?? label}
+            refreshRef={refreshButton} cached={!grant.read} refreshing={busy === "refresh" || busy === "background-sync"}
+            refresh={origin => void load(navigator.onLine && grant.read === true, null, label, false, origin)} />}
         directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="gmail" label={t("Gmail label")} directories={labels} current={label} onSelect={id => {
           onOpenFolder?.();
           void load(false, null, id).then(ok => { if (ok && id === label) refreshFolderNow(); });
@@ -640,9 +657,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
           </>}
         </MailboxDirectory>}
         messages={openReader => <>
-          <button className="ui-button" type="button" onClick={()=>load(false)}>{t(label==="INBOX"?"Show offline inbox":"Show saved messages")}</button>
-          <button className="ui-button" type="button" ref={refreshButton} disabled={!grant.read} onClick={event => load(true, null, label, false, event.currentTarget)}>{t("Refresh from server")}</button>
-          {page?<><p>{t(readFromServer?"Showing messages retrieved from the server.":"Showing messages saved on this device.")}</p>
+          {page?<>
             {(unreadOnly || page.items.some(item => typeof item.unread === "boolean")) &&
               <MailUnreadFilter checked={unreadOnly} onChange={value => setUnreadLabel(value ? label : null)} />}
             {!visibleMessages?.length && <p role={unreadOnly ? "status" : undefined}>

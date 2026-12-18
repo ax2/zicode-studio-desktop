@@ -1,4 +1,7 @@
 export default {
+  "Close mail search": "关闭邮件搜索",
+  "Refreshing mail…": "正在刷新邮件…",
+  "Refresh saved messages": "刷新已保存的邮件",
   "Resize mailbox directory": "调整邮箱目录宽度",
   "Resize message list width": "调整邮件列表宽度",
   "Resize message list height": "调整邮件列表高度",

@@ -13,6 +13,8 @@ const paths = {
   chevron: "m8 5 5 5-5 5",
   compose: "M11 4H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9M10 10l1-3 5-5 2 2-5 5-3 1Z",
   search: "M13 13l4 4M15 9a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z",
+  close: "m5 5 10 10M15 5 5 15",
+  refresh: "M16 7A6 6 0 1 0 16 13M16 3v4h-4",
   settings: "M3 5h14M3 10h14M3 15h14M7 3v4M13 8v4M8 13v4",
   attachments: "M8 12l5-5a2 2 0 0 1 3 3l-6 6a4 4 0 0 1-6-6l6-6",
   reply: "M8 4 3 9l5 5V10h2a7 7 0 0 1 7 6V15a6 6 0 0 0-6-6H3",

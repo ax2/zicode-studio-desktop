@@ -4,6 +4,7 @@ import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
 import { MailAttachments, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
+import { MailListActions } from "./MailListActions";
 import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
 import { type DirectoryEntry, loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import type { MailConnection } from "./MailAccountManagement";
@@ -132,6 +133,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   const [catchUpInterrupted, setCatchUpInterrupted] = useState(false);
   const [activity, setActivity] = useState<AlibabaActivity>("blocking");
   const busy = activity !== null;
+  const [refreshingList, setRefreshingList] = useState(false);
   const live=useRef(false),lock=useRef(false),generation=useRef(0),onConfig=useRef(onConfigured);
   const activeFolder = useRef(folder);
   const cachedNavigation = useRef(0);
@@ -236,6 +238,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   }
   function load(network:boolean,cursor:Cursor|null=null,target=folder,automatic?:()=>boolean){
     const args={limit:pageSize,...(target==="INBOX"?{}:{folder:target})};
+    let fallback = "";
     async function cachedFirstPage() {
       try {
         return await req<Page>("cachedPage", {cursor:null,...args});
@@ -247,24 +250,31 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     const navigation = cachedNavigation.current;
     const work = async (isCurrent: () => boolean) => {
       if (!network && !cursor) return {page:await cachedFirstPage(),append:false,interrupted:null};
-      let page: Page;
+      let synced: Page;
       try {
-        page = await req<Page>(network?"sync":"cachedPage",{cursor,...args});
+        synced = await req<Page>(network?"sync":"cachedPage",{cursor,...args});
       } catch (error) {
         const code = mailErrorCode(error);
+        if (network && !cursor && !page && imapAvailabilityErrors.has(code) && isCurrent()) {
+          const saved = await cachedFirstPage().catch(() => null);
+          if (saved && isCurrent()) {
+            fallback = mailError(error);
+            return {page:saved,append:false,interrupted:null};
+          }
+        }
         if (network || !cursor || code !== "mail_inbox_changed" || !isCurrent()) throw error;
         return {page:await cachedFirstPage(),append:false,interrupted:null};
       }
-      let pending=network&&!cursor&&page.pending;
+      let pending=network&&!cursor&&synced.pending;
       try {
         while(pending&&isCurrent())pending=await req<boolean>("catchUp",args);
       } catch (error) {
         const code = mailErrorCode(error);
         if (code !== "mail_client_password_or_admin_policy" && !imapAvailabilityErrors.has(code) && !localCredentialErrors.has(code)) throw error;
         // The initial sync page is already committed. The older-mail gap is saved for the next refresh.
-        return {page,append:false,interrupted:code};
+        return {page:synced,append:false,interrupted:code};
       }
-      return {page,append:Boolean(cursor),interrupted:null};
+      return {page:synced,append:Boolean(cursor),interrupted:null};
     };
     const apply = ({page:p,append,interrupted}: Awaited<ReturnType<typeof work>>) => {
       if (target !== folder) setFolder(target);
@@ -293,8 +303,9 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
         return;
       }
       setPage(old=>append&&old&&old.uidValidity===p.uidValidity?{...p,messages:[...old.messages,...p.messages.filter(n=>!old.messages.some(m=>m.uid===n.uid))]}:refreshed);
-      setOnline(network);
-      if (network) {
+      setOnline(network && !fallback);
+      if (fallback) setError(fallback);
+      else if (network) {
         if (interrupted && localCredentialErrors.has(interrupted)) markLocalCredentialUnavailable(interrupted);
         else onReadRejection?.(interrupted === "mail_client_password_or_admin_policy");
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated",{detail:id}));
@@ -460,9 +471,16 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     </fieldset>;
   return <section className={embedded ? "mail-embedded-inbox" : undefined} aria-label={embedded ? undefined : t("Alibaba Mail inbox")}>
     {!embedded && authorization}
-    <fieldset className="mail-inbox-frame" disabled={busy}><legend>{t("Inbox")}</legend>
+    <fieldset className="mail-inbox-frame" disabled={busy}>
       <MailInboxLayout
         layout={readingLayout}
+        directoryKey={folder}
+        header={<MailListActions name={folder === "INBOX" ? t("Inbox") : folders.find(item => item.id === folder)?.name ?? folder}
+          cached={!canReadFromServer} refreshing={refreshingList || activity === "background-sync"}
+          refresh={() => {
+            setRefreshingList(true);
+            void load(navigator.onLine && canReadFromServer).finally(() => { if (live.current) setRefreshingList(false); });
+          }} />}
         directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => {
           onOpenFolder?.();
           void load(false, null, id).then(ok => { if (ok && id === folder) refreshFolderNow(); });
@@ -475,15 +493,8 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           {savedFoldersState === "empty" && <p role="status">{t("No additional IMAP folders are saved on this device.")}</p>}
         </MailboxDirectory>}
         messages={openReader => <>
-          <button className="ui-button" type="button" onClick={()=>load(false)}>{t(folder==="INBOX"?"Show offline inbox":"Show saved messages")}</button>
-          <button className="ui-button" type="button" disabled={!configured} onClick={()=>load(true)}>{t("Refresh from server")}</button>
           {catchUpInterrupted && <p role="alert">{t("Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.")}</p>}
-          {page?<><p>{online?t("Showing messages retrieved from the server."):t("Showing messages saved on this device.")}</p>
-            {canReadFromServer && moveSupport !== true && <p>{moveSupport === false
-              ? t("The IMAP server does not advertise message moves.")
-              : t("Refresh the folder list to check whether this server supports moving messages.")}</p>}
-            {canReadFromServer && moveSupport === true && !archive && <p>{t("No Archive folder was found. Choose an existing folder to move messages.")}</p>}
-            {canReadFromServer && moveSupport === true && !trash && <p>{t("The IMAP server has not declared an available Trash folder.")}</p>}
+          {page?<>
             {(unreadOnly || page.messages.some(item => typeof item.unread === "boolean")) &&
               <MailUnreadFilter checked={unreadOnly} onChange={value => setUnreadFolder(value ? folder : null)} />}
             <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} />
