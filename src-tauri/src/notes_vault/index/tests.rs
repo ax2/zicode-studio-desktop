@@ -146,3 +146,45 @@ fn tag_index_tracks_active_notes_outside_the_current_filter() {
     vault.restore_note(&book.id, &saved.summary.id).unwrap();
     assert_eq!(read()[0].id, note.summary.id);
 }
+
+#[test]
+fn notebook_filter_preserves_ordinary_results_and_indexes_every_notebook() {
+    let root = tempfile::tempdir().unwrap();
+    let vault = NotesVault::new(root.path().join("plugins")).unwrap();
+    let first = vault.create_notebook("One", None, None).unwrap();
+    let second = vault.create_notebook("Two", None, None).unwrap();
+    let one = vault
+        .create_note(&first.id, "One", "Body", vec!["shared".into()], None, None)
+        .unwrap();
+    let two = vault
+        .create_note(
+            &second.id,
+            "Two",
+            "Body",
+            vec!["shared".into(), "other".into()],
+            None,
+            None,
+        )
+        .unwrap();
+
+    let ordinary = vault
+        .list(Some(&first.id), None, Some("shared"), false)
+        .unwrap();
+    let mut indexed = vault
+        .list_with_tag_index(Some(&first.id), None, Some("shared"), false, true)
+        .unwrap();
+    let tagged = indexed.tagged_notes.take().unwrap();
+    assert_eq!(
+        serde_json::to_value(&ordinary).unwrap(),
+        serde_json::to_value(&indexed).unwrap()
+    );
+    assert_eq!(ordinary.notes.len(), 1);
+    assert_eq!(ordinary.notes[0].id, one.summary.id);
+    assert_eq!(tagged.len(), 2);
+    assert!(tagged
+        .iter()
+        .all(|note| note.tags.iter().any(|tag| tag == "shared")));
+    assert!(tagged.iter().any(|note| note.id == two.summary.id
+        && note.notebook_id == second.id
+        && note.tags.iter().any(|tag| tag == "other")));
+}

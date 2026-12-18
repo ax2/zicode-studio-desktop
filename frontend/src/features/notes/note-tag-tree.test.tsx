@@ -14,7 +14,7 @@ it("counts all tagged notes while searching, expands without opening, and opens 
   const store = createNotesStore({
     getTarget: () => ({ sceneId: "programming", workspaceId: "tag-tree" }),
     gateway: {
-      list: async () => ({ snapshot: { notebooks: [], notes: [], tags: ["A", "B"], taggedNotes } }),
+      list: async () => ({ snapshot: { notebooks: [], notes: [], tags: [], taggedNotes } }),
       get, knowledge: async () => ({ snapshot: {} }), listTrash: async () => ({ trash: [] }),
     } as unknown as NotesGatewayLike,
   });

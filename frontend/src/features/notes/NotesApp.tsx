@@ -715,7 +715,7 @@ function EmojiPicker({
 
 function TagsSection({ store }: { store: NotesStore }) {
   const selectedTag = store((state) => state.selectedTag);
-  const hasTags = store((state) => Boolean(state.snapshot.tags.length));
+  const hasTags = store((state) => Boolean((state.snapshot.taggedNotes ?? state.snapshot.tags).length));
   if (!hasTags) return null;
   return (
     <NavSection title={t("Tags")} store={store} defaultExpanded={Boolean(selectedTag)}>

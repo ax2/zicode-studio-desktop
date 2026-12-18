@@ -89,18 +89,18 @@ impl NotesVault {
         let mut notes = Vec::new();
         let mut tags = BTreeSet::new();
         for notebook in &notebooks {
-            if selected.as_ref().is_some_and(|id| id != &notebook.id) {
+            let notebook_matches = selected.as_ref().is_none_or(|id| id == &notebook.id);
+            if !notebook_matches && !include_tag_index {
                 continue;
             }
-            let summaries = self.notebook_note_entries(&notebook.id)?;
-            let entry_limit = if include_tag_index {
-                usize::MAX
-            } else {
-                MAX_NOTES + 1
-            };
-            for mut note in summaries.take(entry_limit).flatten() {
+            let mut page_open = notebook_matches;
+            for (index, mut note) in self
+                .scan_notebook_notes(&notebook.id)?
+                .into_iter()
+                .enumerate()
+            {
                 if let Some(tagged) = &mut tagged_notes {
-                    if !note.tags.is_empty() {
+                    if index < MAX_NOTES && !note.tags.is_empty() {
                         tagged.push(TaggedNote {
                             id: note.id.clone(),
                             notebook_id: notebook.id.clone(),
@@ -109,12 +109,13 @@ impl NotesVault {
                         });
                     }
                 }
+                if !page_open {
+                    continue;
+                }
                 for candidate in &note.tags {
                     tags.insert(candidate.clone());
                 }
-                if (include_tag_index && notes.len() >= MAX_NOTES)
-                    || (source_only && note.source.is_none())
-                {
+                if source_only && note.source.is_none() {
                     continue;
                 }
                 if requested_tag.as_ref().is_some_and(|expected| {
@@ -148,8 +149,11 @@ impl NotesVault {
                     note.snippet = snippet_for(&document.content, needle);
                 }
                 notes.push(note);
-                if !include_tag_index && notes.len() >= MAX_NOTES {
-                    break;
+                if notes.len() >= MAX_NOTES {
+                    if !include_tag_index {
+                        break;
+                    }
+                    page_open = false;
                 }
             }
         }
@@ -252,17 +256,6 @@ impl NotesVault {
         &self,
         notebook_id: &str,
     ) -> Result<Vec<NoteSummary>, NotesError> {
-        Ok(self
-            .notebook_note_entries(notebook_id)?
-            .take(MAX_NOTES + 1)
-            .flatten()
-            .collect())
-    }
-
-    fn notebook_note_entries<'a>(
-        &self,
-        notebook_id: &'a str,
-    ) -> Result<impl Iterator<Item = Option<NoteSummary>> + 'a, NotesError> {
         let directory = self
             .vault_root(notebook_id)?
             .join("src")
@@ -270,14 +263,21 @@ impl NotesVault {
             .join("notes");
         let entries = fs::read_dir(directory)
             .map_err(|_| NotesError::new("vault_corrupt", "Notebook notes directory is missing"))?;
-        Ok(entries.flatten().map(move |entry| {
-            let kind = entry.file_type().ok()?;
-            if !kind.is_file() || kind.is_symlink() || entry.path().extension()?.to_str()? != "md" {
-                return None;
+        let mut notes = Vec::new();
+        for entry in entries.flatten().take(MAX_NOTES + 1) {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_file()
+                || file_type.is_symlink()
+                || entry.path().extension().and_then(|value| value.to_str()) != Some("md")
+            {
+                continue;
             }
-            read_note_file(&entry.path(), notebook_id)
-                .ok()
-                .map(|note| note.summary)
-        }))
+            if let Ok(note) = read_note_file(&entry.path(), notebook_id) {
+                notes.push(note.summary);
+            }
+        }
+        Ok(notes)
     }
 }

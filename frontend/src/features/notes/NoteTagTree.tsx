@@ -17,7 +17,8 @@ export function NoteTagTree({ store }: { store: NotesStore }) {
     for (const group of byTag.values()) group.sort((a, b) => a.title.localeCompare(b.title));
     return byTag;
   }, [snapshot]);
-  return <>{snapshot.tags.map(tag => (
+  const tags = snapshot.taggedNotes ? [...groups.keys()].sort() : snapshot.tags;
+  return <>{tags.map(tag => (
     <TagBranch key={JSON.stringify([scope, tag])} tag={tag} notes={groups.get(tag) ?? []} store={store} />
   ))}</>;
 }
