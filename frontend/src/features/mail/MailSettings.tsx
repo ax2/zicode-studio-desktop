@@ -1,5 +1,5 @@
 import { folderRefreshIntervals, type useFolderRefreshPreference } from "./mailbox-refresh";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 
@@ -88,7 +88,6 @@ export function MailSettings({ preferences, folderRefresh }: {
   preferences: ReturnType<typeof useMailPreferences>;
   folderRefresh?: ReturnType<typeof useFolderRefreshPreference>;
 }) {
-  const title = useId();
   const [draft, setDraft] = useState<Preferences | null>(null);
   const [feedback, setFeedback] = useState("");
   const value = preferences.value && (draft ?? preferences.value);
@@ -106,8 +105,7 @@ export function MailSettings({ preferences, folderRefresh }: {
   }
 
   return (
-    <section className="mail-settings" aria-labelledby={title}>
-      <h3 id={title}>{t("Mail settings")}</h3>
+    <>
       {preferences.phase === "load-error" && <>
         <p role="alert">{t("Could not load mail settings. You can still download individual messages.")}</p>
         <button className="ui-button ui-button--secondary" type="button" onClick={preferences.retry}>{t("Retry")}</button>
@@ -174,6 +172,6 @@ export function MailSettings({ preferences, folderRefresh }: {
       {folderRefresh?.error && <p role="alert">{t("Could not load or save the mail refresh interval.")}</p>}
       <p role="status">{status && t(status)}</p>
       {preferences.phase === "save-error" && dirty && <p role="alert">{t("Could not confirm the saved setting. Retry or reopen Mail to check.")}</p>}
-    </section>
+    </>
   );
 }

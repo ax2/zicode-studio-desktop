@@ -14,8 +14,17 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 
 .mail-header { justify-content: space-between; flex-wrap: wrap; }
 .mail-header > h2 { margin: 0; font-size: var(--font-size-2xl); }
-.mail-header-actions, .mail-settings-form .ui-toolbar { flex-wrap: wrap; }
-.mail-header-actions .mail-header-action { display: inline-flex; align-items: center; gap: 0.35rem; }
+.mail-header-actions, .mail-settings .ui-toolbar { flex-wrap: wrap; }
+.mail-workspace-actions { flex-wrap: nowrap; gap: var(--space-1); overflow-x: auto; }
+.mail-workspace-actions > .ui-button { flex: 0 0 auto; gap: var(--space-1); }
+.mail-workspace-actions > .ui-button[aria-pressed="true"] {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+@media (max-width: 768px), (max-height: 520px) and (pointer: coarse) {
+  .mail-workspace-actions .mail-workspace-action-label { display: none; }
+}
 .mail-header-action svg { flex: none; }
 .mail-local .mail-settings-form { display: block; }
 .mail-settings-form fieldset > p { color: var(--text-secondary); }
@@ -24,10 +33,10 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   outline-offset: var(--space-0-5);
 }
 .mail-settings-form .ui-select { inline-size: fit-content; max-inline-size: 100%; }
-.mail-settings > [role="status"]:empty { margin: 0; }
+.mail-settings [role="status"]:empty { margin: 0; }
 .mail-local > div > p { color: var(--text-secondary); }
 .mail-account-management, .mail-settings { margin-block-start: var(--space-4); }
-.mail-account-management > h3, .mail-settings > h3 { margin: 0; font-size: var(--font-size-lg); }
+.mail-account-management > h3, .mail-settings > h2 { margin: 0; font-size: var(--font-size-lg); }
 .mail-account-list { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
 .mail-account-entry { display: grid; gap: var(--space-3); min-inline-size: 0; padding: var(--space-3); }
 .mail-account-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-2); }

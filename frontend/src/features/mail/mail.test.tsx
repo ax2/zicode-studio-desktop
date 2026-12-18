@@ -223,6 +223,7 @@ it("lists three local accounts and retries only the selected authorization statu
   expect(gmail).not.toHaveBeenCalledWith({ kind: "status", accountId: "gmail-b" });
   expect(alibaba).not.toHaveBeenCalled();
 
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   const management = within(screen.getByRole("region", { name: "Mail account management" }));
   expect(management.getAllByRole("listitem")).toHaveLength(3);
@@ -239,7 +240,7 @@ it("lists three local accounts and retries only the selected authorization statu
 
   fireEvent.click(first);
   expect(screen.queryByRole("region", { name: "Mail account management" })).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Manage mail accounts" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Settings" }));
   expect(local.mock.calls.filter(([request]) => request.kind === "drafts")).toEqual([
     [{ kind: "drafts", account: "gmail-a" }],
   ]);
@@ -265,6 +266,7 @@ it("adds an account without touching a draft, confirms switching, and keeps each
   const first = await screen.findByRole("button", { name: "First private draft" });
   await act(async () => fireEvent.click(first));
   fireEvent.change(screen.getByLabelText("Message body"), { target: { value: "First draft with unsaved edits" } });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   const manager = within(screen.getByRole("region", { name: "Mail account management" }));
   fireEvent.change(manager.getByLabelText("Mail provider"), { target: { value: "alibaba" } });
@@ -280,6 +282,7 @@ it("adds an account without touching a draft, confirms switching, and keeps each
   fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
   expect(screen.getByLabelText<HTMLTextAreaElement>("Message body").value).toBe("First draft with unsaved edits");
 
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   fireEvent.click(screen.getByRole("button", { name: "Open mailbox second@example.test (Alibaba Mail)" }));
   fireEvent.click(await screen.findByRole("button", { name: "Second private draft" }));
@@ -307,6 +310,7 @@ it("keeps an added account available after a list failure and retains the first 
   });
   render(<Mail invoke={invoke as Invoke} />);
   await screen.findByRole("combobox", { name: "Mail account" });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   const manager = within(screen.getByRole("region", { name: "Mail account management" }));
   const address = manager.getByLabelText<HTMLInputElement>("Email address");
@@ -337,6 +341,7 @@ it("shows a legacy provider as local-only even when supported mail transports ar
   const transport = vi.fn(async () => { throw Error("Unexpected provider mail operation"); });
   render(<Mail invoke={local as Invoke} transport={transport as Invoke} gmailTransport={transport as Invoke} />);
   await screen.findByRole("combobox", { name: "Mail account" });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   const manager = within(screen.getByRole("region", { name: "Mail account management" }));
   expect(manager.getByText("Only local mail data is available.")).toBeTruthy();
@@ -353,6 +358,7 @@ it("locks account creation until the initial mailbox and drafts have both loaded
     else throw Error("unexpected mutation during initialization");
   }));
   render(<Mail invoke={invoke as Parameters<typeof Mail>[0]["invoke"]}/>);
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   const add=screen.getByRole("button",{name:"Add local account"});
   expect(add.matches(":disabled")).toBe(true);
@@ -398,6 +404,7 @@ it.each(["success", "failure"] as const)("switches accounts during a local Aliba
   await screen.findByText("Loading…");
   const account = screen.getByLabelText<HTMLSelectElement>("Mail account");
   expect(account.matches(":disabled")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   expect(screen.getByRole("button", { name: "Add local account" }).matches(":disabled")).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));

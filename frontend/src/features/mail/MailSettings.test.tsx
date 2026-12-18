@@ -70,9 +70,10 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
   const start = () => openMail(local as Invoke, gmail ? undefined : remote as Invoke, gmail ? remote as Invoke : undefined);
   const close = await start();
   expect(await screen.findByText("Preview from the saved message")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   expect(screen.getByRole("region", { name: "Mail account management" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Mail settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
   const settings = () => within(screen.getByRole("region", { name: "Mail settings" }));
   const checkbox = () => settings().getByRole<HTMLInputElement>("checkbox", { name: "Automatically download the message body" });
   const snippets = () => settings().getByRole<HTMLInputElement>("checkbox", { name: "Show message snippets in the list" });
@@ -92,7 +93,7 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
   fireEvent.click(checkbox());
   fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
   expect(savedPreferences).toEqual(defaults);
-  fireEvent.click(screen.getByRole("button", { name: "Mail settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(checkbox().checked).toBe(true);
   fireEvent.click(checkbox());
   fireEvent.click(snippets());
@@ -106,7 +107,7 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
 
   remote.mockClear();
   await start();
-  fireEvent.click(screen.getByRole("button", { name: "Mail settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   await settings().findByRole("checkbox", { name: "Automatically download the message body" });
   expect(checkbox().checked).toBe(false);
   expect(snippets().checked).toBe(false);
@@ -127,7 +128,7 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
   fireEvent.click(manual);
   await inbox.findByText("Downloaded body");
 
-  fireEvent.click(screen.getByRole("button", { name: "Mail settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(settings().getByRole("button", { name: "Restore defaults" }));
   expect(checkbox().checked).toBe(true);
   expect(snippets().checked).toBe(true);
@@ -167,7 +168,7 @@ it("retries reading settings and makes a failed write visible in the Chinese nor
     }
   });
   await openMail(local as Invoke);
-  fireEvent.click(screen.getByRole("button", { name: "邮箱设置" }));
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
   const settings = within(screen.getByRole("region", { name: "邮箱设置" }));
   expect(settings.getByText("正在加载邮箱设置…").getAttribute("role")).toBe("status");
   failRead();
@@ -287,7 +288,7 @@ it.each(["gmail", "alibaba"] as const)("does not apply the old %s readback when 
   hold();
   await markSelectedRead();
   await waitFor(() => expect(readPending()).toBe(true));
-  fireEvent.click(screen.getByRole("button", { name: "Mail settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.change(screen.getByRole("combobox", { name: "Messages to load per page" }), { target: { value: "30" } });
   fireEvent.click(screen.getByRole("button", { name: "Save mail settings" }));
   await screen.findByText("Mail settings saved.");

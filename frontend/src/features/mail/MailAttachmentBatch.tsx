@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
+import { MailActionIcon } from "./MailActionIcon";
 import type { Invoke } from "./index";
 import type { MessageRef } from "./MailAttachments";
 
@@ -227,11 +228,13 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
   </QueueContext.Provider>;
 }
 
-export function MailAttachmentBatchButton() {
+export function MailAttachmentBatchButton({ compact = false }: { compact?: boolean }) {
   const batch = useMailAttachmentBatch();
   if (!batch?.items.length) return null;
-  return <button className="ui-button ui-button--secondary" type="button" disabled={batch.busy}
+  const label = t("Review queued attachments ({count})").replace("{count}", String(batch.items.length));
+  return <button className={compact ? "ui-button ui-button--secondary ui-button--sm" : "ui-button ui-button--secondary"}
+    type="button" disabled={batch.busy} aria-label={label} title={label}
     onClick={() => void batch.prepare()}>
-    {t("Review queued attachments ({count})").replace("{count}", String(batch.items.length))}
+    {compact ? <><MailActionIcon kind="attachments" /><span>{batch.items.length}</span></> : label}
   </button>;
 }

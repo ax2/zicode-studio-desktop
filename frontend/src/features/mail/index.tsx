@@ -1,9 +1,9 @@
 import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
-import { MailActionIcon } from "./MailActionIcon";
+import { MailWorkspaceActions } from "./MailWorkspaceActions";
 import { useFolderRefreshPreference } from "./mailbox-refresh";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { MailReadingLayout } from "./MailInboxLayout";
 import { t } from "../../shared/i18n";
@@ -14,7 +14,7 @@ import {MailDelivery} from "./MailDelivery";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
 import { mailAccountActions, preferredAccount } from "./mail-account-lifecycle";
-import { MailAttachmentBatch, MailAttachmentBatchButton } from "./MailAttachmentBatch";
+import { MailAttachmentBatch } from "./MailAttachmentBatch";
 import { MailSettings, useMailPreferences } from "./MailSettings";
 import { defaultDirectory, type MailDirectory, type MailDirectoryChange, type MailSource, updateDirectoryPreference } from "./mail-directory-state";
 export type Draft={id?:string,revision:number,recipient:string,subject:string,body:string,gmailReply?:boolean,attachments?:{id:string,name:string,size:number}[]};
@@ -69,7 +69,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const [attachmentRefresh, setAttachmentRefresh] = useState<AttachmentRefresh | null>(null);
   const lock=useRef(true);
   const source = useRef<MailSource | null>(null);
-  const manageAccountsButton = useRef<HTMLButtonElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const settingsHeading = useRef<HTMLHeadingElement>(null);
+  const settingsId = useId();
+  const accountSettingsId = useId();
   const mailBody = useRef<HTMLDivElement>(null);
   const [focusAuthorization, setFocusAuthorization] = useState("");
   const [connectionRevisions, setConnectionRevisions] = useState(() => new Map<string, number>());
@@ -218,6 +221,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     mailBody.current?.querySelector<HTMLElement>("[data-mail-authorization]")?.focus();
     setFocusAuthorization("");
   }, [account, focusAuthorization, view]);
+  useLayoutEffect(() => {
+    if (workspaceActive && view !== "mail") settingsHeading.current?.focus({ preventScroll: true });
+  }, [view, workspaceActive]);
   useEffect(()=>{
     if(!dirty)return;
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=""};
@@ -307,7 +313,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     return switched;
   }
   function toggleAccountManagement() {
-    setView(view === "accounts" ? "mail" : "accounts");
+    setView(view === "accounts" ? "settings" : "accounts");
     const binding = source.current;
     if (view === "accounts" || !binding || lock.current || !accounts.some(row => row.draftCount !== undefined)) return;
     void invoke<MailAccount[]>({ kind: "accounts" }).then(rows => {
@@ -318,13 +324,13 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         : current);
     }).catch(() => { /* Account removal will recheck draft counts, even offline. */ });
   }
-  function closeAccountManagement() {
+  function closeMailSettings() {
     setView("mail");
-    manageAccountsButton.current?.focus();
+    settingsButton.current?.focus();
   }
   function openManagedMailbox(id: string, authorization = false) {
     const open = () => {
-      closeAccountManagement();
+      closeMailSettings();
       openInbox();
       if (authorization) setFocusAuthorization(id);
     };
@@ -469,46 +475,46 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const inWorkspace = navigationTarget !== undefined;
   const showInbox = !inWorkspace || pane === "inbox";
   const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? folderRefresh.scheduledInterval : undefined;
+  const settingsBlocked = preferences.phase === "saving" || (view === "accounts" && busy);
   return <MailPaneSizing><MailImageContext.Provider value={{ accounts, invoke }}><MailLinkContext.Provider value={workspaceActive ? openMailLink : undefined}>
     <MailSidebarDivider target={navigationTarget} active={workspaceActive && view === "mail" && Boolean(accounts.length)}/>
     <section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
-    <header className="ui-toolbar mail-header">
+    <MailWorkspaceActions active={workspaceActive} settings={view !== "mail"} settingsBlocked={settingsBlocked}
+      settingsButton={settingsButton} showMailboxActions={inWorkspace && view === "mail" && Boolean(account)}
+      composeBlocked={draftBlocked || mailBusy} searchActive={pane === "search"}
+      onSettings={() => view === "mail" ? setView("settings") : closeMailSettings()}
+      onCompose={startNewDraft} onSearch={toggleSearch}/>
+    {view === "mail" && <header className="ui-toolbar mail-header">
       <h2>{t("Mail")}</h2>
       <div className="ui-toolbar mail-header-actions">
-        <MailAttachmentBatchButton />
-        {inWorkspace && view === "mail" && account && <>
-          <button className="ui-button ui-button--primary mail-header-action" type="button" disabled={draftBlocked || mailBusy}
-            onClick={startNewDraft}><MailActionIcon kind="compose" />{t("New")}</button>
-          <button className="ui-button ui-button--secondary mail-header-action" type="button" aria-pressed={pane === "search"}
-            onClick={toggleSearch}><MailActionIcon kind="search" />{t("Search")}</button>
-        </>}
-        <button
-          className="ui-button ui-button--secondary"
-          type="button"
-          ref={manageAccountsButton}
-          disabled={preferences.phase === "saving" || (view === "accounts" && busy)}
-          onClick={toggleAccountManagement}
-        >{t(view === "accounts" ? "Back to mail" : "Manage mail accounts")}</button>
-        {preferencesTransport && <button
-          className="ui-button ui-button--secondary"
-          type="button"
-          disabled={preferences.phase === "saving" || (view === "accounts" && busy)}
-          onClick={() => setView(previous => previous === "settings" ? "mail" : "settings")}
-        >{t(view === "settings" ? "Back to mail" : "Mail settings")}</button>}
-        {inWorkspace && view === "mail" && pane !== "drafts" && (gmail || alibaba) && <>
+        {inWorkspace && pane !== "drafts" && (gmail || alibaba) && <>
           <MailLayoutControls layout={readingLayout} onChange={changeReadingLayout} />
           <ResetMailPaneSizes />
         </>}
       </div>
-    </header>
-    {view === "accounts" && <MailAccountManagement
+    </header>}
+    {view !== "mail" && <section className="mail-settings" aria-labelledby={settingsId}>
+      <h2 id={settingsId} tabIndex={-1} ref={settingsHeading}>{t("Mail settings")}</h2>
+      <div className="ui-toolbar">
+        <button className="ui-button ui-button--secondary" type="button" disabled={settingsBlocked}
+          onClick={closeMailSettings}>{t("Back to mail")}</button>
+        <button className="ui-button ui-button--secondary" type="button" disabled={settingsBlocked}
+          aria-expanded={view === "accounts"} aria-controls={accountSettingsId}
+          onClick={toggleAccountManagement}>{t("Manage mail accounts")}</button>
+      </div>
+      <div hidden={view === "accounts"}>
+        {preferencesTransport && <MailSettings preferences={preferences} folderRefresh={inWorkspace ? folderRefresh : undefined} />}
+      </div>
+      <div id={accountSettingsId} hidden={view !== "accounts"}>
+        {view === "accounts" && <MailAccountManagement
       accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport}
       gmailLoss={id => gmailAuthorizations.get(id)?.loss}
       alibabaReadRejected={id => alibabaAuthorizations.get(id)?.readRejected === true}
       connectionRevision={id => connectionRevisions.get(id) ?? 0} feedback={accountFeedback}
       busy={accountSwitchBlocked} addingBlocked={busy || mailBusy} onOpen={openManagedMailbox} onAdd={addManagedAccount} onAction={manageAccount}
-    />}
-    {view === "settings" && <MailSettings preferences={preferences} folderRefresh={inWorkspace ? folderRefresh : undefined} />}
+        />}
+      </div>
+    </section>}
     <div className="mail-workspace-body" hidden={view !== "mail"} ref={mailBody}>
     <div className="mail-workspace-search" ref={searchPane} hidden={inWorkspace && pane !== "search"}>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}

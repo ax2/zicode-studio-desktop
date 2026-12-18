@@ -84,6 +84,7 @@ function openOptions(row: ReturnType<typeof within>, label: "Account preferences
 
 async function manage() {
   await screen.findByRole("combobox", { name: "Mail account" });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
 }
 
@@ -321,7 +322,8 @@ it("renders the complete long email address and recovery copy in Chinese for the
   const mail = fixture(address);
   mail.connected.delete("gmail-a");
   render(<Mail {...mail.props} />);
-  fireEvent.click(await screen.findByRole("button", { name: "账号管理" }));
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  fireEvent.click(screen.getByRole("button", { name: "账号管理" }));
   const identity = await screen.findByText(address, { selector: ".mail-account-address" });
   const row = identity.closest("li");
   if (!row) throw Error("Missing Gmail account row");
