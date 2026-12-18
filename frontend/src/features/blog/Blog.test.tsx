@@ -1121,3 +1121,34 @@ it("restores a stale copy for recovery without replacing the current file versio
   expect((second.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toBe("My unsaved copy");
   expect(invoke.mock.calls.find(([request]) => request.action === "save")?.[0].expected).toBe(original);
 });
+
+it("opens the legacy publishing profile and switches sites without publishing or losing an article draft", async () => {
+  setLocale("en");
+  const makeSite = (root: string): Site => ({ root, framework: "astro", paths: [], homepagePicks: false, changedPaths: [], pendingPush: false });
+  const invoke = vi.fn(async request => makeSite(request.action === "choose" ? "C:/second" : "C:/first")) as Invoke;
+  const config = (host: string) => ({
+    wechat: { appId: "", appSecretSet: true, siteUrl: "", author: "", thumbImagePath: null, openComment: false, fansCanComment: false },
+    blog: { host, username: "", passwordSet: true, remoteDir: "", sourceDir: null },
+  });
+  const fetcher = vi.fn(async (input: string) => new Response(JSON.stringify(config(new URL(input).searchParams.get("siteRoot") || "library"))));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const view = render(<Blog invoke={invoke} sceneId="writing" />);
+    fireEvent.click(await view.findByRole("button", { name: "New article" }));
+    const body = await view.findByLabelText("Markdown text") as HTMLTextAreaElement;
+    fireEvent.change(body, { target: { value: "unsaved" } });
+    fireEvent.click(view.getByRole("button", { name: "Publishing settings" }));
+    await view.findByDisplayValue("C:/first");
+    expect(body.value).toBe("unsaved");
+    act(() => window.dispatchEvent(new Event("zicode:blog-publishing")));
+    await view.findByDisplayValue("library");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      fireEvent.click(view.getByRole("button", { name: "Choose blog folder" }));
+      await view.findByDisplayValue("C:/second");
+    } finally { confirm.mockRestore(); }
+    expect(fetcher.mock.calls.map(([url]) => new URL(url).searchParams.get("siteRoot"))).toEqual(["C:/first", "", "C:/second"]);
+    expect(fetcher.mock.calls.every(([url]) => new URL(url).searchParams.get("sceneId") === "writing")).toBe(true);
+    expect(vi.mocked(invoke).mock.calls.map(([r]) => r.action)).toEqual(["list", "choose"]);
+  } finally { vi.unstubAllGlobals(); }
+});

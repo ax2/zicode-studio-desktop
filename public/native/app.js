@@ -1306,7 +1306,7 @@ pluginShell = setupPluginShell({
       commandId: "blog.open",
       load: () => import("./react/blog.js"),
       setup: ({ setupBlogApp }) =>
-        setupBlogApp(request => globalThis.__TAURI__.core.invoke("blog_workspace", request)),
+        setupBlogApp(request => globalThis.__TAURI__.core.invoke("blog_workspace", request), () => target.sceneId),
     }),
     "com.zicode.mail": setupLazyBuiltinContent({
       commandId: "mail.open",

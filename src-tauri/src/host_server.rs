@@ -1922,12 +1922,14 @@ async fn import_document_http(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ArticlesSceneQuery {
+    site_root: Option<String>,
     scene_id: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SaveArticlesConfigRequest {
+    site_root: Option<String>,
     scene_id: String,
     wechat: WechatConfigPatch,
     blog: BlogConfigPatch,
@@ -1990,13 +1992,21 @@ fn articles_system_root() -> Result<PathBuf, (StatusCode, Json<Value>)> {
         .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "system root unavailable"))
 }
 
+fn article_publishing_profile(root: &std::path::Path, site: Option<&str>)
+    -> Result<crate::articles_config::PublishingProfile, (StatusCode, Json<Value>)>
+{
+    crate::articles_config::PublishingProfile::resolve(root, site)
+        .map_err(|_| plugin_api_error(StatusCode::CONFLICT, "blog_site_changed", "Selected blog site changed"))
+}
+
 async fn get_articles_config_http(
     State(state): State<Arc<HostState>>,
     Query(query): Query<ArticlesSceneQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     ensure_articles_authorized(&state, &query.scene_id)?;
     let system_root = articles_system_root()?;
-    let config = crate::articles_config::load(&system_root).map_err(|error| {
+    let profile = article_publishing_profile(&system_root, query.site_root.as_deref())?;
+    let config = profile.load().map_err(|error| {
         plugin_api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "config_unavailable",
@@ -2012,7 +2022,8 @@ async fn save_articles_config_http(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     ensure_articles_authorized(&state, &request.scene_id)?;
     let system_root = articles_system_root()?;
-    let existing = crate::articles_config::load(&system_root).map_err(|error| {
+    let profile = article_publishing_profile(&system_root, request.site_root.as_deref())?;
+    let existing = profile.load().map_err(|error| {
         plugin_api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "config_unavailable",
@@ -2020,12 +2031,15 @@ async fn save_articles_config_http(
         )
     })?;
 
-    let app_secret = if request.wechat.app_secret.is_empty() {
+    let same_wechat = existing.wechat.app_id == request.wechat.app_id;
+    let same_server = existing.blog.host == request.blog.host;
+    let same_login = same_server && existing.blog.username == request.blog.username;
+    let app_secret = if same_wechat && request.wechat.app_secret.is_empty() {
         existing.wechat.app_secret
     } else {
         request.wechat.app_secret
     };
-    let password = if request.blog.password.is_empty() {
+    let password = if same_login && request.blog.password.is_empty() {
         existing.blog.password
     } else {
         request.blog.password
@@ -2047,13 +2061,13 @@ async fn save_articles_config_http(
         password,
         remote_dir: request.blog.remote_dir,
         source_dir: request.blog.source_dir,
-        host_key_fingerprint: if request.blog.reset_host_key {
+        host_key_fingerprint: if !same_server || request.blog.reset_host_key {
             None
         } else {
             existing.blog.host_key_fingerprint.clone()
         },
     };
-    crate::articles_config::save(&system_root, &updated)
+    profile.save(&updated)
         .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "config_save_failed", &error))?;
     Ok(Json(json!({ "ok": true })))
 }

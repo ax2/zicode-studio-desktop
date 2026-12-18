@@ -5,6 +5,7 @@ import { t } from "../../shared/i18n";
 const AUTOSAVE_DELAY_MS = 1200;
 
 export interface ArticlesScope {
+  siteRoot?: string;
   sceneId: string;
   workspaceId: string;
 }
@@ -198,6 +199,7 @@ export class ArticlesHttpGateway implements ArticlesGateway {
   async getConfig(scope: ArticlesScope) {
     const url = new URL("/v2/articles/config", this.#location.origin);
     url.searchParams.set("sceneId", scope.sceneId);
+    if (scope.siteRoot !== undefined) url.searchParams.set("siteRoot", scope.siteRoot);
     const response = await this.#fetch(url.toString());
     if (!response.ok) throw new Error(`articles failed (${response.status})`);
     return response.json() as Promise<ArticlesConfig>;
@@ -208,6 +210,7 @@ export class ArticlesHttpGateway implements ArticlesGateway {
       method: "POST",
       body: JSON.stringify({
         sceneId: scope.sceneId,
+        siteRoot: scope.siteRoot,
         wechat: {
           appId: config.wechat.appId,
           appSecret: config.wechat.appSecret,

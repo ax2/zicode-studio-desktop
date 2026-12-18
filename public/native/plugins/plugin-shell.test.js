@@ -1643,6 +1643,26 @@ describe("setupPluginShell", () => {
   });
 });
 
+it("restores the legacy Articles settings link in Blog after host hydration", async () => {
+  history.replaceState(null, "", "/?app=core.settings#/settings/articles");
+  const testRegistry = registry();
+  Object.defineProperty(testRegistry, "hostBacked", { value: true });
+  let hydrate;
+  vi.spyOn(testRegistry, "setScene").mockImplementation(() => new Promise(resolve => { hydrate = resolve; }));
+  const shell = setupPluginShell({
+    registry: testRegistry,
+    settingsApp: { setOpenHandler: handler => handler("articles") },
+  });
+  try {
+    hydrate();
+    await vi.waitFor(() => expect(shell.getActivePluginId()).toBe("com.zicode.blog"));
+    expect(location.hash).toBe("#/blog/publishing/library");
+    expect(new URL(location.href).searchParams.get("app")).toBe("com.zicode.blog");
+  } finally {
+    shell.destroy();
+  }
+});
+
 it.each(["#/settings", "#/settings/configuration", "#/settings/unknown"]) (
   "keeps restored settings after deferred Host hydration: %s", async (hash) => {
     history.replaceState(null, "", `/app/workspaces/workspace-a/sessions/session-a?app=com.zicode.notes${hash}`);
