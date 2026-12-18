@@ -1,11 +1,8 @@
-/* Shared native-window controls stay anchored while their extra actions expand. */
-/* Keep native caption dragging out of the Close slot and the full expanded control group. */
-.window-controls-slot { flex: 0 0 var(--control-height-sm); height: var(--control-height-sm); margin-inline-start: auto; pointer-events: none; -webkit-app-region: no-drag; }
+/* Reserve space for all three native controls and keep caption dragging out of their area. */
+.window-controls-slot { flex: 0 0 calc(var(--control-height-sm) * 3); height: var(--control-height-sm); margin-inline-start: auto; pointer-events: none; -webkit-app-region: no-drag; }
 .window-controls { position: fixed; z-index: 125; display: flex; background: var(--header-bg); border-radius: var(--radius-sm); -webkit-app-region: no-drag; }
-.window-controls .window-control { flex: 0 0 var(--control-height-sm); width: var(--control-height-sm); min-width: var(--control-height-sm); height: var(--control-height-sm); min-height: var(--control-height-sm); padding: var(--space-1); }
+.window-controls .window-control { display: inline-flex; flex: 0 0 var(--control-height-sm); width: var(--control-height-sm); min-width: var(--control-height-sm); height: var(--control-height-sm); min-height: var(--control-height-sm); padding: var(--space-1); }
 .window-control svg { width: var(--space-4); height: var(--space-4); }
-.window-control:not([data-window-action="close"]) { display: none; }
-.window-controls:hover .window-control, .window-controls:has(:focus-visible) .window-control, .window-controls[data-keyboard-expanded] .window-control { display: inline-flex; }
 .window-controls [data-window-action="close"]:hover { background: var(--error); color: var(--bg-solid); }
 .window-drag-handle {
   flex: 0 0 var(--space-5);
@@ -28,4 +25,3 @@
 }
 .window-drag-handle:hover { color: var(--text-primary); }
 .window-drag-handle:active { cursor: grabbing; }
-@media (hover: none) { .window-controls-slot { flex-basis: calc(var(--control-height-sm) * 3); } .window-control:not([data-window-action="close"]) { display: inline-flex; } }
