@@ -546,6 +546,20 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
         setMessage(retained ?? null);
         if (!retained) setBody(null);
       },
+      receipt => {
+        if (action.kind !== "read" || !ids.every(key => receipt.completed.includes(key))) return false;
+        const remove = label === "UNREAD" && action.read;
+        const update = (item: Message) => ids.includes(item.id) ? { ...item, unread: !action.read } : item;
+        setPage(current => current && { ...current, items: remove
+          ? current.items.filter(item => !ids.includes(item.id)) : current.items.map(update) });
+        if (remove && message && ids.includes(message.id)) {
+          setMessage(null);
+          setBody(null);
+        } else setMessage(current => current && update(current));
+        managementSelection.clear();
+        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
+        return true;
+      },
     ), () => {});
   }
   const disconnected=!grant.connected;
@@ -663,7 +677,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
               recoverPage === "cache" ? "Load older saved messages" : "Load older messages")}</button>}
           </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
         </>}
-        reader={message && <article aria-label={t("Selected message")}><MailMessageHeader details={gmailHeader(message, body)} />
+        reader={message && <article aria-label={t("Selected message")}><MailMessageHeader unread={page?.items.find(item => item.id === message.id)?.unread} details={gmailHeader(message, body)} />
              <MailMessageActions ids={[message.id]} onAction={manage} {...manageOptions} />
             {body?<><MailBody key={`body-${body.id}`} text={body.plainText} html={body.html} inlineImages={body.inlineImages} account={id}/>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}} messageTitle={message.subject}

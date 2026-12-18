@@ -115,8 +115,11 @@ it("scopes Gmail actions, reloads partial failures, and creates a forward withou
   expect(calls).toHaveBeenCalledWith({ kind: "list", accountId: "one", label: "INBOX", cursor: null, limit: 20 });
   expect(within(row).getByText("Read")).toBeTruthy();
   const reader = within(screen.getByRole("region", { name: "Manage this message" }));
+  const cachedReads = calls.mock.calls.filter(([request]) => request.kind === "cachedPage").length;
   fireEvent.click(reader.getByRole("button", { name: "Mark as unread" }));
   await waitFor(() => expect(within(row).getByText("Unread")).toBeTruthy());
+  expect(within(screen.getByRole("article", { name: "Selected message" })).getByText("Unread")).toBeTruthy();
+  expect(calls.mock.calls.filter(([request]) => request.kind === "cachedPage")).toHaveLength(cachedReads);
   fireEvent.change(reader.getByRole("combobox", { name: "Move to folder" }), { target: { value: "Label_Move" } });
   await waitFor(() => expect(row.isConnected).toBe(false));
   expect(calls).toHaveBeenCalledWith({ kind: "modifyMessages", accountId: "one", ids: ["abc"], addLabels: ["Label_Move"], removeLabels: ["INBOX"] });

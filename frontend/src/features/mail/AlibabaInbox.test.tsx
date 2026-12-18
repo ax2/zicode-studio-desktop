@@ -111,6 +111,7 @@ it("uses advertised IMAP move support and the declared Trash, with scoped reread
   await waitFor(() => expect(within(firstRow).getByText("Read")).toBeTruthy());
   fireEvent.click(within(screen.getByRole("region", { name: "Manage this message" })).getByRole("button", { name: "Mark as unread" }));
   await waitFor(() => expect(within(firstRow).getByText("Unread")).toBeTruthy());
+  expect(within(screen.getByRole("article", { name: "Selected message" })).getByText("Unread")).toBeTruthy();
   expect(transport).toHaveBeenCalledWith({ kind: "setRead", accountId: "a", folder: "INBOX", uidValidity: 7, uids: [30], read: false });
   select("Second fixture"); select("Inbox fixture");
   fireEvent.click(batch(2).getByRole("button", { name: "Archive messages" }));

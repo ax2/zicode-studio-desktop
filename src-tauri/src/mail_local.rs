@@ -348,7 +348,7 @@ fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: 
     let attachment_lookups = sources.iter().map(|(_, sql)| *sql).collect::<Vec<_>>();
     let sql = format!(
         "WITH hits AS MATERIALIZED (
-            SELECT account, address, provider, id, epoch, subject, sender, folder
+            SELECT account, address, provider, id, epoch, subject, sender, folder, unread
             FROM ({}) ORDER BY address, account, folder, id, epoch LIMIT 41 OFFSET ?4
         ) SELECT hits.*, CASE hits.provider {} END
           FROM hits ORDER BY address, account, folder, id, epoch",
@@ -363,7 +363,10 @@ fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: 
             "epoch": r.get::<_, Option<u32>>(4)?, "subject": r.get::<_, String>(5)?,
             "sender": r.get::<_, String>(6)?, "folder": r.get::<_, Option<String>>(7)?,
         });
-        let metadata = r.get::<_, Option<String>>(8)?;
+        if let Some(unread) = r.get::<_, Option<bool>>(8)? {
+            item["unread"] = json!(unread);
+        }
+        let metadata = r.get::<_, Option<String>>(9)?;
         if metadata.as_deref().is_some_and(has_attachment_metadata) {
             item["hasAttachment"] = json!(true);
         }
@@ -477,7 +480,7 @@ mod tests {
         db.execute(
             "INSERT INTO gmail_cache VALUES ('here','gmail','page','20:',?1)",
             [
-                json!({"items":[{"id":"a00","subject":"REÇU CAFÉ %","from":"ÉQUIPE DE NUIT"}]})
+                json!({"items":[{"id":"a00","subject":"REÇU CAFÉ %","from":"ÉQUIPE DE NUIT","unread":false}]})
                     .to_string(),
             ],
         )
@@ -491,7 +494,7 @@ mod tests {
             "INSERT INTO alibaba_inbox(scope,account,folder,epoch,uid,meta,body) VALUES
               ('here','ali','Archive',7,42,?1,'Facture pour le CAFÉ _ ΟΣΤΡΑΚΟ'),
               ('here','ali','Archive',3,42,?1,'Ancien CAFÉ périmé')",
-            [json!({"subject":"Facture","sender":"receipts@example.test","senderName":"ÉQUIPE LOCALE 财务团队"}).to_string()],
+            [json!({"subject":"Facture","sender":"receipts@example.test","senderName":"ÉQUIPE LOCALE 财务团队","unread":true}).to_string()],
         )
         .unwrap();
         db.execute(
@@ -573,6 +576,9 @@ mod tests {
         let legacy = search("here", Some("gmail"), Some("INBOX"), "équipe de nuit", 0);
         assert_eq!(legacy["items"].as_array().unwrap().len(), 1);
         assert_eq!(legacy["items"][0]["id"], "a00");
+        assert_eq!(legacy["items"][0]["unread"], false);
+        assert_eq!(archive["items"][0]["unread"], true);
+        assert!(missing_headers.iter().all(|item| item.get("unread").is_none()));
         for (symbol, account) in [("%", "gmail"), ("_", "ali")] {
             let literal = search("here", None, None, symbol, 0);
             assert_eq!(literal["items"].as_array().unwrap().len(), 1);
