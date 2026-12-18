@@ -19,4 +19,9 @@ it("keeps a named connection status while changing its icon", async () => {
   expect(icon.dataset.icon).toBe('disconnected'); expect(icon.parentElement.getAttribute('aria-label')).toBeTruthy();
   icon.className = 'connected'; document.querySelector('#status-text').textContent = 'Connected'; await settle();
   expect(icon.dataset.icon).toBe('connected'); expect(icon.querySelector('svg')).toBeTruthy();
+  icon.className = 'streaming'; document.querySelector('#status-text').textContent = 'Connecting...'; await settle();
+  expect(icon.dataset.icon).toBe('waiting');
+  expect(icon.parentElement.getAttribute('aria-label')).toBe(icon.parentElement.title);
+  icon.className = 'disconnected'; await settle();
+  expect(icon.dataset.icon).toBe('disconnected');
 });
