@@ -133,7 +133,7 @@ export interface NotesGatewayLike {
     strategy?: "skip",
   ): Promise<ExternalNotesPreview & { notebooks?: Notebook[]; note?: Note; skippedNotes?: number }>;
   importAllBackup(sceneId: string, workspaceId: string, backup: unknown): Promise<{ notebooks: Notebook[] }>;
-  rebuild(sceneId: string, workspaceId: string, notebookId: string): Promise<{ report: { validNotes: number; invalidFiles: unknown[] } }>;
+  rebuild(sceneId: string, workspaceId: string, notebookId: string): Promise<{ report: { validNotes: number; invalidFiles: unknown[]; orphanAttachmentDirectories?: string[] } }>;
   listTrash(sceneId: string, workspaceId: string, notebookId?: string): Promise<{ trash?: TrashEntry[] }>;
   restoreTrash(sceneId: string, workspaceId: string, notebookId: string, noteId: string, expected?: TrashExpectation): Promise<{ note: Note }>;
   purgeTrash(sceneId: string, workspaceId: string, notebookId: string, noteId: string, expected?: TrashExpectation): Promise<unknown>;

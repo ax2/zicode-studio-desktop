@@ -88,6 +88,8 @@ pub struct TaggedNote {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotesSnapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repair_notebook_ids: Vec<String>,
     pub notebooks: Vec<NotebookDescriptor>,
     #[serde(default)]
     pub notebook_order: Option<Vec<String>>,

@@ -265,6 +265,7 @@ export function NotesNav({ store }: { store: NotesStore }) {
       <NotebookSection store={store} />
       <NoteQuickAccess store={store} />
       <TagsSection store={store} />
+      <NoteWorkflowActions store={store} />
       <DataManagementSection store={store} />
     </div>
   );
@@ -732,7 +733,7 @@ function DataManagementSection({ store }: { store: NotesStore }) {
   return (
     <NavSection title={t("Data management")} store={store}>
       <NoteTransferActions store={store} />
-      <NoteWorkflowActions store={store} />
+
       <NoteDraftRecovery store={store} />
       <NavAction
         label={trashCount > 0 ? `${t("Trash")} (${trashCount})` : t("Trash")}
@@ -840,7 +841,7 @@ function NotebookForm({ store }: { store: NotesStore }) {
     inputRef.current?.focus();
   }, []);
   return (
-    <Panel title={t("Create notebook")} description={t("Each notebook is a readable Astro-compatible Markdown vault.")}>
+    <Panel title={t("Create notebook")} description={t("Each notebook stores notes as Markdown files.")}>
       <form
         className="notes-form"
         onSubmit={async (event) => {

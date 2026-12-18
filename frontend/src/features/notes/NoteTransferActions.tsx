@@ -4,28 +4,35 @@ import type { ExternalNotesPreview, NotesStore } from "./notesStore";
 
 export function NoteTransferActions({ store }: { store: NotesStore }) {
   const busy = store((state) => state.transferBusy);
-  const actions = [
-    [t("Import notes from a file"), "selectExternalImport"],
-    [t("Import Markdown folder"), "selectFolderImport"],
-    [t("Import Markdown into this notebook"), "importMarkdown"],
-    [t("Export readable backup"), "exportBackup"],
-    [t("Export all notebooks backup"), "exportAllBackup"],
-    [t("Import backup"), "importBackup"],
-    [t("Import all notebooks backup"), "importAllBackup"],
-  ] as const;
+  const book = store(state => state.snapshot.notebooks.find(row => row.id === state.selectedNotebookId));
+  const note = store(state => state.selectedNote);
+  const [all, setAll] = useState(true);
+  const action = (label: string, run: () => Promise<void>, disabled = false) => (
+    <button type="button" className="notes-nav-button" disabled={busy || disabled} onClick={() => void run()}>
+      {label}
+    </button>
+  );
+  const state = store.getState();
   return (
     <div aria-busy={busy}>
-      {actions.map(([label, action]) => (
-        <button
-          key={action}
-          type="button"
-          className="notes-nav-button"
-          disabled={busy}
-          onClick={() => void store.getState()[action]()}
-        >
-          {label}
-        </button>
-      ))}
+      <details>
+        <summary>{t("Import notes")}</summary>
+        {action(t("Import notes from a file"), state.selectExternalImport)}
+        {action(t("Import Markdown folder"), state.selectFolderImport)}
+      </details>
+      {action(t("Export note as Markdown"), state.downloadNote, !note)}
+      <details>
+        <summary>{t("Back up notebooks")}</summary>
+        <label>{t("Backup scope")}{" "}
+          <select className="ui-input" value={all || !book ? "all" : "current"} disabled={busy}
+            onChange={event => setAll(event.target.value === "all")}>
+            <option value="all">{t("All notebooks")}</option>
+            {book && <option value="current">{book.title}</option>}
+          </select>
+        </label>
+        {action(t("Save backup"), all || !book ? state.exportAllBackup : state.exportBackup)}
+      </details>
+      {action(t("Restore notes from backup"), state.importBackup)}
       {busy ? <p role="status">{t("Notes import or export in progress…")}</p> : null}
     </div>
   );

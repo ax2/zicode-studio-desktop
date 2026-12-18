@@ -59,12 +59,38 @@ fn imports_markdown_and_rebuilds_an_index_with_corruption_diagnostics() {
         .path()
         .join("plugin-data/com.zicode.notes/vaults")
         .join(&notebook.id);
+    assert!(vault
+        .list(Some(&notebook.id), None, None, false)
+        .unwrap()
+        .repair_notebook_ids
+        .is_empty());
+    fs::write(vault_root.join(".zicode/index.json"), "{bad index").unwrap();
+    assert_eq!(
+        vault
+            .list(Some(&notebook.id), None, None, false)
+            .unwrap()
+            .repair_notebook_ids,
+        vec![notebook.id.clone()]
+    );
+    vault.rebuild_index(&notebook.id).unwrap();
+    assert!(vault
+        .list(Some(&notebook.id), None, None, false)
+        .unwrap()
+        .repair_notebook_ids
+        .is_empty());
     fs::write(
         vault_root.join("src/content/notes/broken.md"),
         "not frontmatter",
     )
     .unwrap();
     fs::create_dir_all(vault_root.join("public/attachments/orphan")).unwrap();
+    assert_eq!(
+        vault
+            .list(Some(&notebook.id), None, None, false)
+            .unwrap()
+            .repair_notebook_ids,
+        vec![notebook.id.clone()]
+    );
     let report = vault.rebuild_index(&notebook.id).unwrap();
     assert_eq!(report.valid_notes, 1);
     assert_eq!(report.invalid_files[0].file_name, "broken.md");

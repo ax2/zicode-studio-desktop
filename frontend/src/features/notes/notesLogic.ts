@@ -44,6 +44,7 @@ export interface Notebook {
 
 export interface NotesSnapshot {
   taggedNotes?: Pick<NoteSummary, "id" | "notebookId" | "title" | "tags">[];
+  repairNotebookIds?: string[];
   notebookOrder?: string[] | null;
   notebooks: Notebook[];
   notes: NoteSummary[];
