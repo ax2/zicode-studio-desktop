@@ -52,6 +52,14 @@ impl Runs {
             }),
         }
     }
+    pub(crate) fn completed_for(&self, workspace: &str, scene: &str, revision: &str) -> Result<bool, String> {
+        let records = self.0.lock().map_err(|_| "notes_sync_task_unavailable")?;
+        let Some(record) = records.get(workspace) else { return Ok(false) };
+        let record = record.lock().map_err(|_| "notes_sync_task_unavailable")?;
+        Ok(!record.status.running && record.status.state == "synced"
+            && record.context.as_ref().is_some_and(|ctx| ctx.scene == scene && ctx.revision == revision))
+    }
+
     pub(crate) fn begin(&self, workspace: &str) -> Result<Run, String> {
         let mut records = self.0.lock().map_err(|_| "notes_sync_task_unavailable")?;
         if records.get(workspace).is_some_and(|record| {

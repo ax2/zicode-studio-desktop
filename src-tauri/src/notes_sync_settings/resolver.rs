@@ -77,12 +77,18 @@ pub(super) fn resolve(
     let password = secret(config.password_ref.as_deref(), "password")?;
     let recovery = secret(config.key_ref.as_deref(), "key")?;
     let key = SyncKey::from_recovery(&recovery).map_err(|_| "notes_sync_invalid_key")?;
-    SyncRepository::configured(
+    let repository = SyncRepository::configured(
         &config.connection.endpoint,
         config.connection.username,
         password.to_string(),
         &config.connection.vault_id,
         key,
     )
-    .map_err(|_| "notes_sync_settings_invalid")
+    .map_err(|_| "notes_sync_settings_invalid")?;
+    // The same cloud library can be selected by different local workspaces.
+    // Serialize transfers separately from the short-lived configuration lock.
+    let shared = Storage::open(root, &format!("destination-{}", repository.destination_scope()), true)?
+        .ok_or("notes_sync_settings_unavailable")?;
+    let lease = shared.lock().map_err(|code| if code == "notes_sync_settings_busy" { "notes_sync_task_busy" } else { code })?;
+    Ok(repository.with_destination_lease(lease))
 }

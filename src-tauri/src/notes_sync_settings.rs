@@ -1,6 +1,7 @@
 //! Workspace-scoped cloud configuration and internal credential resolution. No network operations.
 mod command;
 mod resolver;
+pub(crate) mod schedule;
 pub(crate) use resolver::{lock_current_config, resolve_for_sync};
 mod secrets;
 mod storage;
