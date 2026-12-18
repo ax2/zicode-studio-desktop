@@ -57,7 +57,7 @@ export function createNoteWorkflowActions({
         await get().load({ preserveSelection: true });
         if (ticket.isCurrent())
           notify(
-            `${t("Vault check complete")}: ${report.validNotes} ${t("valid notes")}, ${report.invalidFiles.length} ${t("invalid files")}`,
+            `${t("Note index rebuilt")}: ${report.validNotes} ${t("valid notes")}, ${report.invalidFiles.length} ${t("invalid files")}, ${report.orphanAttachmentDirectories?.length ?? 0} ${t("unlinked attachment folders")}`,
           );
       }),
     publishAstro: () =>

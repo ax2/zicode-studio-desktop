@@ -68,7 +68,7 @@ interface ExternalNotesSelection {
 export interface NotesGatewayLike {
   shortcuts?(sceneId: string, workspaceId: string, action: ShortcutChange | { kind: "read" }, legacy?: NoteShortcuts): Promise<unknown>;
   listModels?(sceneId: string): Promise<{ models: ModelToolChoice[] }>;
-  list(sceneId: string, workspaceId: string, filters: { notebookId?: string | null; query?: string; tag?: string | null; sourceOnly?: boolean }): Promise<{ snapshot?: NotesSnapshot }>;
+  list(sceneId: string, workspaceId: string, filters: { includeTagIndex?: boolean; notebookId?: string | null; query?: string; tag?: string | null; sourceOnly?: boolean }): Promise<{ snapshot?: NotesSnapshot }>;
   get(sceneId: string, workspaceId: string, notebookId: string, noteId: string): Promise<{ note: Note }>;
   knowledge(sceneId: string, workspaceId: string): Promise<{
     snapshot?: {
@@ -133,7 +133,7 @@ export interface NotesGatewayLike {
     strategy?: "skip",
   ): Promise<ExternalNotesPreview & { notebooks?: Notebook[]; note?: Note; skippedNotes?: number }>;
   importAllBackup(sceneId: string, workspaceId: string, backup: unknown): Promise<{ notebooks: Notebook[] }>;
-  rebuild(sceneId: string, workspaceId: string, notebookId: string): Promise<{ report: { validNotes: number; invalidFiles: unknown[] } }>;
+  rebuild(sceneId: string, workspaceId: string, notebookId: string): Promise<{ report: { validNotes: number; invalidFiles: unknown[]; orphanAttachmentDirectories?: string[] } }>;
   listTrash(sceneId: string, workspaceId: string, notebookId?: string): Promise<{ trash?: TrashEntry[] }>;
   restoreTrash(sceneId: string, workspaceId: string, notebookId: string, noteId: string, expected?: TrashExpectation): Promise<{ note: Note }>;
   purgeTrash(sceneId: string, workspaceId: string, notebookId: string, noteId: string, expected?: TrashExpectation): Promise<unknown>;
@@ -460,6 +460,7 @@ export function createNotesStore(options: NotesStoreOptions) {
           query: state.query,
           tag: state.selectedTag,
           sourceOnly: state.sourceOnly,
+          includeTagIndex: true,
         });
         if (!current()) return;
         const live = get();

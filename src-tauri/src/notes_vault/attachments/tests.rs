@@ -131,6 +131,7 @@ fn backups_include_trashed_notes_and_their_attachments() {
         .unwrap();
 
     let backup = vault.export_notebook(&notebook.id).unwrap();
+    assert!(vault.list(Some(&notebook.id), None, None, false).unwrap().repair_notebook_ids.is_empty());
     assert!(backup.notes.is_empty());
     assert_eq!(backup.trashed_notes.len(), 1);
     assert_eq!(backup.trashed_notes[0].note.summary.title, "Retired");

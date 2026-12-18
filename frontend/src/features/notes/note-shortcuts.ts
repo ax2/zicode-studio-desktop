@@ -165,7 +165,7 @@ export function createNoteShortcuts({
       pinnedNotes: summaries(found, snapshot.pinned),
       shortcutsLoading: false,
       shortcutsError: failed
-        ? t("Some note shortcuts could not be loaded. Their references are kept; refresh to retry.")
+        ? t("Could not refresh all note shortcuts.")
         : null,
     });
   }

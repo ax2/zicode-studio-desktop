@@ -6,33 +6,16 @@ export function NoteWorkflowActions({ store }: { store: NotesStore }) {
   const disabled = store((state) =>
     Boolean(state.workflowBusy || state.editorLocked || state.transferBusy),
   );
+  const needsRepair = store(state => Boolean(state.selectedNotebookId &&
+    state.snapshot.repairNotebookIds?.includes(state.selectedNotebookId)));
+  if (!needsRepair) return null;
   return (
-    <div aria-busy={Boolean(busy)}>
-      <button
-        type="button"
-        className="notes-nav-button"
-        disabled={disabled}
-        onClick={() => void store.getState().rebuildIndex()}
-      >
-        {t("Check and rebuild Vault")}
+    <section className="ui-card" aria-label={t("Repair note index")}>
+      <p>{t("This notebook has an index or file problem. Rescan Markdown files to rebuild its index and report damaged files and unlinked attachments.")}</p>
+      <button type="button" className="notes-nav-button" disabled={disabled} onClick={() => void store.getState().rebuildIndex()}>
+        {t("Repair note index")}
       </button>
-      <button
-        type="button"
-        className="notes-nav-button"
-        disabled={disabled}
-        onClick={() => void store.getState().publishAstro()}
-      >
-        {t("Build Astro site")}
-      </button>
-      {busy ? (
-        <p role="status">
-          {busy === "build"
-            ? t("Preparing or building the Astro site…")
-            : busy === "rebuild"
-              ? t("Checking the notebook…")
-              : t("Preparing Chat handoff…")}
-        </p>
-      ) : null}
-    </div>
+      {busy === "rebuild" && <p role="status">{t("Checking the notebook…")}</p>}
+    </section>
   );
 }

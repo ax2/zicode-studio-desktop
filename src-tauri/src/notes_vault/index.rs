@@ -4,7 +4,7 @@ mod tests;
 
 use super::{
     atomic_json_write, json, now_iso, read_note_file, validate_opaque_id, NoteSummary, NotesError,
-    NotesSnapshot, NotesVault, VaultInvalidFile, VaultRebuildReport, MAX_NOTES,
+    NotesSnapshot, NotesVault, TaggedNote, VaultInvalidFile, VaultRebuildReport, MAX_NOTES,
     VAULT_SCHEMA_VERSION,
 };
 use std::{collections::BTreeSet, fs};
@@ -64,6 +64,18 @@ impl NotesVault {
         tag: Option<&str>,
         source_only: bool,
     ) -> Result<NotesSnapshot, NotesError> {
+        self.list_with_tag_index(notebook_id, query, tag, source_only, false)
+    }
+
+    pub(crate) fn list_with_tag_index(
+        &self,
+        notebook_id: Option<&str>,
+        query: Option<&str>,
+        tag: Option<&str>,
+        source_only: bool,
+        include_tag_index: bool,
+    ) -> Result<NotesSnapshot, NotesError> {
+        let mut tagged_notes = include_tag_index.then(Vec::new);
         let notebooks = self.list_notebooks()?;
         let selected = notebook_id.map(validate_opaque_id).transpose()?;
         let query = query
@@ -76,11 +88,38 @@ impl NotesVault {
             .map(str::to_lowercase);
         let mut notes = Vec::new();
         let mut tags = BTreeSet::new();
+        let mut repair_notebook_ids = Vec::new();
         for notebook in &notebooks {
-            if selected.as_ref().is_some_and(|id| id != &notebook.id) {
+            let notebook_matches = selected.as_ref().is_none_or(|id| id == &notebook.id);
+            if !notebook_matches && !include_tag_index {
                 continue;
             }
-            for mut note in self.scan_notebook_notes(&notebook.id)? {
+            let (summaries, invalid_markdown) = self.scan_notes(&notebook.id)?;
+            if notebook_matches {
+                let root = self.vault_root(&notebook.id)?;
+                if invalid_markdown
+                    || !readable_index(&root)
+                    || orphan_attachment_directories(&root, &summaries)
+                        .is_ok_and(|dirs| !dirs.is_empty())
+                {
+                    repair_notebook_ids.push(notebook.id.clone());
+                }
+            }
+            let mut page_open = notebook_matches;
+            for (index, mut note) in summaries.into_iter().enumerate() {
+                if let Some(tagged) = &mut tagged_notes {
+                    if index < MAX_NOTES && !note.tags.is_empty() {
+                        tagged.push(TaggedNote {
+                            id: note.id.clone(),
+                            notebook_id: notebook.id.clone(),
+                            title: note.title.clone(),
+                            tags: note.tags.clone(),
+                        });
+                    }
+                }
+                if !page_open {
+                    continue;
+                }
                 for candidate in &note.tags {
                     tags.insert(candidate.clone());
                 }
@@ -119,16 +158,21 @@ impl NotesVault {
                 }
                 notes.push(note);
                 if notes.len() >= MAX_NOTES {
-                    break;
+                    if !include_tag_index {
+                        break;
+                    }
+                    page_open = false;
                 }
             }
         }
         notes.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
         Ok(NotesSnapshot {
+            repair_notebook_ids,
             notebook_order: self.stored_notebook_order()?,
             notebooks,
             notes,
             tags: tags.into_iter().collect(),
+            tagged_notes,
         })
     }
 
@@ -159,24 +203,7 @@ impl NotesVault {
             }
         }
         summaries.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-        let valid_note_ids = summaries
-            .iter()
-            .map(|summary| summary.id.as_str())
-            .collect::<BTreeSet<_>>();
-        let mut orphan_attachment_directories = Vec::new();
-        let attachment_root = vault_root.join("public").join("attachments");
-        fs::create_dir_all(&attachment_root).map_err(|_| {
-            NotesError::new("storage_unavailable", "Cannot repair attachment directory")
-        })?;
-        for entry in fs::read_dir(&attachment_root)
-            .map_err(|_| NotesError::new("storage_unavailable", "Cannot scan attachments"))?
-            .flatten()
-        {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if entry.path().is_dir() && !valid_note_ids.contains(name.as_str()) {
-                orphan_attachment_directories.push(name);
-            }
-        }
+        let orphan_attachment_directories = orphan_attachment_directories(&vault_root, &summaries)?;
         let rebuilt_at = now_iso();
         atomic_json_write(
             &vault_root.join(".zicode").join("index.json"),
@@ -221,6 +248,10 @@ impl NotesVault {
         &self,
         notebook_id: &str,
     ) -> Result<Vec<NoteSummary>, NotesError> {
+        self.scan_notes(notebook_id).map(|(notes, _)| notes)
+    }
+
+    fn scan_notes(&self, notebook_id: &str) -> Result<(Vec<NoteSummary>, bool), NotesError> {
         let directory = self
             .vault_root(notebook_id)?
             .join("src")
@@ -229,6 +260,7 @@ impl NotesVault {
         let entries = fs::read_dir(directory)
             .map_err(|_| NotesError::new("vault_corrupt", "Notebook notes directory is missing"))?;
         let mut notes = Vec::new();
+        let mut invalid = false;
         for entry in entries.flatten().take(MAX_NOTES + 1) {
             let Ok(file_type) = entry.file_type() else {
                 continue;
@@ -239,10 +271,56 @@ impl NotesVault {
             {
                 continue;
             }
-            if let Ok(note) = read_note_file(&entry.path(), notebook_id) {
-                notes.push(note.summary);
+            match read_note_file(&entry.path(), notebook_id) {
+                Ok(note) => notes.push(note.summary),
+                Err(_) => invalid = true,
             }
         }
-        Ok(notes)
+        Ok((notes, invalid))
     }
+}
+
+fn readable_index(root: &std::path::Path) -> bool {
+    // Only validate structure. A diagnostic index can legitimately be older than live notes.
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Index {
+        schema_version: u32,
+        #[serde(rename = "notes")]
+        _notes: Vec<serde::de::IgnoredAny>,
+    }
+
+    let Ok(file) = fs::File::open(root.join(".zicode/index.json")) else {
+        return false;
+    };
+    serde_json::from_reader::<_, Index>(std::io::BufReader::new(file))
+        .is_ok_and(|index| index.schema_version == VAULT_SCHEMA_VERSION)
+}
+
+fn orphan_attachment_directories(
+    root: &std::path::Path,
+    notes: &[NoteSummary],
+) -> Result<Vec<String>, NotesError> {
+    let ids: BTreeSet<_> = notes.iter().map(|note| note.id.as_str()).collect();
+    let entries = match fs::read_dir(root.join("public/attachments")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => {
+            return Err(NotesError::new(
+                "storage_unavailable",
+                "Cannot scan attachments",
+            ))
+        }
+    };
+    let mut orphans = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && !ids.contains(name.as_str())
+            && !root.join(".trash").join(format!("{name}.md")).is_file()
+        {
+            orphans.push(name);
+        }
+    }
+    Ok(orphans)
 }

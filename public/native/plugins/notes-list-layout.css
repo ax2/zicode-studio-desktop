@@ -56,3 +56,11 @@
   .notes-notebook-actions,
   .notes-row-actions { position: static; opacity: 1; pointer-events: auto; }
 }
+
+.notes-tag-branch { min-width: 0; }
+.notes-tag-branch summary { column-gap: var(--space-1); list-style: none; }
+.notes-tag-branch summary::-webkit-details-marker { display: none; }
+.notes-tag-branch summary::before { content: "›"; color: var(--text-dim); }
+.notes-tag-branch[open] summary::before { transform: rotate(90deg); }
+.notes-tag-branch small { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.notes-tag-branch ul { list-style: none; margin: 0; padding-inline-start: var(--space-4); }

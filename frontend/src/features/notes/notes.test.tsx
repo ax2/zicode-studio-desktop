@@ -129,6 +129,20 @@ function storeWithGateway(overrides: Partial<NotesGatewayLike> = {}) {
   });
 }
 
+it("shows repair only for the affected notebook and keeps website building out of data management", async () => {
+  const store = storeWithGateway();
+  await store.getState().load();
+  const view = render(<NotesNav store={store} />);
+  expect(view.queryByText(t("Build Astro site"))).toBeNull();
+  expect(view.queryByRole("button", { name: t("Repair note index") })).toBeNull();
+  act(() => {
+    store.setState({ selectedNotebookId: "book-1", snapshot: { ...store.getState().snapshot, repairNotebookIds: ["book-1"] } });
+  });
+  expect(view.getByRole("button", { name: t("Repair note index") })).toBeTruthy();
+  act(() => { store.setState({ selectedNotebookId: "unaffected" }); });
+  expect(view.queryByRole("button", { name: t("Repair note index") })).toBeNull();
+});
+
 afterEach(() => {
   cleanup();
   for (const store of testStores) store.getState().destroy();
@@ -2550,7 +2564,7 @@ describe("notes store", () => {
       ),
     });
     await store.getState().load();
-    await store.getState().importAllBackup();
+    await store.getState().importBackup();
     expect(importAllBackup).toHaveBeenCalledOnce();
     expect(store.getState().selectedNotebookId).toBe("book-1");
     const backupArg = (importAllBackup.mock.calls[0] as unknown[])[2];
@@ -3151,7 +3165,7 @@ describe("notes React components", () => {
     const { container } = render(<><NotesNav store={store} /><NotesContent store={store} /></>);
     const input = container.querySelector<HTMLTextAreaElement>(".notes-content-input")!;
     const button = Array.from(container.querySelectorAll<HTMLButtonElement>(selector))
-      .find(candidate => !label || candidate.textContent?.trim() === t(label))!;
+      .find(candidate => !label || (candidate.getAttribute("aria-label") ?? candidate.textContent?.trim()) === t(label))!;
 
     fireEvent.click(button);
     expect(container.querySelector(".notes-content-input")).toBe(input);

@@ -85,7 +85,8 @@ it("saves the image preference only for the chosen account and keeps it disabled
     return [];
   });
   const view = render(<Mail invoke={local as Invoke} />);
-  fireEvent.click(await view.findByRole("button", { name: "Manage mail accounts" }));
+  fireEvent.click(await view.findByRole("button", { name: "Settings" }));
+  fireEvent.click(view.getByRole("button", { name: "Manage mail accounts" }));
   const settings = screen.getAllByText("Account preferences");
   for (const disclosure of settings) if (disclosure.parentElement instanceof HTMLDetailsElement) disclosure.parentElement.open = true;
   const [gmail, alibaba] = screen.getAllByRole("checkbox", { name: "Automatically show external images" });

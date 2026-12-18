@@ -23,6 +23,7 @@ export class NotesGateway {
     if (filters.notebookId) url.searchParams.set("notebookId", filters.notebookId);
     if (filters.query) url.searchParams.set("query", filters.query);
     if (filters.tag) url.searchParams.set("tag", filters.tag);
+    if (filters.includeTagIndex) url.searchParams.set("includeTagIndex", "true");
     if (filters.sourceOnly) url.searchParams.set("sourceOnly", "true");
     return this.#request(url);
   }

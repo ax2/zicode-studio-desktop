@@ -7,6 +7,7 @@ import { type MailAccount, type MailConnection, mailConnectionCopy, providerName
 import { type DirectoryEntry, MailboxDirectory, MailDirectoryTarget } from "./MailInboxLayout";
 import { defaultDirectory, type MailDirectoryChange } from "./mail-directory-state";
 import type { Invoke } from "./index";
+import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 
 type MailProvider = "gmail" | "alibaba";
 type SelectAccount = (account: string, change?: MailDirectoryChange) => Promise<boolean>;
@@ -171,6 +172,8 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
   children?: ReactNode;
 }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const directoryId = useId();
+  const sizing = useMailPaneStyle("directory");
   const picker = useRef<HTMLSelectElement>(null);
   const returnPickerFocus = useRef(false);
   useLayoutEffect(() => {
@@ -183,7 +186,7 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
   const region = owner?.provider === "gmail" && gmail ? t("Gmail inbox")
     : owner?.provider === "alibaba" && alibaba ? t("Alibaba Mail inbox") : undefined;
   // The active directory portals from the content pane into the tree.
-  const navigation = accounts.length > 0 && <nav className="mail-account-tree" aria-label={t("Mailbox accounts")}
+  const navigation = accounts.length > 0 && <nav id={directoryId} className="mail-account-tree" aria-label={t("Mailbox accounts")}
     hidden={navigationHidden}>
       <label className="mail-account-picker">{t("Mail account")}
         <select className="ui-select ui-select--sm" value={current} disabled={blocked} ref={picker} onChange={event => {
@@ -212,8 +215,10 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
       </ul>
     </nav>;
   return <section className="mail-account-workspace" aria-label={region} data-has-accounts={accounts.length ? "" : undefined}
+    style={navigationTarget ? undefined : sizing} data-resizable={!navigationTarget && sizing ? "" : undefined}
     data-workspace-sidebar={navigationTarget ? "" : undefined} onKeyDown={event => navigateTree(event, navigationTarget)}>
     {navigationTarget ? createPortal(navigation, navigationTarget) : navigation}
+    {!navigationTarget && navigation && <MailPaneDivider pane="directory" controls={directoryId} />}
     <div className="mail-account-content"><MailDirectoryTarget.Provider value={target}>{children}</MailDirectoryTarget.Provider></div>
   </section>;
 }

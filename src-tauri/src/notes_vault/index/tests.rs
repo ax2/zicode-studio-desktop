@@ -59,12 +59,38 @@ fn imports_markdown_and_rebuilds_an_index_with_corruption_diagnostics() {
         .path()
         .join("plugin-data/com.zicode.notes/vaults")
         .join(&notebook.id);
+    assert!(vault
+        .list(Some(&notebook.id), None, None, false)
+        .unwrap()
+        .repair_notebook_ids
+        .is_empty());
+    fs::write(vault_root.join(".zicode/index.json"), "{bad index").unwrap();
+    assert_eq!(
+        vault
+            .list(Some(&notebook.id), None, None, false)
+            .unwrap()
+            .repair_notebook_ids,
+        vec![notebook.id.clone()]
+    );
+    vault.rebuild_index(&notebook.id).unwrap();
+    assert!(vault
+        .list(Some(&notebook.id), None, None, false)
+        .unwrap()
+        .repair_notebook_ids
+        .is_empty());
     fs::write(
         vault_root.join("src/content/notes/broken.md"),
         "not frontmatter",
     )
     .unwrap();
     fs::create_dir_all(vault_root.join("public/attachments/orphan")).unwrap();
+    assert_eq!(
+        vault
+            .list(Some(&notebook.id), None, None, false)
+            .unwrap()
+            .repair_notebook_ids,
+        vec![notebook.id.clone()]
+    );
     let report = vault.rebuild_index(&notebook.id).unwrap();
     assert_eq!(report.valid_notes, 1);
     assert_eq!(report.invalid_files[0].file_name, "broken.md");
@@ -94,4 +120,97 @@ fn imports_markdown_and_rebuilds_an_index_with_corruption_diagnostics() {
     assert_eq!(rebuilt.valid_notes, 1);
     assert_eq!(rebuilt.invalid_files[0].file_name, "broken.md");
     assert_eq!(rebuilt.orphan_attachment_directories, vec!["orphan"]);
+}
+
+#[test]
+fn tag_index_tracks_active_notes_outside_the_current_filter() {
+    let root = tempfile::tempdir().unwrap();
+    let vault = NotesVault::new(root.path().join("plugins")).unwrap();
+    let book = vault.create_notebook("Book", None, None).unwrap();
+    let note = vault
+        .create_note(
+            &book.id,
+            "Title",
+            "Body",
+            vec!["A".into(), "B".into()],
+            None,
+            None,
+        )
+        .unwrap();
+    let read = || {
+        let snapshot = vault
+            .list_with_tag_index(None, Some("absent query"), None, false, true)
+            .unwrap();
+        assert!(snapshot.notes.is_empty());
+        snapshot.tagged_notes.unwrap()
+    };
+    assert!(vault
+        .list(None, None, None, false)
+        .unwrap()
+        .tagged_notes
+        .is_none());
+    assert_eq!(read()[0].tags, ["A", "B"]);
+    let saved = vault
+        .save_note(
+            &book.id,
+            &note.summary.id,
+            "Renamed",
+            "Body",
+            vec!["B".into()],
+            None,
+            &note.summary.version,
+        )
+        .unwrap();
+    let tagged = read();
+    assert_eq!(tagged.len(), 1);
+    assert_eq!(tagged[0].title, "Renamed");
+    assert_eq!(tagged[0].tags, ["B"]);
+    vault
+        .delete_note(&book.id, &saved.summary.id, &saved.summary.version)
+        .unwrap();
+    assert!(read().is_empty());
+    vault.restore_note(&book.id, &saved.summary.id).unwrap();
+    assert_eq!(read()[0].id, note.summary.id);
+}
+
+#[test]
+fn notebook_filter_preserves_ordinary_results_and_indexes_every_notebook() {
+    let root = tempfile::tempdir().unwrap();
+    let vault = NotesVault::new(root.path().join("plugins")).unwrap();
+    let first = vault.create_notebook("One", None, None).unwrap();
+    let second = vault.create_notebook("Two", None, None).unwrap();
+    let one = vault
+        .create_note(&first.id, "One", "Body", vec!["shared".into()], None, None)
+        .unwrap();
+    let two = vault
+        .create_note(
+            &second.id,
+            "Two",
+            "Body",
+            vec!["shared".into(), "other".into()],
+            None,
+            None,
+        )
+        .unwrap();
+
+    let ordinary = vault
+        .list(Some(&first.id), None, Some("shared"), false)
+        .unwrap();
+    let mut indexed = vault
+        .list_with_tag_index(Some(&first.id), None, Some("shared"), false, true)
+        .unwrap();
+    let tagged = indexed.tagged_notes.take().unwrap();
+    assert_eq!(
+        serde_json::to_value(&ordinary).unwrap(),
+        serde_json::to_value(&indexed).unwrap()
+    );
+    assert_eq!(ordinary.notes.len(), 1);
+    assert_eq!(ordinary.notes[0].id, one.summary.id);
+    assert_eq!(tagged.len(), 2);
+    assert!(tagged
+        .iter()
+        .all(|note| note.tags.iter().any(|tag| tag == "shared")));
+    assert!(tagged.iter().any(|note| note.id == two.summary.id
+        && note.notebook_id == second.id
+        && note.tags.iter().any(|tag| tag == "other")));
 }

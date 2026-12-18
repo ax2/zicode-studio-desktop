@@ -1,3 +1,4 @@
+import { NoteTagTree } from "./NoteTagTree";
 import { NoteFormatOverflow } from "./NoteFormatOverflow";
 import { NoteEditorToolbar, ToolbarButton } from "./NoteEditorToolbar";
 import { isTreeItemVisible } from "./tree-navigation";
@@ -8,6 +9,7 @@ import { noteHtmlToMarkdown } from "./note-html-paste";
 import { colorMarkdownSelection } from "./note-markdown-color";
 import { applyMarkdownTextareaEdit, insertMarkdownBlock } from "../../shared/markdownTextarea";
 import { NoteRelationshipStatus } from "./NoteRelationshipStatus";
+import { NavSection } from "./NavSection";
 import { NoteQuickAccess } from "./NoteQuickAccess";
 import { NoteSourceDetails } from "./NoteSourceDetails";
 import { NoteTreeItem } from "./NoteTreeItem";
@@ -54,9 +56,7 @@ import type { NotesStore } from "./notesStore";
 
 export function NotesNav({ store }: { store: NotesStore }) {
   const query = store((state) => state.query);
-  const sortMode = store((state) => state.sortMode);
   const setQuery = store((state) => state.setQuery);
-  const startNewNotebook = store((state) => state.startNewNotebook);
   const selectMode = store((state) => state.selectMode);
   const selectedNoteIds = store((state) => state.selectedNoteIds);
   const snapshot = store((state) => state.snapshot);
@@ -90,8 +90,15 @@ export function NotesNav({ store }: { store: NotesStore }) {
     setBatchDeleteArmed(false);
     void store.getState().deleteSelectedNotes();
   };
+  const treeItems = ".notes-notebook-summary, .notes-tree-note, .notes-tag-branch > summary, .notes-tag-branch li > button";
   const handleNavKeydown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
+    if (target.matches(".notes-tag-branch > summary") && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      const branch = target.closest("details");
+      if (branch) branch.open = event.key === "ArrowRight";
+      return;
+    }
     if (
       target.matches(".notes-notebook-summary") &&
       (event.key === "ArrowRight" || event.key === "ArrowLeft")
@@ -108,25 +115,21 @@ export function NotesNav({ store }: { store: NotesStore }) {
     }
     if (
       (event.key === "Home" || event.key === "End") &&
-      target.matches(".notes-notebook-summary, .notes-tree-note")
+      target.matches(treeItems)
     ) {
       event.preventDefault();
       const items = Array.from(
-        event.currentTarget.querySelectorAll<HTMLElement>(
-          ".notes-notebook-summary, .notes-tree-note",
-        ),
+        event.currentTarget.querySelectorAll<HTMLElement>(treeItems),
       ).filter(isTreeItemVisible);
       if (items.length === 0) return;
       (event.key === "Home" ? items[0] : items[items.length - 1])?.focus();
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if (!target.matches(".notes-notebook-summary, .notes-tree-note")) return;
+    if (!target.matches(treeItems)) return;
     event.preventDefault();
     const items = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>(
-        ".notes-notebook-summary, .notes-tree-note",
-      ),
+      event.currentTarget.querySelectorAll<HTMLElement>(treeItems),
     ).filter(isTreeItemVisible);
     const index = items.indexOf(target);
     if (index === -1) return;
@@ -136,22 +139,6 @@ export function NotesNav({ store }: { store: NotesStore }) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: arrow-key navigation container for the tree; items remain individually keyboard-activatable
     <div className="notes-nav" ref={navRef} onKeyDown={handleNavKeydown}>
-      <div className="notes-nav-actions">
-        <button
-          type="button"
-          className="ui-button ui-button--secondary notes-new-notebook"
-          onClick={() => void startNewNotebook()}
-        >
-          {t("New notebook")}
-        </button>
-        <button
-          type="button"
-          className={`ui-button ui-button--secondary notes-select-mode${selectMode ? " active" : ""}`}
-          onClick={() => store.getState().toggleSelectMode()}
-        >
-          {selectMode ? t("Done") : t("Select")}
-        </button>
-      </div>
       <div className="notes-search-wrap">
         <input
           type="search"
@@ -182,21 +169,6 @@ export function NotesNav({ store }: { store: NotesStore }) {
             ×
           </button>
         ) : null}
-      </div>
-      <div className="notes-sort-wrap">
-        <button
-          type="button"
-          className="ui-button ui-button--ghost ui-button--sm notes-sort-btn"
-          aria-pressed={sortMode === "title"}
-          title={t("Sort notes")}
-          onClick={() =>
-            store
-              .getState()
-              .setSortMode(sortMode === "updated" ? "title" : "updated")
-          }
-        >
-          {sortMode === "updated" ? t("Sort: recently updated") : t("Sort: title")}
-        </button>
       </div>
       {selectMode && selectedNoteIds.length > 0 ? (
         batchOpen ? (
@@ -258,59 +230,17 @@ export function NotesNav({ store }: { store: NotesStore }) {
         )
       ) : null}
       <NotebookSection store={store} />
-      <NavSection title={t("Quick access")} store={store} rememberAs="quick-access">
-        <NoteQuickAccess store={store} />
-      </NavSection>
+      <NoteQuickAccess store={store} />
       <TagsSection store={store} />
+      <NoteWorkflowActions store={store} />
       <DataManagementSection store={store} />
     </div>
   );
 }
 
-function NavSection({
-  title,
-  store,
-  defaultExpanded = false,
-  rememberAs,
-  children,
-}: {
-  title: string;
-  store: NotesStore;
-  defaultExpanded?: boolean;
-  rememberAs?: string;
-  children: React.ReactNode;
-}) {
-  const preferenceKey = store(state => rememberAs ? "zicode-notes-nav:" + state.shortcutsScope + ":" + rememberAs : undefined);
-  const key = preferenceKey ?? title;
-  const sessionPreference = store(state => state.expandedNavSections.get(key));
-  let expanded = sessionPreference ?? defaultExpanded;
-  if (preferenceKey && sessionPreference === undefined) {
-    try { expanded = localStorage.getItem(preferenceKey) === "open"; }
-    catch { /* Sidebar navigation still works without local preferences. */ }
-  }
-  const toggle = store((state) => state.toggleNavSection);
-  return (
-    <details className="notes-nav-section" open={expanded}>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: section toggle pattern preserved from the vanilla nav */}
-      <summary
-        className="notes-nav-section-title"
-        onClick={(event) => {
-          event.preventDefault();
-          toggle(key, expanded);
-          if (preferenceKey) {
-            try { localStorage.setItem(preferenceKey, expanded ? "closed" : "open"); }
-            catch { /* Keep the current setting in this session. */ }
-          }
-        }}
-      >
-        {title}
-      </summary>
-      <div className="notes-nav-section-body">{children}</div>
-    </details>
-  );
-}
-
 function NotebookSection({ store }: { store: NotesStore }) {
+  const selectMode = store(state => state.selectMode);
+  const sortMode = store(state => state.sortMode);
   const snapshot = store((state) => state.snapshot);
   const selectedNotebookId = store((state) => state.selectedNotebookId);
   const sourceOnly = store((state) => state.sourceOnly);
@@ -319,7 +249,15 @@ function NotebookSection({ store }: { store: NotesStore }) {
   const childrenByParent = buildChildrenByParent(snapshot.notebooks);
   const roots = childrenByParent.get(null) ?? [];
   return (
-    <NavSection title={t("Notebooks")} store={store} defaultExpanded>
+    <NavSection title={t("Notebooks")} store={store} defaultExpanded actions={<>
+      <IconAction className="notes-new-notebook" label={t("New notebook")} icon={ICONS.folderPlus}
+        onClick={() => void store.getState().startNewNotebook()} />
+      <IconAction className="notes-select-mode" label={t("Select")} pressed={selectMode} icon={ICONS.selectNotes}
+        onClick={() => store.getState().toggleSelectMode()} />
+      <IconAction className="notes-sort-btn" label={sortMode === "updated" ? t("Sort: recently updated") : t("Sort: title")}
+        icon={ICONS.sortNotes} pressed={sortMode === "title"}
+        onClick={() => store.getState().setSortMode(sortMode === "updated" ? "title" : "updated")} />
+    </>}>
       <button
         type="button"
         className={`notes-nav-button${!selectedNotebookId && !sourceOnly && !selectedTag ? " active" : ""}`}
@@ -386,9 +324,9 @@ function NotebookBranch({
           store.getState().selectNotebook(notebook.id);
         }}
       >
-        <span className="notes-notebook-icon">
-          <span className="notes-folder-glyph">{expanded ? "📂" : "📁"}</span>
-          {notebook.icon ? <span className="notes-notebook-icon-badge">{notebook.icon}</span> : null}
+        <span className="notes-notebook-icon" aria-hidden="true">
+          <span className="notes-notebook-glyph">{notebook.icon || DEFAULT_NOTEBOOK_ICON}</span>
+          <span className="notes-notebook-folder-badge">{expanded ? "📂" : "📁"}</span>
         </span>
         <span className="notes-notebook-title" title={notebook.title} translate="no">
           {notebook.title}
@@ -462,11 +400,13 @@ function IconAction({
   label,
   icon,
   className,
+  pressed,
   onClick,
 }: {
   label: string;
   icon: string;
   className: string;
+  pressed?: boolean;
   onClick(): void;
 }) {
   return (
@@ -475,6 +415,7 @@ function IconAction({
       className={`notes-icon-action ${className}`.trim()}
       title={label}
       aria-label={label}
+      aria-pressed={pressed}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -754,24 +695,12 @@ function EmojiPicker({
 }
 
 function TagsSection({ store }: { store: NotesStore }) {
-  const snapshot = store((state) => state.snapshot);
   const selectedTag = store((state) => state.selectedTag);
-  const applyFilter = store((state) => state.applyFilter);
-  if (!snapshot.tags.length) return null;
+  const hasTags = store((state) => Boolean((state.snapshot.taggedNotes ?? state.snapshot.tags).length));
+  if (!hasTags) return null;
   return (
     <NavSection title={t("Tags")} store={store} defaultExpanded={Boolean(selectedTag)}>
-      {snapshot.tags.map((tag) => (
-        <button
-          key={tag}
-          type="button"
-          className={`notes-nav-button${selectedTag === tag ? " active" : ""}`}
-          aria-pressed={selectedTag === tag}
-          onClick={() => void applyFilter({ tag })}
-        >
-          <span className="notes-nav-item-icon">{tagIcon(tag)}</span>
-          <span className="notes-nav-item-label" translate="no">{tag}</span>
-        </button>
-      ))}
+      <NoteTagTree store={store} />
     </NavSection>
   );
 }
@@ -784,7 +713,7 @@ function DataManagementSection({ store }: { store: NotesStore }) {
   return (
     <NavSection title={t("Data management")} store={store}>
       <NoteTransferActions store={store} />
-      <NoteWorkflowActions store={store} />
+
       <NoteDraftRecovery store={store} />
       <NavAction
         label={trashCount > 0 ? `${t("Trash")} (${trashCount})` : t("Trash")}
@@ -892,7 +821,7 @@ function NotebookForm({ store }: { store: NotesStore }) {
     inputRef.current?.focus();
   }, []);
   return (
-    <Panel title={t("Create notebook")} description={t("Each notebook is a readable Astro-compatible Markdown vault.")}>
+    <Panel title={t("Create notebook")} description={t("Each notebook stores notes as Markdown files.")}>
       <form
         className="notes-form"
         onSubmit={async (event) => {

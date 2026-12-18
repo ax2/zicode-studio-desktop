@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { t } from "../../shared/i18n";
-import { NoteShortcutStatus } from "./NoteShortcutStatus";
+import { NoteShortcutSection } from "./NoteShortcutSection";
 import { PinButton } from "./NotesControls";
 import { DEFAULT_NOTE_ICON, type Notebook, type NoteSummary } from "./notesLogic";
 import type { NotesStore } from "./notesStore";
@@ -51,7 +51,7 @@ export function NoteQuickAccess({ store }: { store: NotesStore }) {
     const target = neighbor?.querySelector<HTMLElement>(".notes-shortcut-open") ?? actions.current;
     target?.focus({ preventScroll: true });
   }
-  return <>
+  return <NoteShortcutSection key={scope} store={store} hasRows={shortcuts.size > 0} summaryRef={actions}>
     <ul className="notes-shortcut-list" aria-label={t("Quick access")}>
       {[...shortcuts].map(([key, note]) => {
         const title = note.title || t("Untitled note");
@@ -80,10 +80,9 @@ export function NoteQuickAccess({ store }: { store: NotesStore }) {
         </li>;
       })}
     </ul>
-    <NoteShortcutStatus key={scope} store={store} hasRows={shortcuts.size > 0} summaryRef={actions} />
     <button type="button" className={"notes-nav-button" + (sourcesOnly ? " active" : "")}
       aria-pressed={sourcesOnly} onClick={() => void store.getState().applyFilter({ sourceOnly: true })}>
       {t("Web clips")}
     </button>
-  </>;
+  </NoteShortcutSection>;
 }

@@ -78,12 +78,25 @@ pub struct TrashEntry {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TaggedNote {
+    pub id: String,
+    pub notebook_id: String,
+    pub title: String,
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NotesSnapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repair_notebook_ids: Vec<String>,
     pub notebooks: Vec<NotebookDescriptor>,
     #[serde(default)]
     pub notebook_order: Option<Vec<String>>,
     pub notes: Vec<NoteSummary>,
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tagged_notes: Option<Vec<TaggedNote>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

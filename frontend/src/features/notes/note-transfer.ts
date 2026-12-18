@@ -58,7 +58,7 @@ export function createNoteTransfers({
     return true;
   }
 
-  async function importBackup(all: boolean, scope: NotesOperationScope) {
+  async function importBackup(expectAll: boolean, scope: NotesOperationScope) {
     const file = await chooseFile(".zicode-notes,.json");
     if (!file || !scope.isCurrent()) return;
     if (!file.size || file.size > 70 * 1024 * 1024)
@@ -68,6 +68,7 @@ export function createNoteTransfers({
       throw new SyntaxError("backup must be a JSON object");
     if (!(await saved(scope))) return;
     const editor = editorFingerprint(get());
+    const all = expectAll || Array.isArray(backup.notebooks);
     const notebook = all
       ? (await gateway.importAllBackup(scope.sceneId, scope.workspaceId, backup)).notebooks?.[0]
       : (await gateway.importBackup(scope.sceneId, scope.workspaceId, backup)).notebook;

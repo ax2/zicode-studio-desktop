@@ -5,6 +5,8 @@ import { t } from "../../shared/i18n";
 import { MailAttachments } from "./MailAttachments";
 import { type CreateMailReply, gmailReplyNeedsRefresh } from "./GmailInbox";
 import { MailBody } from "./MailBody";
+import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
+import type { MailReadingLayout } from "./MailInboxLayout";
 import { searchBodyAccess, type SearchMailBody } from "./mail-search-body";
 import type { Invoke } from "./index";
 
@@ -32,7 +34,7 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, active = true, autoDownloadMessageBody = false}: {
+export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false}: {
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
   observedReadAccess: ReadonlyMap<string, boolean>;
@@ -40,9 +42,12 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   onReply?: CreateMailReply;
   replyBlocked?: boolean;
   splitPanes?: boolean;
+  readingLayout?: MailReadingLayout;
   active?: boolean;
   autoDownloadMessageBody?: boolean;
 }) {
+  const listId = useId();
+  const sizing = useMailPaneStyle(readingLayout);
   const online = useSyncExternalStore(subscribeConnectionChange, () => navigator.onLine);
   const automaticRead = useRef({ enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess });
   automaticRead.current = { enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess };
@@ -543,8 +548,10 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     </article>;
 
   if (!splitPanes) return <fieldset><legend>{t("Search cached inboxes")}</legend>{results}{reader}</fieldset>;
-  return <div className="mail-inbox-layout mail-search-layout" data-external-directory="" data-reading={reading ? "" : undefined}>
-    <section className="mail-inbox-messages" aria-label={t("Search results")}>{results}</section>
+  return <div className="mail-inbox-layout mail-search-layout" style={sizing} data-resizable={sizing ? "" : undefined}
+    data-external-directory="" data-reading-layout={readingLayout} data-reading={reading ? "" : undefined}>
+    <section id={listId} className="mail-inbox-messages" aria-label={t("Search results")}>{results}</section>
+    <MailPaneDivider key={readingLayout} pane={readingLayout} controls={listId} />
     <section className="mail-inbox-reader" aria-label={t("Reading pane")}>
       {reader ?? <p>{t("Choose a search result to read.")}</p>}
     </section>
