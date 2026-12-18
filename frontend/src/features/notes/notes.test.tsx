@@ -3165,7 +3165,7 @@ describe("notes React components", () => {
     const { container } = render(<><NotesNav store={store} /><NotesContent store={store} /></>);
     const input = container.querySelector<HTMLTextAreaElement>(".notes-content-input")!;
     const button = Array.from(container.querySelectorAll<HTMLButtonElement>(selector))
-      .find(candidate => !label || candidate.textContent?.trim() === t(label))!;
+      .find(candidate => !label || (candidate.getAttribute("aria-label") ?? candidate.textContent?.trim()) === t(label))!;
 
     fireEvent.click(button);
     expect(container.querySelector(".notes-content-input")).toBe(input);

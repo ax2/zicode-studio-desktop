@@ -94,3 +94,34 @@ it("offers pin and management on note rows, with deletion only inside management
   fireEvent.click(content.getByRole('menuitem', { name: t('Confirm delete') }));
   await waitFor(() => expect(del).toHaveBeenCalledWith('programming', 'layout-v2', expect.objectContaining({ id: note.id, version: 1 })));
 });
+
+it("keeps notebook controls usable on the collapsed root and folder badges secondary", async () => {
+  const { store } = await fixture();
+  const snapshot = store.getState().snapshot;
+  store.setState({ snapshot: { ...snapshot, notebooks: [{ ...books[0], icon: "🌱" }, books[1]] } });
+  const view = render(<NotesNav store={store} />);
+  const header = view.getByText(t("Notebooks")).closest("details")!;
+  fireEvent.click(header.querySelector("summary")!);
+  expect(header.open).toBe(false);
+  for (const name of [t("New notebook"), t("Select"), t("Sort: recently updated")]) {
+    const button = view.getByRole("button", { name });
+    expect(button.title).toBe(name);
+    expect(button.closest(".notes-nav-section-actions")?.parentElement).toBe(header.parentElement);
+    button.focus();
+    expect(document.activeElement).toBe(button);
+  }
+  fireEvent.click(view.getByRole("button", { name: t("Select") }));
+  expect(store.getState().selectMode).toBe(true);
+  fireEvent.click(view.getByRole("button", { name: t("Sort: recently updated") }));
+  expect(store.getState().sortMode).toBe("title");
+  expect(header.open).toBe(false);
+  fireEvent.click(header.querySelector("summary")!);
+  const [a, b] = [...header.querySelectorAll(".notes-notebook-summary")];
+  expect(a.querySelector(".notes-notebook-glyph")?.textContent).toBe("🌱");
+  expect(b.querySelector(".notes-notebook-glyph")?.textContent).toBe("📓");
+  expect(a.querySelector(".notes-notebook-folder-badge")?.textContent).toBe("📁");
+  fireEvent.click(a);
+  await waitFor(() => expect(a.classList.contains("active")).toBe(true));
+  expect(a.querySelector(".notes-notebook-glyph")?.textContent).toBe("🌱");
+  expect(a.querySelector(".notes-notebook-folder-badge")?.textContent).toBe("📂");
+});

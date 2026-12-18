@@ -56,9 +56,7 @@ import type { NotesStore } from "./notesStore";
 
 export function NotesNav({ store }: { store: NotesStore }) {
   const query = store((state) => state.query);
-  const sortMode = store((state) => state.sortMode);
   const setQuery = store((state) => state.setQuery);
-  const startNewNotebook = store((state) => state.startNewNotebook);
   const selectMode = store((state) => state.selectMode);
   const selectedNoteIds = store((state) => state.selectedNoteIds);
   const snapshot = store((state) => state.snapshot);
@@ -141,22 +139,6 @@ export function NotesNav({ store }: { store: NotesStore }) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: arrow-key navigation container for the tree; items remain individually keyboard-activatable
     <div className="notes-nav" ref={navRef} onKeyDown={handleNavKeydown}>
-      <div className="notes-nav-actions">
-        <button
-          type="button"
-          className="ui-button ui-button--secondary notes-new-notebook"
-          onClick={() => void startNewNotebook()}
-        >
-          {t("New notebook")}
-        </button>
-        <button
-          type="button"
-          className={`ui-button ui-button--secondary notes-select-mode${selectMode ? " active" : ""}`}
-          onClick={() => store.getState().toggleSelectMode()}
-        >
-          {selectMode ? t("Done") : t("Select")}
-        </button>
-      </div>
       <div className="notes-search-wrap">
         <input
           type="search"
@@ -187,21 +169,6 @@ export function NotesNav({ store }: { store: NotesStore }) {
             ×
           </button>
         ) : null}
-      </div>
-      <div className="notes-sort-wrap">
-        <button
-          type="button"
-          className="ui-button ui-button--ghost ui-button--sm notes-sort-btn"
-          aria-pressed={sortMode === "title"}
-          title={t("Sort notes")}
-          onClick={() =>
-            store
-              .getState()
-              .setSortMode(sortMode === "updated" ? "title" : "updated")
-          }
-        >
-          {sortMode === "updated" ? t("Sort: recently updated") : t("Sort: title")}
-        </button>
       </div>
       {selectMode && selectedNoteIds.length > 0 ? (
         batchOpen ? (
@@ -272,6 +239,8 @@ export function NotesNav({ store }: { store: NotesStore }) {
 }
 
 function NotebookSection({ store }: { store: NotesStore }) {
+  const selectMode = store(state => state.selectMode);
+  const sortMode = store(state => state.sortMode);
   const snapshot = store((state) => state.snapshot);
   const selectedNotebookId = store((state) => state.selectedNotebookId);
   const sourceOnly = store((state) => state.sourceOnly);
@@ -280,7 +249,15 @@ function NotebookSection({ store }: { store: NotesStore }) {
   const childrenByParent = buildChildrenByParent(snapshot.notebooks);
   const roots = childrenByParent.get(null) ?? [];
   return (
-    <NavSection title={t("Notebooks")} store={store} defaultExpanded>
+    <NavSection title={t("Notebooks")} store={store} defaultExpanded actions={<>
+      <IconAction className="notes-new-notebook" label={t("New notebook")} icon={ICONS.folderPlus}
+        onClick={() => void store.getState().startNewNotebook()} />
+      <IconAction className="notes-select-mode" label={t("Select")} pressed={selectMode} icon={ICONS.selectNotes}
+        onClick={() => store.getState().toggleSelectMode()} />
+      <IconAction className="notes-sort-btn" label={sortMode === "updated" ? t("Sort: recently updated") : t("Sort: title")}
+        icon={ICONS.sortNotes} pressed={sortMode === "title"}
+        onClick={() => store.getState().setSortMode(sortMode === "updated" ? "title" : "updated")} />
+    </>}>
       <button
         type="button"
         className={`notes-nav-button${!selectedNotebookId && !sourceOnly && !selectedTag ? " active" : ""}`}
@@ -347,9 +324,9 @@ function NotebookBranch({
           store.getState().selectNotebook(notebook.id);
         }}
       >
-        <span className="notes-notebook-icon">
-          <span className="notes-folder-glyph">{expanded ? "📂" : "📁"}</span>
-          {notebook.icon ? <span className="notes-notebook-icon-badge">{notebook.icon}</span> : null}
+        <span className="notes-notebook-icon" aria-hidden="true">
+          <span className="notes-notebook-glyph">{notebook.icon || DEFAULT_NOTEBOOK_ICON}</span>
+          <span className="notes-notebook-folder-badge">{expanded ? "📂" : "📁"}</span>
         </span>
         <span className="notes-notebook-title" title={notebook.title} translate="no">
           {notebook.title}
@@ -423,11 +400,13 @@ function IconAction({
   label,
   icon,
   className,
+  pressed,
   onClick,
 }: {
   label: string;
   icon: string;
   className: string;
+  pressed?: boolean;
   onClick(): void;
 }) {
   return (
@@ -436,6 +415,7 @@ function IconAction({
       className={`notes-icon-action ${className}`.trim()}
       title={label}
       aria-label={label}
+      aria-pressed={pressed}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
