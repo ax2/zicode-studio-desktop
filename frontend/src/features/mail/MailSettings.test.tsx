@@ -265,11 +265,10 @@ it.each([
   await screen.findByRole("button", { name: /Selected fixture/ });
   remote.mockClear();
   await markSelectedRead();
-  await waitFor(() => expect(remote).toHaveBeenCalledWith(expect.objectContaining({ kind: "cachedPage", accountId, limit: 10 })));
   const row = screen.getByRole("button", { name: /Selected fixture/ });
   await within(row).findByText("Read");
   expect(remote.mock.calls.filter(([request]) => ["list", "sync", "cachedPage"].includes(String(request.kind)))
-    .map(([request]) => [request.kind, request.limit])).toEqual(failed ? [[provider === "gmail" ? "list" : "sync", 10], ["cachedPage", 10]] : [["cachedPage", 10]]);
+    .map(([request]) => [request.kind, request.accountId, request.limit])).toEqual(failed ? [[provider === "gmail" ? "list" : "sync", accountId, 10], ["cachedPage", accountId, 10]] : []);
 
   const picker = screen.getByRole<HTMLSelectElement>("combobox", { name: "Mail account" });
   await waitFor(() => expect(picker.disabled).toBe(false));
@@ -282,7 +281,7 @@ it.each([
 
 it.each(["gmail", "alibaba"] as const)("does not apply the old %s readback when page size changes during recovery", async provider => {
   setLocale("en");
-  const { start, remote, accountId, hold, finish, readPending } = managementFixture(provider);
+  const { start, remote, accountId, hold, finish, readPending } = managementFixture(provider, true);
   await start();
   await screen.findByRole("button", { name: /Selected fixture/ });
   hold();
