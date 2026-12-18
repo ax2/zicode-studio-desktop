@@ -1,24 +1,40 @@
-import { createElement, useMemo, type ReactNode } from "react";
+import { createElement, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../../shared/i18n";
 import { allowedImageData, type InlineMailImage, inlineImageId, maxRemoteImages, remoteImageUrl, useRemoteMailImages } from "./mail-body-images";
+import { MailLinkContext, MailLinkReview } from "./MailLinkReview";
+import { mailLinkUrl, mailTextLinks } from "./mail-link-url";
 
 const formatting = new Set("p div span br hr b strong i em u s small sub sup h1 h2 h3 h4 h5 h6 ul ol li blockquote pre code table thead tbody tfoot tr th td".split(" "));
 const skip = new Set("script style template head title noscript iframe object embed form input button select textarea audio video source link meta base".split(" "));
 const remoteImageExclusions = [...skip, "svg", "math"].join(",");
 
-function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], remote: Map<string, string> | undefined): ReactNode {
+type RenderLink = (url: URL, label: string, content: ReactNode, key: number) => ReactNode;
+
+function linkText(text: string, link?: RenderLink): ReactNode {
+  if (!link) return text;
+  const parts: ReactNode[] = [];
+  let start = 0;
+  for (const match of mailTextLinks(text)) {
+    if (!match.url) continue;
+    parts.push(text.slice(start, match.start), link(match.url, match.label, match.label, match.start));
+    start = match.start + match.label.length;
+  }
+  return start ? [...parts, text.slice(start)] : text;
+}
+
+function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], remote: Map<string, string> | undefined, link?: RenderLink): ReactNode {
   const local = new Map(inline.map(image => [image.cid.toLowerCase(), image.src]));
   let images = 0;
   let remaining = 20000;
   let readable = false;
-  function children(parent: ParentNode, depth: number): ReactNode[] {
+  function children(parent: ParentNode, depth: number, inAnchor = false): ReactNode[] {
     const result: ReactNode[] = [];
     for (let node = parent.firstChild; node; node = node.nextSibling) {
       if (--remaining < 0 || depth > 64) throw new RangeError("mail_body_too_complex");
       if (node.nodeType === Node.TEXT_NODE) {
         const text = node.textContent ?? "";
         if (text.trim()) readable = true;
-        result.push(text);
+        result.push(linkText(text, inAnchor ? undefined : link));
         continue;
       }
       if (node.nodeType !== Node.ELEMENT_NODE) continue;
@@ -42,8 +58,14 @@ function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], re
       } else if (tag === "br" || tag === "hr") {
         result.push(createElement(tag, { key: result.length }));
       } else {
-        const content = children(element, depth + 1);
-        if (formatting.has(tag)) result.push(createElement(tag, { key: result.length }, content));
+        const anchor = tag === "a";
+        const content = children(element, depth + 1, inAnchor || anchor);
+        const url = link && anchor && !inAnchor ? mailLinkUrl(element.getAttribute("href") ?? "") : undefined;
+        if (url && link) {
+          const label = element.textContent?.trim() || url.href;
+          readable = true;
+          result.push(link(url, label, content.length ? content : label, result.length));
+        } else if (formatting.has(tag)) result.push(createElement(tag, { key: result.length }, content));
         else result.push(content);
       }
     }
@@ -82,8 +104,28 @@ export function MailBody({ text, html, inlineImages = noInlineImages, account }:
     return [...urls];
   }, [template]);
   const remote = useRemoteMailImages(account, html, remoteUrls);
-  const formatted = useMemo(() => template ? formatBody(template, inlineImages, remote) : null, [template, inlineImages, remote]);
-  if (formatted) return <div className="mail-read-body" translate="no">{formatted}</div>;
-  if (text === null) return <p>{t("This email has no plain-text body. Remote content is not loaded.")}</p>;
-  return <pre className="mail-read-body" translate="no">{text || t("Empty message")}</pre>;
+  const openLink = useContext(MailLinkContext);
+  const owner = useMemo(() => ({ account, html, text, openLink }), [account, html, text, openLink]);
+  const [review, setReview] = useState<{ owner: object; url: URL; label: string; trigger: HTMLButtonElement }>();
+  const confirmed = useRef<typeof review>(undefined);
+  const request = review?.owner === owner ? review : undefined;
+  const link = useMemo<RenderLink | undefined>(() => openLink ? (url, label, content, key) =>
+    <button key={key} type="button" className="mail-body-link" aria-haspopup="dialog" title={url.host}
+      aria-label={label} onClick={event => setReview({ owner, url, label, trigger: event.currentTarget })}>
+      {content}
+    </button> : undefined, [openLink, owner]);
+  const formatted = useMemo(() => template ? formatBody(template, inlineImages, remote, link) : null, [template, inlineImages, remote, link]);
+  const plain = useMemo(() => text ? linkText(text, link) : null, [text, link]);
+  if (!formatted && text === null) return <p>{t("This email has no plain-text body. Remote content is not loaded.")}</p>;
+  return <>
+    {formatted ? <div className="mail-read-body" translate="no">{formatted}</div>
+      : <pre className="mail-read-body" translate="no">{plain ?? t("Empty message")}</pre>}
+    {request && openLink && <MailLinkReview {...request} onCancel={() => setReview(undefined)}
+      onConfirm={() => {
+        if (confirmed.current === request) return;
+        confirmed.current = request;
+        setReview(undefined);
+        void openLink(request.url.href);
+      }}/>}
+  </>;
 }

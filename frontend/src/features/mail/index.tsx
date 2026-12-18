@@ -1,4 +1,5 @@
 import { MailImageContext } from "./mail-body-images";
+import { MailLinkContext } from "./MailLinkReview";
 import { MailActionIcon } from "./MailActionIcon";
 import { useFolderRefreshPreference } from "./mailbox-refresh";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -45,9 +46,10 @@ function localMailError(reason: unknown) {
   return t(code ? localMailErrors[code] : "Could not access local mail data.");
 }
 
-export function Mail({invoke,transport,gmailTransport,preferencesTransport,navigationTarget,openDefaultBrowserSettings,workspaceActive = true}:{
+export function Mail({invoke,transport,gmailTransport,preferencesTransport,navigationTarget,openDefaultBrowserSettings,openMailLink,workspaceActive = true}:{
   invoke:Invoke;transport?:Invoke;gmailTransport?:Invoke;preferencesTransport?:Invoke;navigationTarget?:HTMLElement;workspaceActive?:boolean;
   openDefaultBrowserSettings?: () => Promise<void>;
+  openMailLink?: (url: string) => Promise<void>;
 }) {
   const [accounts,setAccounts]=useState<MailAccount[]>([]), [account,setAccount]=useState("");
   // Opening a reply can switch the draft account while the same search stays open.
@@ -466,7 +468,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const inWorkspace = navigationTarget !== undefined;
   const showInbox = !inWorkspace || pane === "inbox";
   const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? folderRefresh.scheduledInterval : undefined;
-  return <MailImageContext.Provider value={{ accounts, invoke }}><section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
+  return <MailImageContext.Provider value={{ accounts, invoke }}><MailLinkContext.Provider value={workspaceActive ? openMailLink : undefined}>
+    <section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
     <header className="ui-toolbar mail-header">
       <h2>{t("Mail")}</h2>
       <div className="ui-toolbar mail-header-actions">
@@ -570,7 +573,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     })}}>{t("Delete draft")}</button>}</fieldset>}
     </div>
     </div>
-    {error&&<p role="alert">{error}</p>}</section></MailImageContext.Provider>;
+    {error&&<p role="alert">{error}</p>}</section></MailLinkContext.Provider></MailImageContext.Provider>;
 }
 function MailLayoutControls({ layout, onChange }: {
   layout: MailReadingLayout;
@@ -593,13 +596,14 @@ function MailLayoutControls({ layout, onChange }: {
 }
 
 export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke,
-  batch?: { invoke: Invoke; workspace(): string }, openDefaultBrowserSettings?: () => Promise<void>) {
+  batch?: { invoke: Invoke; workspace(): string }, openDefaultBrowserSettings?: () => Promise<void>,
+  openMailLink?: (url: string) => Promise<void>) {
   let root:Root|null=null;
   let mount:HTMLElement|null=null;
   let navigationTarget:HTMLElement|undefined;
   let active = false;
   function render() {
-    const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} openDefaultBrowserSettings={openDefaultBrowserSettings} workspaceActive={active}/>;
+    const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} openDefaultBrowserSettings={openDefaultBrowserSettings} openMailLink={openMailLink} workspaceActive={active}/>;
     const workspace = batch?.workspace();
     root?.render(workspace && batch ? <MailAttachmentBatch key={workspace} invoke={batch.invoke}>{mail}</MailAttachmentBatch> : mail);
   }

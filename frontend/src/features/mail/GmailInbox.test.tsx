@@ -7,16 +7,50 @@ const account=(id:string)=>({id,provider:"gmail",address:id+"@example.test"});
 const draft={id:"d",revision:4,recipient:"recipient@example.test",subject:"Saved subject",body:"Body checked before sending"};
 const entry={id:"abc",from:"News <sender@example.test>",subject:"Inbox fixture",date:"today",snippet:"preview"};
 afterEach(()=>{cleanup();vi.restoreAllMocks();setLocale("en")});
-function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")],prepare?: (request: Input) => Promise<unknown>, openDefaultBrowserSettings?: () => Promise<void>){
+function fixture(remote:(r:Input)=>Promise<unknown>,accounts=[account("one")],prepare?: (request: Input) => Promise<unknown>, openDefaultBrowserSettings?: () => Promise<void>, openMailLink?: (url: string) => Promise<void>){
   setLocale("en");
   const local=vi.fn(async(r:Input)=>r.kind==="accounts"?accounts:[draft]);
   let attempts = 0;
   const transport = vi.fn(async (request: Input) => request.kind === "prepareConnect"
     ? prepare?.(request) ?? { attemptId: `attempt-${++attempts}` }
     : remote(request));
-  const view=render(<Mail openDefaultBrowserSettings={openDefaultBrowserSettings} invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
+  const view=render(<Mail openDefaultBrowserSettings={openDefaultBrowserSettings} openMailLink={openMailLink} invoke={local as Invoke} gmailTransport={transport as Invoke} transport={vi.fn(()=>{throw Error("Wrong provider")}) as Invoke}/>);
   return {...view,calls:transport};
 }
+
+it("reviews the real destination in a Gmail HTML link and opens only the confirmed canonical URL", async () => {
+  const open = vi.fn(async (_url: string) => {});
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedPage") return { items: [entry], nextCursor: null };
+    if (request.kind === "cachedBody") return {
+      ...entry, plainText: null, html: '<a href="HTTPS://different.example.test:443/check?from=mail" target="_blank" ping="https://example.invalid">https://example.test/check</a><img src="https://example.invalid/pixel">',
+    };
+    throw Error("unexpected request");
+  }, undefined, undefined, undefined, open);
+  fireEvent.click(await screen.findByRole("button", { name: /Inbox fixture/ }));
+  const link = await screen.findByRole("button", { name: "https://example.test/check" });
+  const requestsBeforeReview = calls.mock.calls.length;
+  expect(link.hasAttribute("href") || link.hasAttribute("ping")).toBe(false);
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  const dialog = within(screen.getByRole("dialog", { name: "Open email link?" }));
+  expect(dialog.getByText("different.example.test")).toBeTruthy();
+  expect(dialog.getByText("https://different.example.test/check?from=mail")).toBeTruthy();
+  expect(dialog.getByText("The link text differs from the destination.")).toBeTruthy();
+  expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Cancel" }));
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(link);
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Open in Studio browser" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith("https://different.example.test/check?from=mail");
+  expect(calls).toHaveBeenCalledTimes(requestsBeforeReview);
+});
+
 it("asks for Gmail management permission without sending or crossing equal account message IDs", async () => {
   const { calls } = fixture(async request => {
     if (request.kind === "status") return { connected: true, read: true, send: request.accountId === "one" };
