@@ -35,8 +35,6 @@ export default {
   "Empty trash permanently deletes only the items currently displayed. Other items are not included in this batch.":
     "清空回收站仅永久删除当前显示的条目，其他条目不包含在本批操作中。",
   "Updating trash…": "正在更新回收站…",
-  "Some note shortcuts could not be loaded. Their references are kept; refresh to retry.":
-    "部分笔记快捷入口无法加载，引用已保留，可刷新重试。",
   "Note shortcuts could not be saved on this device. Current choices remain available in this session.":
     "无法在此设备保存笔记快捷入口，当前选择暂保留在本次会话中。",
   "Only older shortcuts uniquely matched in the current note list were recovered. The old records are kept.":
@@ -45,9 +43,9 @@ export default {
     "无法恢复旧笔记快捷入口，请刷新后重试。",
   "Loading note shortcuts…": "正在加载笔记快捷入口…",
   "Refresh shortcuts": "刷新快捷入口",
+  "Could not refresh all note shortcuts.": "部分快捷入口刷新失败。",
   "Recovering older shortcuts…": "正在恢复旧快捷入口…",
   "Recover older shortcuts": "恢复旧快捷入口",
-  "Refresh or clear shortcuts": "刷新或清空快捷入口",
   "No note shortcuts yet.": "暂无快捷笔记。",
   "Unpin all notes": "取消全部置顶",
   "Clear the recent list? Your notes stay in their notebooks.": "清空最近打开的记录？原笔记仍保留在笔记本中。",

@@ -88,6 +88,23 @@ it("opens the matching same-ID note and keeps a focused shortcut mounted during 
   expect(f.get).toHaveBeenCalledWith("programming", workspace, "beta", "same-note");
 });
 
+it("keeps unresolved references and only reports a refresh error after the user requests it", async () => {
+  const f = await fixture();
+  const store = await f.open();
+  f.get.mockRejectedValue(Error("unavailable"));
+  await act(async () => store.getState().refreshShortcuts());
+  const view = render(<NotesNav store={store} />);
+  const summary = view.getByText(t("Quick access"), { selector: "summary" });
+  const refresh = view.getByRole("button", { name: t("Refresh shortcuts") });
+  expect(summary.closest("details")?.open).toBe(false);
+  expect(view.queryByText(t("Could not refresh all note shortcuts."))).toBeNull();
+  fireEvent.click(refresh);
+  await waitFor(() => expect(refresh.getAttribute("data-refresh-failed")).toBe("true"));
+  expect(summary.closest("details")?.open).toBe(false);
+  expect(f.record().pinned).toEqual([alpha]);
+  expect(f.record().recent).toEqual([beta, alpha]);
+});
+
 it("unpins without replacing a recent row, keeps pins after reopen, and safely clears only shortcuts", async () => {
   const f = await fixture();
   const store = await f.open();
@@ -113,7 +130,8 @@ it("unpins without replacing a recent row, keeps pins after reopen, and safely c
   const reopenedMenu = within(reopened.getByRole("list", { name: t("Quick access") }));
   expect(reopenedMenu.getByRole("button", { name: t("Unpin from quick access") + " · Shared title · Beta archive" })).toBeTruthy();
 
-  fireEvent.click(reopened.getByText(t("Refresh or clear shortcuts"), { selector: "summary" }));
+  expect(reopened.queryByText(t("Refresh or clear shortcuts"))).toBeNull();
+  expect(reopened.getByRole("button", { name: t("Refresh shortcuts") })).toBeTruthy();
   const clear = reopened.getByRole("button", { name: t("Clear recent note shortcuts") + "…" });
   fireEvent.click(clear);
   const cancel = reopened.getByRole("button", { name: t("Cancel") });
@@ -126,9 +144,10 @@ it("unpins without replacing a recent row, keeps pins after reopen, and safely c
   fireEvent.click(reopened.getByRole("button", { name: t("Clear recent list") }));
   await waitFor(() => expect(f.record().recent).toEqual([]));
   expect(f.record().pinned).toEqual([beta]);
-  expect(document.activeElement).toBe(reopened.getByText(t("Refresh or clear shortcuts"), { selector: "summary" }));
-  fireEvent.click(reopened.getByRole("button", { name: t("Unpin all notes") + "…" }));
+  expect(document.activeElement).toBe(reopenedSection);
   fireEvent.click(reopened.getByRole("button", { name: t("Unpin all notes") }));
+  const confirmation = within(reopened.getByRole("dialog", { name: t("Unpin all notes") }));
+  fireEvent.click(confirmation.getByRole("button", { name: t("Unpin all notes") }));
   await waitFor(() => expect(f.record().pinned).toEqual([]));
   expect(reopened.getByText(t("No note shortcuts yet."))).toBeTruthy();
   expect(next.getState().snapshot.notes).toEqual(notes);

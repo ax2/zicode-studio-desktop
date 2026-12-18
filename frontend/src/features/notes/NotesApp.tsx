@@ -8,6 +8,7 @@ import { noteHtmlToMarkdown } from "./note-html-paste";
 import { colorMarkdownSelection } from "./note-markdown-color";
 import { applyMarkdownTextareaEdit, insertMarkdownBlock } from "../../shared/markdownTextarea";
 import { NoteRelationshipStatus } from "./NoteRelationshipStatus";
+import { NavSection } from "./NavSection";
 import { NoteQuickAccess } from "./NoteQuickAccess";
 import { NoteSourceDetails } from "./NoteSourceDetails";
 import { NoteTreeItem } from "./NoteTreeItem";
@@ -258,55 +259,10 @@ export function NotesNav({ store }: { store: NotesStore }) {
         )
       ) : null}
       <NotebookSection store={store} />
-      <NavSection title={t("Quick access")} store={store} rememberAs="quick-access">
-        <NoteQuickAccess store={store} />
-      </NavSection>
+      <NoteQuickAccess store={store} />
       <TagsSection store={store} />
       <DataManagementSection store={store} />
     </div>
-  );
-}
-
-function NavSection({
-  title,
-  store,
-  defaultExpanded = false,
-  rememberAs,
-  children,
-}: {
-  title: string;
-  store: NotesStore;
-  defaultExpanded?: boolean;
-  rememberAs?: string;
-  children: React.ReactNode;
-}) {
-  const preferenceKey = store(state => rememberAs ? "zicode-notes-nav:" + state.shortcutsScope + ":" + rememberAs : undefined);
-  const key = preferenceKey ?? title;
-  const sessionPreference = store(state => state.expandedNavSections.get(key));
-  let expanded = sessionPreference ?? defaultExpanded;
-  if (preferenceKey && sessionPreference === undefined) {
-    try { expanded = localStorage.getItem(preferenceKey) === "open"; }
-    catch { /* Sidebar navigation still works without local preferences. */ }
-  }
-  const toggle = store((state) => state.toggleNavSection);
-  return (
-    <details className="notes-nav-section" open={expanded}>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: section toggle pattern preserved from the vanilla nav */}
-      <summary
-        className="notes-nav-section-title"
-        onClick={(event) => {
-          event.preventDefault();
-          toggle(key, expanded);
-          if (preferenceKey) {
-            try { localStorage.setItem(preferenceKey, expanded ? "closed" : "open"); }
-            catch { /* Keep the current setting in this session. */ }
-          }
-        }}
-      >
-        {title}
-      </summary>
-      <div className="notes-nav-section-body">{children}</div>
-    </details>
   );
 }
 
