@@ -512,17 +512,20 @@ it.each(["query", "account", "application"])("drops a pending cache refresh retr
   expect(invoke).toHaveBeenCalledTimes(3);
 });
 
-it("refreshes the current search page and keeps its opened message", async () => {
+it("refreshes unread state on the current search page and in its open reader", async () => {
   const invoke = vi.fn().mockResolvedValueOnce(firstPage)
-    .mockResolvedValueOnce(secondPage).mockResolvedValueOnce(secondPage);
+    .mockResolvedValueOnce({ ...secondPage, items: [{ ...secondHit, unread: true }] })
+    .mockResolvedValueOnce({ ...secondPage, items: [{ ...secondHit, unread: false }] });
   const gmail = vi.fn(async () => ({ plainText: "The page-two cached body" }));
   beginAllAccountSearch(invoke as Invoke, gmail as Invoke);
   fireEvent.click(await screen.findByRole("button", { name: "Next" }));
   fireEvent.click(await screen.findByRole("button", { name: /Second fixture/ }));
   await screen.findByText("The page-two cached body");
+  expect(screen.getAllByText("Unread")).toHaveLength(2);
   await act(async () => window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: "b" })));
   expect(invoke.mock.calls.map(([request]) => request.offset)).toEqual([0, 40, 40]);
   expect(screen.getByText("The page-two cached body")).toBeTruthy();
+  expect(screen.getAllByText("Read")).toHaveLength(2);
   expect(screen.getByRole("button", { name: "Previous" })).toBeTruthy();
 });
 

@@ -435,6 +435,16 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           setLocalBodyFailed(false);
         }
       },
+      receipt => {
+        if (action.kind !== "read" || !uids.every(uid => receipt.completed.includes(uid))) return false;
+        setPage(current => current && current.uidValidity === target.uidValidity ? {
+          ...current,
+          messages: current.messages.map(item => uids.includes(item.uid) ? { ...item, unread: !action.read } : item),
+        } : current);
+        managementSelection.clear();
+        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
+        return true;
+      },
     ), () => {}, { scopeCurrent, readError: true });
   }
   const chosen=selected && (selected.folder ?? "INBOX") === folder && selected.uidValidity === page?.uidValidity
@@ -500,7 +510,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
             </button>}
           </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
         </>}
-        reader={selected && chosen && <article aria-label={t("Selected message")}><MailMessageHeader details={alibabaHeader(chosen, body?.summary)} />
+        reader={selected && chosen && <article aria-label={t("Selected message")}><MailMessageHeader unread={chosen.unread} details={alibabaHeader(chosen, body?.summary)} />
              <MailMessageActions ids={[chosen.uid]} onAction={manage} {...manageOptions} />
             {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
             {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}

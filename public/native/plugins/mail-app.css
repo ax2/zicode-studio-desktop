@@ -180,6 +180,7 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
 }
+.mail-message-read { color: var(--text-secondary); }
 .mail-message-unread { color: var(--text-primary); font-weight: 600; }
 .mail-unread-filter { inline-size: fit-content; }
 .mail-message-row {

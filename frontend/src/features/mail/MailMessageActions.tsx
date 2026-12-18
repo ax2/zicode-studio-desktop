@@ -144,9 +144,11 @@ export async function reconcileMailMutation<T>(
   readCache: () => Promise<T>,
   isCurrent: () => boolean,
   apply: (data: T, server: boolean) => void,
+  applyConfirmed?: (receipt: MailManagementReceipt) => boolean,
 ) {
+  let receipt: MailManagementReceipt | null;
   try {
-    const receipt = await write();
+    receipt = await write();
     if (receipt?.error || receipt?.incomplete.length || receipt?.unknown.length) {
       throw new MailManagementFailure(receipt);
     }
@@ -164,6 +166,7 @@ export async function reconcileMailMutation<T>(
     throw error;
   }
   if (!isCurrent()) return;
+  if (receipt && applyConfirmed?.(receipt)) return;
   const cached = await readCache();
   if (isCurrent()) apply(cached, false);
 }
