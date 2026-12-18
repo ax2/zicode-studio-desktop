@@ -4,7 +4,7 @@ import { useAutoRead } from "./mail-auto-read";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
-import { MailAttachments, type Attachment } from "./MailAttachments";
+import { MailAttachments, MailAttachmentReturn, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
 import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
@@ -696,12 +696,14 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         </>}
         reader={message && <article aria-label={t("Selected message")}><MailMessageHeader unread={page?.items.find(item => item.id === message.id)?.unread} details={gmailHeader(message, body)} />
              <MailMessageActions ids={[message.id]} onAction={manage} {...manageOptions} />
-            {body?<><MailBody key={`body-${body.id}`} observe={autoRead.observe} text={body.plainText} html={body.html} inlineImages={body.inlineImages} account={id}/>
+            {body?<>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}} messageTitle={message.subject}
                 canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
                 onReauthorize={() => onGrantLost("connection")} onStale={() => {
                   if (activeBody.current === body) setStaleAttachments(previous => new Set(previous).add(message.id));
                 }}/>
+              <MailBody key={`body-${body.id}`} observe={autoRead.observe} text={body.plainText} html={body.html} inlineImages={body.inlineImages} account={id}/>
+              {Boolean(body.attachments?.length) && <MailAttachmentReturn />}
               {attachmentsNeedRefresh && <>
                 <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
                 <button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message for attachments")}</button>

@@ -1,4 +1,11 @@
 export default {
+  "Back to attachments": "返回附件",
+  "Preview attachment": "预览附件",
+  "Attachment preview": "附件预览",
+  "Loading attachment preview…": "正在加载附件预览…",
+  "Attachment exceeds the preview limit.": "附件超出预览大小限制。",
+  "Preview unavailable for this format.": "此格式暂不支持预览。",
+  "Could not preview this attachment. You can still save it.": "无法预览此附件，仍可另存。",
   "Resize mailbox directory": "调整邮箱目录宽度",
   "Resize message list width": "调整邮件列表宽度",
   "Resize message list height": "调整邮件列表高度",
