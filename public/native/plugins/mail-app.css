@@ -340,3 +340,60 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   cursor: pointer;
 }
 .mail-read-body img { display: block; max-inline-size: 100%; block-size: auto; }
+
+.mail-account-workspace[data-has-accounts][data-resizable] {
+  grid-template-columns: min(var(--mail-directory-width), 43%) var(--space-2) minmax(0, 1fr);
+  column-gap: var(--space-1);
+}
+.mail-inbox-layout[data-external-directory][data-resizable] {
+  grid-template-columns: minmax(0, var(--mail-list-share)) var(--space-2) minmax(0, var(--mail-reader-share));
+  gap: var(--space-1);
+}
+.mail-inbox-layout[data-external-directory][data-resizable][data-reading-layout="rows"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, var(--mail-list-share)) var(--space-2) minmax(0, var(--mail-reader-share));
+}
+.mail-inbox-layout[data-resizable] > :is(.mail-inbox-messages, .mail-inbox-reader) {
+  border: 0;
+}
+.mail-pane-divider {
+  align-self: stretch;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+.mail-pane-divider[aria-orientation="horizontal"] {
+  background-size: 100% 1px;
+  cursor: row-resize;
+}
+.mail-pane-divider:is(:hover, :focus-visible) { background-color: var(--accent-subtle); }
+.mail-pane-divider:focus-visible { outline: var(--focus-ring-width) solid var(--accent); }
+.mail-sidebar-divider {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: var(--space-2);
+  z-index: 1;
+}
+@media (width > 768px) and ((height > 520px) or (not (pointer: coarse))) {
+  .sidebar:not(.collapsed):has(> .mail-sidebar-divider) {
+    width: var(--mail-directory-width, var(--sidebar-width));
+    min-width: var(--mail-directory-width, var(--sidebar-width));
+  }
+}
+@media (max-width: 768px), (max-height: 520px) and (pointer: coarse) {
+  .mail-sidebar-divider { display: none; }
+}
+@container mail-workspace (max-width: 45rem) {
+  .mail-pane-divider { display: none; }
+  .mail-inbox-layout[data-external-directory][data-resizable][data-reading-layout] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .mail-local .mail-pane-reset { display: none; }
+}

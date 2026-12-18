@@ -1,5 +1,6 @@
 import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
+import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
 import { MailActionIcon } from "./MailActionIcon";
 import { useFolderRefreshPreference } from "./mailbox-refresh";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -468,7 +469,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const inWorkspace = navigationTarget !== undefined;
   const showInbox = !inWorkspace || pane === "inbox";
   const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? folderRefresh.scheduledInterval : undefined;
-  return <MailImageContext.Provider value={{ accounts, invoke }}><MailLinkContext.Provider value={workspaceActive ? openMailLink : undefined}>
+  return <MailPaneSizing><MailImageContext.Provider value={{ accounts, invoke }}><MailLinkContext.Provider value={workspaceActive ? openMailLink : undefined}>
+    <MailSidebarDivider target={navigationTarget} active={workspaceActive && view === "mail" && Boolean(accounts.length)}/>
     <section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
     <header className="ui-toolbar mail-header">
       <h2>{t("Mail")}</h2>
@@ -493,8 +495,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
           disabled={preferences.phase === "saving" || (view === "accounts" && busy)}
           onClick={() => setView(previous => previous === "settings" ? "mail" : "settings")}
         >{t(view === "settings" ? "Back to mail" : "Mail settings")}</button>}
-        {inWorkspace && view === "mail" && showInbox && (gmail || alibaba) &&
-          <MailLayoutControls layout={readingLayout} onChange={changeReadingLayout} />}
+        {inWorkspace && view === "mail" && pane !== "drafts" && (gmail || alibaba) && <>
+          <MailLayoutControls layout={readingLayout} onChange={changeReadingLayout} />
+          <ResetMailPaneSizes />
+        </>}
       </div>
     </header>
     {view === "accounts" && <MailAccountManagement
@@ -511,7 +515,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
       active={!inWorkspace || (workspaceActive && view === "mail" && pane === "search")}
       autoDownloadMessageBody={inWorkspace && workspaceActive && pane === "search" && preferences.inbox.autoDownloadMessageBody}
-      onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace}/>}
+      onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace} readingLayout={readingLayout}/>}
     </div>
     <div className="mail-workspace-inbox" hidden={!showInbox}>
     <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}
@@ -573,7 +577,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     })}}>{t("Delete draft")}</button>}</fieldset>}
     </div>
     </div>
-    {error&&<p role="alert">{error}</p>}</section></MailLinkContext.Provider></MailImageContext.Provider>;
+    {error&&<p role="alert">{error}</p>}</section></MailLinkContext.Provider></MailImageContext.Provider></MailPaneSizing>;
 }
 function MailLayoutControls({ layout, onChange }: {
   layout: MailReadingLayout;
@@ -611,6 +615,7 @@ export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Inv
     renderNavigation(el:HTMLElement){
       navigationTarget ??= document.createElement("div");
       navigationTarget.className = "mail-workspace-navigation";
+      navigationTarget.id = "mail-workspace-directory";
       if (navigationTarget.parentElement !== el) el.append(navigationTarget);
     },
     renderContent(el:HTMLElement){

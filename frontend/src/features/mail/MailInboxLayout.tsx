@@ -2,6 +2,7 @@ import { createContext, useContext, useId, useLayoutEffect, useRef, useState, ty
 import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
 import { MailActionIcon } from "./MailActionIcon";
+import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 
 export type DirectoryEntry = { id: string; name: string; delimiter?: string | null; type?: string; specialUse?: string };
 export type MailReadingLayout = "columns" | "rows";
@@ -226,6 +227,8 @@ export function MailInboxLayout({ directory, messages, reader, layout = "columns
   const focusTarget = useRef<"reader" | "messages" | null>(null);
   const hasReader = Boolean(reader);
   const target = useContext(MailDirectoryTarget);
+  const listId = useId();
+  const sizing = useMailPaneStyle(layout);
 
   useLayoutEffect(() => {
     if (reading && !hasReader) {
@@ -281,15 +284,17 @@ export function MailInboxLayout({ directory, messages, reader, layout = "columns
   }, [hasReader, reading]);
 
   return (
-    <div ref={surface} className="mail-inbox-layout" data-reading-layout={layout} data-external-directory={target !== undefined ? "" : undefined} data-reading={reading && hasReader ? "" : undefined}>
+    <div ref={surface} className="mail-inbox-layout" style={sizing} data-resizable={sizing ? "" : undefined} data-reading-layout={layout}
+      data-external-directory={target !== undefined ? "" : undefined} data-reading={reading && hasReader ? "" : undefined}>
       {target === undefined ? directory : target && createPortal(directory, target)}
-      <section className="mail-inbox-messages" aria-label={t("Message list")} ref={listPane} tabIndex={-1}>
+      <section id={listId} className="mail-inbox-messages" aria-label={t("Message list")} ref={listPane} tabIndex={-1}>
         {messages(button => {
           origin.current = button;
           focusTarget.current = "reader";
           setReading(true);
         })}
       </section>
+      {target !== undefined && <MailPaneDivider key={layout} pane={layout} controls={listId} />}
       <section className="mail-inbox-reader" aria-label={t("Reading pane")} ref={readerPane} tabIndex={-1}>
         {hasReader ? <>
           <button

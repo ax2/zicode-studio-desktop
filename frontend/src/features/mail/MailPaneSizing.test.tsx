@@ -1,0 +1,114 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setLocale } from "../../shared/i18n";
+import { Mail, type Invoke } from "./index";
+import { MailPaneDivider, MailPaneSizing, ResetMailPaneSizes } from "./MailPaneSizing";
+
+const storage = "studio.mail.paneSizes";
+const layout = "studio.mail.readingLayout";
+
+beforeEach(() => setLocale("en"));
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem(storage);
+  localStorage.removeItem(layout);
+});
+
+function pointer(element: HTMLElement, type: string, coordinate: number, pointerId = 1) {
+  const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: coordinate, clientY: coordinate });
+  Object.defineProperty(event, "pointerId", { value: pointerId });
+  fireEvent(element, event);
+}
+
+it("clamps captured drag, restores on cancel, and persists only the completed resize", () => {
+  render(<MailPaneSizing><div><MailPaneDivider pane="columns" /></div><ResetMailPaneSizes /></MailPaneSizing>);
+  const divider = screen.getByRole("separator", { name: "Resize message list width" });
+  Object.defineProperty(divider, "setPointerCapture", { value: vi.fn() });
+  const parent = divider.parentElement;
+  if (!parent) throw new Error("Missing resize surface");
+  vi.spyOn(parent, "getBoundingClientRect").mockReturnValue({ width: 1000 } as DOMRect);
+  const value = () => Number(divider.getAttribute("aria-valuenow"));
+  pointer(divider, "pointerdown", 390);
+  pointer(divider, "pointermove", 440, 2);
+  expect(value()).toBe(39);
+  pointer(divider, "pointermove", 990);
+  expect(value()).toBe(63);
+  expect(localStorage.getItem(storage)).toBeNull();
+  pointer(divider, "pointercancel", 990);
+  expect(value()).toBe(39);
+  pointer(divider, "pointerdown", 390);
+  pointer(divider, "pointermove", 460);
+  expect(value()).toBe(46);
+  pointer(divider, "pointerup", 460);
+  expect(JSON.parse(localStorage.getItem(storage) ?? "{}").columns).toBe(46);
+  fireEvent.keyDown(divider, { key: "Home" });
+  expect(value()).toBe(30);
+  fireEvent.keyDown(divider, { key: "End" });
+  expect(value()).toBe(63);
+  fireEvent.keyDown(divider, { key: "Enter" });
+  expect(value()).toBe(39);
+});
+
+it("shares normal inbox and search sizes, preserves the selected mail, and restores sizes after restart", async () => {
+  const sidebar = document.createElement("aside");
+  sidebar.className = "sidebar";
+  const navigation = document.createElement("div");
+  navigation.id = "fixture-directory";
+  sidebar.append(navigation);
+  document.body.append(sidebar);
+  const entry = { id: "fixture-message", from: "sender@example.test", subject: "Saved fixture message", date: "", snippet: "" };
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "accounts") return [{ id: "fixture", provider: "gmail", address: "fixture@example.test" }];
+    if (request.kind === "drafts") return [];
+    if (request.kind === "search") return { items: [{
+      ...entry, provider: "gmail", account: "fixture", address: "fixture@example.test", sender: entry.from, epoch: null,
+    }], more: false };
+    throw Error("Unexpected local operation");
+  });
+  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "cachedLabels") return [{ id: "archive", name: "Archive fixture", type: "user" }];
+    if (request.kind === "cachedPage") return { items: [entry], nextCursor: null };
+    if (request.kind === "cachedBody") return { ...entry, plainText: "Cached fixture body" };
+    throw Error("Unexpected mail operation");
+  });
+  const mail = <Mail invoke={local as Invoke} gmailTransport={gmail as Invoke} navigationTarget={navigation} />;
+  const width = () => screen.getByRole("separator", { name: "Resize message list width" });
+  const height = () => screen.getByRole("separator", { name: "Resize message list height" });
+  const directory = () => within(sidebar).getByRole("separator", { name: "Resize mailbox directory" });
+  try {
+    const first = render(mail);
+    const message = await screen.findByRole("button", { name: /Saved fixture message/ });
+    fireEvent.click(message);
+    await screen.findByText("Cached fixture body");
+    fireEvent.keyDown(directory(), { key: "ArrowRight" });
+    expect(sidebar.style.getPropertyValue("--mail-directory-width")).toBe("288px");
+    fireEvent.keyDown(width(), { key: "ArrowRight" });
+    expect(width().getAttribute("aria-valuenow")).toBe("42");
+    expect(message.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(await within(navigation).findByRole("button", { name: "Archive fixture" }));
+    expect(width().getAttribute("aria-valuenow")).toBe("42");
+    fireEvent.click(await screen.findByRole("button", { name: "Search" }));
+    expect(width().closest(".mail-search-layout")).toBeTruthy();
+    expect(width().getAttribute("aria-valuenow")).toBe("42");
+    const results = within(screen.getByRole("region", { name: "Search results" }));
+    fireEvent.change(results.getByRole("searchbox"), { target: { value: "fixture" } });
+    fireEvent.click(results.getByRole("button", { name: "Search" }));
+    const result = await results.findByRole("button", { name: /Saved fixture message/ });
+    fireEvent.click(result);
+    await screen.findByText("Cached fixture body");
+    fireEvent.click(screen.getByRole("button", { name: "Stacked mail panes" }));
+    fireEvent.keyDown(height(), { key: "ArrowDown" });
+    expect(height().getAttribute("aria-valuenow")).toBe("47");
+    expect(result.getAttribute("aria-pressed")).toBe("true");
+    first.unmount();
+
+    render(mail);
+    expect((await screen.findByRole("separator", { name: "Resize message list height" })).getAttribute("aria-valuenow")).toBe("47");
+    expect(directory().getAttribute("aria-valuenow")).toBe("288");
+    fireEvent.click(screen.getByRole("button", { name: "Reset mail pane sizes" }));
+    expect(height().getAttribute("aria-valuenow")).toBe("44");
+    expect(directory().getAttribute("aria-valuenow")).toBe("272");
+    expect(localStorage.getItem(storage)).toBeNull();
+  } finally { sidebar.remove(); }
+});

@@ -1,4 +1,8 @@
 export default {
+  "Resize mailbox directory": "调整邮箱目录宽度",
+  "Resize message list width": "调整邮件列表宽度",
+  "Resize message list height": "调整邮件列表高度",
+  "Reset mail pane sizes": "恢复邮箱分栏默认尺寸",
   "Open email link?": "打开邮件链接？",
   "Destination domain": "目标域名",
   "Destination address": "目标地址",
