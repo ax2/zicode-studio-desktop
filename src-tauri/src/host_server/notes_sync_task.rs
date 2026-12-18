@@ -2,6 +2,11 @@ use super::*;
 use crate::notes_sync_task::{Request, Status};
 
 impl HostServer {
+    pub(crate) fn can_enable_notes_schedule(&self, workspace: &str, scene: &str, revision: &str) -> Result<bool, String> {
+        ensure_notes_authorized(&self.state, scene, true).map_err(|_| "notes_sync_permission_denied".to_owned())?;
+        self.state.notes_sync_runs.completed_for(workspace, scene, revision)
+    }
+
     pub(crate) async fn notes_sync_task(
         &self,
         request: Request,

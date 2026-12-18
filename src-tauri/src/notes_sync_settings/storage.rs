@@ -49,7 +49,7 @@ impl Storage {
         };
         Ok(child(&folder, key, create)?.map(Self))
     }
-    fn read(&self, name: &str) -> Result<Option<Vec<u8>>> {
+    pub(super) fn read(&self, name: &str) -> Result<Option<Vec<u8>>> {
         let meta = match self.0.symlink_metadata(name) {
             Ok(meta) => meta,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -161,12 +161,14 @@ impl Storage {
                 self.new_file(&name, &bytes)?;
             }
         }
-        let bytes = serde_json::to_vec(next).map_err(failure)?;
-        let temporary = format!("{}.tmp", next.revision);
-        self.new_file(&temporary, &bytes)?;
+        self.replace("current.json", &serde_json::to_vec(next).map_err(failure)?)
+    }
+    pub(super) fn replace(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        let temporary = format!("{}.tmp", uuid::Uuid::new_v4());
+        self.new_file(&temporary, bytes)?;
         let result = self
             .0
-            .rename(&temporary, &self.0, "current.json")
+            .rename(&temporary, &self.0, name)
             .map_err(failure);
         if result.is_err() {
             let _ = self.0.remove_file(&temporary);

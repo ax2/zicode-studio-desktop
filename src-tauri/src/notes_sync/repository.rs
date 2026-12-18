@@ -24,6 +24,7 @@ pub struct SyncRepository {
     key: SyncKey,
     initialized: OnceCell<()>,
     current: Option<CurrentGuard>,
+    _destination_lease: Option<std::fs::File>,
 }
 
 impl SyncRepository {
@@ -43,7 +44,15 @@ impl SyncRepository {
             key,
             initialized: OnceCell::new(),
             current: None,
+            _destination_lease: None,
         })
+    }
+
+    pub(crate) fn destination_scope(&self) -> String { self.dav.scope() }
+
+    pub(crate) fn with_destination_lease(mut self, lease: std::fs::File) -> Self {
+        self._destination_lease = Some(lease);
+        self
     }
 
     #[cfg(test)]
