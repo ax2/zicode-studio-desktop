@@ -1767,78 +1767,80 @@ function NoteEditor({ store }: { store: NotesStore }) {
               H
             </button>
             <NoteFormatOverflow>
-              <button
-                type="button"
-                className="notes-format-btn"
-                title={t("Inline code")}
-                aria-label={t("Inline code")}
-                onClick={() => wrapSelection("`")}
-              >
-                {t("Inline code")}
-              </button>
-              <button
-                type="button"
-                className="notes-format-btn"
-                title={t("Code block (Ctrl+Shift+K)")}
-                aria-label={t("Code block (Ctrl+Shift+K)")}
-                onClick={wrapCodeBlock}
-              >
-                {t("Code block (Ctrl+Shift+K)")}
-              </button>
-              <button
-                type="button"
-                className="notes-format-btn"
-                title={t("Quote")}
-                aria-label={t("Quote")}
-                onClick={() => insertPrefix("> ")}
-              >
-                {t("Quote")}
-              </button>
-              <button
-                type="button"
-                className="notes-format-btn"
-                title={t("Bullet list")}
-                aria-label={t("Bullet list")}
-                onClick={() => insertPrefix("- ")}
-              >
-                {t("Bullet list")}
-              </button>
-              <button
-                type="button"
-                className="notes-format-btn"
-                title={t("Task list")}
-                aria-label={t("Task list")}
-                onClick={() => insertPrefix("- [ ] ")}
-              >
-                {t("Task list")}
-              </button>
-              <button
-                type="button"
-                className="notes-format-btn"
-                title={t("Table")}
-                aria-label={t("Table")}
-                onClick={insertTable}
-              >
-                {t("Table")}
-              </button>
-              <button
-                type="button"
-                className="notes-format-btn"
-                title={t("Link")}
-                aria-label={t("Link")}
-                onClick={insertLinkMarkdown}
-              >
-                {t("Link")}
-              </button>
-              <button
-                type="button"
-                className="notes-format-btn"
-                title={t("Convert CSV selection to table")}
-                aria-label={t("Convert CSV selection to table")}
-                onClick={csvToTable}
-              >
-                {t("Convert CSV selection to table")}
-              </button>
+              {onSelect => <>
+                <button
+                  type="button"
+                  className="notes-format-btn"
+                  title={t("Inline code")}
+                  aria-label={t("Inline code")}
+                  onClick={onSelect(() => wrapSelection("`"))}
+                >
+                  {t("Inline code")}
+                </button>
+                <button
+                  type="button"
+                  className="notes-format-btn"
+                  title={t("Code block (Ctrl+Shift+K)")}
+                  aria-label={t("Code block (Ctrl+Shift+K)")}
+                  onClick={onSelect(wrapCodeBlock)}
+                >
+                  {t("Code block (Ctrl+Shift+K)")}
+                </button>
+                <button
+                  type="button"
+                  className="notes-format-btn"
+                  title={t("Quote")}
+                  aria-label={t("Quote")}
+                  onClick={onSelect(() => insertPrefix("> "))}
+                >
+                  {t("Quote")}
+                </button>
+                <button
+                  type="button"
+                  className="notes-format-btn"
+                  title={t("Bullet list")}
+                  aria-label={t("Bullet list")}
+                  onClick={onSelect(() => insertPrefix("- "))}
+                >
+                  {t("Bullet list")}
+                </button>
+                <button
+                  type="button"
+                  className="notes-format-btn"
+                  title={t("Task list")}
+                  aria-label={t("Task list")}
+                  onClick={onSelect(() => insertPrefix("- [ ] "))}
+                >
+                  {t("Task list")}
+                </button>
+                <button
+                  type="button"
+                  className="notes-format-btn"
+                  title={t("Table")}
+                  aria-label={t("Table")}
+                  onClick={onSelect(insertTable)}
+                >
+                  {t("Table")}
+                </button>
+                <button
+                  type="button"
+                  className="notes-format-btn"
+                  title={t("Link")}
+                  aria-label={t("Link")}
+                  onClick={onSelect(insertLinkMarkdown)}
+                >
+                  {t("Link")}
+                </button>
+                <button
+                  type="button"
+                  className="notes-format-btn"
+                  title={t("Convert CSV selection to table")}
+                  aria-label={t("Convert CSV selection to table")}
+                  onClick={onSelect(csvToTable)}
+                >
+                  {t("Convert CSV selection to table")}
+                </button>
+              </>}
             </NoteFormatOverflow>
         </div>
         )}

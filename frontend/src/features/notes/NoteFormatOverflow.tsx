@@ -3,7 +3,7 @@ import { t } from "../../shared/i18n";
 import { Icon } from "./NotesControls";
 import { ICONS } from "./notesLogic";
 
-export function NoteFormatOverflow({ children }: { children: ReactNode }) {
+export function NoteFormatOverflow({ children }: { children: (onSelect: (action: () => void) => () => void) => ReactNode }) {
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
@@ -24,8 +24,9 @@ export function NoteFormatOverflow({ children }: { children: ReactNode }) {
     <summary className="notes-format-btn" aria-label={t("Markdown formatting")} title={t("Markdown formatting")}>
       <Icon svg={ICONS.more} />
     </summary>
-    <div className="notes-format-options" onClick={event => {
-      if (event.target instanceof Element && event.target.closest("button") && details.current) details.current.open = false;
-    }}>{children}</div>
+    <div className="notes-format-options">{children(action => () => {
+      if (details.current) details.current.open = false;
+      action();
+    })}</div>
   </details>;
 }
