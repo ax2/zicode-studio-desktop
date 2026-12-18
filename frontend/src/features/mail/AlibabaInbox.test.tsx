@@ -5,7 +5,7 @@ import { AlibabaInbox } from "./AlibabaInbox";
 import {setLocale} from "../../shared/i18n";
 afterEach(()=>{cleanup();vi.restoreAllMocks()});
 const summary={uid:30,subject:"Inbox fixture",sender:"from@example.test",replyTo:"reply@example.test"};
-function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody?:string){
+function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody?:string,openMailLink?: (url: string) => Promise<void>){
   setLocale("en");let configured=initiallyConfigured,delivery:string|null=null;
   let draft={id:"draft",revision:2,subject:"Prepared",recipient:"receiver@example.test",body:"Draft body "+"x".repeat(480)+"<img src=fixture>"};
   const local=vi.fn(async (r:Record<string,unknown>)=>{
@@ -32,10 +32,32 @@ function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody
     default:throw Error("unexpected remote operation");
     }
   });
-  const view=render(<Mail invoke={local as Invoke} transport={remote as Invoke}/>);
+  const view=render(<Mail invoke={local as Invoke} transport={remote as Invoke} openMailLink={openMailLink}/>);
   return {remote,local,view,kinds:()=>remote.mock.calls.map(c=>c[0].kind)};
 }
 const button=(name:string)=>screen.getByRole("button",{name});
+
+it("reviews a plain-text link from the Alibaba cache without visiting its destination before confirmation", async () => {
+  const open = vi.fn(async (_url: string) => {});
+  const { kinds } = setup("alibaba", true, 0,
+    "See (https://example.test/story). file:///C:/secret https://name:secret@bad.invalid/path", open);
+  const folder = await screen.findByLabelText("IMAP folder");
+  await screen.findByText("Inbox fixture");
+  fireEvent.change(folder, { target: { value: "Archive" } });
+  fireEvent.click(await screen.findByRole("button", { name: /Archive fixture/ }));
+  const link = await screen.findByRole("button", { name: "https://example.test/story" });
+  expect(screen.queryByRole("button", { name: /secret/ })).toBeNull();
+  expect(link.tabIndex).toBe(0);
+  fireEvent.click(link);
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("example.test")).toBeTruthy();
+  expect(dialog.queryByText("The link text differs from the destination.")).toBeNull();
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: "Open in Studio browser" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith("https://example.test/story");
+  expect(kinds()).not.toContain("read");
+  expect(kinds()).not.toContain("send");
+});
 
 it("uses advertised IMAP move support and the declared Trash, with scoped rereads after partial failure", async () => {
   setLocale("en");

@@ -186,7 +186,11 @@ it("inserts table and code blocks from the middle of existing text", async () =>
   const textarea = editor();
   fireEvent.change(textarea, { target: { value: "Before chosen source After" } });
   textarea.setSelectionRange(7, 20);
+  const overflow = view.container.querySelector<HTMLDetailsElement>(".notes-format-overflow")!;
+  fireEvent.click(overflow.querySelector("summary")!);
+  expect(overflow.open).toBe(true);
   fireEvent.click(view.getByRole("button", { name: "Code block (Ctrl+Shift+K)" }));
+  expect(overflow.open).toBe(false);
   expect(textarea.value).toContain("Before \n\n" + "\x60".repeat(3) + "\nchosen source");
   textarea.setSelectionRange(textarea.value.length, textarea.value.length);
   fireEvent.click(view.getByRole("button", { name: "Table" }));

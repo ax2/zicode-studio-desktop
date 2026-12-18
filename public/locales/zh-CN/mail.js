@@ -1,4 +1,9 @@
 export default {
+  "Open email link?": "打开邮件链接？",
+  "Destination domain": "目标域名",
+  "Destination address": "目标地址",
+  "The link text differs from the destination.": "链接文字与实际目标不一致。",
+  "Open in Studio browser": "在 Studio 浏览器中打开",
   "This attachment preview expired. Choose the destination again.": "附件保存预览已过期，请重新选择保存目录。",
   "Preview attachment filenames": "预览附件保存文件名",
   "Attachments use the displayed filenames. Existing files are preserved.": "附件将使用所显示的文件名，已有文件会保留。",

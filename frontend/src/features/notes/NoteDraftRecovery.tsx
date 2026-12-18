@@ -6,7 +6,6 @@ import { IncomingDraftEditor } from "./IncomingDraftEditor";
 
 export function NoteDraftRecovery({ store }: { store: NotesStore }) {
   const drafts = store((state) => state.recoveryDrafts);
-  const error = store((state) => state.recoveryError);
   const pending = store((state) => state.recoveryPending);
   const busy = store((state) => state.recoveryBusy || state.editorLocked || state.transferBusy);
   const current = store((state) => (state.dirty ? state.selectedNote : null));
@@ -113,7 +112,6 @@ export function NoteDraftRecovery({ store }: { store: NotesStore }) {
           </p>
         )}
       </details>
-      {error && <p role="alert">{error}</p>}
     </section>
   );
 }

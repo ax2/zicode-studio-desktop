@@ -504,7 +504,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
              <MailMessageActions ids={[chosen.uid]} onAction={manage} {...manageOptions} />
             {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
             {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}
-            {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody text={body.text} html={body.html} inlineImages={body.inlineImages} account={id}/>
+            {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody key={`body-${JSON.stringify(selected)}`} text={body.text} html={body.html} inlineImages={body.inlineImages} account={id}/>
               <MailAttachments key={JSON.stringify(selected)} items={body.attachments} invoke={invoke} message={{accountId:id,...selected}} messageTitle={body.summary?.subject ?? chosen.subject}
                 canDownload={canReadFromServer} stale={attachmentRefresh === selected}
                 onReauthorize={onReadRejection && (() => { if (live.current) onReadRejection(true); })} onStale={() => {

@@ -20,6 +20,9 @@ it("keeps the native caption drag region outside the reserved slot and every win
   const styles = readFileSync("public/native/workspace/window-chrome.css", "utf8");
   expect(styles).toMatch(/\.window-controls-slot\s*\{[^}]*-webkit-app-region:\s*no-drag;/);
   expect(styles).toMatch(/\.window-controls\s*\{[^}]*-webkit-app-region:\s*no-drag;/);
+  expect(styles).toMatch(/\.window-controls-slot\s*\{[^}]*flex:\s*0 0 calc\(var\(--control-height-sm\) \* 3\)/);
+  expect(styles).not.toMatch(/window-control[^{}]*\{[^}]*display:\s*none/);
+  expect(styles).not.toContain('data-keyboard-expanded');
 });
 it("keeps drag gestures out of tool buttons and tab content", () => {
   const h = setup(); h.invoke.mockClear();

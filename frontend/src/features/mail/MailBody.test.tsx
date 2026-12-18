@@ -1,11 +1,35 @@
-import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MailBody } from "./MailBody";
+import { MailLinkContext } from "./MailLinkReview";
 import { MailImageContext } from "./mail-body-images";
 import { useMailBodyPrefetch } from "./mail-body-prefetch";
 import type { Invoke } from "./index";
 
 afterEach(cleanup);
+
+it("leaves unsafe sender hyperlinks inert and retires a review on a message change", () => {
+  const open = vi.fn(async (_url: string) => {});
+  const invalid = ["javascript:alert(1)", "file:///C:/fixture", "data:text/plain,a", "mailto:a@b.test", "//example.test",
+    "https://user:password@example.test", "https://@example.test", "https://safe.test\\@bad.test", "https://safe.test&#9;bad.test"];
+  const body = invalid.map((href, index) => `<a href="${href}">Blocked ${index}</a>`).join(" ");
+  const renderBody = (key: string) => <MailLinkContext.Provider value={open}>
+    <MailBody key={key} text={null} html={body + ' <a href="https://good.test/">Continue</a>'}/>
+  </MailLinkContext.Provider>;
+  const view = render(renderBody("before"));
+  expect(screen.getAllByRole("button").map(item => item.textContent)).toEqual(["Continue"]);
+  expect(view.container.querySelector("[href]")).toBeNull();
+  const trigger = screen.getByRole("button", { name: "Continue" });
+  fireEvent.click(trigger);
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  view.rerender(renderBody("after"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(open).not.toHaveBeenCalled();
+});
 
 it("retains reading structure and image descriptions without live resources or sender attributes", () => {
   const html = '<style>.x{color:red}</style><h2 id="sender">Heading</h2><p class="x" style="color:red"><strong>Body</strong><a href="https://example.invalid/">Link label</a><img alt="Chart" src="https://example.invalid/pixel"></p><table><tr><td>12</td></tr></table><form><input></form><svg><text>hidden</text></svg>';

@@ -5,6 +5,8 @@
   grid-template-columns: auto minmax(0, 1fr);
 }
 .notes-notebook-title { min-width: 0; }
+.notes-notebook-summary, .notes-tree-note { column-gap: var(--space-1); }
+.notes-notebook-title, .notes-tree-note .notes-list-item-main strong { color: var(--text-primary); }
 .notes-notebook-actions,
 .notes-row-actions {
   position: absolute;
