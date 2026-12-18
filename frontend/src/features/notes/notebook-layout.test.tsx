@@ -125,3 +125,25 @@ it("keeps notebook controls usable on the collapsed root and folder badges secon
   expect(a.querySelector(".notes-notebook-glyph")?.textContent).toBe("🌱");
   expect(a.querySelector(".notes-notebook-folder-badge")?.textContent).toBe("📂");
 });
+
+it("opens saved sync settings inside Notes without starting sync or changing credentials", async () => {
+  const { store } = await fixture();
+  const invoke = vi.fn(async (_command: string, args: { request: { kind: string } }) => {
+    if (args.request.kind !== "status") throw Error("unexpected operation");
+    return { revision: null, connection: { endpoint: "https://synthetic.invalid/", username: "fixture", vaultId: "existing" },
+      credentialStorage: "system", passwordConfigured: false, keyConfigured: false, state: "unconfigured", syncAvailable: false };
+  });
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  try {
+    const view = render(<><NotesNav store={store} /><NotesContent store={store} /></>);
+    fireEvent.click(view.getByText(t("Data management")));
+    fireEvent.click(view.getByRole("button", { name: t("Notes cloud sync") }));
+    await view.findByText(t("Cloud sync is not configured."));
+    expect((view.getByLabelText(t("WebDAV address")) as HTMLInputElement).value).toBe("https://synthetic.invalid/");
+    expect(invoke.mock.calls.filter(([command]) => command.startsWith("notes_sync"))).toEqual([
+      ["notes_sync_settings", { request: { kind: "status", workspaceId: "layout-v2" } }],
+    ]);
+    fireEvent.click(view.getByRole("button", { name: t("Back") }));
+    expect(view.queryByLabelText(t("WebDAV address"))).toBeNull();
+  } finally { vi.unstubAllGlobals(); }
+});

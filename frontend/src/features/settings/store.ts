@@ -78,7 +78,7 @@ export function createSettingsStore(options: SettingsStoreOptions = {}) {
           replaceState(`${window.location.pathname}${window.location.search}${next}`);
         }
       }
-      set({ activeTab: tab });
+      set({ activeTab: tab === "notes-sync" ? "general" : tab });
       const { openHandler } = get();
       if (openHandler) {
         openHandler(tab);
@@ -101,10 +101,12 @@ export function createSettingsStore(options: SettingsStoreOptions = {}) {
     },
 
     selectTab(tabKey) {
+      if (normalizeSettingsTabKey(tabKey) === "notes-sync") { get().openSettings(tabKey); return; }
       set({ activeTab: normalizeSettingsTabKey(tabKey) });
     },
 
     navigateTab(tabKey) {
+      if (normalizeSettingsTabKey(tabKey) === "notes-sync") { get().openSettings(tabKey); return; }
       const tab = normalizeSettingsTabKey(tabKey);
       const next = settingsHashForTab(tab);
       if (getHash() !== next) {

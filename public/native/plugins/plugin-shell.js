@@ -932,11 +932,28 @@ export function setupPluginShell({
   // scene hydration; without a gateway the registry resolves synchronously
   // so existing unit tests keep their immediate assertions.
   let booted = false;
+  let pendingNotesSyncLink = false;
+  async function openNotesSyncLink() {
+    const originalHash = globalThis.location.hash;
+    await activate("com.zicode.notes", { focus: false });
+    if (activePluginId !== "com.zicode.notes" || globalThis.location.hash !== originalHash) return;
+    await notesApp?.openSyncSettings?.();
+    if (activePluginId !== "com.zicode.notes" || globalThis.location.hash !== originalHash) return;
+    const url = new URL(globalThis.location.href);
+    if (url.hash.startsWith("#/settings/")) url.hash = "";
+    url.searchParams.set("app", activePluginId);
+    globalThis.history.replaceState({ ...historyState(), [PLUGIN_HISTORY_STATE_KEY]: activePluginId }, "", url);
+  }
   let hydrationPending = false;
   function finishBoot() {
     if (booted) return;
     booted = true;
     renderActivities();
+    if (pendingNotesSyncLink) {
+      pendingNotesSyncLink = false;
+      void openNotesSyncLink();
+      return;
+    }
     const initialPlugin = initialAppPluginId();
     void activate(initialPlugin, { focus: false }).then(() => writePluginHistory(activePluginId));
     if (pendingDisabledPluginId) {
@@ -1112,6 +1129,11 @@ export function setupPluginShell({
   document.addEventListener("keydown", handleActivityShortcut);
 
   settingsApp?.setOpenHandler?.((tab) => {
+    pendingNotesSyncLink = tab === "notes-sync" && !booted;
+    if (tab === "notes-sync") {
+      if (booted) void openNotesSyncLink();
+      return;
+    }
     if (tab === null) {
       activate(CHAT_PLUGIN_ID, { focus: false });
       if (globalThis.history?.state?.[PLUGIN_HISTORY_STATE_KEY] === SETTINGS_VIEW_ID) {
