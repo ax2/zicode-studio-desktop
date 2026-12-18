@@ -1,3 +1,4 @@
+import { NoteFormatOverflow } from "./NoteFormatOverflow";
 import { NoteEditorToolbar, ToolbarButton } from "./NoteEditorToolbar";
 import { isTreeItemVisible } from "./tree-navigation";
 import { CaptureForm } from "./CaptureForm";
@@ -784,6 +785,7 @@ function DataManagementSection({ store }: { store: NotesStore }) {
     <NavSection title={t("Data management")} store={store}>
       <NoteTransferActions store={store} />
       <NoteWorkflowActions store={store} />
+      <NoteDraftRecovery store={store} />
       <NavAction
         label={trashCount > 0 ? `${t("Trash")} (${trashCount})` : t("Trash")}
         onClick={() => void store.getState().openTrash()}
@@ -807,7 +809,8 @@ function subscribeNotesLocale(onChange: () => void) {
 
 export function NotesContent({ store }: { store: NotesStore }) {
   useSyncExternalStore(subscribeNotesLocale, getLocale, getLocale);
-  return <><NotesContentBody store={store} /><NoteDraftRecovery store={store} /></>;
+  const recoveryError = store(state => state.recoveryError);
+  return <>{recoveryError && <p className="notes-error-banner" role="alert">{recoveryError}</p>}<NotesContentBody store={store} /></>;
 }
 
 function NotesContentBody({ store }: { store: NotesStore }) {
@@ -1724,23 +1727,26 @@ function NoteEditor({ store }: { store: NotesStore }) {
             >
               <s>S</s>
             </button>
-            <select
-              className="ui-select notes-format-btn"
-              aria-label={t("Text color")}
-              value=""
-              onChange={(event) => {
-                const textarea = contentRef.current;
-                const color = event.currentTarget.value;
-                if (!textarea || !color) return;
-                applyMarkdownEdit(colorMarkdownSelection(textarea.value, textarea.selectionStart, textarea.selectionEnd, color));
-              }}
-            >
-              <option value="">{t("Text color")}</option>
-              <option value="#d05258">{t("Red text")}</option>
-              <option value="#3480cb">{t("Blue text")}</option>
-              <option value="#328458">{t("Green")}</option>
-              <option value="#9162c4">{t("Purple")}</option>
-            </select>
+            <label className="notes-format-color" title={t("Text color")}>
+              <span aria-hidden="true">A</span>
+              <select
+                className="notes-format-color-input"
+                aria-label={t("Text color")}
+                value=""
+                onChange={(event) => {
+                  const textarea = contentRef.current;
+                  const color = event.currentTarget.value;
+                  if (!textarea || !color) return;
+                  applyMarkdownEdit(colorMarkdownSelection(textarea.value, textarea.selectionStart, textarea.selectionEnd, color));
+                }}
+              >
+                <option value="">{t("Text color")}</option>
+                <option value="#d05258">{t("Red text")}</option>
+                <option value="#3480cb">{t("Blue text")}</option>
+                <option value="#328458">{t("Green")}</option>
+                <option value="#9162c4">{t("Purple")}</option>
+              </select>
+            </label>
             <button
               type="button"
               className="notes-format-btn"
@@ -1760,78 +1766,80 @@ function NoteEditor({ store }: { store: NotesStore }) {
             >
               H
             </button>
-            <button
-              type="button"
-              className="notes-format-btn"
-              title={t("Inline code")}
-              aria-label={t("Inline code")}
-              onClick={() => wrapSelection("`")}
-            >
-              {"<>"}
-            </button>
-            <button
-              type="button"
-              className="notes-format-btn"
-              title={t("Code block (Ctrl+Shift+K)")}
-              aria-label={t("Code block (Ctrl+Shift+K)")}
-              onClick={wrapCodeBlock}
-            >
-              {"{ }"}
-            </button>
-            <button
-              type="button"
-              className="notes-format-btn"
-              title={t("Quote")}
-              aria-label={t("Quote")}
-              onClick={() => insertPrefix("> ")}
-            >
-              ❝
-            </button>
-            <button
-              type="button"
-              className="notes-format-btn"
-              title={t("Bullet list")}
-              aria-label={t("Bullet list")}
-              onClick={() => insertPrefix("- ")}
-            >
-              ••
-            </button>
-            <button
-              type="button"
-              className="notes-format-btn"
-              title={t("Task list")}
-              aria-label={t("Task list")}
-              onClick={() => insertPrefix("- [ ] ")}
-            >
-              ☑
-            </button>
-            <button
-              type="button"
-              className="notes-format-btn"
-              title={t("Table")}
-              aria-label={t("Table")}
-              onClick={insertTable}
-            >
-              ▦
-            </button>
-            <button
-              type="button"
-              className="notes-format-btn"
-              title={t("Link")}
-              aria-label={t("Link")}
-              onClick={insertLinkMarkdown}
-            >
-              🔗
-            </button>
-            <button
-              type="button"
-              className="notes-format-btn"
-              title={t("Convert CSV selection to table")}
-              aria-label={t("Convert CSV selection to table")}
-              onClick={csvToTable}
-            >
-              ⇶
-            </button>
+            <NoteFormatOverflow>
+              <button
+                type="button"
+                className="notes-format-btn"
+                title={t("Inline code")}
+                aria-label={t("Inline code")}
+                onClick={() => wrapSelection("`")}
+              >
+                {t("Inline code")}
+              </button>
+              <button
+                type="button"
+                className="notes-format-btn"
+                title={t("Code block (Ctrl+Shift+K)")}
+                aria-label={t("Code block (Ctrl+Shift+K)")}
+                onClick={wrapCodeBlock}
+              >
+                {t("Code block (Ctrl+Shift+K)")}
+              </button>
+              <button
+                type="button"
+                className="notes-format-btn"
+                title={t("Quote")}
+                aria-label={t("Quote")}
+                onClick={() => insertPrefix("> ")}
+              >
+                {t("Quote")}
+              </button>
+              <button
+                type="button"
+                className="notes-format-btn"
+                title={t("Bullet list")}
+                aria-label={t("Bullet list")}
+                onClick={() => insertPrefix("- ")}
+              >
+                {t("Bullet list")}
+              </button>
+              <button
+                type="button"
+                className="notes-format-btn"
+                title={t("Task list")}
+                aria-label={t("Task list")}
+                onClick={() => insertPrefix("- [ ] ")}
+              >
+                {t("Task list")}
+              </button>
+              <button
+                type="button"
+                className="notes-format-btn"
+                title={t("Table")}
+                aria-label={t("Table")}
+                onClick={insertTable}
+              >
+                {t("Table")}
+              </button>
+              <button
+                type="button"
+                className="notes-format-btn"
+                title={t("Link")}
+                aria-label={t("Link")}
+                onClick={insertLinkMarkdown}
+              >
+                {t("Link")}
+              </button>
+              <button
+                type="button"
+                className="notes-format-btn"
+                title={t("Convert CSV selection to table")}
+                aria-label={t("Convert CSV selection to table")}
+                onClick={csvToTable}
+              >
+                {t("Convert CSV selection to table")}
+              </button>
+            </NoteFormatOverflow>
         </div>
         )}
       </div>

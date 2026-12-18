@@ -83,7 +83,7 @@ it("offers pin and management on note rows, with deletion only inside management
   const nav = render(<NotesNav store={store} />);
   const content = render(<NotesContent store={store} />);
   expect(content.container.querySelector('.notes-delete')).toBeNull();
-  expect(content.container.lastElementChild?.getAttribute('aria-label')).toBe(t("Local note recovery"));
+  expect(content.container.querySelector('[aria-label="' + t("Local note recovery") + '"]')).toBeNull();
   const manage = nav.container.querySelector('.notes-manage-btn');
   if (!manage) throw new Error("Missing note management");
   expect(nav.container.querySelector('.notes-tree-note .notes-drag-handle')).toBeNull();

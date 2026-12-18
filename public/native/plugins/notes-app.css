@@ -6,12 +6,11 @@
 }
 
 .notes-save-state {
-  /* Reserve the longest save label so autosave cannot reflow the toolbar. */
-  min-inline-size: 16ch;
-  align-self: center;
-  color: var(--text-dim);
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .notes-editor-stats {
@@ -58,9 +57,7 @@
   color: var(--accent-text);
 }
 
-@media (min-width: 769px) {
-  #page-header-actions .notes-save .notes-btn-label { display: inline; }
-}
+.notes-save .notes-btn-label { display: none; }
 
 .notes-nav-actions .notes-new-notebook {
   width: 100%;
@@ -1046,7 +1043,36 @@
   background: var(--bg-glass);
 }
 
-.notes-document-toolbar .notes-format-bar { margin: 0; }
+.notes-document-toolbar .notes-format-bar { margin: 0; flex-wrap: nowrap; gap: 0; }
+.notes-format-color { position: relative; display: grid; place-items: center; min-width: 26px; height: 26px; }
+.notes-format-color span { border-bottom: 2px solid var(--accent); }
+.notes-format-color:focus-within { outline: 2px solid var(--accent); }
+.notes-format-color-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.notes-format-overflow { position: relative; }
+.notes-format-overflow summary { list-style: none; }
+.notes-format-overflow summary::-webkit-details-marker { display: none; }
+.notes-format-options {
+  position: absolute;
+  inset-inline-end: 0;
+  z-index: var(--z-popover, 1000);
+  display: grid;
+  width: max-content;
+  max-width: min(19rem, 90cqi);
+  max-height: 45dvh;
+  overflow: auto;
+  padding: var(--space-1);
+  background: var(--bg-solid);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+.notes-format-options .notes-format-btn { justify-content: flex-start; height: auto; min-height: var(--control-height-sm); }
+@container notes-document (max-width: 36rem) {
+  .notes-document-tools .notes-btn-label { display: none; }
+  .notes-document-tools .ui-button { padding-inline: var(--space-1); }
+  .notes-document-toolbar { gap: var(--space-1); }
+}
+
 
 .notes-format-btn {
   display: inline-flex;
@@ -1113,7 +1139,7 @@
 .notes-title-row {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .notes-icon-input {
@@ -1208,6 +1234,8 @@
 }
 
 .notes-title-input {
+  padding-inline-start: 0;
+  min-width: 0;
   border: 0;
   background: transparent;
   font-size: var(--font-size-2xl);

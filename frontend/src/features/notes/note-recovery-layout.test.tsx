@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
-import { NotesContent } from "./NotesApp";
+import { NotesContent, NotesNav } from "./NotesApp";
 import type { NoteDraft } from "./draft-repository";
 import { createNotesStore, type NotesGatewayLike } from "./notesStore";
 
@@ -38,7 +38,9 @@ async function editor() {
   await store.getState().load();
   await store.getState().selectNote(note);
   store.getState().setPreview(false);
-  const view = render(<NotesContent store={store} />);
+  const view = render(<><NotesNav store={store} /><main><NotesContent store={store} /></main></>);
+  expect(within(view.getByRole("main")).queryByRole("region", { name: t("Local note recovery") })).toBeNull();
+  fireEvent.click(view.getByText(t("Data management")));
   await waitFor(() => expect(view.getByRole("textbox", { name: t("Note content") })).toBeTruthy());
   return { store, view, put, finish: () => finishWrite?.() };
 }
@@ -100,8 +102,8 @@ it("still exposes pending writes when expanded and storage errors when collapsed
   expect(within(panel).getByRole("status").textContent).toContain(t("Local recovery copy is pending. Keep this window open until it finishes."));
   await act(async () => { store.setState({ recoveryError: "Storage unavailable: keep this draft" }); });
   details.open = false;
-  expect(view.getByRole("alert").textContent).toContain("Storage unavailable");
-  expect(details.contains(view.getByRole("alert"))).toBe(false);
+  expect(within(view.getByRole("main")).getByRole("alert").textContent).toContain("Storage unavailable");
+  expect(details.contains(within(view.getByRole("main")).getByRole("alert"))).toBe(false);
   await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
   await act(async () => { finish(); });
 });
