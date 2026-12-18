@@ -4,7 +4,7 @@ mod tests;
 
 use super::{
     atomic_json_write, json, now_iso, read_note_file, validate_opaque_id, NoteSummary, NotesError,
-    NotesSnapshot, NotesVault, VaultInvalidFile, VaultRebuildReport, MAX_NOTES,
+    NotesSnapshot, NotesVault, TaggedNote, VaultInvalidFile, VaultRebuildReport, MAX_NOTES,
     VAULT_SCHEMA_VERSION,
 };
 use std::{collections::BTreeSet, fs};
@@ -64,6 +64,18 @@ impl NotesVault {
         tag: Option<&str>,
         source_only: bool,
     ) -> Result<NotesSnapshot, NotesError> {
+        self.list_with_tag_index(notebook_id, query, tag, source_only, false)
+    }
+
+    pub(crate) fn list_with_tag_index(
+        &self,
+        notebook_id: Option<&str>,
+        query: Option<&str>,
+        tag: Option<&str>,
+        source_only: bool,
+        include_tag_index: bool,
+    ) -> Result<NotesSnapshot, NotesError> {
+        let mut tagged_notes = include_tag_index.then(Vec::new);
         let notebooks = self.list_notebooks()?;
         let selected = notebook_id.map(validate_opaque_id).transpose()?;
         let query = query
@@ -80,11 +92,29 @@ impl NotesVault {
             if selected.as_ref().is_some_and(|id| id != &notebook.id) {
                 continue;
             }
-            for mut note in self.scan_notebook_notes(&notebook.id)? {
+            let summaries = self.notebook_note_entries(&notebook.id)?;
+            let entry_limit = if include_tag_index {
+                usize::MAX
+            } else {
+                MAX_NOTES + 1
+            };
+            for mut note in summaries.take(entry_limit).flatten() {
+                if let Some(tagged) = &mut tagged_notes {
+                    if !note.tags.is_empty() {
+                        tagged.push(TaggedNote {
+                            id: note.id.clone(),
+                            notebook_id: notebook.id.clone(),
+                            title: note.title.clone(),
+                            tags: note.tags.clone(),
+                        });
+                    }
+                }
                 for candidate in &note.tags {
                     tags.insert(candidate.clone());
                 }
-                if source_only && note.source.is_none() {
+                if (include_tag_index && notes.len() >= MAX_NOTES)
+                    || (source_only && note.source.is_none())
+                {
                     continue;
                 }
                 if requested_tag.as_ref().is_some_and(|expected| {
@@ -118,7 +148,7 @@ impl NotesVault {
                     note.snippet = snippet_for(&document.content, needle);
                 }
                 notes.push(note);
-                if notes.len() >= MAX_NOTES {
+                if !include_tag_index && notes.len() >= MAX_NOTES {
                     break;
                 }
             }
@@ -129,6 +159,7 @@ impl NotesVault {
             notebooks,
             notes,
             tags: tags.into_iter().collect(),
+            tagged_notes,
         })
     }
 
@@ -221,6 +252,17 @@ impl NotesVault {
         &self,
         notebook_id: &str,
     ) -> Result<Vec<NoteSummary>, NotesError> {
+        Ok(self
+            .notebook_note_entries(notebook_id)?
+            .take(MAX_NOTES + 1)
+            .flatten()
+            .collect())
+    }
+
+    fn notebook_note_entries<'a>(
+        &self,
+        notebook_id: &'a str,
+    ) -> Result<impl Iterator<Item = Option<NoteSummary>> + 'a, NotesError> {
         let directory = self
             .vault_root(notebook_id)?
             .join("src")
@@ -228,21 +270,14 @@ impl NotesVault {
             .join("notes");
         let entries = fs::read_dir(directory)
             .map_err(|_| NotesError::new("vault_corrupt", "Notebook notes directory is missing"))?;
-        let mut notes = Vec::new();
-        for entry in entries.flatten().take(MAX_NOTES + 1) {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if !file_type.is_file()
-                || file_type.is_symlink()
-                || entry.path().extension().and_then(|value| value.to_str()) != Some("md")
-            {
-                continue;
+        Ok(entries.flatten().map(move |entry| {
+            let kind = entry.file_type().ok()?;
+            if !kind.is_file() || kind.is_symlink() || entry.path().extension()?.to_str()? != "md" {
+                return None;
             }
-            if let Ok(note) = read_note_file(&entry.path(), notebook_id) {
-                notes.push(note.summary);
-            }
-        }
-        Ok(notes)
+            read_note_file(&entry.path(), notebook_id)
+                .ok()
+                .map(|note| note.summary)
+        }))
     }
 }

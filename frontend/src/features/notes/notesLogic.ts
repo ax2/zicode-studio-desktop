@@ -43,6 +43,7 @@ export interface Notebook {
 }
 
 export interface NotesSnapshot {
+  taggedNotes?: Pick<NoteSummary, "id" | "notebookId" | "title" | "tags">[];
   notebookOrder?: string[] | null;
   notebooks: Notebook[];
   notes: NoteSummary[];

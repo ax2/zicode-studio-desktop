@@ -31,6 +31,8 @@ struct NotesQuery {
     tag: Option<String>,
     #[serde(default)]
     source_only: bool,
+    #[serde(default)]
+    include_tag_index: bool,
 }
 
 #[derive(Deserialize)]
@@ -64,11 +66,12 @@ async fn list_notes(
     let notes = state.notes.lock().map_err(|_| notes_unavailable())?;
     let scoped = notes.scoped(&query.workspace_id).map_err(notes_api_error)?;
     let snapshot = scoped
-        .list(
+        .list_with_tag_index(
             query.notebook_id.as_deref(),
             query.query.as_deref(),
             query.tag.as_deref(),
             query.source_only,
+            query.include_tag_index,
         )
         .map_err(notes_api_error)?;
     Ok(Json(

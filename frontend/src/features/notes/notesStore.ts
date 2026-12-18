@@ -68,7 +68,7 @@ interface ExternalNotesSelection {
 export interface NotesGatewayLike {
   shortcuts?(sceneId: string, workspaceId: string, action: ShortcutChange | { kind: "read" }, legacy?: NoteShortcuts): Promise<unknown>;
   listModels?(sceneId: string): Promise<{ models: ModelToolChoice[] }>;
-  list(sceneId: string, workspaceId: string, filters: { notebookId?: string | null; query?: string; tag?: string | null; sourceOnly?: boolean }): Promise<{ snapshot?: NotesSnapshot }>;
+  list(sceneId: string, workspaceId: string, filters: { includeTagIndex?: boolean; notebookId?: string | null; query?: string; tag?: string | null; sourceOnly?: boolean }): Promise<{ snapshot?: NotesSnapshot }>;
   get(sceneId: string, workspaceId: string, notebookId: string, noteId: string): Promise<{ note: Note }>;
   knowledge(sceneId: string, workspaceId: string): Promise<{
     snapshot?: {
@@ -460,6 +460,7 @@ export function createNotesStore(options: NotesStoreOptions) {
           query: state.query,
           tag: state.selectedTag,
           sourceOnly: state.sourceOnly,
+          includeTagIndex: true,
         });
         if (!current()) return;
         const live = get();

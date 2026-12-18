@@ -65,10 +65,11 @@ describe("NotesGateway", () => {
     await gateway.list("programming", "workspace-1", {
       notebookId: "book-1",
       query: "roadmap",
+      includeTagIndex: true,
       sourceOnly: true,
     });
     expect(fetchImpl.mock.calls[0][0].toString()).toBe(
-      "http://127.0.0.1:57620/v2/notes?sceneId=programming&workspaceId=workspace-1&notebookId=book-1&query=roadmap&sourceOnly=true",
+      "http://127.0.0.1:57620/v2/notes?sceneId=programming&workspaceId=workspace-1&notebookId=book-1&query=roadmap&includeTagIndex=true&sourceOnly=true",
     );
   });
 

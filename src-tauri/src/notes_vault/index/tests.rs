@@ -95,3 +95,54 @@ fn imports_markdown_and_rebuilds_an_index_with_corruption_diagnostics() {
     assert_eq!(rebuilt.invalid_files[0].file_name, "broken.md");
     assert_eq!(rebuilt.orphan_attachment_directories, vec!["orphan"]);
 }
+
+#[test]
+fn tag_index_tracks_active_notes_outside_the_current_filter() {
+    let root = tempfile::tempdir().unwrap();
+    let vault = NotesVault::new(root.path().join("plugins")).unwrap();
+    let book = vault.create_notebook("Book", None, None).unwrap();
+    let note = vault
+        .create_note(
+            &book.id,
+            "Title",
+            "Body",
+            vec!["A".into(), "B".into()],
+            None,
+            None,
+        )
+        .unwrap();
+    let read = || {
+        let snapshot = vault
+            .list_with_tag_index(None, Some("absent query"), None, false, true)
+            .unwrap();
+        assert!(snapshot.notes.is_empty());
+        snapshot.tagged_notes.unwrap()
+    };
+    assert!(vault
+        .list(None, None, None, false)
+        .unwrap()
+        .tagged_notes
+        .is_none());
+    assert_eq!(read()[0].tags, ["A", "B"]);
+    let saved = vault
+        .save_note(
+            &book.id,
+            &note.summary.id,
+            "Renamed",
+            "Body",
+            vec!["B".into()],
+            None,
+            &note.summary.version,
+        )
+        .unwrap();
+    let tagged = read();
+    assert_eq!(tagged.len(), 1);
+    assert_eq!(tagged[0].title, "Renamed");
+    assert_eq!(tagged[0].tags, ["B"]);
+    vault
+        .delete_note(&book.id, &saved.summary.id, &saved.summary.version)
+        .unwrap();
+    assert!(read().is_empty());
+    vault.restore_note(&book.id, &saved.summary.id).unwrap();
+    assert_eq!(read()[0].id, note.summary.id);
+}

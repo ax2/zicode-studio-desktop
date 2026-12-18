@@ -1,3 +1,4 @@
+import { NoteTagTree } from "./NoteTagTree";
 import { NoteFormatOverflow } from "./NoteFormatOverflow";
 import { NoteEditorToolbar, ToolbarButton } from "./NoteEditorToolbar";
 import { isTreeItemVisible } from "./tree-navigation";
@@ -91,8 +92,15 @@ export function NotesNav({ store }: { store: NotesStore }) {
     setBatchDeleteArmed(false);
     void store.getState().deleteSelectedNotes();
   };
+  const treeItems = ".notes-notebook-summary, .notes-tree-note, .notes-tag-branch > summary, .notes-tag-branch li > button";
   const handleNavKeydown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
+    if (target.matches(".notes-tag-branch > summary") && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      const branch = target.closest("details");
+      if (branch) branch.open = event.key === "ArrowRight";
+      return;
+    }
     if (
       target.matches(".notes-notebook-summary") &&
       (event.key === "ArrowRight" || event.key === "ArrowLeft")
@@ -109,25 +117,21 @@ export function NotesNav({ store }: { store: NotesStore }) {
     }
     if (
       (event.key === "Home" || event.key === "End") &&
-      target.matches(".notes-notebook-summary, .notes-tree-note")
+      target.matches(treeItems)
     ) {
       event.preventDefault();
       const items = Array.from(
-        event.currentTarget.querySelectorAll<HTMLElement>(
-          ".notes-notebook-summary, .notes-tree-note",
-        ),
+        event.currentTarget.querySelectorAll<HTMLElement>(treeItems),
       ).filter(isTreeItemVisible);
       if (items.length === 0) return;
       (event.key === "Home" ? items[0] : items[items.length - 1])?.focus();
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if (!target.matches(".notes-notebook-summary, .notes-tree-note")) return;
+    if (!target.matches(treeItems)) return;
     event.preventDefault();
     const items = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>(
-        ".notes-notebook-summary, .notes-tree-note",
-      ),
+      event.currentTarget.querySelectorAll<HTMLElement>(treeItems),
     ).filter(isTreeItemVisible);
     const index = items.indexOf(target);
     if (index === -1) return;
@@ -710,24 +714,12 @@ function EmojiPicker({
 }
 
 function TagsSection({ store }: { store: NotesStore }) {
-  const snapshot = store((state) => state.snapshot);
   const selectedTag = store((state) => state.selectedTag);
-  const applyFilter = store((state) => state.applyFilter);
-  if (!snapshot.tags.length) return null;
+  const hasTags = store((state) => Boolean(state.snapshot.tags.length));
+  if (!hasTags) return null;
   return (
     <NavSection title={t("Tags")} store={store} defaultExpanded={Boolean(selectedTag)}>
-      {snapshot.tags.map((tag) => (
-        <button
-          key={tag}
-          type="button"
-          className={`notes-nav-button${selectedTag === tag ? " active" : ""}`}
-          aria-pressed={selectedTag === tag}
-          onClick={() => void applyFilter({ tag })}
-        >
-          <span className="notes-nav-item-icon">{tagIcon(tag)}</span>
-          <span className="notes-nav-item-label" translate="no">{tag}</span>
-        </button>
-      ))}
+      <NoteTagTree store={store} />
     </NavSection>
   );
 }
