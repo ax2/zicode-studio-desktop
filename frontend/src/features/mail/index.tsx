@@ -2,6 +2,7 @@ import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
 import { MailWorkspaceActions } from "./MailWorkspaceActions";
+import { useMailPanePreferences } from "./mail-pane-preferences";
 import { useFolderRefreshPreference } from "./mailbox-refresh";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -23,11 +24,6 @@ type AttachmentRefresh = { account: string; id: string; revision: number; receip
 type GmailAuthorization = GmailAccess & { revision: number; loss?: GmailGrantLoss };
 type AlibabaAuthorization = { configured?: boolean; revision: number; readRejected: boolean; connection?: MailConnection };
 type MailPane = "inbox" | "search" | "drafts";
-const readingLayoutKey = "studio.mail.readingLayout";
-function readReadingLayout(): MailReadingLayout {
-  try { return localStorage.getItem(readingLayoutKey) === "rows" ? "rows" : "columns"; }
-  catch { return "columns"; }
-}
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
   mail_attachment_read: "Could not read the selected file. Check its location and permissions.",
@@ -57,7 +53,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const [searchVersion, setSearchVersion] = useState(0);
   const [view, setView] = useState<"mail" | "accounts" | "settings">("mail");
   const [pane, setPane] = useState<MailPane>("inbox");
-  const [readingLayout, setReadingLayout] = useState(readReadingLayout);
+  const panePreferences = useMailPanePreferences(preferencesTransport);
+  const readingLayout = panePreferences.value.layout;
   const folderRefresh = useFolderRefreshPreference(preferencesTransport);
   const searchPane = useRef<HTMLDivElement>(null);
   const focusPane = useRef<MailPane | null>(null);
@@ -277,9 +274,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
 
   function changeReadingLayout(next: MailReadingLayout) {
-    setReadingLayout(next);
-    try { localStorage.setItem(readingLayoutKey, next); }
-    catch { /* The current mail view remains usable when storage is unavailable. */ }
+    panePreferences.change({ layout: next });
   }
 
   const openInbox = useCallback(() => setPane("inbox"), []);
@@ -476,7 +471,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const showInbox = !inWorkspace || pane === "inbox";
   const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? folderRefresh.scheduledInterval : undefined;
   const settingsBlocked = preferences.phase === "saving" || (view === "accounts" && busy);
-  return <MailPaneSizing><MailImageContext.Provider value={{ accounts, invoke }}><MailLinkContext.Provider value={workspaceActive ? openMailLink : undefined}>
+  return <MailPaneSizing preferences={panePreferences}><MailImageContext.Provider value={{ accounts, invoke }}><MailLinkContext.Provider value={workspaceActive ? openMailLink : undefined}>
     <MailSidebarDivider target={navigationTarget} active={workspaceActive && view === "mail" && Boolean(accounts.length)}/>
     <section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
     <MailWorkspaceActions active={workspaceActive} settings={view !== "mail"} settingsBlocked={settingsBlocked}

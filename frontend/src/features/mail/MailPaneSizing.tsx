@@ -1,29 +1,8 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
-
-type Pane = "directory" | "columns" | "rows";
-const storageKey = "studio.mail.paneSizes";
-const rules = {
-  directory: { min: 180, max: 384, initial: 272, step: 16, label: "Resize mailbox directory" },
-  columns: { min: 30, max: 63, initial: 39, step: 3, label: "Resize message list width" },
-  rows: { min: 28, max: 68, initial: 44, step: 3, label: "Resize message list height" },
-} as const;
+import { limitPane, paneDefaults as defaults, paneRules as rules, type Pane, type useMailPanePreferences } from "./mail-pane-preferences";
 type Sizes = Record<Pane, number>;
-const defaults: Sizes = { directory: rules.directory.initial, columns: rules.columns.initial, rows: rules.rows.initial };
-
-function limit(pane: Pane, value: number) {
-  const { min, max } = rules[pane];
-  return Math.max(min, Math.min(max, Math.round(value)));
-}
-
-function restore(): Sizes {
-  try {
-    const stored = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-    const read = (pane: Pane) => Number.isFinite(stored?.[pane]) ? limit(pane, stored[pane]) : defaults[pane];
-    return { directory: read("directory"), columns: read("columns"), rows: read("rows") };
-  } catch { return defaults; }
-}
 
 const Context = createContext<{
   sizes: Sizes;
@@ -31,24 +10,12 @@ const Context = createContext<{
   reset: () => void;
 } | null>(null);
 
-export function MailPaneSizing({ children }: { children: ReactNode }) {
-  const [sizes, setSizes] = useState(restore);
-  const pending = useRef(sizes);
-  function update(pane: Pane, value: number, save = true) {
-    const bounded = limit(pane, value);
-    const current = { ...pending.current, [pane]: bounded };
-    pending.current = current;
-    setSizes(current);
-    if (save) {
-      try { localStorage.setItem(storageKey, JSON.stringify({ ...restore(), [pane]: bounded })); } catch { /* Session value remains usable. */ }
-    }
-  }
-  function reset() {
-    pending.current = defaults;
-    setSizes(defaults);
-    try { localStorage.removeItem(storageKey); } catch { /* Session value remains usable. */ }
-  }
-  return <Context.Provider value={{ sizes, update, reset }}>{children}</Context.Provider>;
+export function MailPaneSizing({ children, preferences }: { children: ReactNode; preferences: ReturnType<typeof useMailPanePreferences> }) {
+  return <Context.Provider value={{
+    sizes: preferences.value,
+    update: (pane, value, save) => preferences.change({ [pane]: limitPane(pane, value) }, save),
+    reset: () => preferences.change(defaults),
+  }}>{children}</Context.Provider>;
 }
 
 export function useMailPaneStyle(pane: Pane): CSSProperties | undefined {

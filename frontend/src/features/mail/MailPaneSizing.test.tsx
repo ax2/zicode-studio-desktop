@@ -1,8 +1,18 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
 import { Mail, type Invoke } from "./index";
 import { MailPaneDivider, MailPaneSizing, ResetMailPaneSizes } from "./MailPaneSizing";
+import { useMailPanePreferences } from "./mail-pane-preferences";
+
+function SizingFixture({ transport }: { transport?: Invoke }) {
+  const preferences = useMailPanePreferences(transport);
+  return <MailPaneSizing preferences={preferences}>
+    <div><MailPaneDivider pane={preferences.value.layout} /></div>
+    <button type="button" onClick={() => preferences.change({ layout: "rows" })}>Stack panes</button>
+    <ResetMailPaneSizes />
+  </MailPaneSizing>;
+}
 
 const storage = "studio.mail.paneSizes";
 const layout = "studio.mail.readingLayout";
@@ -21,7 +31,7 @@ function pointer(element: HTMLElement, type: string, coordinate: number, pointer
 }
 
 it("clamps captured drag, restores on cancel, and persists only the completed resize", () => {
-  render(<MailPaneSizing><div><MailPaneDivider pane="columns" /></div><ResetMailPaneSizes /></MailPaneSizing>);
+  render(<SizingFixture />);
   const divider = screen.getByRole("separator", { name: "Resize message list width" });
   Object.defineProperty(divider, "setPointerCapture", { value: vi.fn() });
   const parent = divider.parentElement;
@@ -47,6 +57,32 @@ it("clamps captured drag, restores on cancel, and persists only the completed re
   expect(value()).toBe(63);
   fireEvent.keyDown(divider, { key: "Enter" });
   expect(value()).toBe(39);
+});
+
+it("round-trips both pane sizes and reading mode through the local Host after origin storage is cleared", async () => {
+  let saved = { directory: 272, columns: 39, rows: 44, layout: "columns" };
+  let migrated = false;
+  const host = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "readPanePreferences" && !migrated) {
+      saved = { ...saved, ...(request.legacy as Partial<typeof saved>) };
+      migrated = true;
+    }
+    if (request.kind === "writePanePreferences") saved = { ...saved, ...(request.patch as Partial<typeof saved>) };
+    return saved;
+  });
+  localStorage.setItem(storage, JSON.stringify({ directory: 304, columns: 45 }));
+  const first = render(<SizingFixture transport={host as Invoke} />);
+  await waitFor(() => expect(host).toHaveBeenCalledWith({ kind: "readPanePreferences", legacy: { directory: 304, columns: 45 } }));
+  fireEvent.click(screen.getByRole("button", { name: "Stack panes" }));
+  fireEvent.keyDown(screen.getByRole("separator", { name: "Resize message list height" }), { key: "ArrowDown" });
+  await waitFor(() => expect(saved).toEqual({ directory: 304, columns: 45, rows: 47, layout: "rows" }));
+  first.unmount();
+  localStorage.removeItem(storage);
+  localStorage.removeItem(layout);
+  render(<SizingFixture transport={host as Invoke} />);
+  const separator = await screen.findByRole("separator", { name: "Resize message list height" });
+  expect(separator.getAttribute("aria-valuenow")).toBe("47");
+  expect(host).toHaveBeenLastCalledWith({ kind: "readPanePreferences" });
 });
 
 it("shares normal inbox and search sizes, preserves the selected mail, and restores sizes after restart", async () => {

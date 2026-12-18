@@ -15,7 +15,8 @@ fn migrate(db: &Transaction<'_>) -> rusqlite::Result<()> {
             auto_download_message_body INTEGER NOT NULL CHECK(auto_download_message_body IN (0, 1)),
             page_size INTEGER NOT NULL DEFAULT 20 CHECK(page_size IN (10, 20, 30)),
             show_message_snippet INTEGER NOT NULL DEFAULT 1 CHECK(show_message_snippet IN (0, 1)),
-            folder_refresh_minutes INTEGER CHECK(folder_refresh_minutes IN (0, 1, 5, 15))
+            folder_refresh_minutes INTEGER CHECK(folder_refresh_minutes IN (0, 1, 5, 15)),
+            pane_preferences TEXT
         );",
     )?;
     let mut query = db.prepare("PRAGMA table_info(mail_preferences)")?;
@@ -47,10 +48,13 @@ fn migrate(db: &Transaction<'_>) -> rusqlite::Result<()> {
             folder_refresh_minutes INTEGER CHECK(folder_refresh_minutes IN (0, 1, 5, 15));",
         )?;
     }
+    if !columns.iter().any(|column| column == "pane_preferences") {
+        db.execute_batch("ALTER TABLE mail_preferences ADD COLUMN pane_preferences TEXT;")?;
+    }
     Ok(())
 }
 
-fn transaction(db: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+pub(super) fn transaction(db: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
     // Serialize the schema check and migration across connections.
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     migrate(&tx)?;
