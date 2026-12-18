@@ -19,7 +19,6 @@ export interface SettingsTabDef {
 export const SETTINGS_TABS: SettingsTabDef[] = [
   { key: "general", label: "General" },
   { key: "system", label: "System information" },
-  { key: "notes-sync", label: "Notes cloud sync" },
   { key: "updates", label: "Software updates" },
   { key: "extensions", label: "Extensions" },
   { key: "usage", label: "Usage" },
@@ -29,7 +28,8 @@ export const SETTINGS_TABS: SettingsTabDef[] = [
   { key: "articles", label: "Article Publishing" },
 ];
 
-const VALID_TAB_KEYS = new Set<string>(SETTINGS_TABS.map((tab) => tab.key));
+// Keep the original link routable while the settings navigation lists only current tabs.
+const VALID_TAB_KEYS = new Set<string>([...SETTINGS_TABS.map((tab) => tab.key), "notes-sync"]);
 
 export function normalizeSettingsTabKey(rawTabKey: unknown): SettingsTabKey {
   const raw = typeof rawTabKey === "string" ? rawTabKey : "general";

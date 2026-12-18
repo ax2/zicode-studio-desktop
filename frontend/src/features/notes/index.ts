@@ -22,6 +22,7 @@ export interface NotesAppHandle {
   setProject(project: ProjectInfo | null): void;
   openNote(notebookId: string, noteId: string): Promise<void>;
   newNote(): Promise<void>;
+  openSyncSettings(): Promise<void>;
   openAssociatedFile: NotesState["openAssociatedFile"];
   openWidgetShortcut: NotesState["openWidgetShortcut"];
   refreshTrayPinnedNotes(): Promise<void>;
@@ -120,6 +121,7 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
 
   const handleKeydown = (event: KeyboardEvent) => {
     if (document.body.dataset.activePlugin !== "com.zicode.notes" || isImeComposing(event)) return;
+    if (store.getState().mode === "sync-settings") return;
     const meta = event.ctrlKey || event.metaKey;
     if (!meta) return;
     const key = event.key.toLowerCase();
@@ -219,6 +221,9 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     },
     async refreshTrayPinnedNotes() {
       await tray?.refresh();
+    },
+    openSyncSettings() {
+      return store.getState().openSyncSettings();
     },
     newNote() {
       return store.getState().newNote();

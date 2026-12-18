@@ -193,6 +193,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   summaryModel: ModelToolSelection | null;
   setSummaryModel(value: ModelToolSelection | null): void;
   getSceneId(): string;
+  getWorkspaceId(): string;
   loadSummaryModels(): Promise<ModelToolChoice[]>;
   snapshot: NotesSnapshot;
   project: ProjectInfo | null;
@@ -276,6 +277,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   setSortMode(mode: "updated" | "title"): void;
   setMode(mode: NotesMode): void;
   openTrash(): Promise<void>;
+  openSyncSettings(): Promise<void>;
   startNewNotebook(parentId?: string): Promise<void>;
   setEditingNotebook(id: string | null): void;
   setDraft(patch: { title?: string; icon?: string; content?: string; tags?: string[] }): void;
@@ -397,6 +399,7 @@ export function createNotesStore(options: NotesStoreOptions) {
     externalImport: null,
     summaryModel: null,
     getSceneId: sceneId,
+    getWorkspaceId: workspaceId,
     loadSummaryModels: async () => (await gateway.listModels?.(sceneId()))?.models ?? [],
     snapshot: { notebooks: [], notes: [], tags: [] },
     project: normalizeProject(options.getProject?.()),

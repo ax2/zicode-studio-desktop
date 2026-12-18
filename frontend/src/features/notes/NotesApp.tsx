@@ -1,3 +1,4 @@
+import { NotesSyncTab } from "../settings/NotesSyncTab";
 import { NoteTagTree } from "./NoteTagTree";
 import { NoteFormatOverflow } from "./NoteFormatOverflow";
 import { NoteEditorToolbar, ToolbarButton } from "./NoteEditorToolbar";
@@ -712,6 +713,7 @@ function DataManagementSection({ store }: { store: NotesStore }) {
   }, [store]);
   return (
     <NavSection title={t("Data management")} store={store}>
+      <NavAction label={t("Notes cloud sync")} onClick={() => void store.getState().openSyncSettings()} />
       <NoteTransferActions store={store} />
 
       <NoteDraftRecovery store={store} />
@@ -756,6 +758,10 @@ function NotesContentBody({ store }: { store: NotesStore }) {
   if (hasImportPreview) return <NotesImportPreview store={store} />;
   if (mode === "new-notebook") return <NotebookForm store={store} />;
   if (mode === "capture") return <CaptureForm store={store} TagEditor={TagEditor} />;
+  if (mode === "sync-settings") return <div className="notes-sync-settings">
+    <button type="button" className="ui-button ui-button--ghost" onClick={() => store.setState({ mode: "library" })}>{t("Back")}</button>
+    <NotesSyncTab getWorkspaceId={store.getState().getWorkspaceId} getSceneId={store.getState().getSceneId} />
+  </div>;
   if (mode === "trash") return <TrashView store={store} />;
   if (loading && !selectedNote) {
     return <StateCard text={t("Loading notes…")} />;

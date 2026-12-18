@@ -3146,6 +3146,7 @@ describe("notes React components", () => {
 
   it.each([
     ["trash", ".notes-nav-button", "Trash", "trash", null],
+    ["cloud sync", ".notes-nav-button", "Notes cloud sync", "sync-settings", null],
     ["new notebook", ".notes-new-notebook", "New notebook", "new-notebook", null],
     ["new sub-notebook", '[data-notebook-id="book-2"] > summary .notes-notebook-new-sub', null, "new-notebook", "book-2"],
   ] as const)("keeps the editor visible while saving before opening %s", async (_entry, selector, label, mode, parentId) => {
