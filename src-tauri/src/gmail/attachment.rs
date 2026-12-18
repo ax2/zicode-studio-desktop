@@ -14,16 +14,24 @@ pub(super) fn check_generation(
 }
 
 /// Confirm the selected message remains in scope before reading or publishing.
-pub(super) async fn save_confirmed<Authority>(
+pub(super) async fn consume_confirmed<Authority, T>(
+    check: impl Fn() -> std::result::Result<Authority, String>,
+    load: impl Future<Output = Result<Vec<u8>>>,
+    present: impl FnOnce(&[u8]) -> std::result::Result<T, &'static str>,
+) -> std::result::Result<T, String> {
+    drop(check()?);
+    let bytes = load.await?;
+    let _authority = check()?;
+    Ok(present(&bytes)?)
+}
+
+#[cfg(test)]
+async fn save_confirmed<Authority>(
     target: &Path,
     check: impl Fn() -> std::result::Result<Authority, String>,
     load: impl Future<Output = Result<Vec<u8>>>,
 ) -> std::result::Result<(), String> {
-    drop(check()?);
-    let bytes = load.await?;
-    let _authority = check()?;
-    crate::mail_attachment::save(target, &bytes)?;
-    Ok(())
+    consume_confirmed(check, load, |bytes| crate::mail_attachment::save(target, bytes)).await
 }
 
 #[cfg(test)]

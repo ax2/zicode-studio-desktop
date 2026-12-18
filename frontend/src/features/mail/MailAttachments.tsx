@@ -6,6 +6,14 @@ import { useMailAttachmentBatch } from "./MailAttachmentBatch";
 export type Attachment = { id: number; name: string; size: number; selection?: string };
 export type MessageRef = {accountId: string; id: string} | {accountId: string; folder?:string; uidValidity: number; uid: number};
 
+type AttachmentContent = { kind: "text"; text: string } | { kind: "image"; png: string };
+
+export function MailAttachmentReturn() {
+  return <button type="button" className="ui-button ui-button--ghost mail-attachment-return" onClick={event => {
+    event.currentTarget.closest("article")?.querySelector<HTMLElement>("[data-mail-attachment-heading]")?.focus();
+  }}>{t("Back to attachments")}</button>;
+}
+
 export function MailAttachments({ items, invoke, message, messageTitle, canDownload = true, stale = false, onStale, onReauthorize }: {
   items?: Attachment[];
   invoke?: Invoke;
@@ -22,6 +30,13 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
   const [busy, setBusy] = useState(false);
   const messageKey = JSON.stringify(message);
   const context = useRef({items, messageKey, canDownload, stale});
+  const previewSequence = useRef(0);
+  const [preview, setPreview] = useState<{
+    context: typeof context.current;
+    item: Attachment;
+    content?: AttachmentContent;
+    error?: string;
+  } | null>(null);
   const [status, setStatus] = useState<{ context: typeof context.current; text: string } | null>(null);
   if (context.current.items !== items || context.current.messageKey !== messageKey ||
       context.current.canDownload !== canDownload || context.current.stale !== stale) {
@@ -29,6 +44,26 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
   }
   useEffect(() => () => { context.current = {...context.current}; }, []);
   if (!invoke || !items?.length) return null;
+  const visiblePreview = preview?.context === context.current ? preview : null;
+  async function openPreview(item: Attachment) {
+    if (!invoke || !canDownload || stale || !item.selection) return;
+    const owner = context.current;
+    const request = ++previewSequence.current;
+    const current = () => context.current === owner && previewSequence.current === request;
+    setPreview({ context: owner, item });
+    try {
+      const content = await invoke<AttachmentContent>({ kind: "downloadAttachment", ...message,
+        part: item.id, selection: item.selection, preview: true });
+      if (current()) setPreview({ context: owner, item, content });
+    } catch (error) {
+      if (!current()) return;
+      const reason = String(error).replace(/^Error:\s*/, "");
+      if (/mail_attachment_changed|mail_attachment_missing/.test(reason)) onStale?.();
+      if (/gmail_reauthorize|mail_client_password_or_admin_policy/.test(reason)) onReauthorize?.();
+      setPreview({ context: owner, item, error: t(reason === "mail_preview_too_large"
+        ? "Attachment exceeds the preview limit." : "Could not preview this attachment. You can still save it.") });
+    }
+  }
   async function save(item: Attachment) {
     if (!canDownload || stale || lock.current || !invoke) return;
     const requestContext = context.current;
@@ -57,7 +92,7 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
       setBusy(false);
     }
   }
-  return <section aria-label={t("Attachments")}><h4>{t("Attachments")}</h4>
+  return <section aria-label={t("Attachments")}><h4 tabIndex={-1} data-mail-attachment-heading>{t("Attachments")}</h4>
     {!canDownload && <p id={connectionHint}>{t("Connect this mail account to download attachments.")}</p>}
     <ul>
     {items.map(item => {
@@ -65,6 +100,12 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
       const queued = batch?.items.some(entry => entry.selection === selection);
       return <li key={item.id}>
         <span translate="no">{item.name} · {item.size.toLocaleString()} B</span>{"uid" in message && <> ({t("transfer size")})</>}{" "}
+        {item.size > 1024 * 1024 ? <small>{t("Attachment exceeds the preview limit.")}</small>
+          : !/\.(?:txt|png|jpe?g)$/i.test(item.name) ? <small>{t("Preview unavailable for this format.")}</small>
+          : item.selection && <button className="ui-button" type="button"
+            disabled={!canDownload || stale || visiblePreview?.item.id === item.id}
+            aria-label={`${t("Preview attachment")} ${item.name}`}
+            onClick={() => void openPreview(item)}>{t("Preview attachment")}</button>}
         <button className="ui-button" type="button" aria-disabled={busy || stale || !canDownload || undefined}
           aria-describedby={canDownload ? undefined : connectionHint} aria-label={`${t("Download attachment")} ${item.name}`}
           onClick={() => void save(item)}>{t("Download attachment")}</button>
@@ -78,5 +119,17 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
         </button>}
       </li>;
     })}
-  </ul>{status?.context === context.current && <p role="status">{status.text}</p>}</section>;
+  </ul>
+  {visiblePreview && <section className="mail-attachment-preview" aria-label={t("Attachment preview")}>
+    <strong translate="no">{visiblePreview.item.name}</strong>
+    <button type="button" className="ui-button" onClick={() => {
+      previewSequence.current++;
+      setPreview(null);
+    }}>{t("Close preview")}</button>
+    {visiblePreview.error ? <p role="alert">{visiblePreview.error}</p>
+      : visiblePreview.content?.kind === "text" ? <pre translate="no">{visiblePreview.content.text}</pre>
+      : visiblePreview.content?.kind === "image" ? <img alt={visiblePreview.item.name} src={`data:image/png;base64,${visiblePreview.content.png}`} />
+      : <p role="status">{t("Loading attachment preview…")}</p>}
+  </section>}
+  {status?.context === context.current && <p role="status">{status.text}</p>}</section>;
 }

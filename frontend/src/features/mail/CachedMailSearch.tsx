@@ -3,7 +3,7 @@ import { MailDraftActionButton } from "./MailActionIcon";
 import { needsInlineImages } from "./mail-body-images";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../shared/i18n";
-import { MailAttachments } from "./MailAttachments";
+import { MailAttachments, MailAttachmentReturn } from "./MailAttachments";
 import { type CreateMailReply, gmailReplyNeedsRefresh } from "./GmailInbox";
 import { MailBody } from "./MailBody";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
@@ -521,8 +521,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       </>}
       {reading.status === "ready" && <>
         {reading.body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}
-        <MailBody key={JSON.stringify([reading.hit.provider, reading.hit.folder, reading.hit.epoch, reading.hit.id])}
-          text={reading.body.text} html={reading.body.html} inlineImages={reading.body.inlineImages} account={reading.hit.account}/>
+
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
           invoke={readingAccess.invoke} message={readingAccess.message} messageTitle={reading.hit.subject}
           canDownload={canDownloadReading} stale={attachmentRefresh !== null}
@@ -530,6 +529,9 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
           onStale={() => {
             if (readingOwner && readingRequest.current === readingOwner) setAttachmentRefresh({});
           }}/>}
+              <MailBody key={JSON.stringify([reading.hit.provider, reading.hit.folder, reading.hit.epoch, reading.hit.id])}
+          text={reading.body.text} html={reading.body.html} inlineImages={reading.body.inlineImages} account={reading.hit.account}/>
+              {readingAccess && Boolean(reading.body.attachments?.length) && <MailAttachmentReturn />}
       </>}
       {attachmentRefresh && <>
         <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>

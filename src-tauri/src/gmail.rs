@@ -213,6 +213,8 @@ pub(crate) enum Request {
         id: String,
         part: usize,
         selection: String,
+        #[serde(default)]
+        preview: bool,
         batch: Option<crate::mail_attachment::batch::BatchTarget>,
     },
     #[serde(rename_all = "camelCase")]
@@ -357,7 +359,7 @@ pub(crate) async fn mail_gmail(
         attachment_selection::check(&attachment_scope(id), &item, selection)?;
         Ok(item)
     };
-    let download = if let Request::DownloadAttachment { id, part, selection, batch } = &request {
+    let download = if let Request::DownloadAttachment { id, part, selection, batch, preview } = &request {
         // Bind the explicit selection to the account grant active when it opened.
         let authorization_generation = gate
             .state
@@ -376,13 +378,20 @@ pub(crate) async fn mail_gmail(
         let selected_scope = scope.clone();
         let selected_token = selection.clone();
         let batch = batch.clone();
-        let target = tauri::async_runtime::spawn_blocking(move || {
-            crate::mail_attachment::destination(&parent, &selected_scope, &name, &selected_token, batch)
-        })
-        .await
-        .map_err(|_| "mail_attachment_save_failed")??;
-        let Some(target) = target else {
-            return Ok(json!({"saved":false}));
+        let target = if *preview {
+            if batch.is_some() { return Err("mail_preview_unsupported".into()); }
+            let format = crate::mail_attachment::preview::Format::select(&name, item["size"].as_u64().ok_or("mail_preview_invalid")?)?;
+            crate::mail_attachment::ReadTarget::Preview(format)
+        } else {
+            let target = tauri::async_runtime::spawn_blocking(move || {
+                crate::mail_attachment::destination(&parent, &selected_scope, &name, &selected_token, batch)
+            })
+            .await
+            .map_err(|_| "mail_attachment_save_failed")??;
+            let Some(target) = target else {
+                return Ok(json!({"saved":false}));
+            };
+            crate::mail_attachment::ReadTarget::Save(target)
         };
         check_attachment_scope()?;
         selected_attachment(id, *part, selection)?;
@@ -671,14 +680,13 @@ pub(crate) async fn mail_gmail(
                 target.verify()?;
                 Ok(guard)
             };
-            attachment::save_confirmed(
-                target.path(),
+            let response = attachment::consume_confirmed(
                 verify,
                 api::attachment(&client, api::BASE, &access, &id, part, &item),
-            )
-            .await?;
+                |bytes| target.present(bytes),
+            ).await?;
             target.complete();
-            json!({"saved":true})
+            response
         }
         Request::Send {
             draft_id,

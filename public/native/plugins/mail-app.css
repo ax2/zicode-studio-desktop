@@ -407,3 +407,8 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   }
   .mail-local .mail-pane-reset { display: none; }
 }
+
+.mail-attachment-preview { display: grid; gap: 0.5rem; justify-items: start; }
+.mail-attachment-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 24rem; overflow: auto; }
+.mail-attachment-preview img { max-inline-size: 100%; max-block-size: 24rem; object-fit: contain; }
+.mail-attachment-return { position: sticky; bottom: 0; }

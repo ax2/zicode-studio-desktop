@@ -90,6 +90,8 @@ pub(crate) enum Request {
         uid: u32,
         part: usize,
         selection: String,
+        #[serde(default)]
+        preview: bool,
         batch: Option<crate::mail_attachment::batch::BatchTarget>,
     },
     CachedBody {
@@ -264,7 +266,7 @@ pub(crate) async fn mail_alibaba(
               let body = mailbox.cached_body(uid_validity,uid)?;
               Ok(attachment_selection::expose(json!(body), &attachment_scope(&mailbox,uid_validity,uid)))
           }
-          Request::DownloadAttachment{uid_validity,uid,part,selection,batch,..}=>{
+          Request::DownloadAttachment{uid_validity,uid,part,selection,batch,preview,..}=>{
               let selected_attachment = || -> Result<studio_alibaba_mail::Attachment, &'static str> {
                   mailbox.attachment_is_current(uid_validity)?;
                   let body = mailbox.cached_body(uid_validity,uid).map_err(|error| {
@@ -276,7 +278,13 @@ pub(crate) async fn mail_alibaba(
                   Ok(attachment)
               };
               let attachment = selected_attachment()?;
-              let Some(target)=crate::mail_attachment::destination(&window,&workspace_id,&attachment.name,&selection,batch)? else { return Ok(json!({"saved":false})); };
+              let target = if preview {
+                  if batch.is_some() {return Err("mail_preview_unsupported".into())}
+                  crate::mail_attachment::ReadTarget::Preview(crate::mail_attachment::preview::Format::select(&attachment.name,attachment.size as u64)?)
+              } else {
+                  let Some(target)=crate::mail_attachment::destination(&window,&workspace_id,&attachment.name,&selection,batch)? else { return Ok(json!({"saved":false})); };
+                  crate::mail_attachment::ReadTarget::Save(target)
+              };
               crate::resource_export_picker::context(&window,&workspace_id)?;
               let password = {
                   let _authorization = attachment_authorization()?;
@@ -289,9 +297,9 @@ pub(crate) async fn mail_alibaba(
               crate::resource_export_picker::context(&window,&workspace_id)?;
               selected_attachment()?;
               target.verify()?;
-              crate::mail_attachment::save(target.path(),&bytes)?;
+              let response = target.present(&bytes)?;
               target.complete();
-              Ok(json!({"saved":true}))
+              Ok(response)
           }
           Request::Send{draft_id,revision,confirmed,reply,..}=>{
               if !confirmed {return Err("mail_confirmation_required".into())}
