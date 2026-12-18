@@ -1118,7 +1118,14 @@ export function setupPluginShell({
         globalThis.history.back();
       }
     }
-    else activate(SETTINGS_VIEW_ID);
+    else if (tab === "articles") {
+      const url = new URL(globalThis.location.href);
+      url.searchParams.set("app", "com.zicode.blog");
+      url.hash = "/blog/publishing/library";
+      globalThis.history.replaceState({ ...historyState(), [PLUGIN_HISTORY_STATE_KEY]: "com.zicode.blog" }, "", url);
+      globalThis.dispatchEvent(new Event("zicode:blog-publishing"));
+      void activate("com.zicode.blog");
+    } else activate(SETTINGS_VIEW_ID);
   });
   helpApp?.setOpenHandler?.((pageId) => {
     if (pageId === null) {

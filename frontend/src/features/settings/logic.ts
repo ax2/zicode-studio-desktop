@@ -26,10 +26,10 @@ export const SETTINGS_TABS: SettingsTabDef[] = [
   { key: "configuration", label: "Configuration" },
   { key: "remote-access", label: "Remote access" },
   { key: "chat", label: "Agent Inbox" },
-  { key: "articles", label: "Article Publishing" },
+
 ];
 
-const VALID_TAB_KEYS = new Set<string>(SETTINGS_TABS.map((tab) => tab.key));
+const VALID_TAB_KEYS = new Set<string>([...SETTINGS_TABS.map((tab) => tab.key), "articles"]);
 
 export function normalizeSettingsTabKey(rawTabKey: unknown): SettingsTabKey {
   const raw = typeof rawTabKey === "string" ? rawTabKey : "general";

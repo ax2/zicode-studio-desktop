@@ -22,11 +22,12 @@ const EMPTY: ArticlesConfig = {
   },
 };
 
-export function ArticlesConfigTab({ getSceneId }: { getSceneId: () => string }) {
+export function ArticlesConfigTab({ sceneId, siteRoot }: { sceneId: string; siteRoot: string }) {
   const [config, setConfig] = useState<ArticlesConfig>(EMPTY);
   const [appSecret, setAppSecret] = useState("");
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [disabled, setDisabled] = useState(false);
 
@@ -36,8 +37,9 @@ export function ArticlesConfigTab({ getSceneId }: { getSceneId: () => string }) 
     setBusy(true);
     setError("");
     try {
-      const loaded = await gateway.getConfig({ sceneId: getSceneId(), workspaceId: "" });
+      const loaded = await gateway.getConfig({ sceneId, workspaceId: "", siteRoot });
       setConfig(loaded);
+      setLoaded(true);
       setDisabled(false);
     } catch (err) {
       const message = friendlyPluginError(err instanceof Error ? err : new Error(String(err)));
@@ -59,7 +61,7 @@ export function ArticlesConfigTab({ getSceneId }: { getSceneId: () => string }) 
     setError("");
     try {
       await gateway.saveConfig(
-        { sceneId: getSceneId(), workspaceId: "" },
+        { sceneId, workspaceId: "", siteRoot },
         {
           wechat: {
             appId: config.wechat.appId,
@@ -224,7 +226,7 @@ export function ArticlesConfigTab({ getSceneId }: { getSceneId: () => string }) 
       <button
         type="button"
         className="ui-button ui-button--primary"
-        disabled={busy}
+        disabled={busy || !loaded}
         aria-busy={busy}
         onClick={() => void save()}
       >
@@ -233,7 +235,7 @@ export function ArticlesConfigTab({ getSceneId }: { getSceneId: () => string }) 
       <button
         type="button"
         className="ui-button ui-button--ghost"
-        disabled={busy || !config.blog.host}
+        disabled={busy || !loaded || !config.blog.host}
         onClick={() => void save(true)}
       >
         {t("Reset host key")}

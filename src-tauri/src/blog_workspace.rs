@@ -26,6 +26,10 @@ use tauri_plugin_dialog::DialogExt;
 
 static OPERATIONS: Mutex<()> = Mutex::new(());
 
+pub(crate) fn selected_publishing_site() -> Result<Option<PathBuf>, String> {
+    selection(&crate::app_paths::data_root()?.join("blog-workspace.json"))
+}
+
 fn selection(file: &Path) -> Result<Option<PathBuf>, String> {
     match fs::read(file) {
         Ok(bytes) => serde_json::from_slice::<PathBuf>(&bytes)

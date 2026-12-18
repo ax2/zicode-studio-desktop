@@ -15,6 +15,8 @@ export default {
   "Publish to blog": "发布到博客",
   "Published {count} files to blog": "已发布 {count} 个文件到博客",
   "Sync from source": "从源目录同步",
+  "Publishing profile": "发布配置",
+  "Articles library": "文章创作资料库",
   "Publishing settings": "发布设置",
   "Article slug is required.": "需要填写文章 slug。",
   "Article saved": "文章已保存",
