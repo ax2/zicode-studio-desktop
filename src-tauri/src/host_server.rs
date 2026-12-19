@@ -40,6 +40,7 @@ mod git_stage;
 mod clipboard_routes;
 mod habit_routes;
 mod http_access;
+mod loopback;
 #[cfg(test)]
 mod imagetools_output_tests;
 mod imagetools_routes;
@@ -380,31 +381,9 @@ impl HostServer {
                 }
             }
         }
-        // Prefer a stable, high, rarely-used loopback port. The desktop Host
-        // exposes workspace and runtime control endpoints, so it must never be
-        // reachable from the LAN unless a future authenticated LAN gateway is
-        // enabled explicitly.
-        const PREFERRED_PORT_BASE: u16 = 57620;
-        // Tests use OS-assigned ports; production keeps stable loopback origins.
-        const PREFERRED_PORT_COUNT: u16 = 32;
-        let mut listener = None;
-        if !cfg!(test) {
-            for offset in 0..PREFERRED_PORT_COUNT {
-                let candidate = PREFERRED_PORT_BASE + offset;
-                if let Ok(bound) =
-                    tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, candidate)).await
-                {
-                    listener = Some(bound);
-                    break;
-                }
-            }
-        }
-        let listener = match listener {
-            Some(listener) => listener,
-            None => tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-                .await
-                .map_err(|error| format!("Cannot bind ZiCode Studio Desktop Host: {error}"))?,
-        };
+        let listener = loopback::bind(!cfg!(test))
+            .await
+            .map_err(|error| format!("Cannot bind ZiCode Studio Desktop Host: {error}"))?;
         let address = listener
             .local_addr()
             .map_err(|error| format!("Cannot read ZiCode Studio Desktop Host address: {error}"))?;
