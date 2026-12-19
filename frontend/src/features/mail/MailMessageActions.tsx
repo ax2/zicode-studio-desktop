@@ -44,7 +44,9 @@ export function useMailMessageSelection<T extends MailId>(scope: string, visible
     ids,
     scope,
     confirmingTrash,
-    clear: () => setState({ scope, ids: [] }),
+    clear: (completed?: T[]) => setState(current => current.scope !== scope ? current : {
+      scope, ids: completed ? current.ids.filter(id => !completed.includes(id)) : [],
+    }),
     checkbox: (id: T) => ({
       checked: ids.includes(id),
       disabled: !ids.includes(id) && ids.length >= MAX_SELECTION,

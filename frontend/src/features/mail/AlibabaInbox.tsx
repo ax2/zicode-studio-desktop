@@ -463,7 +463,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
       receipt => {
         if (action.kind !== "read" || !uids.every(uid => receipt.completed.includes(uid))) return false;
         applyReadState(target.uidValidity, uids, !action.read);
-        managementSelection.clear();
+        managementSelection.clear(uids);
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
         return true;
       },

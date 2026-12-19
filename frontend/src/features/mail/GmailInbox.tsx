@@ -585,7 +585,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       receipt => {
         if (action.kind !== "read" || !ids.every(key => receipt.completed.includes(key))) return false;
         applyReadState(ids, !action.read);
-        managementSelection.clear();
+        managementSelection.clear(ids);
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
         return true;
       },
