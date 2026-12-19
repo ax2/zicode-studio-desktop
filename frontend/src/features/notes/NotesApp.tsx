@@ -359,6 +359,13 @@ function NotebookActions({ store, notebook }: { store: NotesStore; notebook: Not
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
+  // A container query may hide the focused button as the sidebar changes width.
+  function retainRowFocus(event: React.FocusEvent<HTMLElement>) {
+    const more = trigger.current;
+    if (event.relatedTarget || !more || event.target.getClientRects().length) return;
+    const fallback = more.getClientRects().length ? more : more.closest("summary");
+    if (fallback?.getClientRects().length) fallback.focus({ preventScroll: true });
+  }
   function dismiss(event: React.KeyboardEvent) {
     if (!open || event.key !== "Escape" || !trigger.current?.getClientRects().length) return;
     event.preventDefault();
@@ -371,7 +378,7 @@ function NotebookActions({ store, notebook }: { store: NotesStore; notebook: Not
       <button
         type="button" ref={trigger} className="notes-icon-action notes-notebook-more"
         aria-label={t("Notebook actions")} title={t("Notebook actions")}
-        aria-expanded={open} aria-controls={id} onKeyDown={dismiss}
+        aria-expanded={open} aria-controls={id} onKeyDown={dismiss} onBlur={retainRowFocus}
         onClick={event => {
           event.preventDefault();
           event.stopPropagation();
@@ -382,7 +389,7 @@ function NotebookActions({ store, notebook }: { store: NotesStore; notebook: Not
       </button>
       {/* biome-ignore lint/a11y/useSemanticElements: group of notebook buttons inside a summary */}
       <span id={id} className="notes-notebook-actions" role="group" aria-label={t("Notebook actions")}
-        data-expanded={open || undefined} onKeyDown={dismiss}>
+        data-expanded={open || undefined} onKeyDown={dismiss} onBlur={retainRowFocus}>
         <IconAction
           label={t("New note in this notebook")}
           icon={ICONS.plus}
