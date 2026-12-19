@@ -1470,3 +1470,56 @@ it.each(["gmail", "alibaba"] as const)("keeps %s cached previews above the body 
   await screen.findByText("Attachment saved.");
   expect(operations()).toEqual([{...selected, preview: true, requestId: expect.any(String)}, selected]);
 });
+
+it.each(["gmail", "alibaba"])("serializes read changes for a reopened %s result across reconnect", async provider => {
+  setLocale("en");
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  try {
+    const items = [firstHit, secondHit].map(hit => ({ ...hit, provider, unread: true, epoch: provider === "gmail" ? null : 71 }));
+    const accounts = items.map(({ account: id, address }) => ({ id, address, provider }));
+    const local = vi.fn().mockResolvedValue({ items, more: false });
+    const writes: unknown[] = [];
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const remote = vi.fn(async (request: Record<string, unknown>) => {
+      if (request.kind === "cachedBody") return { plainText: "Saved", text: "Saved" };
+      if (request.kind === "status") return { connected: true, modify: true };
+      if (request.kind === "credentialStatus") return { enabled: true, configured: true };
+      if (request.kind !== "modifyMessages" && request.kind !== "setRead") return [];
+      writes.push(request.accountId);
+      if (writes.length === 1) await pending;
+      return { completed: [provider === "gmail" ? "42" : 42], incomplete: [], unknown: [] };
+    });
+    render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={accounts} current="a"
+      invoke={local as Invoke} gmail={remote as Invoke} alibaba={remote as Invoke} />);
+    fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "fixture" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const open = async (name: RegExp) => {
+      fireEvent.click(await screen.findByRole("button", { name }));
+      return screen.findByRole("button", { name: "Mark as read" });
+    };
+    fireEvent.click(await open(/First fixture/));
+    await waitFor(() => expect(writes).toEqual(["a"]));
+    online.mockReturnValue(false);
+    fireEvent(window, new Event("offline"));
+    const other = await open(/Second fixture/);
+    fireEvent.click(other);
+    expect(writes).toEqual(["a"]);
+    online.mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    fireEvent.click(other);
+    await screen.findByRole("button", { name: "Mark as unread" });
+    const reopened = await open(/First fixture/);
+    await act(async () => fireEvent.click(reopened));
+    expect(writes).toEqual(["a", "b"]);
+    expect(reopened.getAttribute("aria-busy")).toBe("true");
+    await act(async () => finish());
+    expect(screen.getAllByText("Read")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Mark as unread" }));
+    await waitFor(() => expect(screen.getAllByText("Unread")).toHaveLength(2));
+    expect(writes).toEqual(["a", "b", "a"]);
+  } finally {
+    online.mockRestore();
+  }
+});
