@@ -101,6 +101,40 @@ it("returns focus after a different mailbox loads and the settings button is ena
   expect(document.activeElement).toBe(settings);
 });
 
+it.each(["inactive", "toolbar"] as const)("keeps focus outside mail on a late account authorization response (%s)", async mode => {
+  const mail = fixture();
+  mail.connected.delete("ali-a");
+  let release!: () => void;
+  const invoke: Invoke = async <T,>(request: Record<string, unknown>) => {
+    if (request.kind === "drafts" && request.account === "ali-a") {
+      await new Promise<void>(resolve => { release = resolve; });
+    }
+    return mail.props.invoke<T>(request);
+  };
+  const shell = (active: boolean) => <>
+    <button type="button">Shell action</button>
+    <Mail {...mail.props} invoke={invoke} workspaceActive={active} />
+  </>;
+  const view = render(shell(true));
+  await manage();
+  const authorize = await accountRow(alibaba).findByRole("button", { name: "Restore mail authorization" });
+  authorize.focus();
+  fireEvent.click(authorize);
+  await waitFor(() => expect(release).toBeTypeOf("function"));
+  expect(screen.getByRole("button", { name: "Back to mail" }).matches(":disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "Settings" }).matches(":disabled")).toBe(true);
+  view.rerender(shell(mode !== "inactive"));
+  const external = screen.getByRole("button", { name: "Shell action" });
+  external.focus();
+  await act(async () => release());
+  await screen.findByLabelText("Client password");
+  expect(document.activeElement).toBe(external);
+  if (mode === "inactive") expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+  view.rerender(shell(true));
+  expect(screen.getAllByRole("button", { name: "Settings" })).toHaveLength(1);
+  expect(document.activeElement).toBe(external);
+});
+
 beforeEach(() => setLocale("en"));
 afterEach(() => {
   cleanup();

@@ -72,12 +72,11 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const lock=useRef(true);
   const source = useRef<MailSource | null>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
-  const restoreSettingsFocus = useRef(false);
+  const settingsReturn = useRef<"settings" | "authorization" | null>(null);
   const settingsHeading = useRef<HTMLHeadingElement>(null);
   const settingsId = useId();
   const accountSettingsId = useId();
   const mailBody = useRef<HTMLDivElement>(null);
-  const [focusAuthorization, setFocusAuthorization] = useState("");
   const [connectionRevisions, setConnectionRevisions] = useState(() => new Map<string, number>());
   const [accountFeedback, setAccountFeedback] = useState<{ id: string; message: string; error: boolean } | null>(null);
   const composeBody=useRef<HTMLTextAreaElement>(null);
@@ -188,7 +187,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     setAlibabaAuthorizations(new Map());
     setGmailAuthorizations(new Map());
     setConnectionRevisions(new Map());
-    setFocusAuthorization("");
+    settingsReturn.current = null;
     setAccountFeedback(null);
     setMailActivity(null);
     focusReply.current = undefined;
@@ -221,16 +220,17 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }, [invoke]);
   useLayoutEffect(() => {
     if (workspaceActive && view !== "mail") settingsHeading.current?.focus({ preventScroll: true });
-    if (restoreSettingsFocus.current && workspaceActive && view === "mail") {
-      settingsButton.current?.focus({ preventScroll: true });
-    }
-    restoreSettingsFocus.current = false;
+    const target = settingsReturn.current;
+    settingsReturn.current = null;
+    if (!target || !workspaceActive || view !== "mail") return;
+    const button = settingsButton.current;
+    const doc = button?.ownerDocument;
+    // Switching accounts can finish after the user has moved to a different shell control.
+    if (!doc || (doc.activeElement !== doc.body && doc.activeElement !== button)) return;
+    if (target === "authorization") {
+      mailBody.current?.querySelector<HTMLElement>("[data-mail-authorization]")?.focus();
+    } else button.focus({ preventScroll: true });
   }, [view, workspaceActive]);
-  useLayoutEffect(() => {
-    if (view !== "mail" || !focusAuthorization || account !== focusAuthorization) return;
-    mailBody.current?.querySelector<HTMLElement>("[data-mail-authorization]")?.focus();
-    setFocusAuthorization("");
-  }, [account, focusAuthorization, view]);
   useEffect(()=>{
     if(!dirty)return;
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=""};
@@ -330,14 +330,14 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     }).catch(() => { /* Account removal will recheck draft counts, even offline. */ });
   }
   function closeMailSettings() {
-    restoreSettingsFocus.current = true;
+    settingsReturn.current = "settings";
     setView("mail");
   }
   function openManagedMailbox(id: string, authorization = false) {
     const open = () => {
       closeMailSettings();
       openInbox();
-      if (authorization) setFocusAuthorization(id);
+      if (authorization) settingsReturn.current = "authorization";
     };
     if (id === account) {
       open();
