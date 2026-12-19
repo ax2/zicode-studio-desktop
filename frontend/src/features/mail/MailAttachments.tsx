@@ -1,7 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 import { useMailAttachmentBatch } from "./MailAttachmentBatch";
+
+export const MailPreviewActive = createContext(true);
 
 export type Attachment = { id: number; name: string; size: number; selection?: string };
 export type MessageRef = {accountId: string; id: string} | {accountId: string; folder?:string; uidValidity: number; uid: number};
@@ -63,6 +65,13 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
       context.current.canDownload !== canDownload || context.current.stale !== stale) {
     context.current = {items, messageKey, canDownload, stale};
   }
+  const previewActive = useContext(MailPreviewActive);
+  useEffect(() => {
+    if (previewActive) return;
+    pending.current?.();
+    pending.current = null;
+    setPreview(null);
+  }, [previewActive]);
   const ownerContext = context.current;
   useEffect(() => () => {
     if (context.current === ownerContext) context.current = {...ownerContext};
@@ -74,7 +83,7 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
   if (!invoke || !items?.length) return null;
   const visiblePreview = preview?.context === context.current ? preview : null;
   async function openPreview(item: Attachment) {
-    if (!invoke || !canDownload || stale || !item.selection) return;
+    if (!previewActive || !invoke || !canDownload || stale || !item.selection) return;
     const owner = context.current;
     pending.current?.();
     const request = ++previewSequence.current;
