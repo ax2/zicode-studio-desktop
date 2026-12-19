@@ -22,7 +22,7 @@ export function NoteTransferActions({ store }: { store: NotesStore }) {
       </details>
       {action(t("Export note as Markdown"), state.downloadNote, !note)}
       <details>
-        <summary>{t("Back up notebooks")}</summary>
+        <summary>{t("Backup and restore")}</summary>
         <label>{t("Backup scope")}{" "}
           <select className="ui-input" value={all || !book ? "all" : "current"} disabled={busy}
             onChange={event => setAll(event.target.value === "all")}>
@@ -31,8 +31,8 @@ export function NoteTransferActions({ store }: { store: NotesStore }) {
           </select>
         </label>
         {action(t("Save backup"), all || !book ? state.exportAllBackup : state.exportBackup)}
+        {action(t("Restore notes from backup"), state.importBackup)}
       </details>
-      {action(t("Restore notes from backup"), state.importBackup)}
       {busy ? <p role="status">{t("Notes import or export in progress…")}</p> : null}
     </div>
   );

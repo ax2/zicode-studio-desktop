@@ -1,7 +1,8 @@
 export default {
   "Import notes": "导入笔记",
   "Export note as Markdown": "导出当前笔记为 Markdown",
-  "Back up notebooks": "备份笔记本",
+  "Backup and restore": "备份与恢复",
+  "Restore {count} notebook(s) as independent copies? Existing notebooks will not be overwritten.": "将 {count} 个笔记本恢复为独立副本？不会覆盖现有笔记本。",
   "Backup scope": "备份范围",
   "All notebooks": "全部笔记本",
   "Save backup": "保存备份",

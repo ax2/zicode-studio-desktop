@@ -2358,10 +2358,42 @@ describe("notes store", () => {
     expect(order).toEqual(["save", "export"]);
   });
 
+  it("keeps restore in the backup group, independent of the export scope, and cancels without writes", async () => {
+    const gateway = gatewayStub();
+    const confirmRestore = vi.fn(() => false);
+    const store = createNotesStore({
+      gateway, confirmRestore,
+      getTarget: () => ({ sceneId: "programming", workspaceId: "ws-1" }),
+      notify: vi.fn(),
+      chooseFile: async () => ({
+        name: "spoofed-name.json", size: 128,
+        text: async () => JSON.stringify({ notebooks: [{}, {}] }),
+      }) as File,
+    });
+    await store.getState().load();
+    store.setState({ selectedNotebookId: "book-1" });
+    const view = render(<NotesNav store={store} />);
+    fireEvent.click(view.getByText(t("Data management")));
+    const summary = view.getByText(t("Backup and restore"));
+    fireEvent.click(summary);
+    const group = within(summary.closest("details")!);
+    expect(group.getByText(t("Save backup"))).toBeTruthy();
+    fireEvent.change(group.getByRole("combobox"), { target: { value: "current" } });
+    expect((group.getByRole("combobox") as HTMLSelectElement).value).toBe("current");
+    fireEvent.click(group.getByText(t("Restore notes from backup")));
+    await waitFor(() => expect(confirmRestore).toHaveBeenCalledWith(
+      t("Restore {count} notebook(s) as independent copies? Existing notebooks will not be overwritten.").replace("{count}", "2"),
+    ));
+    expect(store.getState().transferBusy).toBe(false);
+    expect(gateway.importAllBackup).not.toHaveBeenCalled();
+    expect(gateway.importBackup).not.toHaveBeenCalled();
+  });
+
   it("imports a readable backup through the file picker", async () => {
     const importBackup = vi.fn(async () => ({ notebook: { id: "book-1", title: "Imported" } }));
     const store = createNotesStore({
       gateway: gatewayStub({ importBackup }),
+      confirmRestore: () => true,
       getTarget: () => ({ sceneId: "programming", workspaceId: "ws-1" }),
       notify: vi.fn(),
       chooseFile: vi.fn(
@@ -2385,6 +2417,7 @@ describe("notes store", () => {
     const importBackup = vi.fn(async () => ({ notebook: { id: "book-1", title: "Imported" } }));
     const store = createNotesStore({
       gateway: gatewayStub({ importBackup }),
+      confirmRestore: () => true,
       getTarget: () => ({ sceneId: "programming", workspaceId: "ws-1" }),
       notify: vi.fn(),
       chooseFile: vi.fn(
@@ -2549,6 +2582,7 @@ describe("notes store", () => {
     }));
     const store = createNotesStore({
       gateway: gatewayStub({ importAllBackup }),
+      confirmRestore: () => true,
       getTarget: () => ({ sceneId: "programming", workspaceId: "ws-1" }),
       notify: vi.fn(),
       chooseFile: vi.fn(
