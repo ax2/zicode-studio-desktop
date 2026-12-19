@@ -23,18 +23,21 @@ it("keeps the native caption drag region outside the reserved slot and every win
   expect(styles).toMatch(/\.window-controls-slot\s*\{[^}]*flex:\s*0 0 calc\(var\(--control-height-sm\) \* 3\)/);
   expect(styles).not.toMatch(/window-control[^{}]*\{[^}]*display:\s*none/);
   expect(styles).not.toContain('data-keyboard-expanded');
+  expect(styles).toMatch(/\.window-drag-handle\s*\{[^}]*-webkit-app-region:\s*drag;/);
+  expect(styles).toMatch(/\.browser-tabs, \.notes-editor-toolbar\s*\)\s*\{[^}]*-webkit-app-region:\s*drag;/);
+  expect(styles).toMatch(/#page-header-actions \*\s*\{[^}]*-webkit-app-region:\s*no-drag;/);
 });
 it("keeps drag gestures out of tool buttons and tab content", () => {
   const h = setup(); h.invoke.mockClear();
-  const press = (selector, button = 0) => document.querySelector(selector).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button, detail: 1 }));
-  press('.existing');
-  press('[role="tab"] span');
-  press('.browser-tab-strip', 2);
+  const press = (selector, button = 0) => document.querySelector(selector).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button, detail: 1 }));
+  expect(press('.existing')).toBe(true);
+  expect(press('[role="tab"] span')).toBe(true);
+  expect(press('.browser-tab-strip', 2)).toBe(true);
   expect(h.invoke).not.toHaveBeenCalled();
   expect(document.querySelector('#page-header-actions').previousElementSibling.matches('.window-drag-handle')).toBe(true);
-  press('.session-header');
-  press('.window-drag-handle');
-  press('.browser-tab-strip');
+  expect(press('.session-header')).toBe(false);
+  expect(press('.window-drag-handle')).toBe(false);
+  expect(press('.browser-tab-strip')).toBe(false);
   expect(h.invoke.mock.calls).toEqual([
     ['desktop_window_control', { action: 'drag' }],
     ['desktop_window_control', { action: 'drag' }],

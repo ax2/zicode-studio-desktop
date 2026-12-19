@@ -14,7 +14,17 @@
   cursor: grab;
   touch-action: none;
   pointer-events: auto;
-  -webkit-app-region: no-drag;
+  -webkit-app-region: drag;
+}
+/* WebView2 can hit-test caption whitespace before a short gesture ends.
+   Keep tabs, toolbar groups and every interactive child in the client area. */
+.session-header #page-header-actions * { -webkit-app-region: no-drag; }
+.session-header #page-header-actions,
+.session-header #page-header-actions :is(
+  .page-header-content, .mail-workspace-actions,
+  .browser-tab-strip, .browser-tabs-frame, .browser-tabs, .notes-editor-toolbar
+) {
+  -webkit-app-region: drag;
 }
 .window-drag-handle::before {
   content: "";
