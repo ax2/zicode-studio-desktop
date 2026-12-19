@@ -20,6 +20,9 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts
+      - name: Verify non-administrator launch and independent Job cleanup
+        shell: pwsh
+        run: ./scripts/test-windows-notes-isolation.ps1
       - name: Verify isolated baseline ownership without building a candidate
         shell: pwsh
         env:

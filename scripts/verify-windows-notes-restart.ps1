@@ -108,7 +108,7 @@ try {
       Remove-Item -LiteralPath $portFile -ErrorAction Stop
     }
     if ((Get-FileHash -LiteralPath $candidate.Executable).Hash -ine $candidate.ExecutableSha256) { throw 'Candidate changed before startup' }
-    [StudioNotesCandidateProcess]::Start($candidate.Executable, $profile, $candidate.Directory, $desktopName, $launchEnvironment)
+    [StudioNotesCandidateProcess]::StartNotes($candidate.Executable, $profile, $candidate.Directory, $desktopName, $launchEnvironment)
   } -WaitForHost {
     param($run, $candidate, $record)
     Wait-NotesCandidateEndpoints $run $candidate $desktop $profile $client $record

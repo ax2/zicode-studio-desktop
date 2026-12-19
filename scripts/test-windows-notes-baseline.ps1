@@ -38,7 +38,7 @@ try {
   if ($desktop -eq [IntPtr]::Zero) { throw 'Could not create the private desktop' }
   $client = New-NotesLoopbackClient
   $profile = Join-Path $root 'profile'
-  $run = [StudioNotesCandidateProcess]::Start($package.executable, $profile,
+  $run = [StudioNotesCandidateProcess]::StartNotes($package.executable, $profile,
     (Split-Path $package.executable), $name, (Get-NotesCandidateEnvironment $root))
   $null = Wait-NotesCandidateEndpoints $run $package $desktop $profile $client $record
   $record.status = 'verified'
