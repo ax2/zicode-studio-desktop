@@ -193,6 +193,37 @@ export function createConfigStore(options: ConfigStoreOptions) {
   const invoke = options.invoke;
   const confirmImpl = options.confirmImpl ?? ((message: string) => globalThis.confirm(message));
   let sceneGeneration = 0;
+  let editorRequest: { discovery: boolean } | undefined;
+
+  // A new editor supersedes a read-only discovery, including a pending
+  // credential-status lookup. A catalog sync that writes models is separate.
+  function beginEditor(discovery = false) {
+    const previous = editorRequest;
+    const request = { discovery };
+    editorRequest = request;
+    if (previous?.discovery) store.setState({ syncingChannel: null });
+    return request;
+  }
+
+  function channelForm(sceneId: string, channel: ProviderChannel | null, keyPrefix: string | null): ChannelEditorForm {
+    return {
+      sceneId,
+      originalProvider: channel?.provider || "",
+      provider: channel?.provider || "",
+      displayName: channel?.displayName || "",
+      baseUrl: channel?.baseUrl || "",
+      api: channel?.api || "openai-completions",
+      authHeader: channel?.authHeader !== false,
+      apiKey: "",
+      modelsText: (channel?.models || [])
+        .map((model) => model?.id)
+        .filter(Boolean)
+        .join("\n"),
+      modelDetailsJson: channelModelDetailsJson(channel?.models || []),
+      keyPrefix,
+      expectedRevision: channel?.revision || "",
+    };
+  }
 
   function activeSceneId(): string {
     const sceneId = options.getTarget?.()?.sceneId;
@@ -277,6 +308,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
           : "programming";
       if (sceneId === getState().sceneId) return;
       sceneGeneration += 1;
+      editorRequest = undefined;
       set({
         sceneId,
         sceneName: sceneNameFor(sceneId),
@@ -660,12 +692,14 @@ export function createConfigStore(options: ConfigStoreOptions) {
       }
       const scene = activeSceneId();
       const generation = sceneGeneration;
+      const request = channel.catalogSync === "openai" ? beginEditor(true) : undefined;
+      const current = () => isCurrentScene(scene, generation) && (!request || editorRequest === request);
       set({ syncingChannel: channel.provider || null, channelError: null });
       try {
         const response = channel.catalogSync === "qveris"
           ? await call("sync_qveris_models", {}, { timeoutMs: 30_000 })
           : await call("discover_provider_models", { provider: channel.provider }, { timeoutMs: 30_000 });
-        if (!isCurrentScene(scene, generation)) return;
+        if (!current()) return;
         if (!response?.ok) throw new Error(response?.error || t("Failed to refresh model catalog."));
         if (channel.catalogSync === "qveris") {
           await refreshEverything();
@@ -686,9 +720,10 @@ export function createConfigStore(options: ConfigStoreOptions) {
         ) {
           throw new Error(t("Model catalog returned an invalid result."));
         }
-        await getState().openChannelEditor({ ...snapshot, configured: channel.configured });
-        const editor = getState().channelEditor;
-        if (!isCurrentScene(scene, generation) || !editor || editor.originalProvider !== channel.provider) return;
+        const keyPrefix = channel.configured && channel.provider
+          ? await sceneCredentialPrefix(scene, channel.provider) : null;
+        if (!current()) return;
+        const editor = channelForm(scene, snapshot, keyPrefix);
         const existing = editor.modelsText.split(/\r?\n/).filter(Boolean);
         const additions = found.filter((id) => !existing.includes(id));
         set({
@@ -697,12 +732,16 @@ export function createConfigStore(options: ConfigStoreOptions) {
             modelsText: [...existing, ...additions].join("\n"),
             expectedRevision: revision,
           },
+          channelEditorError: null,
           channelEditorNotice: t("Found {count} model IDs. Review and save the channel.").replace("{count}", String(found.length)),
         });
       } catch (reason) {
-        if (isCurrentScene(scene, generation)) set({ channelError: localizeError(reason, t("Failed to refresh model catalog.")) });
+        if (current()) set({ channelError: localizeError(reason, t("Failed to refresh model catalog.")) });
       } finally {
-        if (isCurrentScene(scene, generation)) set({ syncingChannel: null });
+        if (current()) {
+          if (request) editorRequest = undefined;
+          set({ syncingChannel: null });
+        }
       }
     },
 
@@ -714,6 +753,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
         set({ channelError: t("This channel ID uses a custom endpoint or protocol. Edit it in custom channels.") });
         return;
       }
+      beginEditor();
       const preset = modelChannelPresets[provider];
       set({
         channelEditor: {
@@ -741,29 +781,16 @@ export function createConfigStore(options: ConfigStoreOptions) {
       if (getState().channelSaving) return;
       const sceneId = activeSceneId();
       const generation = sceneGeneration;
+      const request = beginEditor();
+      const previous = getState().channelEditor;
       let keyPrefix: string | null = null;
       if (channel?.configured && channel.provider) {
         keyPrefix = await sceneCredentialPrefix(sceneId, channel.provider);
       }
-      if (!isCurrentScene(sceneId, generation)) return;
+      if (!isCurrentScene(sceneId, generation) || editorRequest !== request ||
+          getState().channelEditor !== previous || getState().channelSaving) return;
       set({
-        channelEditor: {
-          sceneId,
-          originalProvider: channel?.provider || "",
-          provider: channel?.provider || "",
-          displayName: channel?.displayName || "",
-          baseUrl: channel?.baseUrl || "",
-          api: channel?.api || "openai-completions",
-          authHeader: channel?.authHeader !== false,
-          apiKey: "",
-          modelsText: (channel?.models || [])
-            .map((model) => model?.id)
-            .filter(Boolean)
-            .join("\n"),
-          modelDetailsJson: channelModelDetailsJson(channel?.models || []),
-          keyPrefix,
-          expectedRevision: channel?.revision || "",
-        },
+        channelEditor: channelForm(sceneId, channel, keyPrefix),
         channelSaving: false,
         channelEditorError: null,
         channelEditorNotice: null,
@@ -777,6 +804,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
         set({ channelError: t("Channel revision is unavailable. Refresh or update the desktop runtime before copying.") });
         return;
       }
+      beginEditor();
       set({
         channelEditor: {
           sceneId: activeSceneId(),
@@ -801,6 +829,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
     },
 
     closeChannelEditor() {
+      beginEditor();
       set({ channelEditor: null, channelSaving: false, channelEditorError: null, channelEditorNotice: null });
     },
 
