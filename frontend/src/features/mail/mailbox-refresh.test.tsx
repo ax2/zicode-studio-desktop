@@ -313,7 +313,7 @@ it("pauses when the Studio mail application is left mounted in another workspace
   }
 });
 
-it.each(["gmail", "alibaba"])("keeps the %s page boundary reachable after new mail shifts a loaded list", async provider => {
+it.each(["gmail", "alibaba"])("keeps the %s page boundary, reader and only continuously visible selections across refreshes", async provider => {
   vi.useFakeTimers();
   setLocale("en");
   const navigation = document.body.appendChild(document.createElement("aside"));
@@ -321,20 +321,25 @@ it.each(["gmail", "alibaba"])("keeps the %s page boundary reachable after new ma
   const local = async (r: Record<string, unknown>) => r.kind === "accounts"
     ? [{ id: "fixture", provider, address: "fixture@example.test" }] : [];
   let newest = 40;
+  let read35 = false;
+  const message = (uid: number) => ({
+    id: String(uid), uid, unread: uid !== 35 || !read35, subject: `Message #${uid}.`, from: "Sender", sender: "Sender", snippet: "", date: "",
+  });
   const page = (start: number) => {
-    const rows = Array.from({ length: 20 }, (_, index) => {
-      const uid = start - index;
-      return { id: String(uid), uid, subject: `Message #${uid}.`, from: "Sender", sender: "Sender", snippet: "", date: "" };
-    });
+    const rows = Array.from({ length: 20 }, (_, index) => message(start - index));
     return gmail ? { items: rows, nextCursor: start > 20 ? String(start - 20) : null }
       : { uidValidity: 1, messages: rows, next: start > 20 ? { uidValidity: 1, before: start - 19 } : null };
   };
   const remote = async (r: Record<string, unknown>) => {
     switch (r.kind) {
-      case "status": return { connected: true, read: true };
+      case "status": return { connected: true, read: true, modify: true };
       case "credentialStatus": return { enabled: true, configured: true };
       case "cachedLabels": case "cachedFolders": return [];
       case "cachedPage": return page(40);
+      case "cachedBody": {
+        const row = message(Number(r.id ?? r.uid));
+        return { ...row, summary: row, plainText: "Reading #15", text: "Reading #15" };
+      }
       case "list": case "sync":
         return page(!r.cursor ? newest : gmail ? Number(r.cursor) : (r.cursor as { before: number }).before - 1);
       default: throw Error("Unexpected request");
@@ -347,11 +352,27 @@ it.each(["gmail", "alibaba"])("keeps the %s page boundary reachable after new ma
     await advance(1_000);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Load older messages" })));
     expect(screen.getByText("Message #1.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Unread only" }));
+    const checkbox = (uid: number) => screen.getByRole("checkbox", { name: `Select message: Message #${uid}.` });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Message #15\./ })));
+    expect(screen.getByText("Reading #15")).toBeTruthy();
+    fireEvent.click(checkbox(35));
+    fireEvent.click(checkbox(15));
+    read35 = true;
     newest = 41;
     await advance(300_000);
     expect(screen.getByText("Message #41.")).toBeTruthy();
     expect(screen.queryByText("Message #21.")).toBeTruthy();
     expect(screen.getByText("Message #1.")).toBeTruthy();
+
+    expect(screen.queryByText("Message #35.")).toBeNull();
+    expect(checkbox(15)).toHaveProperty("checked", true);
+    read35 = false;
+    await advance(300_000);
+    expect(screen.getByText("Reading #15")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Message #15\./ }).getAttribute("aria-pressed")).toBe("true");
+    expect(checkbox(15)).toHaveProperty("checked", true);
+    expect(checkbox(35)).toHaveProperty("checked", false);
 
     newest = 100;
     await advance(300_000);

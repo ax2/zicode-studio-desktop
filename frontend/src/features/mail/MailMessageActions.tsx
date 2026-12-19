@@ -38,8 +38,9 @@ export function mailManagementError(error: unknown, describe: (reason: unknown) 
 export function useMailMessageSelection<T extends MailId>(scope: string, visible: T[]) {
   const confirmingTrash = useRef(false);
   const [state, setState] = useState<{ scope: string; ids: T[] }>({ scope, ids: [] });
-  if (scope !== state.scope) setState({ scope, ids: [] });
   const ids = scope === state.scope ? state.ids.filter(id => visible.includes(id)) : [];
+  // A message filtered out by a refresh must not rejoin a later batch without a new selection.
+  if (scope !== state.scope || ids.length !== state.ids.length) setState({ scope, ids });
   return {
     ids,
     scope,
