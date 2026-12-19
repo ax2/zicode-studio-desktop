@@ -1,4 +1,4 @@
-import { createContext, useContext, useSyncExternalStore, type Ref } from "react";
+import { createContext, useContext, useEffect, useRef, useSyncExternalStore, type Ref } from "react";
 import { t } from "../../shared/i18n";
 import { MailActionIcon } from "./MailActionIcon";
 
@@ -25,9 +25,25 @@ export function MailListActions({ name, refresh, refreshing, cached, refreshRef 
 }) {
   const search = useContext(MailSearchSurface);
   const online = useSyncExternalStore(observeConnection, () => navigator.onLine);
+  // A refresh can disable the entire inbox fieldset, including the search toggle.
+  const focusedAction = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    const button = focusedAction.current;
+    if (!button || button.matches(":disabled")) return;
+    const doc = button.ownerDocument;
+    if (doc.activeElement === button) return;
+    focusedAction.current = null;
+    if (button.isConnected && doc.activeElement === doc.body && !button.closest("[hidden]")) {
+      button.focus({ preventScroll: true });
+    }
+  });
   const refreshLabel = t(online ? "Refresh from server" : "Refresh saved messages");
   const searchLabel = t(search?.active ? "Close mail search" : "Search");
-  return <div className="ui-toolbar mail-list-actions">
+  return <div className="ui-toolbar mail-list-actions" onFocus={event => {
+    if (event.target instanceof HTMLButtonElement) focusedAction.current = event.target;
+  }} onBlur={event => {
+    if (event.relatedTarget || !event.target.matches(":disabled")) focusedAction.current = null;
+  }}>
     <h3 translate="no">{name}</h3>
     {search && <button className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost" type="button"
       aria-label={searchLabel} title={searchLabel} aria-expanded={search.active} onClick={search.toggle}>
