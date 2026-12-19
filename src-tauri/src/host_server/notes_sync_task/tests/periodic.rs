@@ -1,0 +1,125 @@
+use super::*;
+use crate::notes_sync_settings::{
+    schedule::{change, Change, Mode},
+    ScheduledFixture,
+};
+
+const PROFILE: &str = "periodic-fixture";
+const SCENE: &str = "programming";
+
+#[tokio::test]
+#[ignore = "explicit Windows acceptance with temporary scoped credentials and loopback WebDAV"]
+async fn periodic_windows_host_resumes_and_transfers_after_restart() {
+    let server = Server::start().await;
+    let (root, host, workspace) = fixture().await;
+    let config = ScheduledFixture::new(&root, &workspace, &server);
+    let manual = || Request::Start {
+        workspace_id: workspace.clone(),
+        scene_id: SCENE.into(),
+        confirmed: true,
+        revision: config.revision.clone(),
+    };
+    let tick = || Request::Tick {
+        workspace_id: workspace.clone(),
+        scene_id: SCENE.into(),
+    };
+    let policy = |host: &HostServer, mode, expected_generation| {
+        change(
+            &root,
+            Some(PROFILE),
+            &workspace,
+            SCENE,
+            Change {
+                revision: config.revision.clone(),
+                expected_generation,
+                mode,
+                interval_minutes: 15,
+                confirmed: mode == Mode::Enabled,
+            },
+            host.can_enable_notes_schedule(&workspace, SCENE, &config.revision)
+                .unwrap(),
+        )
+    };
+
+    assert!(policy(&host, Mode::Enabled, None).is_err());
+    assert!(!invoke(&host, &root, tick(), PROFILE).await.unwrap().running);
+    assert_eq!(server.request_count(), 0);
+    assert!(
+        invoke(&host, &root, manual(), PROFILE)
+            .await
+            .unwrap()
+            .running
+    );
+    assert_eq!(completed(&host, &workspace).await.state, "synced");
+    let grant = policy(&host, Mode::Enabled, None).unwrap();
+    host.stop_and_wait().await.unwrap();
+
+    let host = open_host(&root, &workspace).await;
+    let before = server.request_count();
+    assert!(!invoke(&host, &root, tick(), PROFILE).await.unwrap().running);
+    assert_eq!(server.request_count(), before);
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("{}/v2/notes/notebooks", host.origin()))
+        .json(&json!({"workspaceId":workspace,"sceneId":SCENE,"title":"After restart"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    host.state
+        .notes_sync_timers
+        .expire_for_test(&grant.generation);
+    assert!(
+        !invoke(&host, &root, tick(), "other-profile")
+            .await
+            .unwrap()
+            .running
+    );
+    assert_eq!(server.request_count(), before);
+    let observed = Arc::new(tokio::sync::Notify::new());
+    server.hold_index_read(observed.clone());
+    let receipt = invoke(&host, &root, tick(), PROFILE).await.unwrap();
+    assert!(receipt.running);
+    tokio::time::timeout(Duration::from_secs(5), observed.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        invoke(&host, &root, tick(), PROFILE).await.unwrap().run_id,
+        receipt.run_id
+    );
+    assert_eq!(
+        invoke(&host, &root, manual(), PROFILE)
+            .await
+            .err()
+            .as_deref(),
+        Some("notes_sync_task_busy")
+    );
+    server.release_index_read();
+    assert_eq!(completed(&host, &workspace).await.state, "synced");
+    assert!(server.index().unwrap().starts_with(b"ZNS1"));
+    assert!(!server.object_put_paths().is_empty());
+    let count = server.request_count();
+    let paused = policy(&host, Mode::Paused, Some(grant.generation.clone())).unwrap();
+    host.state
+        .notes_sync_timers
+        .expire_for_test(&grant.generation);
+    assert!(!invoke(&host, &root, tick(), PROFILE).await.unwrap().running);
+    policy(&host, Mode::Off, Some(paused.generation)).unwrap();
+    assert!(!invoke(&host, &root, tick(), PROFILE).await.unwrap().running);
+    assert_eq!(server.request_count(), count);
+    drop(config);
+    dispose(root, host).await;
+}
+
+async fn invoke(
+    host: &HostServer,
+    root: &std::path::Path,
+    request: Request,
+    profile: &str,
+) -> Result<Status, String> {
+    host.notes_sync_task(request, root.to_owned(), Some(profile.into()), true, |_| {})
+        .await
+}

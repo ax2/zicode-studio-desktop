@@ -9,12 +9,17 @@ async fn fixture() -> (PathBuf, HostServer, String) {
         .join("../.cache/task-scratch/notes-sync-entry")
         .join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(root.join("public")).unwrap();
+    let workspace = uuid::Uuid::new_v4().to_string();
+    let host = open_host(&root, &workspace).await;
+    (root, host, workspace)
+}
+
+async fn open_host(root: &std::path::Path, workspace: &str) -> HostServer {
     let metadata = MetadataStore::open(&root.join("metadata.sqlite3")).unwrap();
     let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(metadata)))));
-    let workspace = uuid::Uuid::new_v4().to_string();
     let system = root.join("system");
     std::fs::create_dir_all(&system).unwrap();
-    let roots = HashMap::from([(workspace.clone(), system.clone())]);
+    let roots = HashMap::from([(workspace.to_owned(), system.clone())]);
     let host = HostServer::start_with_mode(
         root.join("public"),
         NativePiManager::new(8),
@@ -29,8 +34,12 @@ async fn fixture() -> (PathBuf, HostServer, String) {
         .unwrap()
         .with_workspace_registry(host.state.data.workspace_roots(), system);
     *host.state.notes.lock().unwrap() = storage;
-    (root, host, workspace)
+    host
 }
+
+#[cfg(windows)]
+mod periodic;
+
 async fn completed(host: &HostServer, workspace: &str) -> Status {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {

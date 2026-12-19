@@ -9,6 +9,14 @@ use std::{
 pub(crate) struct Timers(Mutex<HashMap<String, Instant>>);
 
 impl Timers {
+    #[cfg(all(test, windows))]
+    pub(crate) fn expire_for_test(&self, generation: &str) {
+        let mut deadlines = self.0.lock().unwrap();
+        *deadlines
+            .get_mut(generation)
+            .expect("first tick registered a deadline") = Instant::now();
+    }
+
     // The persisted random generation is unique to each consent. On restart or
     // consent change wait a full interval. Never replay missed ticks on wake.
     pub(crate) fn due(&self, generation: &str, minutes: u16, now: Instant) -> Result<bool, String> {

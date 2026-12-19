@@ -9,6 +9,8 @@ mod storage;
 mod tests;
 #[cfg(test)]
 pub(crate) use tests::save_fixture;
+#[cfg(all(test, windows))]
+pub(crate) use tests::ScheduledFixture;
 
 use crate::notes_sync::SyncKey;
 pub(crate) use command::notes_sync_settings;
@@ -124,8 +126,12 @@ fn configuration_key(workspace: &str, test_name: Option<&str>) -> Result<String>
 fn validate_connection(connection: &Connection) -> Result<()> {
     let url =
         reqwest::Url::parse(&connection.endpoint).map_err(|_| "notes_sync_invalid_endpoint")?;
+    // Match the WebDAV transport's loopback-only unit test server. Desktop
+    // builds, including debug builds and named profiles, always require HTTPS.
+    let test_loopback = cfg!(test) && url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1") && url.port().is_some() && url.path() == "/dav/";
     if connection.endpoint.len() > 2048
-        || url.scheme() != "https"
+        || (url.scheme() != "https" && !test_loopback)
         || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
