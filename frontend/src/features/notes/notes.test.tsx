@@ -4226,6 +4226,37 @@ describe("notes React components", () => {
 });
 
 describe("sync changes to open notes", () => {
+  it("checks native deadlines on return and reconnect without overlapping or replaying missed pulses", async () => {
+    const target = { workspaceId: "resume", sceneId: "programming" };
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    let finish!: () => void;
+    const invoke = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }))
+      .mockResolvedValue({ running: false });
+    const changed = () => document.dispatchEvent(new Event("visibilitychange"));
+    const reconnect = () => window.dispatchEvent(new Event("online"));
+    const app = setupNotesApp({ gateway: gatewayStub({}), getTarget: () => target, invoke });
+    try {
+      changed();
+      expect(invoke).not.toHaveBeenCalled();
+      visibility.mockReturnValue("visible");
+      changed();
+      reconnect();
+      expect(invoke).toHaveBeenCalledOnce();
+      expect(invoke).toHaveBeenCalledWith("notes_sync_task", { request: { kind: "tick", ...target } });
+      finish();
+      await Promise.resolve();
+      reconnect();
+      expect(invoke).toHaveBeenCalledTimes(2);
+    } finally {
+      app?.destroy();
+      visibility.mockRestore();
+    }
+    await Promise.resolve();
+    changed();
+    reconnect();
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
   it("pulses only the active scope, drops stale replies and stops on disposal", async () => {
     vi.useFakeTimers();
     let target = { workspaceId: "ws-1", sceneId: "programming" };
