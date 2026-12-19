@@ -4,6 +4,15 @@ import { noteFrontmatter, parseTags, safeFileName } from "./notesLogic";
 import type { NotesGatewayLike, NotesState } from "./notesStore";
 import type { NotesOperationScope } from "./operation-scope";
 
+// Check the envelope before asking for consent. The host validates the full payload.
+function isNotebookExport(value: unknown) {
+  if (!value || typeof value !== "object") return false;
+  const book = value as Record<string, unknown>;
+  return book.schemaVersion === 1 && typeof book.exportedAt === "string" &&
+    !!book.notebook && typeof book.notebook === "object" && !Array.isArray(book.notebook) &&
+    Array.isArray(book.notes) && Array.isArray(book.attachments);
+}
+
 export function createNoteTransfers({
   get,
   set,
@@ -69,8 +78,12 @@ export function createNoteTransfers({
     if (!backup || typeof backup !== "object" || Array.isArray(backup))
       throw new SyntaxError("backup must be a JSON object");
     if (!scope.isCurrent()) return;
-    const all = expectAll || Array.isArray(backup.notebooks);
-    const count = Array.isArray(backup.notebooks) ? backup.notebooks.length : 1;
+    const all = expectAll || "notebooks" in backup;
+    const books: unknown[] = all ? backup.notebooks : [backup];
+    if (backup.schemaVersion !== 1 || !Array.isArray(books) || !books.length ||
+        (all && "notebook" in backup) || !books.every(isNotebookExport))
+      throw new Error(t("Select a supported ZiCode Notes backup with at least one notebook."));
+    const count = books.length;
     const message = t("Restore {count} notebook(s) as independent copies? Existing notebooks will not be overwritten.").replace("{count}", String(count));
     if (!(await confirmRestore(message)) || !(await saved(scope))) return;
     const editor = editorFingerprint(get());
