@@ -75,10 +75,15 @@ function Wait-NotesCandidateEndpoints($Run, $Candidate, [IntPtr]$Desktop, [strin
       $observed.debugPortFile = $observed.debugPortFile -or (Test-Path -LiteralPath $portFile -PathType Leaf)
       if ($origin -and $windows.Count) {
         $debugger = Find-InstalledWebViewDebugger $Profile -Observation $ownership -OwnsProcess {
-          param([uint32]$ProcessId)
-          $owned = $Run.OwnsProcess($ProcessId)
-          if (!$owned) { $ownership.jobMembership = $Run.DescribeProcessJob($ProcessId) }
-          $owned
+          param([uint32]$ProcessId, [uint32]$ParentProcessId)
+          # Parentage is diagnostic only. Never accept a listener outside the Job.
+          $member = $Run.OwnsProcess($ProcessId)
+          if (!$member) {
+            $ownership.jobMembership = $Run.DescribeProcessJob($ProcessId)
+            $ownership.candidateInJob = $Run.OwnsProcess($Run.Id)
+            $ownership.listenerParentIsCandidate = $ParentProcessId -eq $Run.Id
+          }
+          $member
         }
         $observed.debugger = $observed.debugger -or [bool]$debugger
         if ($debugger) {

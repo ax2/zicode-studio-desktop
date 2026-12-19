@@ -104,7 +104,7 @@ function Find-InstalledWebViewDebugger(
       throw 'Studio WebView debugger belongs to a different profile'
     }
     if ($OwnsProcess) {
-      if (!(& $OwnsProcess $processId)) {
+      if (!(& $OwnsProcess $processId $owner.ParentProcessId)) {
         if ($Observation) { $Observation.state = 'listener-outside-candidate-job' }
         throw 'The Studio WebView debugger listener is outside the owned candidate Job'
       }

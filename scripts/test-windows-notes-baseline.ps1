@@ -1,0 +1,59 @@
+#Requires -Version 7.4
+# Diagnose startup on a disposable runner. This never certifies a migration or candidate.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
+    $env:STUDIO_RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GH_TOKEN -or $env:GITHUB_TOKEN) {
+  throw 'Baseline diagnostics require a disposable hosted Windows runner without repository tokens'
+}
+
+. "$PSScriptRoot/windows-notes-restart-platform.ps1"
+# Use the exact same baseline pins and NSIS payload checks as the migration workflow.
+$source = [Management.Automation.Language.Parser]::ParseFile(
+  "$PSScriptRoot/verify-windows-candidate-notes.ps1", [ref]$parseTokens, [ref]$parseErrors)
+if ($parseErrors.Count) { throw 'Cannot parse the Notes candidate verifier' }
+foreach ($helper in 'Get-NotesBaseline','Get-OrdinaryNotesPackageFile','Expand-NotesCandidate') {
+  $definition = $source.Find({ param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $helper
+  }, $false)
+  if (!$definition) { throw "Missing baseline helper: $helper" }
+  . ([scriptblock]::Create($definition.Extent.Text))
+}
+
+$baseline = Get-NotesBaseline '0.8.0'
+$root = [IO.Directory]::CreateTempSubdirectory('studio-notes-restart-').FullName
+$installer = Join-Path $root 'baseline.exe'
+$desktop = [IntPtr]::Zero
+$client = $null
+$run = $null
+$record = [ordered]@{ version=$baseline.version; status='failed' }
+try {
+  curl.exe --fail --silent --show-error --retry 2 --max-time 300 --location --proto '=https' --proto-redir '=https' --output $installer $baseline.url
+  if ($LASTEXITCODE -or (Get-OrdinaryNotesPackageFile $installer).Length -ne $baseline.bytes -or
+      (Get-FileHash $installer).Hash -ine $baseline.sha256) { throw 'Baseline installer mismatch' }
+  $package = Expand-NotesCandidate (Get-Command 7z.exe -CommandType Application).Source $installer (Join-Path $root 'runtime')
+  if ($package.executableSha256 -cne $baseline.executableSha256) { throw 'Baseline executable mismatch' }
+  $name = 'StudioNotes-' + [guid]::NewGuid().ToString('N')
+  $desktop = [Issue64Gui]::CreateDesktop($name,[IntPtr]::Zero,[IntPtr]::Zero,0,0x1ff,[IntPtr]::Zero)
+  if ($desktop -eq [IntPtr]::Zero) { throw 'Could not create the private desktop' }
+  $client = New-NotesLoopbackClient
+  $profile = Join-Path $root 'profile'
+  $run = [StudioNotesCandidateProcess]::Start($package.executable, $profile,
+    (Split-Path $package.executable), $name, (Get-NotesCandidateEnvironment $root))
+  $null = Wait-NotesCandidateEndpoints $run $package $desktop $profile $client $record
+  $record.status = 'verified'
+} finally {
+  if ($client) { $client.Dispose() }
+  try {
+    if ($run) {
+      $record.ownedProcessesRemaining = $run.Stop($desktop)
+      if ($record.ownedProcessesRemaining) { throw 'Baseline Job did not stop' }
+    }
+  } finally {
+    if ($run) { $run.Dispose() }
+    if ($desktop -ne [IntPtr]::Zero) { $record.privateDesktopClosed = [Issue64Gui]::CloseDesktop($desktop) }
+    $record | ConvertTo-Json -Depth 5
+  }
+  Remove-NotesCandidateFiles $root
+  if ($desktop -ne [IntPtr]::Zero -and !$record.privateDesktopClosed) { throw 'Private desktop did not close' }
+}

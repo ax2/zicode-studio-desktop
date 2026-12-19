@@ -177,6 +177,9 @@ function Get-NetTCPConnection {
   $script:reads++
   if ($script:test -ceq 'owned' -and $script:reads -gt 1) { throw 'Debugger queried a second listener sample' }
   if ($script:test -ceq 'empty-then-owned' -and $script:reads -eq 1) { return }
+  if ($script:test -ceq 'seed-outside-job') {
+    return [pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=1003}
+  }
   [pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=1001}
   if ($script:test -ceq 'foreign-job') {
     [pscustomobject]@{LocalAddress='::1';OwningProcess=1002}
@@ -190,17 +193,20 @@ function Get-CimInstance {
   if ($ClassName -cne 'Win32_Process') { throw 'Unexpected process query' }
   if ($script:test -ceq 'missing-process-then-owned' -and $script:reads -eq 1) { return }
   $profilePath=if ($script:test -ceq 'foreign-profile') {'C:/different/profile'} else {$webview}
-  [pscustomobject]@{Name='msedgewebview2.exe';CommandLine="--user-data-dir=$profilePath"}
+  $parent = if ($Filter -ceq "ProcessId=1002") { 999 } else { $PID }
+  [pscustomobject]@{Name='msedgewebview2.exe';ParentProcessId=$parent;CommandLine="--user-data-dir=$profilePath"}
 }
 $run=[pscustomobject]@{Handle=[IntPtr]::Zero;Id=$PID}
-$run | Add-Member -MemberType ScriptMethod -Name OwnsProcess -Value { param([uint32]$ProcessId) $ProcessId -eq 1001 }
+$run | Add-Member -MemberType ScriptMethod -Name OwnsProcess -Value { param([uint32]$ProcessId) $ProcessId -in 1001,$PID }
 $run | Add-Member -MemberType ScriptMethod -Name DescribeProcessJob -Value {
-  param([uint32]$ProcessId) 'open-process-failed:5;job-list:member'
+  param([uint32]$ProcessId)
+  if ($ProcessId -eq 1003) { return 'not-member:0;job-list:not-member' }
+  'open-process-failed:5;job-list:member'
 }
 $candidate=@{Executable='candidate'}
 $client=[Net.Http.HttpClient]::new()
 try {
-  $results=@(foreach ($script:test in 'owned','empty-then-owned','missing-process-then-owned','foreign-job','foreign-profile','non-loopback') {
+  $results=@(foreach ($script:test in 'owned','empty-then-owned','missing-process-then-owned','foreign-job','seed-outside-job','foreign-profile','non-loopback') {
     $script:reads=0
     $record=[ordered]@{}
     $debugger=$null
@@ -222,7 +228,11 @@ try {
       { case: "missing-process-then-owned", reads: 2, debugger: "http://127.0.0.1:12345/", error: null,
         ownership: { state: "verified", listenerCount: 1, ownedListenerCount: 1 } },
       { case: "foreign-job", reads: 1, debugger: null, error: expect.stringMatching(/outside the owned candidate Job/),
-        ownership: { state: "listener-outside-candidate-job", listenerCount: 2, ownedListenerCount: 1, jobMembership: "open-process-failed:5;job-list:member" } },
+        ownership: { state: "listener-outside-candidate-job", listenerCount: 2, ownedListenerCount: 1, jobMembership: "open-process-failed:5;job-list:member",
+          candidateInJob: true, listenerParentIsCandidate: false } },
+      { case: "seed-outside-job", reads: 1, debugger: null, error: expect.stringMatching(/outside the owned candidate Job/),
+        ownership: { state: "listener-outside-candidate-job", listenerCount: 1, ownedListenerCount: 0, jobMembership: "not-member:0;job-list:not-member",
+          candidateInJob: true, listenerParentIsCandidate: true } },
       { case: "foreign-profile", reads: 1, debugger: null, error: expect.stringMatching(/different profile/),
         ownership: { state: "different-webview-profile", listenerCount: 1, ownedListenerCount: 0 } },
       { case: "non-loopback", reads: 1, debugger: null, error: expect.stringMatching(/not loopback-only/),
