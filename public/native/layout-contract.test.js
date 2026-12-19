@@ -434,6 +434,7 @@ describe("desktop three-region layout contract", () => {
     expect(layout).toMatch(/\.notes-notebook-summary\s*\{[^}]*container:\s*notebook-heading\s*\/\s*inline-size/);
     const actions = layout.match(/@container notebook-heading [^{]+\{\s*\.notes-notebook-actions\s*\{([^}]*)\}/)?.[1];
     expect(actions).toMatch(/grid-column:\s*1\s*\/\s*-1;/);
+    expect(layout).toMatch(/\.notes-notebook-actions:not\(\[data-expanded\]\)\s*\{\s*display: none;/);
     expect(actions).toMatch(/flex-wrap:\s*wrap;/);
   });
 

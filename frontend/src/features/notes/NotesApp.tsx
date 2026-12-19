@@ -356,44 +356,69 @@ function NotebookBranch({
 }
 
 function NotebookActions({ store, notebook }: { store: NotesStore; notebook: Notebook }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  function dismiss(event: React.KeyboardEvent) {
+    if (!open || event.key !== "Escape" || !trigger.current?.getClientRects().length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(false);
+    trigger.current.focus();
+  }
   return (
-    // biome-ignore lint/a11y/useSemanticElements: ARIA group pattern preserved from the vanilla notebook actions
-    <span className="notes-notebook-actions" role="group" aria-label={t("Notebook actions")}>
-      <IconAction
-        label={t("New note in this notebook")}
-        icon={ICONS.plus}
-        className="notes-notebook-new-note"
-        onClick={() => void store.getState().newNote(notebook.id)}
-      />
-      <IconAction
-        label={t("New sub-notebook")}
-        icon={ICONS.folderPlus}
-        className="notes-notebook-new-sub"
-        onClick={() => void store.getState().startNewNotebook(notebook.id)}
-      />
-      <IconAction
-        label={t("Capture URL into this notebook")}
-        icon={ICONS.globe}
-        className="notes-notebook-capture"
-        onClick={() => void store.getState().startCapture(notebook.id)}
-      />
-      <IconAction
-        label={t("Edit notebook")}
-        icon={ICONS.pencil}
-        className="notes-notebook-edit"
-        onClick={() =>
-          store.getState().setEditingNotebook(
-            store.getState().editingNotebookId === notebook.id ? null : notebook.id,
-          )
-        }
-      />
-      <IconAction
-        label={t("Delete notebook")}
-        icon={ICONS.trash}
-        className="notes-notebook-delete"
-        onClick={() => void store.getState().deleteNotebook(notebook.id)}
-      />
-    </span>
+    <>
+      <button
+        type="button" ref={trigger} className="notes-icon-action notes-notebook-more"
+        aria-label={t("Notebook actions")} title={t("Notebook actions")}
+        aria-expanded={open} aria-controls={id} onKeyDown={dismiss}
+        onClick={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(value => !value);
+        }}
+      >
+        <Icon svg={ICONS.more} />
+      </button>
+      {/* biome-ignore lint/a11y/useSemanticElements: group of notebook buttons inside a summary */}
+      <span id={id} className="notes-notebook-actions" role="group" aria-label={t("Notebook actions")}
+        data-expanded={open || undefined} onKeyDown={dismiss}>
+        <IconAction
+          label={t("New note in this notebook")}
+          icon={ICONS.plus}
+          className="notes-notebook-new-note"
+          onClick={() => void store.getState().newNote(notebook.id)}
+        />
+        <IconAction
+          label={t("New sub-notebook")}
+          icon={ICONS.folderPlus}
+          className="notes-notebook-new-sub"
+          onClick={() => void store.getState().startNewNotebook(notebook.id)}
+        />
+        <IconAction
+          label={t("Capture URL into this notebook")}
+          icon={ICONS.globe}
+          className="notes-notebook-capture"
+          onClick={() => void store.getState().startCapture(notebook.id)}
+        />
+        <IconAction
+          label={t("Edit notebook")}
+          icon={ICONS.pencil}
+          className="notes-notebook-edit"
+          onClick={() =>
+            store.getState().setEditingNotebook(
+              store.getState().editingNotebookId === notebook.id ? null : notebook.id,
+            )
+          }
+        />
+        <IconAction
+          label={t("Delete notebook")}
+          icon={ICONS.trash}
+          className="notes-notebook-delete"
+          onClick={() => void store.getState().deleteNotebook(notebook.id)}
+        />
+      </span>
+    </>
   );
 }
 
