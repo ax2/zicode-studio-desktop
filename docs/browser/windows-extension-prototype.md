@@ -20,6 +20,27 @@ Windows 继续使用现有 WebView2 和独立的浏览器引擎适配器。Studi
 
 通过回执 SHA-256 为 `F4FE5003071EAA377921D7194FFEC5E153E0912A251D03BFDAACE4BCFF1CE61E`。首次探针因 x64 进程加载 x86 loader 而失败，随后换用相同 SDK 版本的 x64 loader。第二次探针发现初始有两个条目，最终用新增扩展 ID 和页面行为判断，避免把初始条目计入结果。
 
+## 存储、扩展页面和退出复测
+
+2026 年 12 月 19 日，用已安装的 WebView2 159.0.4402.55 和 .NET Framework SDK 1.0.2903.40 复测。运行[独立探针](../../scripts/probes/webview2-extension/run.ps1)需要 Windows x64、PowerShell 7 和已有的可信 SDK 目录。该目录下应有 `Microsoft.Web.WebView2.Core.dll` 和同版本的 `runtimes/win-x64/native/WebView2Loader.dll`。
+
+```powershell
+pwsh -NoProfile -File scripts/probes/webview2-extension/run.ps1 -Sdk $sdkDirectory
+```
+
+脚本只复制仓库自有夹具和指定 SDK 的运行库至全新的 `.cache/task-scratch/20/<GUID>`。四个隐藏宿主依次运行，各自等待 `BrowserProcessExited` 报告 `Normal` 后返回。每阶段有 30 秒看门狗，失败保留临时资料供检查，全程成功后清理本次临时目录。
+
+| 阶段 | 观察 | 宿主总耗时 |
+| --- | --- | --- |
+| A 首次安装 | 安装前合成页无标记。按 ID 列出新扩展，内容脚本首次读到空存储，再写入 `saved`。同源其他路径没有标记 | 8,991 ms |
+| 独立资料 B | 同一扩展 ID 首次读取仍为空。禁用后标记消失，重新启用读回 B 的值，移除后列表和页面均无该扩展 | 10,501 ms |
+| A 重启 | 保持启用，`chrome.storage.local` 读回 A 的值。再执行禁用、启用和移除 | 9,709 ms |
+| A 移除后重启 | 原扩展 ID 不在列表，匹配页面未出现标记 | 7,773 ms |
+
+宿主直接导航到自有 `popup.html`，页面读到内容脚本写入的值。`chrome.action.getTitle` 返回声明标题，`getPopup` 与 `chrome.runtime.getURL` 一致，`getManifest` 返回的权限列表仅含 `storage`。未验证原生工具栏弹出行为。一次在扩展页面停留时直接禁用后，下一次导航未完成预期跳转。探针改为先回到合成页再禁用，连续两轮四进程验证通过。实际管理入口应覆盖关闭活动扩展页的处理。
+
+各阶段回读 WebView2 消息和宿主对象开关均为关闭。夹具未申请 `nativeMessaging`，宿主没有注册原生消息、Studio Host 或 Pi。该结果仅覆盖独立探针，无法证明第三方扩展在生产宿主中的权限边界，也无法判断旧版 Studio 退出超时原因。普通 Studio 配置保持关闭扩展，管理入口由 [#1516](https://github.com/ax2/zicode-studio-desktop/issues/1516) 跟踪。
+
 ## 接入边界
 
 - Microsoft 的 Profile API 从本机解包目录添加扩展，按配置保留安装状态，也不复制源文件。改动目录内容可能使已安装扩展被移除。安装确认、目录保护和更新后的权限重审需要由 Studio 管理。扩展图标和弹窗需要产品提供入口。[WebView2 Profile7](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2profile7)
