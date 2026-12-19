@@ -1,5 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS mail_remote_image_preferences(
@@ -9,14 +9,18 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS mail_remote_image_pr
 const MAX_IMAGES: usize = 4;
 const MAX_IMAGE_BYTES: usize = 512 * 1024;
 
-fn enabled(db: &Connection, scope: &str, account: &str) -> Result<bool, String> {
+fn preference(db: &Connection, scope: &str, account: &str) -> Result<Option<bool>, String> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM mail_remote_image_preferences
-         WHERE scope=? AND account=? AND enabled=1)",
+        "SELECT enabled=1 FROM mail_remote_image_preferences WHERE scope=? AND account=?",
         params![scope, account],
         |row| row.get(0),
     )
+    .optional()
     .map_err(|_| "mail_storage".into())
+}
+
+fn enabled(db: &Connection, scope: &str, account: &str) -> Result<bool, String> {
+    Ok(preference(db, scope, account)? == Some(true))
 }
 
 pub(super) fn annotate_accounts(db: &Connection, scope: &str) -> Result<Value, String> {
@@ -27,8 +31,9 @@ pub(super) fn annotate_accounts(db: &Connection, scope: &str) -> Result<Value, S
     if let Some(accounts) = result.as_array_mut() {
         for row in accounts {
             if let Some(account) = row["id"].as_str() {
-                if enabled(db, scope, account)? {
-                    row["remoteImages"] = json!(true);
+                // An explicit block must never be mistaken for an undecided account.
+                if let Some(choice) = preference(db, scope, account)? {
+                    row["remoteImages"] = json!(choice);
                 }
             }
         }
@@ -87,6 +92,39 @@ pub(super) fn fetch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_list_preserves_undecided_allowed_and_blocked_after_reopening() {
+        use super::super::{operate, Request};
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("mail.sqlite3");
+        for provider in ["gmail", "alibaba"] {
+            let account = operate(
+                &path,
+                provider,
+                Request::Add {
+                    provider: provider.into(),
+                    address: "fixture@example.test".into(),
+                },
+            )
+            .unwrap();
+            let list = || operate(&path, provider, Request::Accounts).unwrap();
+            assert!(list()[0].get("remoteImages").is_none());
+            for choice in [false, true, false] {
+                operate(
+                    &path,
+                    provider,
+                    Request::SetRemoteImages {
+                        account: account["id"].as_str().unwrap().into(),
+                        enabled: choice,
+                    },
+                )
+                .unwrap();
+                assert_eq!(list()[0]["remoteImages"], json!(choice));
+            }
+        }
+    }
 
     #[test]
     fn permission_is_off_by_default_and_isolated_by_profile_and_account() {
