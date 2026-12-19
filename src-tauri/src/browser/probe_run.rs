@@ -5,6 +5,7 @@ mod engine;
 mod proxy_endpoint;
 #[path = "policy.rs"]
 mod policy;
+mod probe_extension;
 mod probe_messaging;
 mod probe_profiles;
 #[path = "windows_policy.rs"]
@@ -368,13 +369,18 @@ pub fn main() {
     let args: Vec<_> = std::env::args().collect();
     if args.len() != 4 {
         eprintln!(
-            "Usage: browser-engine-probe <owned-root> <numeric-loopback-origin> <first|second>"
+            "Usage: browser-engine-probe <owned-root> <numeric-loopback-origin> <first|second|extension>"
         );
         std::process::exit(2);
     }
     let root = PathBuf::from(&args[1]);
     let origin = args[2].clone();
     let phase = args[3].clone();
+    if phase == "extension" {
+        assert!(!std::env::vars_os().any(|(key, _)|
+            key.to_string_lossy().to_ascii_uppercase().starts_with("WEBVIEW2_")
+        ), "Unexpected WebView2 overrides");
+    }
     let expected_parent = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -393,7 +399,7 @@ pub fn main() {
         std::fs::read_to_string(root.join("owner.txt")).unwrap(),
         "browser-p0-native-acceptance"
     );
-    assert!(phase == "first" || phase == "second");
+    assert!(matches!(phase.as_str(), "first" | "second" | "extension"));
     policy::BrowserPolicy::isolated_probe(&origin).expect("Invalid isolated fixture origin");
     require(
         !policy::BrowserPolicy::public_web().permits(&origin),
@@ -417,7 +423,11 @@ pub fn main() {
             .build()?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                let result = run(&handle, root, origin, phase);
+                let result = if phase == "extension" {
+                    probe_extension::verify(&handle, &root, &origin)
+                } else {
+                    run(&handle, root, origin, phase)
+                };
                 // Match Studio shutdown even if an assertion left a controller open.
                 // WebView2 COM observers must be released while the UI loop is alive.
                 let shutdown = ui(&handle, |_| {

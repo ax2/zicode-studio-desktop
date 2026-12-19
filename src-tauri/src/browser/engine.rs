@@ -183,6 +183,8 @@ pub struct NativeBrowserEngine {
     views: HashMap<String, NativeView>,
     selected: std::cell::RefCell<Option<String>>,
     documents: HashMap<String, DocumentRevision>,
+    #[cfg(debug_assertions)]
+    pub(super) extension_probe: bool,
     context: WebContext,
     policy: BrowserPolicy,
     emit: Arc<dyn Fn(EngineEvent) + Send + Sync>,
@@ -207,6 +209,8 @@ impl NativeBrowserEngine {
             documents: HashMap::new(),
             // Chromium storage should receive a conventional Win32 path, not
             // Rust canonicalize's verbatim prefix (the owner check may use it).
+            #[cfg(debug_assertions)]
+            extension_probe: false,
             context: WebContext::new(Some(dunce::simplified(&profile).to_path_buf())),
             policy,
             emit,
@@ -325,6 +329,8 @@ impl NativeBrowserEngine {
         initial_bounds.position = LogicalPosition::new(0.0, 0.0).into();
         let environment = opener.as_ref().map(|source| self.view(source).map(WebViewExtWindows::environment)).transpose()?;
         let builder = WebViewBuilder::new_with_web_context(&mut self.context);
+        #[cfg(debug_assertions)]
+        let builder = builder.with_browser_extensions_enabled(self.extension_probe);
         let builder = match self.user_agent.as_deref() {
             Some(value) => builder.with_user_agent(value),
             None => builder,
