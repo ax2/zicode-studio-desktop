@@ -8,7 +8,7 @@ import {
   safeModelHealthError,
 } from "./model-health-response";
 import { fetchOpenAIModelIds } from "./openai-model-catalog";
-import { manualModelSuggestions, matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId } from "../contracts/model-channel-presets";
+import { manualModelSuggestions, matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId, supportsCatalogFallback, validManualModelId } from "../contracts/model-channel-presets";
 // Configuration data plane for the native ZiCode Studio Desktop Settings → Configuration tab.
 //
 // The legacy `embedded-server.ts` served these operations over its own HTTP/WS
@@ -1218,9 +1218,9 @@ export async function handlePicotConfig(
         if ((current ? channelRevision(current) : "") !== expectedRevision) {
           throw new Error("Model channel changed while syncing. Refresh and try again.");
         }
-        const manual = manualModelSuggestions(provider);
+        const manual = manualModelSuggestions(provider) || (supportsCatalogFallback(provider) && params.manual === true);
         const modelId = asString(params.modelId);
-        if (manual && (!modelId || modelId.length > 256 || /[\s\p{Cc}]/u.test(modelId))) {
+        if (manual && !validManualModelId(modelId)) {
           throw new Error("Enter a valid model ID for this channel.");
         }
         const found = manual ? [modelId] : await fetchOpenAIModelIds(preset.baseUrl, apiKey, globalThis.fetch,

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -232,6 +232,72 @@ it.each(["tencent-token-plan-studio", "zhipu-studio"] as const)(
     }
   },
 );
+
+it.each([
+  ["kimi-studio", 404], ["kimi-studio", 405], ["gemini-studio", 404], ["gemini-studio", 405],
+] as const)("lets the user explicitly enter a model for %s after HTTP %s", async (provider, status) => {
+  const invoke = vi.fn(async () => null);
+  const save = vi.fn(async (params: unknown) => (params as { manual?: boolean }).manual
+    ? { ok: true } : { ok: false, error: "Model catalog request failed (" + status + ")." });
+  const store = createConfigStore({ invoke, configGateway: {
+    call: async (op, params) => op === "configure_provider_preset" ? save(params) : { ok: true, data: { channels: [] } },
+  } });
+  try {
+    await store.getState().loadChannels();
+    render(<ConfigTab store={store} />);
+    fireEvent.click(screen.getByRole("button", { name: t("Set up {provider}").replace("{provider}", modelChannelPresets[provider].displayName) }));
+    const key = screen.getByLabelText<HTMLInputElement>(new RegExp(t("API key"), "i"));
+    const form = within(key.form!);
+    const button = (name: string) => form.getByRole("button", { name: t(name) });
+    const manual = () => button("Enter model ID manually");
+    fireEvent.change(key, { target: { value: "synthetic-only" } });
+    fireEvent.click(button("Save and load models"));
+    await screen.findByText(new RegExp(String(status)));
+    expect(invoke).not.toHaveBeenCalled();
+    fireEvent.click(manual());
+    const model = () => screen.getByLabelText<HTMLInputElement>(new RegExp(t("Enter a model ID")));
+    expect(document.activeElement).toBe(model());
+    expect(screen.getByText(t("Saving manually does not verify the key or model access."))).toBeTruthy();
+    fireEvent.change(model(), { target: { value: "bad id" } });
+    fireEvent.click(button("Save"));
+    expect(screen.getByText(t("Enter a valid model ID for this channel."))).toBeTruthy();
+    expect(save).toHaveBeenCalledTimes(1);
+    fireEvent.change(model(), { target: { value: "chosen/chat" } });
+    fireEvent.click(button("Back to catalog"));
+    fireEvent.click(button("Save and load models"));
+    await screen.findByText(new RegExp(String(status)));
+    expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
+    expect(invoke).not.toHaveBeenCalled();
+    fireEvent.click(manual());
+    expect(model().value).toBe("chosen/chat");
+    expect(key.value).toBe("synthetic-only");
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    expect(save).toHaveBeenLastCalledWith({ provider, manual: true, modelId: "chosen/chat", apiKey: "synthetic-only", expectedRevision: "" });
+  } finally {
+    cleanup();
+  }
+});
+
+it.each(["Model catalog request failed (401).", "Model catalog request failed (403).", "model_catalog_proxy_unreachable",
+  "Model catalog request failed.", "Model catalog request timed out."])("withdraws the manual option on retry after %s", async error => {
+  const invoke = vi.fn(async () => null);
+  let retry = false;
+  const store = createConfigStore({ invoke, configGateway: {
+    call: async op => op === "configure_provider_preset"
+      ? { ok: false, error: retry ? error : "Model catalog request failed (404)." } : { ok: true, data: { channels: [] } },
+  } });
+  await store.getState().loadChannels();
+  store.getState().openChannelPreset("kimi-studio");
+  store.getState().setChannelForm({ apiKey: "synthetic-only" });
+  await store.getState().saveChannel();
+  expect(store.getState().channelEditor?.catalogFallback).toBe("available");
+  retry = true;
+  await store.getState().saveChannel();
+  expect(store.getState().channelEditor?.catalogFallback).toBeUndefined();
+  expect(store.getState().channelEditor?.apiKey).toBe("synthetic-only");
+  expect(invoke).not.toHaveBeenCalled();
+});
 
 it("allows replacing an existing preset key and keeps distinct retry errors without writing credentials", async () => {
   const syntheticKey = "synthetic-rejected-key";

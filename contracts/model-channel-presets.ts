@@ -17,13 +17,21 @@ export function manualModelSuggestions(provider: string): readonly string[] | un
 
 export type ModelChannelPresetId = keyof typeof modelChannelPresets;
 
+export function supportsCatalogFallback(provider: ModelChannelPresetId): boolean {
+  return provider === "kimi-studio" || provider === "gemini-studio";
+}
+
+export function validManualModelId(id: string): boolean {
+  return id.length > 0 && id.length <= 256 && !/[\s\p{Cc}]/u.test(id);
+}
+
 export function matchesModelChannelPreset(
   id: ModelChannelPresetId,
   channel: { baseUrl?: unknown; api?: unknown; authHeader?: unknown },
 ): boolean {
   if (typeof channel.baseUrl !== "string" || channel.authHeader === false) return false;
   if (channel.api !== "openai-completions" && channel.api !== "openai-responses") return false;
-  if ((manualModelSuggestions(id) || id === "gemini-studio" || id === "kimi-studio") && channel.api !== modelChannelPresets[id].api) return false;
+  if ((manualModelSuggestions(id) || supportsCatalogFallback(id)) && channel.api !== modelChannelPresets[id].api) return false;
   const url = channel.baseUrl.replace(/\/+$/, "");
   const official = modelChannelPresets[id].baseUrl;
   return url === official || (id === "deepseek-studio" && url === `${official}/v1`);
