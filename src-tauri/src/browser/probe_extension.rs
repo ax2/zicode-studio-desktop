@@ -202,13 +202,27 @@ fn verify_peer(app: &AppHandle, dir: &Path, origin: &str, id: &str) -> Result<()
     result
 }
 
-pub fn verify(app: &AppHandle, root: &Path, origin: &str) -> Result<Value, String> {
-    let dir = root.join(uuid::Uuid::new_v4().to_string());
+fn browser_pid(app: &AppHandle) -> Result<u32, String> {
+    ui(app, |_| {
+        ENGINE.with(|slot| {
+            let slot = slot.borrow();
+            let native = slot.as_ref().ok_or("Missing engine")?.view(A)?.webview();
+            let mut pid = 0;
+            unsafe {
+                native
+                    .BrowserProcessId(&mut pid)
+                    .map_err(|e| e.to_string())?;
+            }
+            require(pid != 0, "Missing browser process")?;
+            Ok(pid)
+        })
+    })
+}
+
+pub fn verify(app: &AppHandle, root: &Path, origin: &str, phase: &str) -> Result<Value, String> {
+    let dir = root.join("extension-probe");
     let fixture = dir.join("fixture");
     let profile = dir.join("profile");
-    std::fs::create_dir(&dir)
-        .and_then(|_| std::fs::create_dir(&fixture))
-        .map_err(|e| e.to_string())?;
     let manifest = json!({"manifest_version":3,"name":"Studio native probe","version":"1.0","permissions":["storage"],
         "content_scripts":[{"matches":["http://127.0.0.1/a*"],"js":["sample.js"],"run_at":"document_end"}]});
     let script = format!(
@@ -221,9 +235,79 @@ pub fn verify(app: &AppHandle, root: &Path, origin: &str) -> Result<Value, Strin
     }})().catch(()=>document.documentElement.dataset.extensionProof="failed");"#,
         json!(origin)
     );
-    std::fs::write(fixture.join("manifest.json"), manifest.to_string())
-        .and_then(|_| std::fs::write(fixture.join("sample.js"), script))
+    let files = [
+        ("manifest.json", manifest.to_string()),
+        ("sample.js", script),
+    ];
+    if phase != "extension" {
+        for path in [&dir, &fixture, &profile] {
+            require(
+                path.canonicalize().as_ref().ok() == Some(path) && path.is_dir(),
+                "Unexpected profile or fixture directory",
+            )?;
+        }
+        for (name, expected) in files {
+            let path = fixture.join(name);
+            require(
+                path.canonicalize().as_ref().ok() == Some(&path)
+                    && std::fs::read_to_string(path).ok() == Some(expected),
+                "Fixture changed before restart",
+            )?;
+        }
+        let previous = if phase == "extension-resume" {
+            "extension"
+        } else {
+            "extension-resume"
+        };
+        let report: Value = serde_json::from_slice(
+            &std::fs::read(root.join(format!("report-{previous}.json")))
+                .map_err(|e| e.to_string())?,
+        )
         .map_err(|e| e.to_string())?;
+        require(
+            report["status"] == "passed" && report["phase"] == previous,
+            "Invalid prior extension report",
+        )?;
+        let id = report["id"].as_str().ok_or("Missing fixture identity")?;
+        require(
+            id.len() == 32 && id.bytes().all(|ch| (b'a'..=b'p').contains(&ch)),
+            "Invalid fixture identity",
+        )?;
+        open_profile(app, profile, origin)?;
+        let pid = browser_pid(app)?;
+        require(
+            report["browserPid"]
+                .as_u64()
+                .ok_or("Missing previous browser PID")?
+                != u64::from(pid),
+            "Previous browser still in use",
+        )?;
+        if phase == "extension-removed" {
+            change(app, id, Action::Absent)?;
+            check_page(app, origin, "a", "")?;
+            return Ok(
+                json!({"status":"passed","phase":phase,"browserPid":pid,"id":id,"absentAfterRestart":true}),
+            );
+        }
+        check_page(app, origin, "a", "")?;
+        change(app, id, Action::Enable)?;
+        check_page(app, origin, "b", "")?;
+        check_page(app, origin, "a", "saved")?;
+        change(app, id, Action::Remove)?;
+        change(app, id, Action::Absent)?;
+        check_page(app, origin, "b", "")?;
+        check_page(app, origin, "a", "")?;
+
+        return Ok(
+            json!({"status":"passed","phase":phase,"browserPid":pid,"id":id,"disabledAfterRestart":true,"removed":true,"storage":"saved"}),
+        );
+    }
+    std::fs::create_dir(&dir)
+        .and_then(|_| std::fs::create_dir(&fixture))
+        .map_err(|e| e.to_string())?;
+    for (name, contents) in files {
+        std::fs::write(fixture.join(name), contents).map_err(|e| e.to_string())?;
+    }
     open_profile(app, profile, origin)?;
     let id = request(app, move |profile, tx| unsafe {
         profile.AddBrowserExtension(
@@ -243,14 +327,8 @@ pub fn verify(app: &AppHandle, root: &Path, origin: &str) -> Result<Value, Strin
     verify_peer(app, &dir, origin, &id)?;
     change(app, &id, Action::Disable)?;
     check_page(app, origin, "a", "")?;
-    change(app, &id, Action::Enable)?;
-    check_page(app, origin, "b", "")?;
-    check_page(app, origin, "a", "saved")?;
-    change(app, &id, Action::Remove)?;
-    change(app, &id, Action::Absent)?;
-    check_page(app, origin, "b", "")?;
-    check_page(app, origin, "a", "")?;
+    let pid = browser_pid(app)?;
     Ok(
-        json!({"status":"passed","nativeBridgesDisabled":true,"peerIsolated":true,"matched":true,"storage":"saved","disabled":true,"removed":true,"nonMatching":true}),
+        json!({"status":"passed","phase":phase,"browserPid":pid,"id":id,"nativeBridgesDisabled":true,"peerIsolated":true,"matched":true,"disabled":true,"nonMatching":true}),
     )
 }
