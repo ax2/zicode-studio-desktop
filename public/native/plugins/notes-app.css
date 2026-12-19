@@ -276,9 +276,13 @@
 .notes-nav-section-actions { position: absolute; inset-block-start: 1px; inset-inline-end: var(--space-2); display: flex; align-items: center; height: var(--control-height-md); }
 .notes-nav-section-actions [aria-disabled="true"] { opacity: 0.55; cursor: default; }
 .notes-nav-section-actions [data-refresh-failed] { color: var(--danger); }
-.notes-shortcut-confirm { max-inline-size: min(26rem, 90vw); }
-.notes-shortcut-confirm .notes-shortcut-status { margin-inline: 0; }
-.notes-shortcut-confirm .ui-toolbar { flex-wrap: wrap; gap: var(--space-1); }
+.notes-shortcut-confirm {
+  max-inline-size: min(26rem, 90vw);
+  margin: auto;
+  background: var(--bg-solid);
+}
+.notes-shortcut-confirm .notes-shortcut-status { margin: 0 0 var(--space-3); color: var(--text-primary); }
+.notes-shortcut-confirm .ui-toolbar { flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 
 .notes-notebook-branch {
   position: relative;

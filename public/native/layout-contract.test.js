@@ -422,6 +422,12 @@ describe("desktop three-region layout contract", () => {
     );
   });
 
+  it("centers the note shortcut confirmation on an opaque surface above the sidebar", () => {
+    const rule = notesCss.match(/\.notes-shortcut-confirm\s*\{([^}]*)\}/)?.[1];
+    expect(rule).toMatch(/margin:\s*auto;/);
+    expect(rule).toMatch(/background:\s*var\(--bg-solid\);/);
+  });
+
   it("wraps long note source URLs instead of clipping them on narrow screens", () => {
     expect(notesCss).toMatch(
       /@media \(max-width: 768px\), \(max-height: 520px\) and \(pointer: coarse\)[\s\S]*?\.notes-source\s*\{[\s\S]*?white-space:\s*normal[\s\S]*?overflow-wrap:\s*anywhere/,
