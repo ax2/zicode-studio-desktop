@@ -106,11 +106,23 @@ export async function probeNotesRestart(phase, fixture) {
     const { primary, neighbor, revision, scope, attachmentId } = fixture;
     require(primary.sceneId === sceneId && primary.workspaceId === workspaceId, "The candidate opened a different Notes workspace");
     await activeNote(primary, title);
-    const recoveryHeading = await waitFor(() => [...document.querySelectorAll(".notes-main section article h3")].find(heading =>
+    // Recovery is nested inside the collapsible Data management section.
+    // Use the real disclosure controls so the probe also verifies user access.
+    const recovery = await waitFor(() => document.querySelector(".notes-nav .notes-nav-section section.ui-card > details"),
+      "The Notes recovery control was missing from the sidebar");
+    const sidebar = recovery.closest("#sidebar");
+    const collapsed = sidebar?.classList.contains("collapsed");
+    if (collapsed) document.querySelector("#sidebar-toggle")?.click();
+    const section = recovery.closest(".notes-nav-section");
+    for (const details of [section, recovery]) {
+      if (!details.open) details.querySelector(":scope > summary")?.click();
+      await waitFor(() => details.open, "The Notes recovery controls did not expand");
+    }
+    const recoveryHeading = await waitFor(() => [...recovery.querySelectorAll("article h3")].find(heading =>
       heading.textContent === title), "The full legacy draft was missing from the real Notes recovery list");
-    const details = recoveryHeading.closest("details");
-    if (details && !details.open) details.querySelector("summary")?.click();
+    recoveryHeading.scrollIntoView({ block: "nearest" });
     await waitFor(() => visible(recoveryHeading), "The recovered draft was not visible in the Notes recovery list");
+    if (collapsed) document.querySelector("#sidebar-toggle")?.click();
     const recovered = await waitFor(async () => {
       const result = await invoke("note_draft_storage", { request: { kind: "list", scope } });
       const draft = result.drafts.find(row => row.revision === revision);
