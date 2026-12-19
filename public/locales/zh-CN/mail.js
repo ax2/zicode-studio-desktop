@@ -2,7 +2,6 @@ export default {
   "Back to attachments": "返回附件",
   "Preview attachment": "预览附件",
   "Partial preview. Download the attachment to read all pages.": "仅预览部分页面，下载附件可查看全文。",
-  "Attachment preview": "附件预览",
   "Loading attachment preview…": "正在加载附件预览…",
   "Attachment exceeds the preview limit.": "附件超出预览大小限制。",
   "Preview unavailable for this format.": "此格式暂不支持预览。",
