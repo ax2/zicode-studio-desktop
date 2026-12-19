@@ -3,15 +3,24 @@ import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 import { messageForError } from "./messages";
 type Receipt = { repository: string; branch: string; commit: string; workflows: string[] };
-export function GitHubRelease({
-  site,
-  invoke,
-  disabled,
-}: {
+type Props = {
   site: string;
   invoke: Invoke;
   disabled: boolean;
-}) {
+  hasLocalChanges?: boolean;
+};
+
+export function GitHubRelease(props: Props) {
+  return (
+    <details className="blog-sync">
+      <summary>{t("Publish with GitHub Actions")}</summary>
+      {/* Keep the disclosure open, but discard receipts and in-flight results when editing or syncing. */}
+      <ReleaseReview key={JSON.stringify([props.site, props.disabled])} {...props} />
+    </details>
+  );
+}
+
+function ReleaseReview({ site, invoke, disabled, hasLocalChanges }: Props) {
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -29,8 +38,7 @@ export function GitHubRelease({
   }
   const base = receipt ? "https://github.com/" + receipt.repository : "";
   return (
-    <details className="blog-sync">
-      <summary>{t("Publish with GitHub Actions")}</summary>
+    <>
       <button
         type="button"
         className="ui-button"
@@ -41,13 +49,16 @@ export function GitHubRelease({
       </button>
       {error && <p role="alert">{error}</p>}
       {receipt && (
-        <section>
+        <section className="blog-release-review">
           <p>
             {receipt.repository} · {receipt.branch} ·{" "}
             <a target="_blank" rel="noreferrer" href={base + "/commit/" + receipt.commit}>
               {receipt.commit.slice(0, 12)}
             </a>
           </p>
+          {hasLocalChanges && (
+            <p role="status">{t("Local changes are not included in this commit. Review and push them before deploying updates.")}</p>
+          )}
           <a href={base + "/commit/" + receipt.commit + "/checks"} target="_blank" rel="noreferrer">
             {t("View GitHub runs for this commit")}
           </a>
@@ -77,6 +88,6 @@ export function GitHubRelease({
           )}
         </section>
       )}
-    </details>
+    </>
   );
 }

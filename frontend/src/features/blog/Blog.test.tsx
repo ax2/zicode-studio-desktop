@@ -1181,3 +1181,23 @@ it("opens the legacy publishing profile and switches sites without publishing or
     vi.unstubAllGlobals();
   }
 });
+
+it("distinguishes a verified GitHub commit from the blog edits still on disk", async () => {
+  setLocale("en");
+  const site: Site = { root: "C:/fixture/blog", framework: "astro", paths: ["draft.md"], changedPaths: ["draft.md"],
+    pendingPush: false, homepagePicks: false, gitAvailable: true };
+  const invoke = vi.fn(async request => {
+    if (request.action === "list") return site;
+    if (request.action === "releaseReview") return {
+      repository: "example/fixture", branch: "main", commit: "a".repeat(40), workflows: ["site.yml"],
+    };
+    throw Error("Unexpected action");
+  }) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  const summary = await view.findByText("Publish with GitHub Actions");
+  summary.closest("details")!.open = true;
+  fireEvent.click(view.getByRole("button", { name: "Verify pushed commit" }));
+  await view.findByText("site.yml");
+  expect(view.queryByText("Local changes are not included in this commit. Review and push them before deploying updates.")).toBeTruthy();
+  expect(vi.mocked(invoke).mock.calls.map(([request]) => request.action)).toEqual(["list", "releaseReview"]);
+});

@@ -278,7 +278,7 @@
     max-height: 30vh;
     flex-shrink: 0;
   }
-  .blog-layout:not(:has(.blog-editor)) aside:has(.blog-publication-history details[open]) {
+  .blog-layout:not(:has(.blog-editor)) aside:has(.blog-publication-history details[open], .blog-sync[open] .blog-release-review) {
     max-height: none;
     overflow: visible;
   }
@@ -295,6 +295,18 @@
   min-width: 0;
 }
 .blog-sync-recovery p { margin: 0; }
+.blog-release-review {
+  display: grid;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.blog-release-review > p,
+.blog-release-review > ul { margin: 0; }
+.blog-release-review > [role="status"] {
+  border-inline-start: 3px solid var(--warning);
+  padding-inline-start: var(--space-2);
+}
 .blog-sync fieldset { margin:.4rem 0; padding:0; border:0; min-width:0; }
 .blog-sync ul { padding-inline-start:1rem; overflow-wrap:anywhere; }
 .blog-sync li { margin-block:.25rem; }

@@ -594,7 +594,15 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
                 {root && site.gitAvailable && (
                   <ScheduledSync key={root} root={root} blocked={busy || dirty || !!edit} invoke={invoke} refresh={loadSite} notify={setStatus} />
                 )}
-                {root && site.gitAvailable && <GitHubRelease key={JSON.stringify([root,revision])} site={root} invoke={invoke} disabled={busy||dirty} />}
+                {root && site.gitAvailable && (
+                  <GitHubRelease
+                    key={JSON.stringify([root, revision])}
+                    site={root}
+                    invoke={invoke}
+                    disabled={busy || dirty}
+                    hasLocalChanges={site.changedPaths.length > 0}
+                  />
+                )}
                 <SyncArticles
                   key={JSON.stringify([root, revision, edit?.path])}
                   site={site}
