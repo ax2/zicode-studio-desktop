@@ -13,7 +13,7 @@ formatting buttons and can convert a selected CSV block into a table.
 
 ## Configure publishing
 
-Publishing settings opens the Article Publishing settings tab: the WeChat
+Publishing settings opens Article Publishing in Blog. Select Articles library to maintain the original publishing destination. The WeChat
 Official Account needs an App ID, App Secret, site URL and author; the blog
 server needs a host, username, password and remote directory. You can also
 set the Astro source directory to sync existing posts.

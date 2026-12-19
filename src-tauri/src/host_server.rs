@@ -1922,12 +1922,14 @@ async fn import_document_http(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ArticlesSceneQuery {
+    site_root: Option<String>,
     scene_id: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SaveArticlesConfigRequest {
+    site_root: Option<String>,
     scene_id: String,
     wechat: WechatConfigPatch,
     blog: BlogConfigPatch,
@@ -1990,13 +1992,27 @@ fn articles_system_root() -> Result<PathBuf, (StatusCode, Json<Value>)> {
         .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "system root unavailable"))
 }
 
+fn article_publishing_profile(
+    root: &std::path::Path,
+    site: Option<&str>,
+) -> Result<crate::articles_config::PublishingProfile, (StatusCode, Json<Value>)> {
+    crate::articles_config::PublishingProfile::resolve(root, site).map_err(|_| {
+        plugin_api_error(
+            StatusCode::CONFLICT,
+            "blog_site_changed",
+            "Selected blog site changed",
+        )
+    })
+}
+
 async fn get_articles_config_http(
     State(state): State<Arc<HostState>>,
     Query(query): Query<ArticlesSceneQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     ensure_articles_authorized(&state, &query.scene_id)?;
     let system_root = articles_system_root()?;
-    let config = crate::articles_config::load(&system_root).map_err(|error| {
+    let profile = article_publishing_profile(&system_root, query.site_root.as_deref())?;
+    let config = profile.load().map_err(|error| {
         plugin_api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "config_unavailable",
@@ -2012,7 +2028,8 @@ async fn save_articles_config_http(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     ensure_articles_authorized(&state, &request.scene_id)?;
     let system_root = articles_system_root()?;
-    let existing = crate::articles_config::load(&system_root).map_err(|error| {
+    let profile = article_publishing_profile(&system_root, request.site_root.as_deref())?;
+    let existing = profile.load().map_err(|error| {
         plugin_api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "config_unavailable",
@@ -2020,12 +2037,15 @@ async fn save_articles_config_http(
         )
     })?;
 
-    let app_secret = if request.wechat.app_secret.is_empty() {
+    let same_wechat = existing.wechat.app_id == request.wechat.app_id;
+    let same_server = existing.blog.host == request.blog.host;
+    let same_login = same_server && existing.blog.username == request.blog.username;
+    let app_secret = if same_wechat && request.wechat.app_secret.is_empty() {
         existing.wechat.app_secret
     } else {
         request.wechat.app_secret
     };
-    let password = if request.blog.password.is_empty() {
+    let password = if same_login && request.blog.password.is_empty() {
         existing.blog.password
     } else {
         request.blog.password
@@ -2047,13 +2067,14 @@ async fn save_articles_config_http(
         password,
         remote_dir: request.blog.remote_dir,
         source_dir: request.blog.source_dir,
-        host_key_fingerprint: if request.blog.reset_host_key {
+        host_key_fingerprint: if !same_server || request.blog.reset_host_key {
             None
         } else {
             existing.blog.host_key_fingerprint.clone()
         },
     };
-    crate::articles_config::save(&system_root, &updated)
+    profile
+        .save(&updated)
         .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "config_save_failed", &error))?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -2169,6 +2190,8 @@ async fn wechat_publish_article_http(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BlogPublishArticlesRequest {
+    site_root: Option<String>,
+    confirmed_target: Option<crate::articles_config::ConfirmedBlogTarget>,
     scene_id: String,
 }
 
@@ -2178,13 +2201,21 @@ async fn blog_publish_articles_http(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     ensure_articles_authorized(&state, &request.scene_id)?;
     let system_root = articles_system_root()?;
-    let mut config = crate::articles_config::load(&system_root).map_err(|error| {
+    let profile = article_publishing_profile(&system_root, request.site_root.as_deref())?;
+    let mut config = profile.load().map_err(|error| {
         plugin_api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "config_unavailable",
             &error,
         )
     })?;
+    if !profile.confirms(&config.blog, request.confirmed_target.as_ref()) {
+        return Err(plugin_api_error(
+            StatusCode::CONFLICT,
+            "blog_target_changed",
+            "Publishing target changed. Reopen publishing settings and confirm the destination.",
+        ));
+    }
     if config.blog.remote_dir.is_empty() {
         return Err(plugin_api_error(
             StatusCode::PRECONDITION_FAILED,
@@ -2202,7 +2233,7 @@ async fn blog_publish_articles_http(
     .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "blog_publish_failed", &error))?;
     if let Some(fingerprint) = new_fingerprint {
         config.blog.host_key_fingerprint = Some(fingerprint);
-        crate::articles_config::save(&system_root, &config).map_err(|error| {
+        profile.save(&config).map_err(|error| {
             plugin_api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "config_save_failed",
@@ -4038,6 +4069,96 @@ mod tests {
             .unwrap()
             .set_enabled("programming", "com.zicode.articles", true)
             .unwrap();
+
+        // Exercise the real settings routes in the isolated profile. No upload is requested.
+        let site = temp.path().join("synthetic-site");
+        fs::create_dir_all(site.join("content/posts")).unwrap();
+        fs::write(site.join("hugo.toml"), "").unwrap();
+        let site = site.canonicalize().unwrap();
+        let selected = crate::app_paths::data_root()
+            .unwrap()
+            .join("blog-workspace.json");
+        fs::create_dir_all(selected.parent().unwrap()).unwrap();
+        fs::write(&selected, serde_json::to_vec(&site).unwrap()).unwrap();
+        let displayed = crate::process_command::working_directory(&site);
+        let site_root = displayed.to_str().unwrap();
+        let system = crate::app_paths::system_root().unwrap();
+        let mut legacy = crate::articles_config::ArticlePublishingConfig::default();
+        legacy.blog.source_dir = Some(site_root.to_owned());
+        legacy.blog.host = "fixture.invalid".into();
+        legacy.blog.username = "editor".into();
+        legacy.blog.password = "synthetic-login".into();
+        legacy.blog.host_key_fingerprint = Some("synthetic-pin".into());
+        legacy.wechat.app_id = "fixture".into();
+        legacy.wechat.app_secret = "synthetic-app".into();
+        crate::articles_config::save(&system, &legacy).unwrap();
+        let read_config = || {
+            client
+                .get(format!("{}/v2/articles/config", host.origin()))
+                .query(&[("sceneId", "programming"), ("siteRoot", site_root)])
+        };
+        let config: Value = read_config()
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(config["blog"]["passwordSet"], true);
+        assert_eq!(config["wechat"]["appSecretSet"], true);
+        assert!(!config.to_string().contains("synthetic-login"));
+        assert!(!config.to_string().contains("synthetic-app"));
+        let save_config = |login: &str, app: &str| {
+            post(
+                "config",
+                json!({
+                    "sceneId": "programming", "siteRoot": site_root,
+                    "blog": {"host": "fixture.invalid", "username": login, "password": ""},
+                    "wechat": {"appId": app, "appSecret": ""}
+                }),
+            )
+        };
+        save_config("editor", "fixture")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let profile =
+            crate::articles_config::PublishingProfile::resolve(&system, Some(site_root)).unwrap();
+        let saved = profile.load().unwrap();
+        assert_eq!(saved.blog.password, legacy.blog.password);
+        assert_eq!(
+            saved.blog.host_key_fingerprint,
+            legacy.blog.host_key_fingerprint
+        );
+        assert_eq!(saved.wechat.app_secret, legacy.wechat.app_secret);
+        save_config("new-editor", "new-app")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let changed = profile.load().unwrap();
+        assert!(changed.blog.password.is_empty());
+        assert!(changed.wechat.app_secret.is_empty());
+        assert_eq!(crate::articles_config::load(&system).unwrap(), legacy);
+        fs::remove_file(&selected).unwrap();
+        assert_eq!(
+            read_config().send().await.unwrap().status(),
+            reqwest::StatusCode::CONFLICT
+        );
+        assert_eq!(
+            save_config("editor", "fixture")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            reqwest::StatusCode::CONFLICT
+        );
+        assert_eq!(profile.load().unwrap(), changed);
 
         let markdown =
             "---\ntitle: Synthetic draft\nslug: \"local-draft\"\ndraft: true\n---\nArticle body\n";
