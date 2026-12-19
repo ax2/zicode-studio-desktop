@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { MailPreviewActive } from "./MailAttachments";
 import type { Invoke } from "./index";
 
 export type InlineMailImage = { cid: string; src: string };
@@ -46,6 +47,14 @@ export function inlineImageId(source: string): string | undefined {
 
 export function useRemoteMailImages(account: string | undefined, html: string | null | undefined, urls: string[]) {
   const policy = useContext(MailImageContext);
+  const active = useContext(MailPreviewActive);
+  const paneActive = useRef(active);
+  useLayoutEffect(() => { paneActive.current = active; }, [active]);
+  // Keep the per-message results and in-flight request across pane changes.
+  const resume = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    if (active) resume.current?.();
+  }, [active]);
   const invoke = policy?.invoke;
   const allowed = Boolean(account && policy?.accounts.some(row => row.id === account && row.remoteImages === true));
   const [images, setImages] = useState<{ account: string; html: string | null | undefined; sources: Map<string, string> } | null>(null);
@@ -57,7 +66,7 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
     let retryAfterLoad = false;
 
     const loadMissingImages = async () => {
-      if (!current || !navigator.onLine) return;
+      if (!current || !paneActive.current || document.hidden || !navigator.onLine) return;
       if (loading) {
         retryAfterLoad = true;
         return;
@@ -85,12 +94,16 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
       }
     };
 
-    const onOnline = () => { void loadMissingImages(); };
-    window.addEventListener("online", onOnline);
-    void loadMissingImages();
+    const retry = () => { void loadMissingImages(); };
+    resume.current = retry;
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", retry);
+    retry();
     return () => {
       current = false;
-      window.removeEventListener("online", onOnline);
+      resume.current = undefined;
+      window.removeEventListener("online", retry);
+      document.removeEventListener("visibilitychange", retry);
     };
   }, [account, allowed, html, invoke, urls]);
   return allowed && images?.account === account && images?.html === html ? images?.sources : undefined;
