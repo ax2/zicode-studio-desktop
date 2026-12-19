@@ -1725,6 +1725,8 @@ function NoteEditor({ store }: { store: NotesStore }) {
                 const button = event.currentTarget;
                 const editor = contentRef.current;
                 const doc = button.ownerDocument;
+                // Give the native picker a stable return target before the button is disabled.
+                editor?.focus({ preventScroll: true });
                 await store.getState().attachFile("image");
                 const current = store.getState().selectedNote;
                 if (editor?.isConnected && editor === contentRef.current && current && referenceKey(current) === noteKey &&

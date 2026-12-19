@@ -152,10 +152,12 @@ it("inserts the image when Windows restores focus before delivering the file sel
   insertImage.focus();
   fireEvent.click(insertImage);
   const cancelledPicker = picker();
+  const focusDuringPick = document.activeElement;
   fireEvent(cancelledPicker, new Event("cancel", { bubbles: true }));
   await waitFor(() => expect(store.getState().attachmentTarget).toBeNull());
   expect(document.activeElement).toBe(editor());
   expect(cancelledPicker.isConnected).toBe(false);
+  expect(focusDuringPick).toBe(editor());
   expect(f.uploadAttachment).not.toHaveBeenCalled();
 
   fireEvent.click(insertImage);
