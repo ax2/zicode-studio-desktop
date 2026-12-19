@@ -346,13 +346,15 @@ fn decode_session(revision: i64, payload: &str) -> Result<Session, String> {
     closed::validate(&session)?;
     Ok(session)
 }
+pub(crate) const MAX_SAVED_URL_BYTES: usize = 16 * 1024;
+
 fn validate(tabs: &[SavedTab], active: Option<&str>) -> Result<(), String> {
     let mut ids = HashSet::new();
     for tab in tabs {
         if uuid::Uuid::parse_str(&tab.id).is_err()
             || !ids.insert(tab.id.as_str())
             || tab.title.len() > 4096
-            || tab.url.len() > 16384
+            || tab.url.len() > MAX_SAVED_URL_BYTES
             || !tab.zoom.is_finite() || !(0.25..=5.0).contains(&tab.zoom)
         {
             return Err("Invalid saved browser tab".into());

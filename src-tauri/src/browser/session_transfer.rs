@@ -1,10 +1,10 @@
-use crate::browser_store::{SavedTab, Store};
+use crate::browser_store::{SavedTab, Store, MAX_SAVED_URL_BYTES};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -71,7 +71,8 @@ fn portable_url(input: &str) -> Option<String> {
     }
     url.set_query(None);
     url.set_fragment(None);
-    Some(url.to_string())
+    // Check the canonical address that will actually be saved, after stripping query and fragment.
+    (url.as_str().len() <= MAX_SAVED_URL_BYTES).then(|| url.to_string())
 }
 fn save_new(path: &Path, data: &[u8]) -> Result<(), String> {
     if !path
@@ -103,16 +104,43 @@ pub(super) async fn handle(window: WebviewWindow, request: Request) -> Result<Va
         return Err("Session exchange requires a regular window".into());
     }
     let root = crate::app_paths::data_root()?.join("browser");
-    tauri::async_runtime::spawn_blocking(move || dispatch(window, request, &root, owner))
-        .await
-        .map_err(|_| "Session exchange worker stopped")?
+    tauri::async_runtime::spawn_blocking(move || {
+        dispatch(request, &root, owner, |mode| choose_file(&window, mode))
+    })
+    .await
+    .map_err(|_| "Session exchange worker stopped")?
+}
+
+enum FileMode {
+    Save,
+    Open,
+}
+
+fn choose_file(window: &WebviewWindow, mode: FileMode) -> Result<Option<PathBuf>, String> {
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .add_filter("JSON", &["json"]);
+    let (file, error) = match mode {
+        FileMode::Save => (
+            dialog
+                .set_file_name("browser-session.json")
+                .blocking_save_file(),
+            "Invalid session destination",
+        ),
+        FileMode::Open => (dialog.blocking_pick_file(), "Invalid session file"),
+    };
+    let Some(file) = file else { return Ok(None) };
+    crate::require_workspace_window(window)?;
+    file.into_path().map(Some).map_err(|_| error.into())
 }
 
 fn dispatch(
-    window: WebviewWindow,
     request: Request,
     root: &Path,
     owner: String,
+    choose: impl FnOnce(FileMode) -> Result<Option<PathBuf>, String>,
 ) -> Result<Value, String> {
     let mut store = Store::open(root)?;
     let state = store.state(&owner)?;
@@ -157,40 +185,17 @@ fn dispatch(
             if bytes.len() > MAX_BYTES {
                 return Err("Session file is too large".into());
             }
-            let Some(file) = window
-                .dialog()
-                .file()
-                .set_parent(&window)
-                .add_filter("JSON", &["json"])
-                .set_file_name("browser-session.json")
-                .blocking_save_file()
-            else {
+            let Some(file) = choose(FileMode::Save)? else {
                 return Ok(Value::Null);
             };
-            crate::require_workspace_window(&window)?;
-            save_new(
-                &file
-                    .into_path()
-                    .map_err(|_| "Invalid session destination")?,
-                &bytes,
-            )?;
+            save_new(&file, &bytes)?;
             Ok(json!({"saved":count,"skipped":ids.len()-count}))
         }
         Request::Preview => {
-            let Some(file) = window
-                .dialog()
-                .file()
-                .set_parent(&window)
-                .add_filter("JSON", &["json"])
-                .blocking_pick_file()
-            else {
+            let Some(file) = choose(FileMode::Open)? else {
                 return Ok(Value::Null);
             };
-            crate::require_workspace_window(&window)?;
-            let raw = super::profile_backup_files::read_file_limited(
-                &file.into_path().map_err(|_| "Invalid session file")?,
-                MAX_BYTES,
-            )?;
+            let raw = super::profile_backup_files::read_file_limited(&file, MAX_BYTES)?;
             let (tabs, skipped) = decode(&raw)?;
             let id = Uuid::new_v4().to_string();
             let response = json!({"reviewId":id,"profile":state.profile_name.as_deref().unwrap_or(&state.profile_id),"tabs":tabs,"skipped":skipped});
@@ -282,47 +287,5 @@ fn decode(raw: &str) -> Result<(Vec<SavedTab>, usize), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn selected_session_roundtrip_preserves_order_groups_and_existing_target() {
-        let source = Store::memory().unwrap();
-        let mut target = Store::memory().unwrap();
-        let old = "https://existing.example/";
-        let tab = |url: &str| -> SavedTab {
-            serde_json::from_value(json!({"id":Uuid::new_v4().to_string(),"title":"","url":url}))
-                .unwrap()
-        };
-        let existing = tab(old);
-        let current = target
-            .save("main", 0, vec![existing.clone()], Some(existing.id.clone()))
-            .unwrap();
-        let group = Uuid::new_v4().to_string();
-        let text=json!({"version":1,"tabs":[{"url":"https://example.test/a?q=hidden#piece","group":"组","group_id":group},{"url":"file:///ignored","group":null,"group_id":null},{"url":"https://example.test/b","group":"组","group_id":group}]}).to_string();
-        let (added, skipped) = decode(&text).unwrap();
-        assert_eq!(skipped, 1);
-        assert_eq!(added[0].url, "https://example.test/a");
-        assert_eq!(added[1].url, "https://example.test/b");
-        assert_ne!(added[0].group.as_ref().unwrap().id, group);
-        assert_eq!(added[0].group, added[1].group);
-        let mut all = current.tabs;
-        all.extend(added);
-        let result = target
-            .save("main", current.revision, all, Some(existing.id.clone()))
-            .unwrap();
-        assert_eq!(result.tabs[0], existing);
-        assert_eq!(target.state("main").unwrap().session, result);
-        assert!(source.state("main").unwrap().session.tabs.is_empty());
-    }
-    #[test]
-    fn save_never_overwrites_and_invalid_file_or_credentials_are_rejected() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("backup.json");
-        save_new(&path, b"first").unwrap();
-        assert!(save_new(&path, b"second").is_err());
-        assert_eq!(std::fs::read(path).unwrap(), b"first");
-        assert!(decode(r#"{"version":1,"tabs":[],"cookies":"invalid"}"#).is_err());
-        assert!(portable_url("https://user:password@example.test/").is_none());
-        assert!(portable_url("https://studio-local-pdf.invalid/path").is_none());
-    }
-}
+#[path = "session_transfer_tests.rs"]
+mod tests;
