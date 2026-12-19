@@ -6,6 +6,10 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
 .notes-notebook-title { min-width: 0; }
+.notes-notebook-edit-form,
+.notes-notebook-edit-form label,
+.notes-notebook-edit-form .notes-field { grid-template-columns: minmax(0, 1fr); }
+.notes-notebook-edit-form input { min-width: 0; width: 100%; }
 .notes-notebook-summary, .notes-tree-note { column-gap: var(--space-1); }
 .notes-notebook-title, .notes-tree-note .notes-list-item-main strong { color: var(--text-primary); }
 .notes-notebook-actions,
@@ -33,7 +37,8 @@ button.notes-notebook-more { display: none; }
     flex-wrap: wrap;
     justify-content: flex-end;
   }
-  button.notes-notebook-more { display: inline-flex; }
+  .notes-notebook-summary::before { grid-row: 1 / 2; }
+  button.notes-notebook-more { display: inline-grid; }
   .notes-notebook-actions:not([data-expanded]) { display: none; }
   .notes-notebook-actions[data-expanded] {
     position: static;

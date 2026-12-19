@@ -436,6 +436,9 @@ describe("desktop three-region layout contract", () => {
     expect(actions).toMatch(/grid-column:\s*1\s*\/\s*-1;/);
     expect(layout).toMatch(/\.notes-notebook-actions:not\(\[data-expanded\]\)\s*\{\s*display: none;/);
     expect(actions).toMatch(/flex-wrap:\s*wrap;/);
+    expect(layout).toMatch(/\.notes-notebook-summary::before\s*\{[^}]*grid-row:\s*1\s*\/\s*2;/);
+    expect(layout).toMatch(/\.notes-notebook-edit-form,[^{]*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+    expect(layout).toMatch(/\.notes-notebook-edit-form input\s*\{[^}]*min-width:\s*0;/);
   });
 
   it("centers the note shortcut confirmation on an opaque surface above the sidebar", () => {

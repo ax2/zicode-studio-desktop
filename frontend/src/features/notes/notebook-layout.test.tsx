@@ -85,6 +85,28 @@ it("keeps the branch stable until notebook actions are explicitly toggled", asyn
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   expect(group.hasAttribute("data-expanded")).toBe(false);
 });
+
+it("keeps focus in the notebook when changing width hides its focused control", async () => {
+  const { store } = await fixture();
+  const view = render(<NotesNav store={store} />);
+  const trigger = view.getAllByRole("button", { name: t("Notebook actions") })[0];
+  const summary = trigger.closest("summary")!;
+  const action = summary.querySelector<HTMLButtonElement>(".notes-notebook-new-note")!;
+  const visible = [new DOMRect()] as unknown as DOMRectList;
+  const row = vi.spyOn(summary, "getClientRects").mockReturnValue(visible);
+  trigger.focus();
+  trigger.blur();
+  expect(document.activeElement).toBe(summary);
+  const more = vi.spyOn(trigger, "getClientRects").mockReturnValue(visible);
+  action.focus();
+  action.blur();
+  expect(document.activeElement).toBe(trigger);
+  trigger.blur();
+  expect(document.activeElement).toBe(document.body);
+  row.mockRestore();
+  more.mockRestore();
+});
+
 it("reorders the notebook tree through its drop handler without changing hierarchy", async () => {
   const { store } = await fixture();
   const view = render(<NotesNav store={store} />);
