@@ -4,6 +4,7 @@ import type { ExternalNotesPreview, NotesStore } from "./notesStore";
 
 export function NoteTransferActions({ store }: { store: NotesStore }) {
   const busy = store((state) => state.transferBusy);
+  const restoreError = store(state => state.restoreError);
   const book = store(state => state.snapshot.notebooks.find(row => row.id === state.selectedNotebookId));
   const note = store(state => state.selectedNote);
   const [all, setAll] = useState(true);
@@ -32,6 +33,7 @@ export function NoteTransferActions({ store }: { store: NotesStore }) {
         </label>
         {action(t("Save backup"), all || !book ? state.exportAllBackup : state.exportBackup)}
         {action(t("Restore notes from backup"), state.importBackup)}
+        {restoreError && <p className="notes-form-error" role="alert">{restoreError.message}</p>}
       </details>
       {busy ? <p role="status">{t("Notes import or export in progress…")}</p> : null}
     </div>

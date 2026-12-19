@@ -190,6 +190,7 @@ export interface NotesState extends NoteRecoveryState, NoteShortcutState {
   relationshipError: string | null;
   relationshipIncomplete: boolean;
   transferBusy: boolean;
+  restoreError: Error | null;
   externalImport: ExternalNotesSelection | null;
   summaryModel: ModelToolSelection | null;
   setSummaryModel(value: ModelToolSelection | null): void;
@@ -397,6 +398,7 @@ export function createNotesStore(options: NotesStoreOptions) {
     ...createEditorNavigation({ get, set, gateway, guard, notify, localize: localizeNotesHostError }),
     ...createEditorMutations({ get, set, gateway, guard, capture: operationScope.capture, notify, confirmDelete, moveShortcuts: shortcuts.moved, localize: localizeNotesHostError }),
     transferBusy: false,
+    restoreError: null,
     externalImport: null,
     summaryModel: null,
     getSceneId: sceneId,
@@ -837,7 +839,7 @@ export function createNotesStore(options: NotesStoreOptions) {
         mode: "library", editingNotebookId: null, summaryModel: null, capturing: false,
         query: "", selectedTag: null, sourceOnly: false, ...readNotebookLayout(layoutScope()),
         trash: [], trashLoading: false, trashBusy: false, trashLoaded: false, trashError: null,
-        workflowBusy: null, attachmentTarget: null, editorLocked: false, transferBusy: false, externalImport: null, saveState: "idle", saveDisabled: true,
+        workflowBusy: null, attachmentTarget: null, editorLocked: false, transferBusy: false, restoreError: null, externalImport: null, saveState: "idle", saveDisabled: true,
         selectedNote: null, selectedNotebookId: null, selectedNoteIds: [], selectMode: false, snapshot: { notebooks: [], notes: [], tags: [] },
         dirty: false,
         editorConflict: null,
