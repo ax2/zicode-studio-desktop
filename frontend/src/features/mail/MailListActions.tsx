@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useSyncExternalStore, type Ref } from "react";
+import { createContext, useContext, useEffect, useRef, useSyncExternalStore, type FocusEvent, type Ref } from "react";
 import { t } from "../../shared/i18n";
 import { MailActionIcon } from "./MailActionIcon";
 
@@ -39,17 +39,21 @@ export function MailListActions({ name, refresh, refreshing, cached, refreshRef 
   });
   const refreshLabel = t(online ? "Refresh from server" : "Refresh saved messages");
   const searchLabel = t(search?.active ? "Close mail search" : "Search");
-  return <div className="ui-toolbar mail-list-actions" onFocus={event => {
-    if (event.target instanceof HTMLButtonElement) focusedAction.current = event.target;
-  }} onBlur={event => {
-    if (event.relatedTarget || !event.target.matches(":disabled")) focusedAction.current = null;
-  }}>
+  function onFocus(event: FocusEvent<HTMLButtonElement>) {
+    focusedAction.current = event.currentTarget;
+  }
+  function onBlur(event: FocusEvent<HTMLButtonElement>) {
+    if (event.relatedTarget || !event.currentTarget.matches(":disabled")) focusedAction.current = null;
+  }
+  return <div className="ui-toolbar mail-list-actions">
     <h3 translate="no">{name}</h3>
     {search && <button className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost" type="button"
+      onFocus={onFocus} onBlur={onBlur}
       aria-label={searchLabel} title={searchLabel} aria-expanded={search.active} onClick={search.toggle}>
       <MailActionIcon kind={search.active ? "close" : "search"} />
     </button>}
     <button ref={refreshRef} className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost" type="button"
+      onFocus={onFocus} onBlur={onBlur}
       aria-label={refreshLabel} title={refreshing ? t("Refreshing mail…") : refreshLabel}
       aria-busy={refreshing} disabled={refreshing || (online && cached)} onClick={event => refresh(event.currentTarget)}>
       <MailActionIcon kind="refresh" />
