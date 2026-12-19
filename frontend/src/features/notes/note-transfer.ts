@@ -11,6 +11,7 @@ export function createNoteTransfers({
   capture,
   notify,
   localize,
+  confirmRestore = message => globalThis.confirm(message),
   chooseFile,
   chooseFolder,
   downloadFile,
@@ -21,6 +22,7 @@ export function createNoteTransfers({
   capture(): NotesOperationScope;
   notify(message: string): void;
   localize(error: unknown): Error;
+  confirmRestore?(message: string): boolean | Promise<boolean>;
   chooseFile(accept: string): Promise<File | null>;
   chooseFolder(): Promise<File[]>;
   downloadFile(name: string, content: string, type: string): void;
@@ -66,9 +68,12 @@ export function createNoteTransfers({
     const backup = JSON.parse(await file.text());
     if (!backup || typeof backup !== "object" || Array.isArray(backup))
       throw new SyntaxError("backup must be a JSON object");
-    if (!(await saved(scope))) return;
-    const editor = editorFingerprint(get());
+    if (!scope.isCurrent()) return;
     const all = expectAll || Array.isArray(backup.notebooks);
+    const count = Array.isArray(backup.notebooks) ? backup.notebooks.length : 1;
+    const message = t("Restore {count} notebook(s) as independent copies? Existing notebooks will not be overwritten.").replace("{count}", String(count));
+    if (!(await confirmRestore(message)) || !(await saved(scope))) return;
+    const editor = editorFingerprint(get());
     const notebook = all
       ? (await gateway.importAllBackup(scope.sceneId, scope.workspaceId, backup)).notebooks?.[0]
       : (await gateway.importBackup(scope.sceneId, scope.workspaceId, backup)).notebook;

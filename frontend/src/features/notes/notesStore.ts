@@ -161,6 +161,7 @@ export interface NotesStoreOptions {
   getTarget?: () => { sceneId?: string; workspaceId?: string } | null;
   getProject?: () => ProjectInfo | null;
   notify?: (message: string) => void;
+  confirmRestore?: (message: string) => boolean | Promise<boolean>;
   confirmPublish?: (message: string) => boolean | Promise<boolean>;
   confirmDelete?: (message: string) => boolean | Promise<boolean>;
   chooseFile?: (accept: string) => Promise<File | null>;
@@ -817,7 +818,7 @@ export function createNotesStore(options: NotesStoreOptions) {
     attachFile: createAttachmentUpload({ get, set, gateway, capture: operationScope.capture, chooseFile, fileToBase64, retain: recovery.retainAttachment, notify, localize: localizeNotesHostError }),
 
     ...createNoteTransfers({ get, set, gateway, capture: operationScope.capture, notify,
-      localize: localizeNotesHostError, chooseFile, chooseFolder, downloadFile }),
+      confirmRestore: options.confirmRestore, localize: localizeNotesHostError, chooseFile, chooseFolder, downloadFile }),
 
     async setTarget() {
       const nextTarget = JSON.stringify([sceneId(), workspaceId()]);

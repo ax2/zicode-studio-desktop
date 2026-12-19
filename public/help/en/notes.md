@@ -52,11 +52,12 @@ When the plugin is enabled and the active scene grants `pi.tools.register`, Pi c
 
 ## Import, backup, and recovery
 
-The **Data management** section provides five operations:
+Use **Data management** to import, export, back up and restore notes.
 
 - **Import notes** copies ordinary Markdown or a Frontmatter document into a new note;
-- **Back up notebooks** creates a `.zicode-notes` file containing notes, source metadata, and attachments;
-- **Restore notes from backup** accepts `.zicode-notes` and legacy `.json` backups and validates the schema, IDs, file types, sizes, and references before creating an independent imported vault;
+- **Export note as Markdown** saves the current note.
+- Under **Backup and restore**, select all notebooks or the current notebook and choose **Save backup** to include notes, source metadata, attachments and trashed notes.
+- In the same group, choose **Restore notes from backup** and select a `.zicode-notes` or legacy `.json` file. The file determines which notebooks to restore independently of the export selection. Confirm the notebook count to validate the backup and create independent copies without overwriting originals.
 - **Repair note index** (shown when the selected notebook has an index or file problem) rescans Markdown into `.zicode/index.json` and reports damaged files or orphan attachment directories without deleting source files.
 - **Trash** lists deleted notes and lets you restore a single note, purge it permanently, or empty the trash in one step.
 
@@ -65,7 +66,7 @@ Only one transfer runs at a time. Switching workspaces while choosing or reading
 If you edit during an import, the editor stays open; find the imported notes in the list afterward.
 If content changes during an export, save and export again.
 
-**Back up notebooks** with **All notebooks** selected creates one `.zicode-notes` JSON bundle for the current workspace. **Restore notes from backup** creates separate imported notebooks without overwriting the originals. The complete batch is prepared in hidden staging storage before publishing, preserving notebook hierarchy and icons. A single-notebook import remains independent of its original parent.
+**Save backup** with **All notebooks** selected creates one `.zicode-notes` JSON bundle for the current workspace. **Restore notes from backup** creates separate imported notebooks without overwriting the originals. The complete batch is prepared in hidden staging storage before publishing, preserving notebook hierarchy and icons. A single-notebook import remains independent of its original parent.
 A publishing failure rolls back the new directories. After a process interruption, the next workspace access recovers unfinished imports first. If recovery fails, keep the `.imports` recovery directory and resolve folder permissions or free disk space before retrying.
 Another process using the workspace may cause a busy message. The operating system releases the lock when that process exits; do not delete `.notes.lock` to unlock it.
 A timed-out request may still have completed. Refresh the list before retrying.
