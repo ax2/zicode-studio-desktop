@@ -9,6 +9,7 @@ afterEach(async () => {
     for (const dispose of disposals.splice(0)) dispose();
   });
   setLocale("en");
+  vi.restoreAllMocks();
 });
 
 async function openMail(local: Invoke, alibaba?: Invoke, gmail?: Invoke) {
@@ -144,7 +145,9 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
   expect(inbox.getByText("Preview from the saved message")).toBeTruthy();
   await act(async () => fireEvent.click(inbox.getByRole("button", { name: /Uncached online entry/ })));
   expect(remote.mock.calls.filter(([request]) => request.kind === "read")).toHaveLength(2);
-  await act(async () => fireEvent.click(inbox.getByRole("button", { name: "Show offline inbox" })));
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  fireEvent(window, new Event("offline"));
+  await act(async () => fireEvent.click(inbox.getByRole("button", { name: "Refresh saved messages" })));
   expect(remote).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "cachedPage", limit: 20 }));
   expect(local.mock.calls.filter(([request]) => request.kind === "writePreferences")).toEqual([
     [{ kind: "writePreferences", autoMarkRead: true, autoDownloadMessageBody: false, pageSize: 30, showMessageSnippet: false }],
@@ -299,7 +302,9 @@ it.each(["gmail", "alibaba"] as const)("does not apply the old %s readback when 
   fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
   await act(async () => finish());
   expect(screen.queryByText("Stale old-size recovery")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show offline inbox" }));
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  fireEvent(window, new Event("offline"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh saved messages" }));
   await waitFor(() => expect(remote).toHaveBeenCalledWith(expect.objectContaining({ kind: "cachedPage", accountId, limit: 30 })));
   await within(screen.getByRole("button", { name: /Selected fixture/ })).findByText("Read");
 });

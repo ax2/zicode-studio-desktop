@@ -1054,7 +1054,7 @@ it.each(["disconnect", "reauthorize"])("continues the selected Gmail label from 
   const refresh = screen.getByRole("button", { name: "Refresh from server" });
   await waitFor(() => expect(refresh.matches(":disabled")).toBe(false));
   fireEvent.click(refresh);
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   fireEvent.click(screen.getByRole("button", { name: /Inbox fixture/ }));
   await screen.findByText("Keep this selected message");
   if (change === "disconnect") {
@@ -1069,7 +1069,7 @@ it.each(["disconnect", "reauthorize"])("continues the selected Gmail label from 
   await screen.findByText("Older stored message");
   expect(screen.getAllByRole("button", { name: /Inbox fixture/ })).toHaveLength(1);
   expect(screen.getByText("Keep this selected message")).toBeTruthy();
-  expect(screen.getByText("Showing messages saved on this device.")).toBeTruthy();
+  expect(screen.queryByText("Showing messages saved on this device.")).toBeNull();
   expect((label as HTMLSelectElement).value).toBe("Label_42");
   expect(v.calls.mock.calls.slice(initialCalls).map(([request]) => request)).toEqual([
     { kind: "cachedPage", accountId: "one", label: "Label_42", cursor: null, limit: 20 },
@@ -1101,7 +1101,7 @@ it("continues a Gmail label from saved pages after a server error", async () => 
   fireEvent.change(label, { target: { value: "Label_42" } });
   await waitFor(() => expect(label.value).toBe("Label_42"));
   fireEvent.click(screen.getByRole("button", { name: "Refresh from server" }));
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   fireEvent.click(screen.getByRole("button", { name: /Inbox fixture/ }));
   await screen.findByText("Preserved invoice body");
   fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
@@ -1365,7 +1365,7 @@ it.each([true, false])("retries a local body error without remote fallback, cach
   });
   await screen.findByRole("button", { name: /Inbox fixture/ });
   fireEvent.click(screen.getByRole("button", { name: "Refresh from server" }));
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   fireEvent.click(screen.getByRole("button", { name: /Inbox fixture/ }));
   const pane = () => within(screen.getByRole("article", { name: "Selected message" }));
   expect(await pane().findByRole("alert")).toHaveProperty("textContent", "Could not access local mail data.");

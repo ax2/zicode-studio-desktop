@@ -124,8 +124,10 @@ it("shares normal inbox and search sizes, preserves the selected mail, and resto
     expect(message.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(await within(navigation).findByRole("button", { name: "Archive fixture" }));
     expect(width().getAttribute("aria-valuenow")).toBe("42");
+    const listDivider = width();
     fireEvent.click(await screen.findByRole("button", { name: "Search" }));
-    expect(width().closest(".mail-search-layout")).toBeTruthy();
+    expect(width()).toBe(listDivider);
+    expect(width().closest("[data-shared-mail-search]")).toBeTruthy();
     expect(width().getAttribute("aria-valuenow")).toBe("42");
     const results = within(screen.getByRole("region", { name: "Search results" }));
     fireEvent.change(results.getByRole("searchbox"), { target: { value: "fixture" } });

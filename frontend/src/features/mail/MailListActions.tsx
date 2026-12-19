@@ -1,0 +1,43 @@
+import { createContext, useContext, useSyncExternalStore, type Ref } from "react";
+import { t } from "../../shared/i18n";
+import { MailActionIcon } from "./MailActionIcon";
+
+export type SearchTargets = { list: HTMLElement; reader: HTMLElement };
+export const MailSearchSurface = createContext<{
+  active: boolean;
+  hasResult: boolean;
+  toggle: () => void;
+  setTargets: (targets: SearchTargets | null) => void;
+} | null>(null);
+
+function observeConnection(update: () => void) {
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
+  };
+}
+
+export function MailListActions({ name, refresh, refreshing, cached, refreshRef }: {
+  name: string; refresh: (origin: HTMLButtonElement) => void;
+  refreshing: boolean; cached: boolean; refreshRef?: Ref<HTMLButtonElement>;
+}) {
+  const search = useContext(MailSearchSurface);
+  const online = useSyncExternalStore(observeConnection, () => navigator.onLine);
+  const refreshLabel = t(online ? "Refresh from server" : "Refresh saved messages");
+  const searchLabel = t(search?.active ? "Close mail search" : "Search");
+  return <div className="ui-toolbar mail-list-actions">
+    <h3 translate="no">{name}</h3>
+    {search && <button className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost" type="button"
+      aria-label={searchLabel} title={searchLabel} aria-expanded={search.active} onClick={search.toggle}>
+      <MailActionIcon kind={search.active ? "close" : "search"} />
+    </button>}
+    <button ref={refreshRef} className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost" type="button"
+      aria-label={refreshLabel} title={refreshing ? t("Refreshing mail…") : refreshLabel}
+      aria-busy={refreshing} disabled={refreshing || (online && cached)} onClick={event => refresh(event.currentTarget)}>
+      <MailActionIcon kind="refresh" />
+    </button>
+    {refreshing && <span role="status">{t("Refreshing mail…")}</span>}
+  </div>;
+}
