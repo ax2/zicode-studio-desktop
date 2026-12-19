@@ -584,15 +584,17 @@ async fn cold_directory_isolates_corrupt_signed_package_before_first_worker() {
     const HEALTHY: &str = "com.zicode.devtools.json-object";
     let worker = PathBuf::from(std::env::var_os("ZICODE_TEST_WORKER_EXE").expect("retained Windows Worker path"));
     let worker_sha = sha256_hex(&std::fs::read(&worker).unwrap());
-    const WORKER_SOURCE: &str = "52144d65328608fa409987e02ab28ef0a28a1d4c";
-    const WORKER_RUN: &str = "49693170796";
-    // This digest comes from the installed executable receipt for the attested
-    // Windows candidate, not from an argument supplied alongside the executable.
-    assert_eq!(
-        worker_sha,
-        "b75d28828901ce66fa93405ac4240b40600dbdc3d82e0ff6994ca2d55194be4b",
-        "Worker must match the attested Windows candidate"
-    );
+    // Pin each executable to its verified Windows build. Never take a digest,
+    // run ID or source commit from the caller supplying the executable.
+    let (worker_source, worker_run) = match worker_sha.as_str() {
+        "b75d28828901ce66fa93405ac4240b40600dbdc3d82e0ff6994ca2d55194be4b" => {
+            ("52144d65328608fa409987e02ab28ef0a28a1d4c", "49693170796")
+        }
+        "e0e71c8c19a41f0f5445e359934bfa8005f3c0cd2225c65641e55e4522199fc1" => {
+            ("59d0b9fd419344c70303054c25dfdbe53f99a2f4", "50488948850")
+        }
+        _ => panic!("Worker must match an attested Windows candidate"),
+    };
 
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let scratch = project.join(".cache/task-scratch");
@@ -761,25 +763,30 @@ async fn cold_directory_isolates_corrupt_signed_package_before_first_worker() {
     assert!(bad.get("result").is_none());
     assert_eq!(events_rx.try_iter().count(), 0, "rejected package started a Worker");
 
+    let completed_worker_count = || {
+        let events: Vec<_> = events_rx.try_iter().collect();
+        assert_eq!(events.len(), 3);
+        let pid = events[0].1;
+        assert_eq!(events, [("started", pid), ("reaped", pid), ("pipes_closed", pid)]);
+        events.iter().filter(|(name, _)| *name == "started").count()
+    };
     let value = json!({"asset": "owned"});
     let first = std::time::Instant::now();
     let inspected: Value = request(HEALTHY, "devtools.json.object.inspect", json!({"value":value}))
         .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     let first_execution_ms = first.elapsed().as_millis();
     assert_eq!(inspected["result"]["data"]["value"], value);
+    let first_workers = completed_worker_count();
     let input = json!({"value":value});
     let received: Value = request(HEALTHY, "devtools.json.object.receive", input)
         .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     assert_eq!(received["result"]["data"]["receivedValue"], value);
-    let events: Vec<_> = events_rx.try_iter().collect();
-    for phase in ["started", "reaped", "pipes_closed"] {
-        assert_eq!(events.iter().filter(|(name, _)| *name == phase).count(), 2);
-    }
+    let second_workers = completed_worker_count();
     println!("{}", json!({
         "surface": "cold isolated Windows Host, catalog HTTP, generated test-signed fixture and attested Worker",
         "signedFixtureSha256": signed_fixture_sha,
-        "workerSourceCommit": WORKER_SOURCE,
-        "workerRunId": WORKER_RUN,
+        "workerSourceCommit": worker_source,
+        "workerRunId": worker_run,
         "workerSha256": worker_sha,
         "metadataFixtureTools": 205,
         "realOperationsExecuted": 2,
@@ -790,7 +797,8 @@ async fn cold_directory_isolates_corrupt_signed_package_before_first_worker() {
             "startup":startup_events,
             "listAndDetail":0,
             "rejectedPackage":0,
-            "explicitHealthyCalls":2
+            "firstExecution": first_workers,
+            "explicitHealthyCalls": first_workers + second_workers
         }
     }));
     host.stop_and_wait().await.unwrap();
