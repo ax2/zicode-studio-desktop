@@ -49,15 +49,36 @@ impl Drop for Server {
 
 impl Server {
     pub(crate) async fn start() -> Self {
-        let state = Arc::new(Mutex::new(ServerState::default()));
-        let app = Router::new().fallback(handle).with_state(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        Self::serve(listener, Arc::default())
+    }
+
+    fn serve(listener: tokio::net::TcpListener, state: Arc<Mutex<ServerState>>) -> Self {
+        let app = Router::new().fallback(handle).with_state(state.clone());
         let url = format!("http://{}/dav/", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
         Self { url, state, task }
     }
+    #[cfg(windows)]
+    pub(crate) async fn disconnect(&mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+
+    #[cfg(windows)]
+    pub(crate) async fn reconnect(self) -> Self {
+        let address = self
+            .url
+            .strip_prefix("http://")
+            .unwrap()
+            .strip_suffix("/dav/")
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind(address).await.unwrap();
+        Self::serve(listener, self.state.clone())
+    }
+
     #[cfg(windows)]
     pub(crate) fn endpoint(&self) -> &str {
         &self.url
