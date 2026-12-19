@@ -529,7 +529,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <SearchReadSync gmail={gmailAuthorizations}>
     <div className="mail-workspace-search" ref={searchPane} hidden={searchInInbox || (inWorkspace && pane !== "search")}>
     <MailPreviewActive.Provider value={workspaceActive && view === "mail" && (!inWorkspace || pane === "search")}>
-    {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
+    {account&&<CachedMailSearch searchVersion={searchVersion} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
       active={!inWorkspace || (workspaceActive && view === "mail" && pane === "search")}
       autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail"}

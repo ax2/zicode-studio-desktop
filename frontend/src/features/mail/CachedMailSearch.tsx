@@ -39,7 +39,7 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({autoMarkRead = false, accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false, sharedSurface, onReadingChange}: {
+type SearchProps = {
   autoMarkRead?: boolean;
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
@@ -53,7 +53,22 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
   onReadingChange?: (reading: boolean) => void;
   active?: boolean;
   autoDownloadMessageBody?: boolean;
-}) {
+};
+
+// Switching accounts resets the search pane. Keep submitted writes above that
+// boundary and route receipts to the current page, matching the full hit.
+function useSearchWrites() {
+  const [pendingWrites, setPendingWrites] = useState(() => new Set<string>());
+  const confirm = useRef<((hit: Hit, unread: boolean) => void) | null>(null);
+  return { pendingWrites, setPendingWrites, confirm };
+}
+
+export function CachedMailSearch({ searchVersion, ...props }: SearchProps & { searchVersion?: number }) {
+  const writes = useSearchWrites();
+  return <SearchPane key={searchVersion} {...props} writes={writes} />;
+}
+
+function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoMarkRead = false, accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false, sharedSurface, onReadingChange}: SearchProps & { writes: ReturnType<typeof useSearchWrites> }) {
   const listId = useId();
   const sizing = useMailPaneStyle(readingLayout);
   const online = useSyncExternalStore(subscribeConnectionChange, () => navigator.onLine);
@@ -61,8 +76,6 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
   const markRead = useRef<((signal: AbortSignal) => void) | null>(null);
   const autoRead = useAutoRead(active && autoMarkRead, current, signal => markRead.current?.(signal));
   automaticRead.current = { enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess };
-  // A submitted write can outlive its reader while another account is open.
-  const [pendingWrites, setPendingWrites] = useState(() => new Set<string>());
   const [scope, setScope] = useState(current);
   const [folder, setFolder] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -74,6 +87,11 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
   const directoryKind = provider === "gmail" ? "cachedLabels" : "cachedFolders";
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<Page | null>(null);
+  useLayoutEffect(() => {
+    confirm.current = (selected, unread) => setPage(current => current && { ...current, items: current.items.map(hit =>
+      isSameMessage(hit, selected) ? { ...hit, unread } : hit) });
+    return () => { confirm.current = null; };
+  }, [confirm]);
   const [offset, setOffset] = useState(0);
   const [reading, setReading] = useState<Reading | null>(null);
   useLayoutEffect(() => () => onReadingChange?.(false), [onReadingChange]);
@@ -531,8 +549,7 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
             })}
             markRead={markRead} cancelAutoRead={autoRead.cancel}
             describe={readingAccess.error} unread={selectedHit.unread} blocked={!online || !active || searchBlocked}
-            onConfirmed={unread => setPage(current => current && { ...current, items: current.items.map(hit =>
-              isSameMessage(hit, selectedHit) ? { ...hit, unread } : hit) })}
+            onConfirmed={unread => confirm.current?.(selectedHit, unread)}
             onUncertain={() => window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: selectedHit.account }))} />}
       </div>
       <p translate="no">{reading.hit.sender} · {reading.hit.address}</p>

@@ -1553,3 +1553,50 @@ it.each(["gmail", "alibaba"] as const)(
     });
   },
 );
+
+it.each(["gmail", "alibaba"])("keeps a submitted %s search change through an account remount", async provider => {
+  setLocale("en");
+  const gmail = provider === "gmail";
+  const accounts = ["owner", "peer"].map(id => ({ id, provider, address: `${id}@example.test` }));
+  const hit = { account: "peer", address: accounts[1].address, provider, id: "42", epoch: gmail ? null : 7,
+    subject: "Shared invoice", sender: "Example", unread: true };
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const writes: unknown[] = [];
+  const invoke = vi.fn(async (request: Parameters<Invoke>[0]) => {
+    switch (request.kind) {
+      case "accounts": return accounts;
+      case "search": return { items: [hit], more: false };
+      case "status": return { connected: true, read: true, modify: true };
+      case "credentialStatus": return { enabled: true, configured: true };
+      case "cachedPage": return gmail ? { items: [], nextCursor: null } : { uidValidity: 7, messages: [], next: null };
+      case "cachedBody": return { plainText: "Cached body", text: "Cached body" };
+      case "setRead":
+      case "modifyMessages":
+        writes.push(request.accountId);
+        await pending;
+        return { completed: [gmail ? "42" : 42], incomplete: [], unknown: [] };
+      default: return [];
+    }
+  }) as Invoke;
+  render(<Mail invoke={invoke} gmailTransport={invoke} transport={invoke} />);
+  const open = async () => {
+    fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "invoice" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Shared invoice/ }));
+    return within(screen.getByRole("article", { name: "Cached message" })).findByRole("button", { name: "Mark as read" });
+  };
+  fireEvent.change(await screen.findByLabelText("Search scope"), { target: { value: "" } });
+  fireEvent.click(await open());
+  await waitFor(() => expect(writes).toEqual(["peer"]));
+  fireEvent.click(screen.getByRole("button", { name: /Open mailbox peer@example/ }));
+  await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Search scope").value).toBe("peer"));
+  expect(screen.getByLabelText<HTMLInputElement>("Search cached mail").value).toBe("");
+  const reopened = await open();
+  await act(async () => fireEvent.click(reopened));
+  expect(writes).toEqual(["peer"]);
+  expect(reopened.getAttribute("aria-busy")).toBe("true");
+  await act(async () => finish());
+  expect(screen.getByRole("button", { name: /Shared invoice.*Read/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Mark as unread" }).getAttribute("aria-busy")).toBe("false");
+});
