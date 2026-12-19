@@ -6,7 +6,9 @@ use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 pub(crate) mod batch;
+pub(crate) mod cancellation;
 pub(crate) mod selection;
+pub(crate) mod preview;
 
 #[cfg(windows)]
 use crate::browser::download_filename;
@@ -15,6 +17,32 @@ use crate::browser::download_filename;
 mod names;
 #[cfg(not(windows))]
 use names::filename as download_filename;
+
+pub(super) enum ReadTarget {
+    Save(Destination),
+    Preview(preview::Format),
+}
+
+impl ReadTarget {
+    pub(super) fn verify(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Save(target) => target.verify(),
+            Self::Preview(_) => Ok(()),
+        }
+    }
+    pub(super) fn present(&self, bytes: &[u8]) -> Result<serde_json::Value, &'static str> {
+        match self {
+            Self::Save(target) => {
+                save(target.path(), bytes)?;
+                Ok(serde_json::json!({"saved": true}))
+            }
+            Self::Preview(format) => format.render(bytes),
+        }
+    }
+    pub(super) fn complete(self) {
+        if let Self::Save(target) = self { target.complete(); }
+    }
+}
 
 pub(super) enum Destination {
     Single(PathBuf),

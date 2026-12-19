@@ -112,7 +112,7 @@ it("preserves cached attachment details and resumes downloads after reconnection
   const props = { items, invoke: invoke as Invoke, message: { accountId: "gmail", id: "42" } };
   const view = render(<MailAttachments {...props} canDownload={false} />);
   const button = screen.getByRole("button", { name: "Download attachment evidence.bin" });
-  expect(screen.getByText("evidence.bin · 27 B")).toBeTruthy();
+  expect(button.closest("li")?.textContent).toContain("evidence.bin 27 B");
   const hint = screen.getByText("Connect this mail account to download attachments.");
   expect(button.getAttribute("aria-describedby")).toBe(hint.id);
   expect(button.getAttribute("aria-disabled")).toBe("true");
@@ -129,4 +129,79 @@ it("preserves cached attachment details and resumes downloads after reconnection
   expect(invoke).toHaveBeenCalledExactlyOnceWith({
     kind: "downloadAttachment", accountId: "gmail", id: "42", part: 0,
   });
+});
+
+it.each([
+  {accountId: "gmail", id: "same"},
+  {accountId: "ali", folder: "Invoices", uidValidity: 8, uid: 42},
+])("previews the explicitly chosen same-name part and renders markup only as text", async message => {
+  setLocale("en");
+  const items = [
+    {id: 0, name: "invoice.txt", size: 100, selection: "original"},
+    {id: 1, name: "invoice.txt", size: 100, selection: "other"},
+    {id: 2, name: "invoice.pdf", size: 100, selection: "pdf"},
+    {id: 3, name: "invoice.html", size: 100, selection: "html"},
+    {id: 4, name: "large.png", size: 2_000_000, selection: "large"},
+  ];
+  const markup = '<a href="https://example.invalid">example</a>';
+  const invoke = vi.fn().mockResolvedValue({kind: "text", text: markup});
+  const view = render(<MailAttachments items={items} invoke={invoke as Invoke} message={message} />);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(view.queryByRole("button", {name: "Preview attachment invoice.pdf"})).toBeNull();
+  expect(view.getByRole("button", {name: "Download attachment invoice.pdf"})).toBeTruthy();
+  expect(view.queryByRole("button", {name: "Preview attachment invoice.html"})).toBeNull();
+  expect(view.queryByRole("button", {name: "Preview attachment large.png"})).toBeNull();
+  fireEvent.click(view.getAllByRole("button", {name: "Preview attachment invoice.txt"})[1]);
+  await view.findByText(markup);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ kind: "downloadAttachment", ...message, part: 1, selection: "other", preview: true, requestId: expect.any(String) });
+  expect(view.queryByRole("link")).toBeNull();
+});
+
+it.each(["close", "account", "permission", "stale", "unmount"] as const)("discards a pending preview after %s", async change => {
+  setLocale("en");
+  const item = [{id: 0, name: "proof.jpg", size: 10, selection: "part"}];
+  const message = {accountId: "a", id: "same"};
+  let finish!: (value: unknown) => void;
+  const invoke = vi.fn((action: Record<string, unknown>) => action.kind === "cancelAttachmentPreview"
+    ? Promise.resolve() : new Promise(resolve => { finish = resolve; }));
+  const view = render(<MailAttachments items={item} invoke={invoke as Invoke} message={message} />);
+  fireEvent.click(view.getByRole("button", {name: "Preview attachment proof.jpg"}));
+  await view.findByText("Loading attachment preview…");
+  if (change === "close") fireEvent.click(view.getByRole("button", {name: "Close preview"}));
+  else if (change === "unmount") view.unmount();
+  else view.rerender(<MailAttachments items={item} invoke={invoke as Invoke}
+    message={change === "account" ? {...message, accountId: "b"} : message}
+    canDownload={change !== "permission"} stale={change === "stale"} />);
+  expect(invoke).toHaveBeenLastCalledWith({kind: "cancelAttachmentPreview", accountId: "a", requestId: invoke.mock.calls[0][0].requestId});
+  await act(async () => finish({kind: "image", png: "iVBORw0KGgo="}));
+  expect(view.queryByRole("img")).toBeNull();
+  expect(view.queryByLabelText("Attachment preview")).toBeNull();
+});
+
+it("shows only rasterized PDF pages on Windows and keeps a full download fallback", async () => {
+  setLocale("en");
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  try {
+    const items = [{id: 2, name: "invoice.PDF", size: 100, selection: "pdf"}];
+    const pages = ["iVBORw0KGgoA", "iVBORw0KGgoB"];
+    const invoke = vi.fn().mockResolvedValueOnce({kind: "pdf", pages, pageCount: 9})
+      .mockResolvedValueOnce({kind: "pdf", pages: ["https://example.invalid"], pageCount: 1});
+    const view = render(<MailAttachments items={items} invoke={invoke as Invoke} message={{accountId: "a", id: "mail"}} />);
+    const open = view.getByRole("button", {name: "Preview attachment invoice.PDF"});
+    fireEvent.click(open);
+    await view.findByText("1 / 9");
+    fireEvent.click(view.getByRole("button", {name: "Next page"}));
+    expect(view.getByRole("img").getAttribute("src")).toBe("data:image/png;base64," + pages[1]);
+    expect(view.getByText(/Partial preview/)).toBeTruthy();
+    expect(view.container.querySelector("iframe,object,embed,a")).toBeNull();
+    fireEvent.click(view.getByRole("button", {name: "Previous page"}));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    fireEvent.click(view.getByRole("button", {name: "Close preview"}));
+    fireEvent.click(open);
+    await view.findByRole("alert");
+    expect(view.queryByRole("img")).toBeNull();
+    expect(view.getByRole("button", {name: "Download attachment invoice.PDF"})).toBeTruthy();
+  } finally {
+    platform.mockRestore();
+  }
 });

@@ -1434,3 +1434,39 @@ it.each(["inactive view", "disabled setting", "offline device", "revoked grant",
     }
   },
 );
+
+it.each(["gmail", "alibaba"] as const)("keeps %s cached previews above the body and saves the chosen part only on request", async provider => {
+  setLocale("en");
+  const gmail = provider === "gmail";
+  const account = { id: "a", address: "first@example.test", provider };
+  const hit = { ...firstHit, provider, epoch: gmail ? null : 7, folder: gmail ? null : "Archive" };
+  const local = vi.fn(async () => ({ items: [hit], more: false }));
+  const transport = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedLabels" || request.kind === "cachedFolders") return [];
+    if (request.kind === "cachedBody") return {
+      text: "Long message body", plainText: "Long message body",
+      attachments: ["first", "second"].map((selection, id) => ({ id, name: "invoice.txt", selection, size: 1048576 })),
+    };
+    if (request.kind === "downloadAttachment") return request.preview ? { kind: "invalid" } : { saved: true };
+    throw Error("Unexpected request");
+  });
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={[account]} current="a" invoke={local as Invoke}
+    gmail={gmail ? transport as Invoke : undefined} alibaba={gmail ? undefined : transport as Invoke} />);
+  fireEvent.change(screen.getByLabelText("Search cached mail"), {target: {value: "fixture"}});
+  fireEvent.click(screen.getByRole("button", {name: "Search"}));
+  fireEvent.click(await screen.findByRole("button", {name: /First fixture/}));
+  const heading = await screen.findByRole("heading", {name: "Attachments"});
+  expect(heading.compareDocumentPosition(screen.getByText("Long message body")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", {name: "Back to attachments"}));
+  expect(document.activeElement).toBe(heading);
+  const operations = () => transport.mock.calls.map(([request]) => request).filter(request => request.kind === "downloadAttachment");
+  expect(operations()).toEqual([]);
+  fireEvent.click(screen.getAllByRole("button", {name: "Preview attachment invoice.txt"})[1]);
+  await screen.findByText("Could not preview this attachment. You can still save it.");
+  const ref = gmail ? {accountId: "a", id: "42"} : {accountId: "a", folder: "Archive", uid: 42, uidValidity: 7};
+  const selected = {kind: "downloadAttachment", ...ref, part: 1, selection: "second"};
+  expect(operations()).toEqual([{...selected, preview: true, requestId: expect.any(String)}]);
+  fireEvent.click(screen.getAllByRole("button", {name: "Download attachment invoice.txt"})[1]);
+  await screen.findByText("Attachment saved.");
+  expect(operations()).toEqual([{...selected, preview: true, requestId: expect.any(String)}, selected]);
+});

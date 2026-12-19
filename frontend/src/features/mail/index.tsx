@@ -2,6 +2,7 @@ import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
 import { MailWorkspaceActions } from "./MailWorkspaceActions";
+import { MailPreviewActive } from "./MailAttachments";
 import { MailSearchSurface, type SearchTargets } from "./MailListActions";
 import { useMailPanePreferences } from "./mail-pane-preferences";
 import { useFolderRefreshPreference } from "./mailbox-refresh";
@@ -519,6 +520,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <div className="mail-workspace-body" hidden={view !== "mail"} ref={mailBody}>
     <SearchReadSync>
     <div className="mail-workspace-search" ref={searchPane} hidden={searchInInbox || (inWorkspace && pane !== "search")}>
+    <MailPreviewActive.Provider value={workspaceActive && view === "mail" && (!inWorkspace || pane === "search")}>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
       active={!inWorkspace || (workspaceActive && view === "mail" && pane === "search")}
@@ -526,8 +528,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       autoDownloadMessageBody={inWorkspace && workspaceActive && pane === "search" && preferences.inbox.autoDownloadMessageBody}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace} readingLayout={readingLayout}
       sharedSurface={searchInInbox ? searchTargets : undefined} onReadingChange={setSearchHasResult}/>}
+    </MailPreviewActive.Provider>
     </div>
     <div className="mail-workspace-inbox" hidden={!showInbox && !searchActive}>
+    <MailPreviewActive.Provider value={workspaceActive && view === "mail" && showInbox}>
     <MailSearchSurface.Provider value={searchInInbox ? {
       active: searchActive, hasResult: searchHasResult, toggle: toggleSearch, setTargets: setSearchTargets,
     } : null}>
@@ -558,6 +562,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       onReply={openReply} draftBusy={draftBlocked} {...preferences.inbox}/>}
     </MailAccountTree>
     </MailSearchSurface.Provider>
+    </MailPreviewActive.Provider>
     </div>
     </SearchReadSync>
     <div className="mail-workspace-drafts" hidden={inWorkspace && pane !== "drafts"}>

@@ -4,7 +4,7 @@ import { useAutoRead } from "./mail-auto-read";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
-import { MailAttachments, type Attachment } from "./MailAttachments";
+import { MailAttachments, MailAttachmentReturn, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { MailListActions } from "./MailListActions";
 import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
@@ -541,12 +541,14 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
              <MailMessageActions ids={[chosen.uid]} onAction={manage} {...manageOptions} />
             {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
             {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}
-            {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody key={`body-${JSON.stringify(selected)}`} observe={autoRead.observe} text={body.text} html={body.html} inlineImages={body.inlineImages} account={id}/>
+            {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}
               <MailAttachments key={JSON.stringify(selected)} items={body.attachments} invoke={invoke} message={{accountId:id,...selected}} messageTitle={body.summary?.subject ?? chosen.subject}
                 canDownload={canReadFromServer} stale={attachmentRefresh === selected}
                 onReauthorize={onReadRejection && (() => { if (live.current) onReadRejection(true); })} onStale={() => {
                   if (live.current && activeMessage.current === selected) setAttachmentRefresh(selected);
                 }}/>
+              <MailBody key={`body-${JSON.stringify(selected)}`} observe={autoRead.observe} text={body.text} html={body.html} inlineImages={body.inlineImages} account={id}/>
+              {Boolean(body.attachments?.length) && <MailAttachmentReturn />}
               {attachmentRefresh === selected && <>
                 <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
                 <button className="ui-button" type="button" disabled={!canReadFromServer} onClick={() => refreshMessageAttachments(selected)}>{t("Refresh message for attachments")}</button>

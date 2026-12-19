@@ -217,6 +217,7 @@ impl Alibaba {
                     .ok()
             })
             .ok_or("mail_connect")?;
+        if let Some(observe) = &self.connection_observer { observe(&tcp)?; }
         tcp.set_read_timeout(Some(TIMEOUT))
             .and_then(|_| tcp.set_write_timeout(Some(TIMEOUT)))
             .map_err(|_| "mail_connect")?;

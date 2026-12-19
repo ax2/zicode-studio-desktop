@@ -48,6 +48,14 @@ const MAX_HEADER: usize = 65536;
 pub const IMAP_HOST: &str = "imap.qiye.aliyun.com";
 pub const SMTP_HOST: &str = "smtp.qiye.aliyun.com";
 
+type ConnectionObserver = Box<dyn Fn(&std::net::TcpStream) -> Result<()> + Send + Sync>;
+
+impl Alibaba {
+    pub fn observe_imap_connection(&mut self, observe: impl Fn(&std::net::TcpStream) -> Result<()> + Send + Sync + 'static) {
+        self.connection_observer = Some(Box::new(observe));
+    }
+}
+
 /// Production endpoints are fixed. Only private loopback fixtures can override them.
 pub struct Alibaba {
     imap_host: String,
@@ -55,6 +63,7 @@ pub struct Alibaba {
     smtp_host: String,
     smtp_port: u16,
     extra_root: Option<Vec<u8>>,
+    connection_observer: Option<ConnectionObserver>,
 }
 impl Default for Alibaba {
     fn default() -> Self {
@@ -64,6 +73,7 @@ impl Default for Alibaba {
             smtp_host: SMTP_HOST.into(),
             smtp_port: 465,
             extra_root: None,
+            connection_observer: None,
         }
     }
 }

@@ -315,3 +315,42 @@ it("reruns the submitted cache query when returning from the inbox", async () =>
     navigation.remove();
   }
 });
+
+it("cancels the hidden inbox preview on search without losing the selected message", async () => {
+  setLocale("en");
+  const navigation = document.body.appendChild(document.createElement("aside"));
+  const row = { id: "msg", subject: "Inbox document", from: "Sender", date: "Today", snippet: "" };
+  const local = vi.fn(async (r: Record<string, unknown>) => r.kind === "accounts" ? [gmailAccount] : []);
+  let finish!: (body: unknown) => void;
+  const remote = vi.fn(async (r: Record<string, unknown>) => {
+    switch (r.kind) {
+      case "status": return { connected: true, read: true };
+      case "cachedLabels": return [];
+      case "cachedPage": return { items: [row], nextCursor: null };
+      case "cachedBody": return { ...row, plainText: "Original document", attachments: [
+        {id: 1, name: "report.txt", size: 20, selection: "chosen"},
+      ] };
+      case "downloadAttachment": return new Promise(resolve => { finish = resolve; });
+      case "cancelAttachmentPreview": return {};
+      default: throw Error("Unexpected mailbox request");
+    }
+  });
+  const view = render(<Mail invoke={local as Invoke} gmailTransport={remote as Invoke} navigationTarget={navigation} />);
+  try {
+    fireEvent.click(await screen.findByRole("button", {name: /Inbox document/}));
+    fireEvent.click(await screen.findByRole("button", {name: "Preview attachment report.txt"}));
+    await screen.findByText("Loading attachment preview…");
+    const request = remote.mock.calls.find(([r]) => r.kind === "downloadAttachment")?.[0];
+    expect(request?.selection).toBe("chosen");
+    fireEvent.click(screen.getByRole("button", {name: "Search"}));
+    expect(remote).toHaveBeenCalledWith({kind: "cancelAttachmentPreview", accountId: "gmail", requestId: request?.requestId});
+    await act(async () => finish({kind: "text", text: "Late result"}));
+    fireEvent.click(screen.getByRole("button", {name: "Close mail search"}));
+    expect(screen.getByText("Original document")).toBeTruthy();
+    expect(screen.queryByText("Late result")).toBeNull();
+    expect(screen.queryByLabelText("Attachment preview")).toBeNull();
+  } finally {
+    view.unmount();
+    navigation.remove();
+  }
+});

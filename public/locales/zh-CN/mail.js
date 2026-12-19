@@ -1,4 +1,11 @@
 export default {
+  "Back to attachments": "返回附件",
+  "Preview attachment": "预览附件",
+  "Partial preview. Download the attachment to read all pages.": "仅预览部分页面，下载附件可查看全文。",
+  "Loading attachment preview…": "正在加载附件预览…",
+  "Attachment exceeds the preview limit.": "附件超出预览大小限制。",
+  "Preview unavailable for this format.": "此格式暂不支持预览。",
+  "Could not preview this attachment. You can still save it.": "无法预览此附件，仍可另存。",
   "Close mail search": "关闭邮件搜索",
   "Refreshing mail…": "正在刷新邮件…",
   "Refresh saved messages": "刷新已保存的邮件",
