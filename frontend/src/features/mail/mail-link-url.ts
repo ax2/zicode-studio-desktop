@@ -20,14 +20,35 @@ export function mailLinkLabelDiffers(label: string, destination: URL): boolean {
     : displayed?.host !== destination.host;
 }
 
+const wrappers = new Map([["（", "）"], ["【", "】"], ["《", "》"], ["「", "」"], ["『", "』"]]);
+
 export function mailTextLinks(text: string) {
-  return Array.from(text.matchAll(/(?<![\w+._:/-])https?:\/\/[^\s<>"'“”‘’。，！？；、]+/giu), match => {
-    let label = match[0].replace(/[.,!?;:]+$/, "");
-    for (const [open, close] of [["(", ")"], ["[", "]"]]) {
-      if (!label.endsWith(close)) continue;
-      const extra = label.split(close).length - label.split(open).length;
-      for (let index = 0; index < extra && label.endsWith(close); index++) label = label.slice(0, -1);
+  const links = [];
+  let end = 0;
+  for (const match of text.matchAll(/(?<![\w+._:/-])https?:\/\//giu)) {
+    if (match.index < end) continue;
+    const open = text[match.index - 1];
+    const close = wrappers.get(open);
+    let depth = 0;
+    // An outer wrapper ends the link, but paired punctuation in a path belongs to it.
+    const start = match.index + match[0].length;
+    for (end = start; end < text.length; end++) {
+      const ch = text[end];
+      if (/[\s<>"'“”‘’。，！？；、]/u.test(ch)) break;
+      if (close && ch === open) depth++;
+      if (ch === close) {
+        if (depth === 0) break;
+        depth--;
+      }
     }
-    return { start: match.index, label, url: mailLinkUrl(label) };
-  });
+    if (end === start) continue;
+    let label = text.slice(match.index, end).replace(/[.,!?;:]+$/, "");
+    for (const [left, right] of [["(", ")"], ["[", "]"]]) {
+      if (!label.endsWith(right)) continue;
+      const extra = label.split(right).length - label.split(left).length;
+      for (let index = 0; index < extra && label.endsWith(right); index++) label = label.slice(0, -1);
+    }
+    links.push({ start: match.index, label, url: mailLinkUrl(label) });
+  }
+  return links;
 }
