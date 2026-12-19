@@ -308,6 +308,34 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   max-block-size: none;
   overflow: visible;
 }
+.mail-list-actions {
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  padding-block: var(--space-1);
+}
+.mail-list-actions h3 {
+  min-inline-size: 0;
+  margin: 0 var(--space-1) 0 0;
+  font-size: var(--font-size-md);
+  overflow-wrap: anywhere;
+}
+.mail-list-actions .ui-icon-button { flex: none; margin: 0; }
+.mail-list-actions [role="status"] { color: var(--text-secondary); font-size: var(--font-size-sm); }
+.mail-local[data-mail-workspace] .mail-inbox-messages:has(> .mail-list-actions) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.mail-local[data-mail-workspace] .mail-list-mode {
+  min-block-size: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.mail-local[data-mail-workspace] .mail-list-mode.mail-search-layout { padding: var(--space-1); }
+.mail-local .mail-list-mode .mail-search-query > label { flex-basis: 8rem; }
+.mail-local .mail-list-mode .mail-search-filters > label { flex-basis: 12rem; }
+.mail-local .mail-list-mode .mail-search-query .ui-button { margin-inline: 0; }
 .mail-inbox-layout[data-reading-layout="rows"] > .mail-inbox-reader {
   border-inline-start: 0;
   border-block-start: 1px solid var(--border);

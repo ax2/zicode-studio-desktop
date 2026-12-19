@@ -5,9 +5,9 @@ import { MailActionIcon } from "./MailActionIcon";
 import { MailAttachmentBatchButton } from "./MailAttachmentBatch";
 
 export function MailWorkspaceActions({ active, settings, settingsBlocked, settingsButton, showMailboxActions, composeBlocked,
-  searchActive, onSettings, onCompose, onSearch }: {
+  fallbackSearch, searchActive, onSettings, onCompose, onSearch }: {
   active: boolean; settings: boolean; settingsBlocked: boolean; settingsButton: Ref<HTMLButtonElement>;
-  showMailboxActions: boolean; composeBlocked: boolean; searchActive: boolean;
+  showMailboxActions: boolean; composeBlocked: boolean; fallbackSearch: boolean; searchActive: boolean;
   onSettings: () => void; onCompose: () => void; onSearch: () => void;
 }) {
   if (!active) return null;
@@ -18,10 +18,10 @@ export function MailWorkspaceActions({ active, settings, settingsBlocked, settin
           title={t("New")} aria-label={t("New")} onClick={onCompose}>
           <MailActionIcon kind="compose" /><span className="mail-workspace-action-label">{t("New")}</span>
         </button>
-        <button className="ui-button ui-button--secondary ui-button--sm" type="button" aria-pressed={searchActive}
+        {fallbackSearch && <button className="ui-button ui-button--secondary ui-button--sm" type="button" aria-pressed={searchActive}
           title={t("Search")} aria-label={t("Search")} onClick={onSearch}>
           <MailActionIcon kind="search" /><span className="mail-workspace-action-label">{t("Search")}</span>
-        </button>
+        </button>}
       </>}
       {!settings && <MailAttachmentBatchButton compact />}
       <button className="ui-button ui-button--secondary ui-button--sm mail-workspace-settings" type="button"
