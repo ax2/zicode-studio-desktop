@@ -128,6 +128,7 @@ fn fixture_with_content(
         imap_port: port,
         smtp_port: port,
         extra_root: Some(cert.der().to_vec()),
+        connection_observer: None,
     };
     let (tx, rx) = std::sync::mpsc::channel();
     let smtp_trace = Arc::new(SmtpTrace::default());
@@ -1562,6 +1563,7 @@ fn smtp_confirm_revision_reply_and_no_retry_after_ambiguous_delivery() {
             imap_port: local_address.port(),
             smtp_port: local_address.port(),
             extra_root: None,
+            connection_observer: None,
         };
         assert_eq!(
             mail.send(&dial_probe, "synthetic", "d", 1, false, None),
@@ -1791,4 +1793,25 @@ fn reply_draft_rechecks_cache_after_a_concurrent_clear() {
     }
     let mut other = Mailbox::open(&mut controls, "two", "b").unwrap();
     assert_eq!(other.reply_draft("after-clear", 7, 30).unwrap()["recipient"], "reply@example.test");
+}
+
+
+#[test]
+fn cancelled_attachment_stops_before_the_tls_handshake() {
+    use std::io::Read;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut adapter = Alibaba {
+        imap_host: "127.0.0.1".into(),
+        imap_port: listener.local_addr().unwrap().port(),
+        ..Alibaba::default()
+    };
+    adapter.observe_imap_connection(|_| Err("mail_preview_cancelled"));
+    let item = Attachment { id: 0, name: "fixture.txt".into(), size: 3, source: None };
+    assert_eq!(
+        adapter.attachment("user@example.test", "synthetic", "INBOX", 7, 30, &item),
+        Err("mail_preview_cancelled")
+    );
+    let (mut peer, _) = listener.accept().unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    assert_eq!(peer.read(&mut [0]).unwrap(), 0);
 }

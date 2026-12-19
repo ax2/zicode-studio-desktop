@@ -6,6 +6,7 @@ use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 pub(crate) mod batch;
+pub(crate) mod cancellation;
 pub(crate) mod selection;
 pub(crate) mod preview;
 

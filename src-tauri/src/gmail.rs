@@ -209,12 +209,15 @@ pub(crate) enum Request {
     TrashMessages {
         ids: Vec<String>,
     },
+    CancelAttachmentPreview { #[serde(rename = "requestId")] request_id: String },
     DownloadAttachment {
         id: String,
         part: usize,
         selection: String,
         #[serde(default)]
         preview: bool,
+        #[serde(rename = "requestId")]
+        request_id: Option<String>,
         batch: Option<crate::mail_attachment::batch::BatchTarget>,
     },
     #[serde(rename_all = "camelCase")]
@@ -236,6 +239,31 @@ pub(crate) async fn mail_gmail(
     request: Request,
 ) -> std::result::Result<Value, String> {
     crate::require_workspace_window(&window)?;
+    use crate::mail_attachment::cancellation;
+    use futures_util::FutureExt;
+    match &request {
+        Request::CancelAttachmentPreview { request_id } => {
+            cancellation::cancel("gmail", window.label(), &account_id, request_id)?;
+            Ok(Value::Null)
+        }
+        Request::DownloadAttachment { preview: true, request_id, .. } => {
+            let active = cancellation::register("gmail", window.label(), &account_id,
+                request_id.as_deref().ok_or("mail_preview_invalid")?)?;
+            tokio::select! {
+                biased;
+                _ = active.transfer.cancelled() => Err("mail_preview_cancelled".into()),
+                result = run_mail_gmail(window, account_id, request).boxed() => result,
+            }
+        }
+        _ => run_mail_gmail(window, account_id, request).boxed().await,
+    }
+}
+
+async fn run_mail_gmail(
+    window: WebviewWindow,
+    account_id: String,
+    request: Request,
+) -> std::result::Result<Value, String> {
     let handles = window
         .try_state::<crate::WindowWorkspaceState>()
         .ok_or("gmail_workspace_unavailable")?;
@@ -359,7 +387,7 @@ pub(crate) async fn mail_gmail(
         attachment_selection::check(&attachment_scope(id), &item, selection)?;
         Ok(item)
     };
-    let download = if let Request::DownloadAttachment { id, part, selection, batch, preview } = &request {
+    let download = if let Request::DownloadAttachment { id, part, selection, batch, preview, .. } = &request {
         // Bind the explicit selection to the account grant active when it opened.
         let authorization_generation = gate
             .state

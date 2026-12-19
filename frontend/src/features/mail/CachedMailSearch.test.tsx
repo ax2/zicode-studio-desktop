@@ -1465,8 +1465,8 @@ it.each(["gmail", "alibaba"] as const)("keeps %s cached previews above the body 
   await screen.findByText("Could not preview this attachment. You can still save it.");
   const ref = gmail ? {accountId: "a", id: "42"} : {accountId: "a", folder: "Archive", uid: 42, uidValidity: 7};
   const selected = {kind: "downloadAttachment", ...ref, part: 1, selection: "second"};
-  expect(operations()).toEqual([{...selected, preview: true}]);
+  expect(operations()).toEqual([{...selected, preview: true, requestId: expect.any(String)}]);
   fireEvent.click(screen.getAllByRole("button", {name: "Download attachment invoice.txt"})[1]);
   await screen.findByText("Attachment saved.");
-  expect(operations()).toEqual([{...selected, preview: true}, selected]);
+  expect(operations()).toEqual([{...selected, preview: true, requestId: expect.any(String)}, selected]);
 });
