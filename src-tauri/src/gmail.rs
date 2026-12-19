@@ -256,10 +256,10 @@ pub(crate) async fn mail_gmail(
             tokio::select! {
                 biased;
                 _ = active.transfer.cancelled() => Err("mail_preview_cancelled".into()),
-                result = run_mail_gmail(window, account_id, request).boxed() => result,
+                result = run_mail_gmail(window, account_id, request, Some(&active.transfer)).boxed() => result,
             }
         }
-        _ => run_mail_gmail(window, account_id, request).boxed().await,
+        _ => run_mail_gmail(window, account_id, request, None).boxed().await,
     }
 }
 
@@ -267,6 +267,7 @@ async fn run_mail_gmail(
     window: WebviewWindow,
     account_id: String,
     request: Request,
+    preview_transfer: Option<&crate::mail_attachment::cancellation::Transfer>,
 ) -> std::result::Result<Value, String> {
     let handles = window
         .try_state::<crate::WindowWorkspaceState>()
@@ -413,7 +414,9 @@ async fn run_mail_gmail(
         let target = if *preview {
             if batch.is_some() { return Err("mail_preview_unsupported".into()); }
             let format = crate::mail_attachment::preview::Format::select(&name, item["size"].as_u64().ok_or("mail_preview_invalid")?)?;
-            crate::mail_attachment::ReadTarget::Preview(format)
+            crate::mail_attachment::ReadTarget::Preview(
+                format, preview_transfer.ok_or("mail_preview_invalid")?.preview_token(),
+            )
         } else {
             let target = tauri::async_runtime::spawn_blocking(move || {
                 crate::mail_attachment::destination(&parent, &selected_scope, &name, &selected_token, batch)

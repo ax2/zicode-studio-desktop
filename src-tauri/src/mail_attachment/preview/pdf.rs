@@ -1,6 +1,7 @@
 use super::*;
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Mutex, TryLockError};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 use windows::{
     Data::Pdf::{PdfDocument, PdfPageRenderOptions},
     Storage::Streams::{
@@ -11,6 +12,8 @@ use windows::{
 
 const INVALID: &str = "mail_preview_invalid";
 const LARGE: &str = "mail_preview_too_large";
+// Bound both the running job and a single short overlap across mail accounts.
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 static RENDER: Mutex<()> = Mutex::new(());
 
 struct Apartment;
@@ -21,28 +24,50 @@ impl Drop for Apartment {
     }
 }
 
-pub(super) fn render(bytes: &[u8]) -> Result<Value, &'static str> {
+pub(super) fn render(bytes: &[u8], stop: &CancellationToken) -> Result<Value, &'static str> {
     if !bytes.starts_with(b"%PDF-") {
         return Err(INVALID);
     }
+    let slot = SLOTS.try_acquire().map_err(|_| INVALID)?;
+    let worker_stop = stop.child_token();
+    let pending = worker_stop.clone();
     let bytes = bytes.to_vec();
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("mail-pdf".into())
         .spawn(move || {
             // Keep the slot until WinRT actually finishes, even after a caller timeout.
-            let result = RENDER
-                .try_lock()
-                .map_err(|_| INVALID)
-                .and_then(|_guard| rasterize(&bytes));
+            let result = loop {
+                if worker_stop.is_cancelled() {
+                    break Err("mail_preview_cancelled");
+                }
+                match RENDER.try_lock() {
+                    Ok(_guard) => break rasterize(&bytes, &worker_stop),
+                    Err(TryLockError::Poisoned(_)) => break Err(INVALID),
+                    Err(TryLockError::WouldBlock) => {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }
+            };
+            drop(slot);
             let _ = tx.send(result);
         })
         .map_err(|_| INVALID)?;
-    rx.recv_timeout(Duration::from_secs(12))
-        .map_err(|_| INVALID)?
+    let result = rx.recv_timeout(Duration::from_secs(12));
+    pending.cancel();
+    check_active(stop)?;
+    result.map_err(|_| INVALID)?
 }
 
-fn rasterize(bytes: &[u8]) -> Result<Value, &'static str> {
+fn check_active(stop: &CancellationToken) -> Result<(), &'static str> {
+    if stop.is_cancelled() {
+        return Err("mail_preview_cancelled");
+    }
+    Ok(())
+}
+
+fn rasterize(bytes: &[u8], stop: &CancellationToken) -> Result<Value, &'static str> {
+    check_active(stop)?;
     let invalid = |_: windows::core::Error| INVALID;
     // SAFETY: this dedicated worker has no existing apartment. Drop balances initialization.
     unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(invalid)?;
@@ -67,6 +92,7 @@ fn rasterize(bytes: &[u8]) -> Result<Value, &'static str> {
     let mut pages = Vec::new();
     let mut budget = 4 * LIMIT;
     for index in 0..count.min(6) {
+        check_active(stop)?;
         let page = doc.GetPage(index).map_err(invalid)?;
         let size = page.Size().map_err(invalid)?;
         if ![size.Width, size.Height]
@@ -88,6 +114,7 @@ fn rasterize(bytes: &[u8]) -> Result<Value, &'static str> {
             .and_then(|op| op.get())
             .map_err(invalid)?;
         page.Close().map_err(invalid)?;
+        check_active(stop)?;
         let len = output.Size().map_err(invalid)?;
         if len > budget {
             if pages.is_empty() {
@@ -149,7 +176,33 @@ fn renders_bounded_static_pages_from_memory() {
     let format = Format::select("invoice.PDF", pdf.len() as u64).unwrap();
     assert!(format.render(b"<html>").is_err());
     assert!(format.render(b"%PDF-broken").is_err());
-    let result = format.render(pdf.as_bytes()).unwrap();
+    // Another account's valid PDF must not be treated as corrupt during a short overlap.
+    let busy = RENDER.lock().unwrap();
+    let running = SLOTS.try_acquire().unwrap();
+    let cancelled = CancellationToken::new();
+    let worker = cancelled.clone();
+    let discarded = pdf.clone();
+    let previous = std::thread::spawn(move || format.render_active(discarded.as_bytes(), &worker));
+    let started = std::time::Instant::now();
+    while SLOTS.available_permits() != 0 {
+        assert!(started.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(format.render(pdf.as_bytes()), Err(INVALID));
+    cancelled.cancel();
+    assert_eq!(previous.join().unwrap(), Err("mail_preview_cancelled"));
+    let (tx, rx) = mpsc::channel();
+    let next = std::thread::spawn(move || {
+        tx.send(format.render(pdf.as_bytes())).unwrap();
+    });
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_millis(200)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    drop(busy);
+    drop(running);
+    let result = rx.recv_timeout(Duration::from_secs(15)).unwrap().unwrap();
+    next.join().unwrap();
     assert_eq!(result["pageCount"], 7);
     assert_eq!(result["pages"].as_array().unwrap().len(), 6);
     let png = STANDARD

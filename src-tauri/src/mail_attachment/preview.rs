@@ -36,13 +36,25 @@ impl Format {
         }
     }
 
-    pub(crate) fn render(self, bytes: &[u8]) -> Result<Value, &'static str> {
+    #[cfg(test)]
+    fn render(self, bytes: &[u8]) -> Result<Value, &'static str> {
+        self.render_active(bytes, &tokio_util::sync::CancellationToken::new())
+    }
+
+    pub(crate) fn render_active(
+        self,
+        bytes: &[u8],
+        stop: &tokio_util::sync::CancellationToken,
+    ) -> Result<Value, &'static str> {
+        if stop.is_cancelled() {
+            return Err("mail_preview_cancelled");
+        }
         if bytes.len() as u64 > LIMIT {
             return Err("mail_preview_too_large");
         }
         #[cfg(windows)]
         if matches!(self, Self::Pdf) {
-            return pdf::render(bytes);
+            return pdf::render(bytes, stop);
         }
         if matches!(self, Self::Text) {
             let text = std::str::from_utf8(bytes).map_err(|_| "mail_preview_unsupported")?;
