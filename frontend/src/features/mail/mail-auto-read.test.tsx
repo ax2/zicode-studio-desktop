@@ -25,7 +25,7 @@ afterEach(() => {
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const click = (button: HTMLElement) => act(async () => { fireEvent.click(button); });
 
-async function fixture(provider: "gmail" | "alibaba", autoMarkRead = true, modify = true) {
+async function fixture(provider: "gmail" | "alibaba", autoMarkRead = true, modify = true, credentialsDisabled = false) {
   const gmail = provider === "gmail";
   const account = { id: "test", provider, address: "owner@example.test" };
   const rows = ["First", "Next", "Failed", "Empty"].map((subject, index) => ({
@@ -45,6 +45,7 @@ async function fixture(provider: "gmail" | "alibaba", autoMarkRead = true, modif
     if (r.kind === "cachedLabels" || r.kind === "cachedFolders") return [];
     if (r.kind === "status" || r.kind === "credentialStatus") {
       await deferred;
+      if (credentialsDisabled) throw Error("gmail_credentials_disabled");
       return { connected: true, modify, read: true, enabled: true, configured: true };
     }
     if (r.kind === "cachedBody") {
@@ -65,6 +66,7 @@ async function fixture(provider: "gmail" | "alibaba", autoMarkRead = true, modif
   await screen.findByRole("button", { name: "First Unread" });
   vi.useFakeTimers();
   return {
+    checks: () => remote.mock.calls.filter(([r]) => r.kind === "status").length,
     writes: () => remote.mock.calls.map(([r]) => r).filter(r => r.kind === "modifyMessages" || r.kind === "setRead"),
     open: (subject: string) => click(screen.getByRole("button", { name: `${subject} Unread` })),
     switchApp: () => rerender(view(false)),
@@ -141,6 +143,26 @@ it.each(["gmail", "alibaba"] as const)("never counts pending %s loading time or 
   expect(writes()).toEqual([]);
   await advance(1);
   expect(writes()).toHaveLength(1);
+});
+
+it.each([
+  [true, "System credentials are disabled in this profile."],
+  [false, "Reconnect Gmail with the permission needed for this action."],
+] as const)("keeps the cached search readable without Gmail management access (credentials disabled: %s)", async (disabled, reason) => {
+  const { checks, writes } = await fixture("gmail", true, false, disabled);
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "first" } });
+  await click(screen.getByRole("button", { name: "Search" }));
+  const search = within(screen.getByRole("group", { name: "Search cached inboxes" }));
+  await click(search.getByRole("button", { name: /First/ }));
+  const mark = search.getByRole("button", { name: "Mark as read" });
+  expect(mark.matches(":disabled")).toBe(true);
+  expect(document.getElementById(mark.getAttribute("aria-describedby") ?? "")?.textContent).toBe(reason);
+  await click(mark);
+  await advance(3000);
+  expect(checks()).toBe(1);
+  expect(writes()).toEqual([]);
+  expect(search.getByText("First body")).toBeTruthy();
+  expect(search.getAllByText("Unread")).toHaveLength(2);
 });
 
 it("does not mark Gmail after opening a cached body without management permission", async () => {

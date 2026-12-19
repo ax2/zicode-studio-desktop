@@ -1,20 +1,22 @@
-import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../../shared/i18n";
+import type { GmailAccess, GmailGrantLoss } from "./GmailInbox";
 import type { MessageRef } from "./MailAttachments";
 import type { MailManagementReceipt } from "./MailMessageActions";
 import type { Invoke } from "./index";
 
 type Listener = (message: MessageRef, unread: boolean) => void;
-const Inbox = createContext<RefObject<Listener | null> | null>(null);
+type Grants = ReadonlyMap<string, GmailAccess & { loss?: GmailGrantLoss }>;
+const Inbox = createContext<{ target: RefObject<Listener | null>; gmail: Grants } | null>(null);
 
-export function SearchReadSync({ children }: { children: ReactNode }) {
+export function SearchReadSync({ children, gmail }: { children: ReactNode; gmail: Grants }) {
   const target = useRef<Listener | null>(null);
-  return <Inbox.Provider value={target}>{children}</Inbox.Provider>;
+  return <Inbox.Provider value={{ target, gmail }}>{children}</Inbox.Provider>;
 }
 
 // Keep already mounted inboxes in sync without reloading their current page.
 export function useSearchReadChange(listener: Listener) {
-  const target = useContext(Inbox);
+  const target = useContext(Inbox)?.target;
   useLayoutEffect(() => {
     if (!target) return;
     target.current = listener;
@@ -30,12 +32,24 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, o
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const locked = useRef(false);
-  const target = useContext(Inbox);
+  const sync = useContext(Inbox);
+  const target = sync?.target;
+  const hintId = useId();
+  // All-account search can show a different mailbox. Unknown grants are
+  // checked on demand, and even a known grant is rechecked before writing.
+  const grant = "id" in message ? sync?.gmail.get(message.accountId) : undefined;
+  const hint = !navigator.onLine ? t("Offline. Showing mail saved on this device.")
+    : grant?.connection === "disabled" ? t("System credentials are disabled in this profile.")
+    : grant?.connection === "unavailable" ? t("Could not read this account’s saved authorization.")
+    : grant?.loss === "connection" || grant?.modify === false || grant?.connection === "not-authorized"
+      ? t("Reconnect Gmail with the permission needed for this action.")
+    : grant && grant.modify === undefined ? t("Checking saved mail authorization…") : "";
+  const unavailable = blocked || Boolean(hint);
   const available = useRef<{ unread: boolean; invoke: Invoke } | null>(null);
   useLayoutEffect(() => {
-    available.current = blocked ? null : { unread, invoke };
+    available.current = unavailable ? null : { unread, invoke };
     return () => { available.current = null; };
-  }, [blocked, unread, invoke]);
+  }, [unavailable, unread, invoke]);
 
   useImperativeHandle(markRead, () => signal => {
     if (unread) void toggle(signal);
@@ -82,8 +96,9 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, o
     }
   }
   return <>
-    <button className="ui-button ui-button--sm" type="button" aria-disabled={blocked || pending || undefined}
+    <button className="ui-button ui-button--sm" type="button" disabled={Boolean(hint)}
+      aria-describedby={hint ? hintId : undefined} aria-disabled={unavailable || pending || undefined}
       aria-busy={pending} onClick={() => void toggle()}>{t(unread ? "Mark as read" : "Mark as unread")}</button>
-    {error && <p role="alert">{error}</p>}
+    {hint ? <p id={hintId}>{hint}</p> : error && <p role="alert">{error}</p>}
   </>;
 }

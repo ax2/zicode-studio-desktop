@@ -18,7 +18,7 @@ import type { MailConnection } from "./MailAccountManagement";
 
 export type CreateMailReply = (account: string, create: () => Promise<Draft>, isCurrent: () => boolean) => Promise<void>;
 export type GmailGrantLoss = "connection" | "sending";
-export type GmailAccess = { read?: boolean; send: boolean; connection?: MailConnection };
+export type GmailAccess = { read?: boolean; send: boolean; modify?: boolean; connection?: MailConnection };
 
 const gmailErrorCode = (error: unknown) => String(error).replace(/^Error:\s*/, "");
 const retryableAuthorization = new Set([
@@ -166,7 +166,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     const read = Boolean(grant.connected && grant.read), send = Boolean(grant.connected && grant.send);
     const connection = grant.needsReconnect ? "reconnect" : !grant.connected ? "not-authorized"
       : read ? send ? "read-send" : "read" : send ? "send" : "reconnect";
-    grantCallback.current({ read, send, connection }, authorized);
+    grantCallback.current({ read, send, modify: grant.connected && grant.modify === true, connection }, authorized);
   }, []);
   const attachmentInvoke = useCallback<Invoke>(async <T,>(action: Record<string, unknown>) => {
     const generation = epoch.current;
