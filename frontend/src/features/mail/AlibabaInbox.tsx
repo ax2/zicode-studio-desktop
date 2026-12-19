@@ -287,10 +287,9 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
         setUseCachedInbox(true);
       }
       if (!append) setCatchUpInterrupted(Boolean(interrupted));
-      const keepTail = Boolean(automatic && online && !useCachedInbox && page && p?.next && page.uidValidity === p.uidValidity && page.messages.length > pageSize);
-      const refreshed = p && keepTail && page
-        ? { ...p, messages: retainLoadedMessages(p.messages, page.messages, pageSize, row => row.uid), next: page.next }
-        : p;
+      const messages = automatic && online && !useCachedInbox && page && p?.next && page.uidValidity === p.uidValidity && page.messages.length > pageSize
+        ? retainLoadedMessages(p.messages, page.messages, row => row.uid) : null;
+      const refreshed = messages && page && p ? { ...p, messages, next: page.next } : p;
       const keepReading = (network || !cursor) && target === folder && selected && refreshed &&
         (selected.folder ?? "INBOX") === target && selected.uidValidity === refreshed.uidValidity &&
         refreshed.messages.some(message => message.uid === selected.uid);

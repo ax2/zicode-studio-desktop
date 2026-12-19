@@ -147,8 +147,12 @@ export function useMailboxRefresh(scope: string, interval: FolderRefreshInterval
   return () => request.current();
 }
 
-export function retainLoadedMessages<T, K>(fresh: readonly T[], old: readonly T[], limit: number, id: (entry: T) => K): T[] {
-  if (old.length <= limit) return [...fresh];
+export function retainLoadedMessages<T, K>(fresh: readonly T[], old: readonly T[], id: (entry: T) => K): T[] | null {
+  // New arrivals shift the page boundary. Only reuse the old cursor if the pages still join.
+  if (!fresh.length) return null;
+  const boundary = id(fresh[fresh.length - 1]);
+  const index = old.findIndex(entry => id(entry) === boundary);
+  if (index < 0) return null;
   const loaded = new Set(fresh.map(id));
-  return [...fresh, ...old.slice(limit).filter(entry => !loaded.has(id(entry)))];
+  return [...fresh, ...old.slice(index + 1).filter(entry => !loaded.has(id(entry)))];
 }
