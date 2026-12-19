@@ -674,7 +674,7 @@
   white-space: nowrap;
 }
 
-.notes-list-item span,
+.notes-list-item .notes-list-item-main > span,
 .notes-nav-message {
   color: var(--text-dim);
   font-size: var(--font-size-xs);
@@ -1121,6 +1121,7 @@
 }
 
 .notes-icon-input {
+  field-sizing: content;
   width: auto;
   min-width: var(--space-8);
   max-width: 72px;

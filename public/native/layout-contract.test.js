@@ -422,6 +422,13 @@ describe("desktop three-region layout contract", () => {
     );
   });
 
+  it("dims only note metadata and keeps the editor icon close to its title", () => {
+    expect(notesCss).not.toMatch(/\.notes-list-item span\s*[,{]/);
+    expect(notesCss).toContain(".notes-list-item-main > span");
+    const icon = notesCss.match(/\.notes-icon-input\s*\{([^}]*)\}/)?.[1];
+    expect(icon).toMatch(/field-sizing:\s*content;/);
+  });
+
   it("centers the note shortcut confirmation on an opaque surface above the sidebar", () => {
     const rule = notesCss.match(/\.notes-shortcut-confirm\s*\{([^}]*)\}/)?.[1];
     expect(rule).toMatch(/margin:\s*auto;/);
