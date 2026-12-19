@@ -11,7 +11,7 @@ use std::{
 };
 use tokio::{net::TcpListener, task::JoinHandle};
 
-const PREFIX: &str = "/dav/zicode-notes/test-vault/";
+use crate::notes_sync::tests::VAULT;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Fault {
@@ -53,7 +53,8 @@ async fn serve(
     if parts.method.as_str() == "MKCOL" {
         return response(StatusCode::CREATED);
     }
-    let Some(path) = parts.uri.path().strip_prefix(PREFIX) else {
+    let prefix = format!("/dav/zicode-notes/{VAULT}/");
+    let Some(path) = parts.uri.path().strip_prefix(&prefix) else {
         return response(StatusCode::NOT_FOUND);
     };
     let bytes = to_bytes(body, MAX_OBJECT_BYTES + 44).await.unwrap();
@@ -99,7 +100,7 @@ async fn serve(
                 return response(StatusCode::NOT_FOUND);
             };
             let destination = Url::parse(parts.headers["Destination"].to_str().unwrap()).unwrap();
-            let destination = destination.path().strip_prefix(PREFIX).unwrap();
+            let destination = destination.path().strip_prefix(&prefix).unwrap();
             assert_eq!(
                 path.rsplit_once('/').map(|(parent, _)| parent),
                 destination.rsplit_once('/').map(|(parent, _)| parent)
@@ -160,13 +161,7 @@ impl Fixture {
     }
 
     fn client(&self, vendor: bool) -> WebDav {
-        let mut dav = WebDav::new(
-            &self.endpoint,
-            "fixture".into(),
-            "test".into(),
-            "test-vault",
-        )
-        .unwrap();
+        let mut dav = WebDav::new(&self.endpoint, "fixture".into(), "test".into(), VAULT).unwrap();
         dav.nutstore = vendor.then(Nutstore::default);
         dav
     }
@@ -375,4 +370,73 @@ async fn generic_transport_does_not_accept_the_vendor_bare_etag() {
         generic.get("index.zns", 1).await,
         Err(SyncError::UnsupportedServer)
     ));
+}
+
+#[tokio::test]
+async fn syncs_incremental_changes_and_restores_from_an_empty_client() {
+    use crate::notes_sync::{Manifest, Snapshot, SyncKey, SyncOutcome, SyncRepository};
+
+    fn synced(outcome: SyncOutcome) -> (Manifest, Snapshot) {
+        match outcome {
+            SyncOutcome::Synced {
+                manifest, snapshot, ..
+            } => (manifest, snapshot),
+            SyncOutcome::Conflicts(_) => panic!("unexpected conflict"),
+        }
+    }
+
+    let fixture = Fixture::new(Fault::None).await;
+    let (key, recovery) = SyncKey::generate();
+    let writer = SyncRepository::connect_fixture(fixture.client(true), VAULT, key)
+        .await
+        .unwrap();
+    let empty = Manifest::empty(VAULT).unwrap();
+    let mut local = Snapshot::from([
+        ("notebook/one".into(), b"fixture notebook".to_vec()),
+        ("note/one".into(), b"first revision".to_vec()),
+        ("attachment/one".into(), vec![0, 255, 13, 10]),
+    ]);
+    let (first, saved) = synced(writer.synchronize(&empty, &local).await.unwrap());
+    assert_eq!(saved, local);
+    assert_eq!(first.generation, 1);
+    let first_version = {
+        let state = fixture.state.lock().unwrap();
+        assert!(state.protected_puts.is_empty());
+        assert_eq!(state.files.len(), 4);
+        etag(&state.files["index.zns"])
+    };
+
+    local.insert("note/one".into(), b"second revision".to_vec());
+    let (next, saved) = synced(writer.synchronize(&first, &local).await.unwrap());
+    assert_eq!(saved, local);
+    assert_eq!(next.generation, 2);
+    assert_eq!(
+        first.entries["attachment/one"],
+        next.entries["attachment/one"]
+    );
+    assert_eq!(first.entries["notebook/one"], next.entries["notebook/one"]);
+    let after_update = {
+        let state = fixture.state.lock().unwrap();
+        assert_eq!(
+            state.protected_puts,
+            [("index.zns".to_string(), Some(first_version))]
+        );
+        assert_eq!(state.files.len(), 5);
+        state.files.clone()
+    };
+    drop(writer);
+
+    let reader = SyncRepository::connect_fixture(
+        fixture.client(true),
+        VAULT,
+        SyncKey::from_recovery(&recovery).unwrap(),
+    )
+    .await
+    .unwrap();
+    let (restored, data) = synced(reader.synchronize(&empty, &Snapshot::new()).await.unwrap());
+    assert_eq!(restored, next);
+    assert_eq!(data, local);
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.files, after_update);
+    assert_eq!(state.protected_puts.len(), 1);
 }

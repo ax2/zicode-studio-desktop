@@ -56,6 +56,24 @@ impl SyncRepository {
     }
 
     #[cfg(test)]
+    pub(super) async fn connect_fixture(
+        dav: WebDav,
+        vault_id: &str,
+        key: SyncKey,
+    ) -> Result<Self, SyncError> {
+        let repository = Self {
+            dav,
+            vault_id: vault_id.to_owned(),
+            key,
+            initialized: OnceCell::new(),
+            current: None,
+            _destination_lease: None,
+        };
+        repository.initialize().await?;
+        Ok(repository)
+    }
+
+    #[cfg(test)]
     pub async fn connect(
         endpoint: &str,
         username: String,
