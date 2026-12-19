@@ -429,6 +429,14 @@ describe("desktop three-region layout contract", () => {
     expect(icon).toMatch(/field-sizing:\s*content;/);
   });
 
+  it("keeps narrow notebook titles readable when the row actions appear", () => {
+    const layout = readFileSync(join(process.cwd(), "public/native/plugins/notes-list-layout.css"), "utf8");
+    expect(layout).toMatch(/\.notes-notebook-summary\s*\{[^}]*container:\s*notebook-heading\s*\/\s*inline-size/);
+    const actions = layout.match(/@container notebook-heading [^{]+\{\s*\.notes-notebook-actions\s*\{([^}]*)\}/)?.[1];
+    expect(actions).toMatch(/grid-column:\s*1\s*\/\s*-1;/);
+    expect(actions).toMatch(/flex-wrap:\s*wrap;/);
+  });
+
   it("centers the note shortcut confirmation on an opaque surface above the sidebar", () => {
     const rule = notesCss.match(/\.notes-shortcut-confirm\s*\{([^}]*)\}/)?.[1];
     expect(rule).toMatch(/margin:\s*auto;/);

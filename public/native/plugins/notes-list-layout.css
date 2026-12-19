@@ -1,5 +1,6 @@
 /* Actions replace the end of the title instead of covering translucent text. */
 .notes-notebook-summary {
+  container: notebook-heading / inline-size;
   position: relative;
   min-height: calc(var(--control-height-sm) + var(--space-2));
   grid-template-columns: auto minmax(0, 1fr);
@@ -28,6 +29,14 @@
   position: static;
   opacity: 1;
   pointer-events: auto;
+}
+@container notebook-heading (max-width: 16rem) {
+  .notes-notebook-actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .notes-notebook-summary::before { grid-row: 1 / 2; }
 }
 .notes-row-actions .notes-pin-btn { opacity: 1; }
 .notes-tree-note .notes-list-item-main > span {
