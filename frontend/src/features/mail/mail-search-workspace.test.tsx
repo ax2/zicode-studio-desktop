@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../shared/i18n";
 import { Mail, type Invoke } from "./index";
@@ -228,13 +228,18 @@ it.each(["gmail", "alibaba"] as const)("shows %s refresh progress and retries th
   const account = gmail ? gmailAccount : alibabaAccount;
   const local = vi.fn(async (r: Record<string, unknown>) => r.kind === "accounts" ? [account] : []);
   let cacheReads = 0;
+  let releaseCache!: () => void;
+  const initialRead = new Promise<void>(resolve => { releaseCache = resolve; });
   let fail!: (reason: Error) => void;
   const remote = vi.fn(async (r: Record<string, unknown>) => {
     if (r.kind === "status") return { connected: true, read: true };
     if (r.kind === "credentialStatus") return { configured: true, enabled: true };
     if (r.kind === "cachedLabels" || r.kind === "cachedFolders") return [];
     if (r.kind === "cachedPage") {
-      if (++cacheReads === 1) return null;
+      if (++cacheReads === 1) {
+        await initialRead;
+        return null;
+      }
       const row = { id: "1", uid: 1, subject: "Recovered post", from: "", sender: "", date: "", snippet: "" };
       return gmail ? { items: [row], nextCursor: null } : { uidValidity: 1, messages: [row], next: null };
     }
@@ -242,14 +247,19 @@ it.each(["gmail", "alibaba"] as const)("shows %s refresh progress and retries th
     throw Error("Unexpected provider request");
   });
   render(<Mail invoke={local as Invoke} transport={gmail ? undefined : remote as Invoke} gmailTransport={gmail ? remote as Invoke : undefined} />);
+  // The empty placeholder is already visible while the initial cache read holds the inbox lock.
+  await waitFor(() => expect(cacheReads).toBe(1));
+  await act(async () => releaseCache());
   await screen.findByText("No inbox has been saved on this device yet.");
   const refresh = screen.getByRole("button", { name: "Refresh from server" });
+  await waitFor(() => expect(refresh.matches(":disabled")).toBe(false));
   expect(refresh.title).toBe("Refresh from server");
   expect(refresh.textContent).toBe("");
   fireEvent.click(refresh);
   expect(refresh.getAttribute("aria-busy")).toBe("true");
   expect(refresh.matches(":disabled")).toBe(true);
   expect(refresh.title).toBe("Refreshing mail…");
+  await waitFor(() => expect(fail).toBeTypeOf("function"));
   await act(async () => fail(Error(gmail ? "gmail_network" : "mail_connect")));
   await screen.findByRole("button", { name: /Recovered post/ });
   expect(refresh.getAttribute("aria-busy")).toBe("false");
