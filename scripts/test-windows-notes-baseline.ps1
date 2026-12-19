@@ -40,7 +40,7 @@ try {
   $client = New-NotesLoopbackClient
   $profile = Join-Path $root 'profile'
   $environment = Get-NotesCandidateEnvironment $root | ForEach-Object {
-    if ($_ -like 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=*') { $_ + ' --disable-gpu --enable-logging --log-file="' + $diagnostic + '"' }
+    if ($_ -like 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=*') { $_ + ' --enable-logging --log-file="' + $diagnostic + '"' }
     else { $_ }
   }
   $run = [StudioNotesCandidateProcess]::StartNotes($package.executable, $profile,
@@ -52,6 +52,7 @@ try {
   if ($client) { $client.Dispose() }
   try {
     if ($run) {
+      $record.totalJobProcesses = $run.TotalProcesses()
       $record.jobProcessesBeforeClose = $run.ActiveProcesses()
       $record.ownedProcessesRemaining = $run.Stop($desktop)
       if ($record.ownedProcessesRemaining) { throw 'Baseline Job did not stop' }

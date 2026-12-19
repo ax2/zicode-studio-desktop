@@ -130,6 +130,7 @@ static class SyntheticNotesWindow {
   $second = Assert-FixtureIdentity $linger $lingerDirectory $desktopName $desktop $exe
   Assert (!$normal.OwnsProcess($second.pid) -and !$linger.OwnsProcess($first.pid)) 'Synthetic Jobs must remain independent'
   Assert ($normal.Stop($desktop) -eq 0) 'The graceful fixture or its descendant remained in the Job'
+  Assert ($normal.TotalProcesses() -eq 2 -and $normal.ActiveProcesses() -eq 0) 'The Job must count exited children'
   [uint32]$normalCode = 99
   [void][Issue64Gui]::GetExitCodeProcess($normal.Handle,[ref]$normalCode)
   Assert ($normalCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $normalDirectory 'close-received'))) 'The graceful fixture should reach its normal exit'

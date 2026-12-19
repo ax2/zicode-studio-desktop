@@ -140,12 +140,15 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
         }
     }
 
-    public uint ActiveProcesses() {
+    private Accounting ReadAccounting() {
         Accounting information;
         if (!QueryInformationJobObject(job, 1, out information, Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero))
             throw new Win32Exception();
-        return information.ActiveProcesses;
+        return information;
     }
+
+    public uint ActiveProcesses() { return ReadAccounting().ActiveProcesses; }
+    public uint TotalProcesses() { return ReadAccounting().TotalProcesses; }
 
     private string ReadJobWithProcessHandle(uint pid, out int error) {
         error = 0;
