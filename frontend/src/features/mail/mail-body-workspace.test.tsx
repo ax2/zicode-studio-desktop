@@ -77,6 +77,51 @@ it.each([["gmail", false], ["alibaba", false], ["gmail", true], ["alibaba", true
   }
 });
 
+it.each(["gmail", "alibaba"])("keeps a hidden %s reader offline through search and reconnect until reopened", async provider => {
+  setLocale("en");
+  const navigation = document.body.appendChild(document.createElement("aside"));
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const url = "https://images.invalid/chart";
+  const summary = { id: "30", uid: 30, from: "Sender", sender: "Sender", subject: "Delivery report", date: "Today" };
+  const local = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "readFolderRefresh") return { minutes: 0 };
+    if (request.kind === "accounts") return [{ id: "fixture", provider, address: "fixture@example.test", remoteImages: true }];
+    if (request.kind === "fetchRemoteImages") return [{ url, src: gif }];
+    return [];
+  });
+  const transport = async (r: Record<string, unknown>) => {
+    if (r.kind === "status") return { connected: true, read: true };
+    if (r.kind === "credentialStatus") return { enabled: true, configured: true };
+    if (r.kind === "cachedPage" || r.kind === "sync" || r.kind === "list") return provider === "gmail" ? { items: [summary], nextCursor: null }
+      : { uidValidity: 7, messages: [summary], next: null };
+    if (r.kind === "cachedBody") return { ...summary, summary, html: '<p>Offline report</p><img src="https://images.invalid/chart" alt="Chart">' };
+    return [];
+  };
+  const requests = () => local.mock.calls.filter(([r]) => r.kind === "fetchRemoteImages");
+  try {
+    render(<Mail invoke={local as Invoke} navigationTarget={navigation}
+      gmailTransport={transport as Invoke} transport={transport as Invoke} />);
+    const row = await screen.findByRole("button", { name: /Delivery report/ });
+    fireEvent.click(row);
+    await screen.findByText("Offline report");
+    expect(requests()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Back to message list" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    online.mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    expect(requests()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Close mail search" }));
+    expect(requests()).toHaveLength(0);
+    await waitFor(() => expect(row.matches(":disabled")).toBe(false));
+    fireEvent.click(row);
+    await screen.findByRole("img", { name: "Chart" });
+    expect(requests()).toHaveLength(1);
+    expect(requests()[0][0]).toEqual({ kind: "fetchRemoteImages", account: "fixture", urls: [url] });
+  } finally {
+    navigation.remove();
+  }
+});
+
 it("saves the image preference only for the chosen account and respects existing explicit blocks", async () => {
   setLocale("en");
   const accounts = [
