@@ -38,8 +38,13 @@ try {
   if ($desktop -eq [IntPtr]::Zero) { throw 'Could not create the private desktop' }
   $client = New-NotesLoopbackClient
   $profile = Join-Path $root 'profile'
+  $diagnostic = Join-Path $root 'webview.log'
+  $environment = Get-NotesCandidateEnvironment $root | ForEach-Object {
+    if ($_ -like 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=*') { $_ + ' --enable-logging --log-file="' + $diagnostic + '"' }
+    else { $_ }
+  }
   $run = [StudioNotesCandidateProcess]::StartNotes($package.executable, $profile,
-    (Split-Path $package.executable), $name, (Get-NotesCandidateEnvironment $root))
+    (Split-Path $package.executable), $name, $environment)
   $record.runnerAdministrator = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
   $null = Wait-NotesCandidateEndpoints $run $package $desktop $profile $client $record
   $record.status = 'verified'
@@ -54,6 +59,12 @@ try {
   } finally {
     if ($run) { $run.Dispose() }
     if ($desktop -ne [IntPtr]::Zero) { $record.privateDesktopClosed = [Issue64Gui]::CloseDesktop($desktop) }
+    # Only classify error source files from the disposable baseline. Never export log text.
+    if (Test-Path -LiteralPath $diagnostic -PathType Leaf) {
+      $record.errorSources = @(Get-Content -LiteralPath $diagnostic -Tail 400 | ForEach-Object {
+        if ($_ -match ':(?:ERROR|FATAL):(?:[\w\\/.-]+[\\/])?([a-z0-9_]+\.cc)\((\d+)\)') { $Matches[1] + ':' + $Matches[2] }
+      } | Sort-Object -Unique)
+    }
     $record | ConvertTo-Json -Depth 5
   }
   Remove-NotesCandidateFiles $root
