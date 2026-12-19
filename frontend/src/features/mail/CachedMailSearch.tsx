@@ -87,9 +87,13 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const directoryKind = provider === "gmail" ? "cachedLabels" : "cachedFolders";
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<Page | null>(null);
+  const receipts = useRef<{ selected: Hit; unread: boolean }[] | null>(null);
   useLayoutEffect(() => {
-    confirm.current = (selected, unread) => setPage(current => current && { ...current, items: current.items.map(hit =>
-      isSameMessage(hit, selected) ? { ...hit, unread } : hit) });
+    confirm.current = (selected, unread) => {
+      receipts.current?.unshift({ selected, unread });
+      setPage(current => current && { ...current, items: current.items.map(hit =>
+        isSameMessage(hit, selected) ? { ...hit, unread } : hit) });
+    };
     return () => { confirm.current = null; };
   }, [confirm]);
   const [offset, setOffset] = useState(0);
@@ -183,6 +187,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       if (pluginId === "com.zicode.mail" || !refreshRetryInFlight.current) return;
       refreshRetryInFlight.current = false;
       ++searchGeneration.current;
+      receipts.current = null;
       requestedOffset.current = displayedOffset.current;
       setBusy(false);
       setError(true);
@@ -209,6 +214,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     pendingPageControl.current = null;
     focusOnRemoval.current = null;
     ++searchGeneration.current;
+    receipts.current = null;
     updatedAccounts.current.clear();
     refreshRetryInFlight.current = false;
     setBusy(false);
@@ -280,10 +286,15 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       setFailedRefresh(null);
     }
     try {
-      const readPage = (position: number) => invoke<Page>({
-        kind: "search", account: scope || null, ...(folder ? { label: folder } : {}),
-        query: query.trim(), offset: position,
-      });
+      // A cache snapshot may predate a write confirmed while this page was in flight.
+      // A new request (including a fallback to page one) reads a fresh snapshot.
+      const readPage = (position: number) => {
+        receipts.current = [];
+        return invoke<Page>({
+          kind: "search", account: scope || null, ...(folder ? { label: folder } : {}),
+          query: query.trim(), offset: position,
+        });
+      };
       let results = await readPage(start);
       if (version !== searchGeneration.current) return;
       let nextOffset = start;
@@ -304,7 +315,11 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       const focusOwner = pendingPageControl.current ?? button ?? refreshRetry.current;
       if (focusOwner && focusOwner.ownerDocument.activeElement === focusOwner) focusOnRemoval.current = focusOwner;
       setFailedRefresh(null);
-      setPage(results);
+      const confirmed = receipts.current;
+      setPage(confirmed?.length ? { ...results, items: results.items.map(hit => {
+        const receipt = confirmed.find(row => isSameMessage(row.selected, hit));
+        return receipt ? { ...hit, unread: receipt.unread } : hit;
+      }) } : results);
       setOffset(nextOffset);
     } catch {
       if (version === searchGeneration.current) {
@@ -314,6 +329,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       }
     } finally {
       if (version === searchGeneration.current) {
+        receipts.current = null;
         pendingPageControl.current = null;
         refreshRetryInFlight.current = false;
         setBusy(false);
