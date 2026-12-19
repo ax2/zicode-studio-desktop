@@ -241,3 +241,35 @@ it("drops active HTML and unsafe image sources without retaining native resource
     markdown: "Relative", simplified: true,
   });
 });
+
+it("only asks the desktop to resume input for the same unfocused editor after the picker", async () => {
+  const invoke = vi.fn().mockResolvedValue({});
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const editor = document.createElement("textarea");
+  const other = document.createElement("button");
+  document.body.append(editor, other);
+  try {
+    const pick = async (move: boolean) => {
+      editor.focus();
+      const result = defaultChooseFile(".png");
+      const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+      if (move) other.focus();
+      fireEvent(input, new Event("cancel"));
+      expect(await result).toBeNull();
+    };
+    await pick(true);
+    expect(document.activeElement).toBe(other);
+    focused.mockReturnValue(true);
+    await pick(false);
+    expect(invoke).not.toHaveBeenCalled();
+    focused.mockReturnValue(false);
+    await pick(false);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("desktop_window_control", { action: "resumeAfterPicker" });
+  } finally {
+    focused.mockRestore();
+    vi.unstubAllGlobals();
+    editor.remove();
+    other.remove();
+  }
+});

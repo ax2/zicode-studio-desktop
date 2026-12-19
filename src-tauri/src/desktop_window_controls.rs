@@ -5,13 +5,30 @@ use tauri::WebviewWindow;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Action { State, Minimize, ToggleMaximize, Close, Drag }
+pub enum Action { State, Minimize, ToggleMaximize, Close, Drag, ResumeAfterPicker }
 
 #[tauri::command]
 pub async fn desktop_window_control(window: WebviewWindow, action: Action) -> Result<Value, String> {
     crate::require_workspace_window(&window)?;
     match action {
         Action::State => {},
+        Action::ResumeAfterPicker => {
+            #[cfg(windows)]
+            {
+                let owner = window.clone();
+                window.run_on_main_thread(move || {
+                    use windows::Win32::UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::GetForegroundWindow};
+                    let Ok(hwnd) = owner.hwnd() else { return };
+                    // Only hand keyboard input back when the foreground frame itself
+                    // has it. Leave other apps, modal dialogs and native tabs alone.
+                    let (foreground, focused) = unsafe { (GetForegroundWindow(), GetFocus()) };
+                    if foreground == hwnd && (focused == hwnd || focused.is_invalid()) {
+                        let chrome: &tauri::Webview = owner.as_ref();
+                        let _ = chrome.set_focus();
+                    }
+                }).map_err(|error| error.to_string())?;
+            }
+        },
         Action::Minimize => window.minimize().map_err(|error| error.to_string())?,
         Action::ToggleMaximize => {
             if window.is_fullscreen().map_err(|error| error.to_string())? {
