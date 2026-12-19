@@ -22,6 +22,9 @@ function Find-InstalledStartupHost([Diagnostics.Process]$Process, [Net.Http.Http
 function Get-InstalledFrontendProof([string]$PublicDirectory, [uri]$Origin, [Net.Http.HttpClient]$Client) {
   $files = @(
     'index.html', 'native/app.js', 'native/browser/browser-app.js', 'native/plugins/plugin-shell.js',
+    'native/browser/browser-profile-sync.js', 'native/browser/browser-bookmark-sync-tree.js',
+    'native/browser/browser-bookmarks-data.js', 'native/browser/browser-address.js',
+    'i18n.js', 'locales/zh-CN/index.js', 'locales/zh-CN/browser.js',
     'native/react/vendor.js', 'native/react/plugin-shell.js', 'native/react/mail.js',
     'native/react/blog.js', 'native/react/notes.js', 'native/react/tool-center.js',
     'style.bundle.css', 'vendor/chart.umd.js'

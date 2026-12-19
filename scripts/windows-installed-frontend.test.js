@@ -23,6 +23,13 @@ it.skipIf(process.platform !== "win32")(
         "index.html",
         "native/app.js",
         "native/browser/browser-app.js",
+        "native/browser/browser-profile-sync.js",
+        "native/browser/browser-bookmark-sync-tree.js",
+        "native/browser/browser-bookmarks-data.js",
+        "native/browser/browser-address.js",
+        "i18n.js",
+        "locales/zh-CN/index.js",
+        "locales/zh-CN/browser.js",
         "native/plugins/plugin-shell.js",
         "native/react/vendor.js",
         "native/react/plugin-shell.js",
@@ -42,7 +49,7 @@ it.skipIf(process.platform !== "win32")(
         return;
       }
       const brokenJavaScript = file === "native/app.js" && defect === "html";
-      const wrongBytes = file === "native/app.js" && defect === "stale";
+      const wrongBytes = file === "native/browser/browser-profile-sync.js" && defect === "stale";
       response.writeHead(200, {
         "content-type": brokenJavaScript ? "text/html" : mimeTypes[extname(file)],
       });
@@ -102,7 +109,7 @@ finally { $client.Dispose() }
       await expect(proof()).rejects.toHaveProperty(
         "stderr",
         expect.stringContaining(
-          "Installed Host bytes differ from the packaged file: native/app.js",
+          "Installed Host bytes differ from the packaged file: native/browser/browser-profile-sync.js",
         ),
       );
       defect = "html";

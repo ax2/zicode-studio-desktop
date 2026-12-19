@@ -1,9 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { addProvenance, LOCKED_INPUTS } from './windows-candidate-provenance.mjs';
@@ -27,6 +27,40 @@ test('derives all candidate inputs from the frozen Git objects', () => {
   assert.equal(result.sourceWorkflowBlob, execFileSync('git', ['rev-parse', `${commit}:.github/workflows/windows-candidate.yml`], { encoding: 'utf8' }).trim());
   const blob = execFileSync('git', ['show', `${commit}:bun.lock`]);
   assert.notEqual(hash(Buffer.from(blob.toString().replace(/\n/g, '\r\n'))), result.inputs['bun.lock']);
+});
+
+test('compares the extracted browser sync modules to Git with only Windows checkout line endings allowed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-browser-sync-assets-'));
+  try {
+    const exe = join(dir, 'zicode-studio-desktop.exe');
+    writeFileSync(exe, 'synthetic payload, never executed');
+    const sync = 'public/native/browser/browser-profile-sync.js';
+    const source = execFileSync('git', ['show', commit + ':' + sync]);
+    const crlf = Buffer.from(source.toString().replace(/\n/g, '\r\n'));
+    for (const file of ['native/app.js', 'native/browser/browser-app.js', 'native/browser/browser-profile-sync.js',
+      'native/browser/browser-bookmark-sync-tree.js', 'native/browser/browser-bookmarks-data.js',
+      'native/browser/browser-address.js', 'i18n.js', 'locales/zh-CN/index.js', 'locales/zh-CN/browser.js']) {
+      const destination = join(dir, 'public', file);
+      mkdirSync(dirname(destination), { recursive: true });
+      writeFileSync(destination, execFileSync('git', ['show', commit + ':public/' + file]));
+    }
+    const proof = () => verifyFrozenCandidateInputs(commit, receipt, process.cwd(), exe).browserSync;
+    const path = join(dir, sync);
+    writeFileSync(path, crlf);
+    const files = proof();
+    assert.deepEqual(files[sync], { sourceSha256: hash(source), packagedSha256: hash(crlf), exact: false });
+    assert.equal(files['public/locales/zh-CN/browser.js'].exact, true);
+    writeFileSync(path, 'stale revocation UI');
+    assert.throws(proof, /differs from frozen source.*browser-profile-sync/);
+    writeFileSync(path, '');
+    assert.throws(proof, /Invalid candidate resource/);
+    rmSync(path);
+    assert.throws(proof, /ENOENT/);
+    if (process.platform !== 'win32') {
+      symlinkSync(join(process.cwd(), sync), path);
+      assert.throws(proof, /Linked candidate resource/);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a verifier outside the checkout can read the approved release Git objects', async () => {
