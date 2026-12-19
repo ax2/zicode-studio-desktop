@@ -312,3 +312,53 @@ it("pauses when the Studio mail application is left mounted in another workspace
     content.remove();
   }
 });
+
+it.each(["gmail", "alibaba"])("keeps the %s page boundary reachable after new mail shifts a loaded list", async provider => {
+  vi.useFakeTimers();
+  setLocale("en");
+  const navigation = document.body.appendChild(document.createElement("aside"));
+  const gmail = provider === "gmail";
+  const local = async (r: Record<string, unknown>) => r.kind === "accounts"
+    ? [{ id: "fixture", provider, address: "fixture@example.test" }] : [];
+  let newest = 40;
+  const page = (start: number) => {
+    const rows = Array.from({ length: 20 }, (_, index) => {
+      const uid = start - index;
+      return { id: String(uid), uid, subject: `Message #${uid}.`, from: "Sender", sender: "Sender", snippet: "", date: "" };
+    });
+    return gmail ? { items: rows, nextCursor: start > 20 ? String(start - 20) : null }
+      : { uidValidity: 1, messages: rows, next: start > 20 ? { uidValidity: 1, before: start - 19 } : null };
+  };
+  const remote = async (r: Record<string, unknown>) => {
+    switch (r.kind) {
+      case "status": return { connected: true, read: true };
+      case "credentialStatus": return { enabled: true, configured: true };
+      case "cachedLabels": case "cachedFolders": return [];
+      case "cachedPage": return page(40);
+      case "list": case "sync":
+        return page(!r.cursor ? newest : gmail ? Number(r.cursor) : (r.cursor as { before: number }).before - 1);
+      default: throw Error("Unexpected request");
+    }
+  };
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  try {
+    await act(async () => { render(<Mail invoke={local as Invoke} gmailTransport={remote as Invoke}
+      transport={remote as Invoke} navigationTarget={navigation} />); });
+    await advance(1_000);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Load older messages" })));
+    expect(screen.getByText("Message #1.")).toBeTruthy();
+    newest = 41;
+    await advance(300_000);
+    expect(screen.getByText("Message #41.")).toBeTruthy();
+    expect(screen.queryByText("Message #21.")).toBeTruthy();
+    expect(screen.getByText("Message #1.")).toBeTruthy();
+
+    newest = 100;
+    await advance(300_000);
+    expect(screen.getByText("Message #100.")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Load older messages" })));
+    expect(screen.getByText("Message #80.")).toBeTruthy();
+  } finally {
+    navigation.remove();
+  }
+});

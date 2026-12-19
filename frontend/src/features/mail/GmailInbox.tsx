@@ -420,10 +420,9 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       setPageRecovery(null);
       if (!append) {
         if (selected !== label) setLabel(selected);
-        const keepTail = Boolean(automatic && serverPage && page && page.items.length > pageSize && p?.nextCursor);
-        const refreshed = p && keepTail && page
-          ? { items: retainLoadedMessages(p.items, page.items, pageSize, row => row.id), nextCursor: page.nextCursor }
-          : p;
+        const items = automatic && serverPage && page && page.items.length > pageSize && p?.nextCursor
+          ? retainLoadedMessages(p.items, page.items, row => row.id) : null;
+        const refreshed = items && page ? { items, nextCursor: page.nextCursor } : p;
         setPage(refreshed);
         const retained = selected === label
           ? refreshed?.items.find(item => item.id === message?.id)
