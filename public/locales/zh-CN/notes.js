@@ -297,6 +297,7 @@ export default {
   "Import backup": "导入备份",
   "Notes backup exceeds the 70 MiB limit": "Notes 备份超过 70 MiB 限制",
   "Notes backup is not valid JSON": "Notes 备份不是有效的 JSON",
+  "Select a supported ZiCode Notes backup with at least one notebook.": "请选择受支持的 ZiCode 笔记备份，文件中至少应有一个笔记本。",
   "Notes backup imported": "Notes 备份已导入",
   "Check and rebuild Vault": "检查并重建 Vault",
   Trash: "回收站",

@@ -2358,6 +2358,33 @@ describe("notes store", () => {
     expect(order).toEqual(["save", "export"]);
   });
 
+  function notebookBackup(title: string) {
+    return { schemaVersion: 1, exportedAt: "2026-12-19T00:00:00Z", notebook: { title }, notes: [], attachments: [] };
+  }
+
+  it.each([
+    {}, { schemaVersion: 1, notebooks: [] }, { schemaVersion: 1, notebooks: "bad" },
+    { schemaVersion: 1, notebooks: [notebookBackup("Valid"), {}] },
+    { ...notebookBackup("Future"), schemaVersion: 2 },
+    { ...notebookBackup("Ambiguous"), notebooks: [notebookBackup("Other")] },
+  ])("rejects invalid backup envelopes before prompting (#%#)", async payload => {
+    const gateway = gatewayStub();
+    const confirmRestore = vi.fn(() => true);
+    const store = createNotesStore({
+      gateway, confirmRestore,
+      getTarget: () => ({ sceneId: "programming", workspaceId: "ws-1" }),
+      notify: vi.fn(),
+      chooseFile: async () => ({ size: 128, text: async () => JSON.stringify(payload) }) as File,
+    });
+    await store.getState().load();
+    await store.getState().importBackup();
+    expect(confirmRestore).not.toHaveBeenCalled();
+    expect(gateway.importBackup).not.toHaveBeenCalled();
+    expect(gateway.importAllBackup).not.toHaveBeenCalled();
+    expect(store.getState().error?.message).toBe(t("Select a supported ZiCode Notes backup with at least one notebook."));
+    expect(store.getState().transferBusy).toBe(false);
+  });
+
   it("keeps restore in the backup group, independent of the export scope, and cancels without writes", async () => {
     const gateway = gatewayStub();
     const confirmRestore = vi.fn(() => false);
@@ -2367,7 +2394,7 @@ describe("notes store", () => {
       notify: vi.fn(),
       chooseFile: async () => ({
         name: "spoofed-name.json", size: 128,
-        text: async () => JSON.stringify({ notebooks: [{}, {}] }),
+        text: async () => JSON.stringify({ schemaVersion: 1, notebooks: [notebookBackup("A"), notebookBackup("B")] }),
       }) as File,
     });
     await store.getState().load();
@@ -2401,7 +2428,7 @@ describe("notes store", () => {
           ({
             size: 128,
             text: async () =>
-              JSON.stringify({ schemaVersion: 1, notebook: { title: "Imported" } }),
+              JSON.stringify(notebookBackup("Imported")),
           }) as unknown as File,
       ),
     });
@@ -2592,7 +2619,7 @@ describe("notes store", () => {
             text: async () =>
               JSON.stringify({
                 schemaVersion: 1,
-                notebooks: [{ notebook: { title: "Alpha" } }],
+                notebooks: [notebookBackup("Alpha")],
               }),
           }) as unknown as File,
       ),
