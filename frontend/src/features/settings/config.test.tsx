@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
 import { ConfigTab } from "./ConfigTab";
@@ -435,5 +435,85 @@ describe("settings provider filter", () => {
     fireEvent.keyDown(reopened, { key: "Escape" });
     expect(view.container.querySelector(".api-key-editor input")).toBeNull();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("model discovery while changing channels", () => {
+  const channel = { provider: "fixture", catalogSync: "openai" as const, configured: true, revision: "old",
+    api: "openai-completions", baseUrl: "https://fixture.invalid/v1", models: [{ id: "old" }] };
+  const response = { ok: true, data: { channel, revision: "found", models: ["new"] } };
+  const setup = async () => {
+    const requests: Array<(result: ConfigGatewayResult) => void> = [];
+    const { gateway, calls } = makeGateway({
+      list_provider_channels: async () => ({ ok: true, data: { channels: [channel] } }),
+      discover_provider_models: () => new Promise<ConfigGatewayResult>(resolve => requests.push(resolve)),
+    });
+    const invoke = vi.fn(async () => null);
+    const store = createConfigStore({ configGateway: gateway, invoke });
+    await store.getState().loadChannels();
+    return { store, requests, calls, invoke };
+  };
+
+  it.each([true, false])("preserves the selected preset after late discovery (success: %s)", async success => {
+    const { store, requests, calls, invoke } = await setup();
+    render(<ConfigTab store={store} />);
+    fireEvent.click(screen.getByRole("button", { name: t("Discover models") }));
+    fireEvent.click(screen.getByRole("button", { name: t("Set up {provider}").replace("{provider}", "DeepSeek") }));
+    const input = screen.getByLabelText<HTMLInputElement>(new RegExp(t("API key"), "i"));
+    fireEvent.change(input, { target: { value: "synthetic-input" } });
+    await act(async () => requests[0](success ? response : { ok: false, error: "catalog failed" }));
+    expect(store.getState().channelEditor?.preset).toBe("deepseek-studio");
+    expect(store.getState().channelError).toBeNull();
+    expect(input.isConnected).toBe(true);
+    expect(input.value).toBe("synthetic-input");
+    expect(invoke).not.toHaveBeenCalled();
+    expect(calls.map(call => call.op)).toEqual(["list_provider_channels", "discover_provider_models"]);
+  });
+
+  it("keeps the next discovery busy when the abandoned request completes", async () => {
+    const { store, requests } = await setup();
+    const first = store.getState().syncChannel(channel);
+    store.getState().duplicateChannel(channel);
+    store.getState().closeChannelEditor();
+    const retry = store.getState().syncChannel(channel);
+    expect(requests).toHaveLength(2);
+    requests[0](response);
+    await first;
+    expect(store.getState().channelEditor).toBeNull();
+    expect(store.getState().syncingChannel).toBe(channel.provider);
+    requests[1](response);
+    await retry;
+    expect(store.getState().syncingChannel).toBeNull();
+    expect(store.getState().channelEditor).toMatchObject({ modelsText: "old\nnew", expectedRevision: "found" });
+  });
+
+  it("keeps reviewed models when an older discovery finishes after a successful retry", async () => {
+    const { store, requests } = await setup();
+    const first = store.getState().syncChannel(channel);
+    await store.getState().openChannelEditor(null);
+    store.getState().closeChannelEditor();
+    const retry = store.getState().syncChannel(channel);
+    requests[1](response);
+    await retry;
+    store.getState().setChannelForm({ modelsText: "reviewed" });
+    requests[0]({ ok: true, data: { channel, revision: "stale", models: ["stale"] } });
+    await first;
+    expect(store.getState().channelEditor).toMatchObject({ modelsText: "reviewed", expectedRevision: "found" });
+    expect(store.getState().syncingChannel).toBeNull();
+  });
+
+  it("ignores discovery when the user opens a new editor during the prefix lookup", async () => {
+    const { store, requests, invoke } = await setup();
+    let finish!: () => void;
+    invoke.mockImplementationOnce(() => new Promise<null>(resolve => { finish = () => resolve(null); }));
+    const first = store.getState().syncChannel(channel);
+    requests[0](response);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    await store.getState().openChannelEditor(null);
+    store.getState().setChannelForm({ provider: "draft" });
+    finish();
+    await first;
+    expect(store.getState().channelEditor?.provider).toBe("draft");
+    expect(store.getState().channelEditorNotice).toBeNull();
   });
 });
