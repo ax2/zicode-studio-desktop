@@ -3,6 +3,9 @@ use image::{ImageFormat, ImageReader};
 use serde_json::{json, Value};
 use std::io::Cursor;
 
+#[cfg(windows)]
+mod pdf;
+
 pub(crate) const LIMIT: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -10,6 +13,8 @@ pub(crate) enum Format {
     Text,
     Png,
     Jpeg,
+    #[cfg(windows)]
+    Pdf,
 }
 
 impl Format {
@@ -22,6 +27,8 @@ impl Format {
             .map(|(_, ext)| ext.to_ascii_lowercase())
             .as_deref()
         {
+            #[cfg(windows)]
+            Some("pdf") => Ok(Self::Pdf),
             Some("txt") => Ok(Self::Text),
             Some("png") => Ok(Self::Png),
             Some("jpg" | "jpeg") => Ok(Self::Jpeg),
@@ -32,6 +39,10 @@ impl Format {
     pub(crate) fn render(self, bytes: &[u8]) -> Result<Value, &'static str> {
         if bytes.len() as u64 > LIMIT {
             return Err("mail_preview_too_large");
+        }
+        #[cfg(windows)]
+        if matches!(self, Self::Pdf) {
+            return pdf::render(bytes);
         }
         if matches!(self, Self::Text) {
             let text = std::str::from_utf8(bytes).map_err(|_| "mail_preview_unsupported")?;
@@ -81,7 +92,7 @@ mod tests {
         );
         assert!(Format::Text.render(b"x\0y").is_err());
         assert!(Format::Text.render(&vec![0; LIMIT as usize + 1]).is_err());
-        assert!(Format::select("report.pdf", 42).is_err());
+        assert!(Format::select("report.exe", 42).is_err());
         assert!(Format::select("image.svg", 42).is_err());
         assert!(Format::select("photo.jpg", LIMIT + 1).is_err());
         assert!(Format::Png.render(b"<svg/>").is_err());

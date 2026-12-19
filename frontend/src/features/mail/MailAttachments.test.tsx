@@ -174,3 +174,31 @@ it.each(["close", "account", "permission", "stale"] as const)("discards a pendin
   expect(view.queryByRole("img")).toBeNull();
   expect(view.queryByLabelText("Attachment preview")).toBeNull();
 });
+
+it("shows only rasterized PDF pages on Windows and keeps a full download fallback", async () => {
+  setLocale("en");
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  try {
+    const items = [{id: 2, name: "invoice.PDF", size: 100, selection: "pdf"}];
+    const pages = ["iVBORw0KGgoA", "iVBORw0KGgoB"];
+    const invoke = vi.fn().mockResolvedValueOnce({kind: "pdf", pages, pageCount: 9})
+      .mockResolvedValueOnce({kind: "pdf", pages: ["https://example.invalid"], pageCount: 1});
+    const view = render(<MailAttachments items={items} invoke={invoke as Invoke} message={{accountId: "a", id: "mail"}} />);
+    const open = view.getByRole("button", {name: "Preview attachment invoice.PDF"});
+    fireEvent.click(open);
+    await view.findByText("1 / 9");
+    fireEvent.click(view.getByRole("button", {name: "Next page"}));
+    expect(view.getByRole("img").getAttribute("src")).toBe("data:image/png;base64," + pages[1]);
+    expect(view.getByText(/Partial preview/)).toBeTruthy();
+    expect(view.container.querySelector("iframe,object,embed,a")).toBeNull();
+    fireEvent.click(view.getByRole("button", {name: "Previous page"}));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    fireEvent.click(view.getByRole("button", {name: "Close preview"}));
+    fireEvent.click(open);
+    await view.findByRole("alert");
+    expect(view.queryByRole("img")).toBeNull();
+    expect(view.getByRole("button", {name: "Download attachment invoice.PDF"})).toBeTruthy();
+  } finally {
+    platform.mockRestore();
+  }
+});

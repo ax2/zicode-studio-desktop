@@ -6,7 +6,25 @@ import { useMailAttachmentBatch } from "./MailAttachmentBatch";
 export type Attachment = { id: number; name: string; size: number; selection?: string };
 export type MessageRef = {accountId: string; id: string} | {accountId: string; folder?:string; uidValidity: number; uid: number};
 
-type AttachmentContent = { kind: "text"; text: string } | { kind: "image"; png: string };
+type AttachmentContent = { kind: "text"; text: string } | { kind: "image"; png: string }
+  | { kind: "pdf"; pages: string[]; pageCount: number };
+
+function isPng(data: unknown) {
+  return typeof data === "string" && data.startsWith("iVBORw0KGgo");
+}
+
+function PdfPreview({ pages, pageCount, name }: { pages: string[]; pageCount: number; name: string }) {
+  const [index, setIndex] = useState(0);
+  return <>
+    <div className="mail-pdf-controls">
+      <button type="button" className="ui-button" disabled={!index} onClick={() => setIndex(index - 1)}>{t("Previous page")}</button>
+      <span aria-live="polite">{index + 1} / {pageCount}</span>
+      <button type="button" className="ui-button" disabled={index + 1 >= pages.length} onClick={() => setIndex(index + 1)}>{t("Next page")}</button>
+    </div>
+    {pages.length < pageCount && <p>{t("Partial preview. Download the attachment to read all pages.")}</p>}
+    <img alt={name + " · " + (index + 1)} src={"data:image/png;base64," + pages[index]} />
+  </>;
+}
 
 export function MailAttachmentReturn() {
   return <button type="button" className="ui-button ui-button--ghost mail-attachment-return" onClick={event => {
@@ -57,7 +75,10 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
         part: item.id, selection: item.selection, preview: true });
       if (!current()) return;
       if (!(content?.kind === "text" && typeof content.text === "string") &&
-          !(content?.kind === "image" && typeof content.png === "string" && content.png.startsWith("iVBORw0KGgo"))) {
+          !(content?.kind === "image" && isPng(content.png)) &&
+          !(content?.kind === "pdf" && Array.isArray(content.pages) && content.pages.length > 0 &&
+            content.pages.length <= 6 && content.pages.every(isPng) &&
+            Number.isSafeInteger(content.pageCount) && content.pageCount >= content.pages.length)) {
         throw new Error("mail_preview_invalid");
       }
       setPreview({ context: owner, item, content });
@@ -109,7 +130,8 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
           <small> {item.size.toLocaleString()} B{"uid" in message && <> ({t("transfer size")})</>}</small>
         </span>
         {item.size > 1024 * 1024 ? <small>{t("Attachment exceeds the preview limit.")}</small>
-          : !/\.(?:txt|png|jpe?g)$/i.test(item.name) ? <small>{t("Preview unavailable for this format.")}</small>
+          : !/\.(?:txt|png|jpe?g)$/i.test(item.name) &&
+            !(navigator.platform.startsWith("Win") && /\.pdf$/i.test(item.name)) ? <small>{t("Preview unavailable for this format.")}</small>
           : item.selection && <button className="ui-button" type="button"
             disabled={!canDownload || stale || visiblePreview?.item.id === item.id}
             aria-label={`${t("Preview attachment")} ${item.name}`}
@@ -138,6 +160,7 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
     }}>{t("Close preview")}</button>
     {visiblePreview.error ? <p role="alert">{visiblePreview.error}</p>
       : visiblePreview.content?.kind === "text" ? <pre translate="no">{visiblePreview.content.text}</pre>
+      : visiblePreview.content?.kind === "pdf" ? <PdfPreview {...visiblePreview.content} name={visiblePreview.item.name} />
       : visiblePreview.content?.kind === "image" ? <img alt={visiblePreview.item.name} src={`data:image/png;base64,${visiblePreview.content.png}`} />
       : <p role="status">{t("Loading attachment preview…")}</p>}
   </section>}
