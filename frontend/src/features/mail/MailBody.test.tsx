@@ -211,6 +211,7 @@ it("keeps background readers quiet and resumes missing images only while visible
     reader.rerender(view(true));
     visibility(false);
     expect(invoke).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("img", { name: "Preview" }).getAttribute("src")).toBe(gif);
     reader.rerender(view(false, false));
     reader.rerender(view(true, false));
     window.dispatchEvent(new Event("online"));
@@ -304,3 +305,43 @@ it("prefetches the one current neighbor once and retires the prior selection", a
     vi.useRealTimers();
   }
 });
+
+it.each(["account policy", "one-message permission", "account switch"])(
+  "drops previously displayed bytes when a new request after a change of %s returns nothing",
+  async change => {
+    const url = "https://media.invalid/chart";
+    const invoke = vi.fn().mockResolvedValueOnce([{ url, src: gif }]).mockResolvedValue([]);
+    const once = change === "one-message permission";
+    const choose = vi.fn();
+    const view = (away = false) => {
+      const account = away && change === "account switch" ? "two" : "one";
+      const accounts = [
+        { id: "one", remoteImages: once ? undefined : !(away && change === "account policy") },
+        { id: "two", remoteImages: false },
+      ];
+      return <MailPreviewActive.Provider value={!once || !away}>
+        <MailImageContext.Provider value={{ accounts, invoke: invoke as Invoke, choose }}>
+          <MailBody account={account} text="Message" html={`<img src="${url}" alt="Chart">`}/>
+        </MailImageContext.Provider>
+      </MailPreviewActive.Provider>;
+    };
+    function allowOnce() {
+      if (once) fireEvent.click(screen.getByRole("button", { name: t("Only this message") }));
+    }
+    const reader = render(view());
+    allowOnce();
+    await screen.findByRole("img", { name: "Chart" });
+    reader.rerender(view(true));
+    window.dispatchEvent(new Event("online"));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("img")).toBeNull();
+
+    await act(async () => { reader.rerender(view()); });
+    await act(async () => { allowOnce(); });
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenLastCalledWith({
+      kind: once ? "fetchRemoteImagesOnce" : "fetchRemoteImages", account: "one", urls: [url],
+    });
+    expect(screen.queryByRole("img")).toBeNull();
+  },
+);
