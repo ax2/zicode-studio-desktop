@@ -209,13 +209,19 @@ it("shows only rasterized PDF pages on Windows and keeps a full download fallbac
     const open = view.getByRole("button", {name: "Preview attachment invoice.PDF"});
     fireEvent.click(open);
     await view.findByText("1 / 9");
-    fireEvent.click(view.getByRole("button", {name: "Next page"}));
+    const next = view.getByRole("button", {name: "Next page"});
+    const previous = view.getByRole("button", {name: "Previous page"});
+    next.focus();
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(previous);
     expect(view.getByRole("img").getAttribute("src")).toBe("data:image/png;base64," + pages[1]);
     expect(view.getByText(/Partial preview/)).toBeTruthy();
     expect(view.container.querySelector("iframe,object,embed,a")).toBeNull();
-    fireEvent.click(view.getByRole("button", {name: "Previous page"}));
+    fireEvent.click(previous);
+    expect(document.activeElement).toBe(next);
     expect(invoke).toHaveBeenCalledTimes(1);
-    fireEvent.click(view.getByRole("button", {name: "Close preview"}));
+    fireEvent.keyDown(next, {key: "Escape"});
+    expect(document.activeElement).toBe(open);
     fireEvent.click(open);
     await view.findByRole("alert");
     expect(view.queryByRole("img")).toBeNull();
@@ -223,4 +229,29 @@ it("shows only rasterized PDF pages on Windows and keeps a full download fallbac
   } finally {
     platform.mockRestore();
   }
+});
+
+it("ignores an old Alibaba password rejection after switching formats, but handles a current rejection", async () => {
+  setLocale("en");
+  let deny!: (error: Error) => void;
+  const pending = new Promise((_resolve, reject) => { deny = reject; });
+  const items = [{id: 0, name: "chart.png", size: 24, selection: "image"}, {id: 1, name: "report.txt", size: 12, selection: "text"}];
+  const invoke = vi.fn(async request => {
+    if (request.kind === "cancelAttachmentPreview") return {};
+    if (request.part === 0) return pending;
+    return {kind: "text", text: "Current report"};
+  });
+  const onReauthorize = vi.fn();
+  const view = render(<MailAttachments items={items} invoke={invoke as Invoke} message={{accountId: "ali", folder: "INBOX", uidValidity: 8, uid: 42}} onReauthorize={onReauthorize}/>);
+  const image = view.getByRole("button", {name: "Preview attachment chart.png"});
+  fireEvent.click(image);
+  fireEvent.click(view.getByRole("button", {name: "Preview attachment report.txt"}));
+  await view.findByText("Current report");
+  await act(async () => deny(Error("mail_client_password_or_admin_policy")));
+  expect(onReauthorize).not.toHaveBeenCalled();
+  expect(view.getByText("Current report")).toBeTruthy();
+  fireEvent.click(image);
+  await view.findByRole("alert");
+  expect(onReauthorize).toHaveBeenCalledOnce();
+  expect(view.getByRole("button", {name: "Download attachment chart.png"})).toBeTruthy();
 });

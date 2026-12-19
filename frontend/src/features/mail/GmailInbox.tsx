@@ -168,16 +168,24 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       : read ? send ? "read-send" : "read" : send ? "send" : "reconnect";
     grantCallback.current({ read, send, modify: grant.connected && grant.modify === true, connection }, authorized);
   }, []);
+  const previewRequest = useRef<string | null>(null);
   const attachmentInvoke = useCallback<Invoke>(async <T,>(action: Record<string, unknown>) => {
     const generation = epoch.current;
+    const previewId = action.preview === true && typeof action.requestId === "string" ? action.requestId : null;
+    const cancel = action.kind === "cancelAttachmentPreview";
+    if (previewId) previewRequest.current = previewId;
+    if (cancel && action.requestId === previewRequest.current) previewRequest.current = null;
+    const current = () => epoch.current === generation && !cancel && (!previewId || previewRequest.current === previewId);
     try {
       return await invoke<T>(action);
     } catch (reason) {
-      if (epoch.current === generation && gmailErrorCode(reason) === "gmail_permission_denied") {
-        const current = await invoke<Grant>({ kind: "status", accountId: id }).catch(() => null);
-        if (current && epoch.current === generation) saveGrant(current);
+      if (current() && gmailErrorCode(reason) === "gmail_permission_denied") {
+        const grant = await invoke<Grant>({ kind: "status", accountId: id }).catch(() => null);
+        if (grant && current()) saveGrant(grant);
       }
       throw reason;
+    } finally {
+      if (previewId && previewRequest.current === previewId) previewRequest.current = null;
     }
   }, [id, invoke, saveGrant]);
   useEffect(()=>{

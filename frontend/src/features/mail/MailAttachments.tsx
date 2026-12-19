@@ -17,8 +17,17 @@ function isPng(data: unknown) {
 
 function PdfPreview({ pages, pageCount, name }: { pages: string[]; pageCount: number; name: string }) {
   const [index, setIndex] = useState(0);
+  const controls = useRef<HTMLDivElement>(null);
+  const previousIndex = useRef(index);
+  useLayoutEffect(() => {
+    // At either end the page button just used becomes disabled, losing Escape on Windows.
+    if (previousIndex.current !== index && (index === 0 || index === pages.length - 1)) {
+      controls.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
+    }
+    previousIndex.current = index;
+  }, [index, pages.length]);
   return <>
-    <div className="mail-pdf-controls">
+    <div ref={controls} className="mail-pdf-controls">
       <button type="button" className="ui-button" disabled={!index} onClick={() => setIndex(index - 1)}>{t("Previous page")}</button>
       <span aria-live="polite">{index + 1} / {pageCount}</span>
       <button type="button" className="ui-button" disabled={index + 1 >= pages.length} onClick={() => setIndex(index + 1)}>{t("Next page")}</button>

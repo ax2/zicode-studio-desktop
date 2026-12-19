@@ -285,6 +285,41 @@ it.each(["account", "message"] as const)("isolates the next attachment preview a
   expect(document.activeElement).toBe(origin);
   expect(calls).not.toHaveBeenCalledWith({ kind: "status", accountId: "one" });
 });
+it.each(["before", "during"] as const)("isolates a replaced text preview %s its Gmail permission check", async timing => {
+  let deny!: (error: Error) => void, resolveGrant!: (value: unknown) => void;
+  const text = new Promise((_resolve, reject) => { deny = reject; });
+  const recheck = new Promise(resolve => { resolveGrant = resolve; });
+  let reads = 0;
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return ++reads === 1 ? { connected: true, read: true } : recheck;
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedPage") return { items: [entry], nextCursor: null };
+    if (request.kind === "cachedBody") return { ...entry, plainText: "Body", attachments: [
+      { id: 0, name: "report.txt", size: 10, selection: "report" },
+      { id: 1, name: "chart.png", size: 10, selection: "image" },
+    ] };
+    if (request.kind === "cancelAttachmentPreview") return {};
+    if (request.kind === "downloadAttachment" && request.preview) {
+      return request.part === 0 ? text : { kind: "image", png: "iVBORw0KGgo=" };
+    }
+    throw Error("Unexpected Gmail request");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Inbox fixture/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Preview attachment report.txt" }));
+  const old = calls.mock.calls.find(([r]) => r.kind === "downloadAttachment")?.[0];
+  if (timing === "during") {
+    await act(async () => deny(Error("gmail_permission_denied")));
+    expect(reads).toBe(2);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Preview attachment chart.png" }));
+  await screen.findByRole("img", { name: "chart.png" });
+  expect(calls).toHaveBeenCalledWith({ kind: "cancelAttachmentPreview", accountId: "one", requestId: old?.requestId });
+  if (timing === "before") await act(async () => deny(Error("gmail_permission_denied")));
+  await act(async () => resolveGrant({ connected: true, read: false }));
+  expect(reads).toBe(timing === "before" ? 1 : 2);
+  expect(screen.getByRole("img", { name: "chart.png" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Download attachment chart.png" }).getAttribute("aria-disabled")).toBeNull();
+});
 it("ignores a late attachment permission read after switching Gmail accounts", async () => {
   let ownerChecks = 0;
   let finish!: (value: unknown) => void;
