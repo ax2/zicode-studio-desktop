@@ -1,6 +1,6 @@
 import { t } from "../../shared/i18n";
 import { Select } from "../../shared/Select";
-import { modelChannelPresets, type ModelChannelPresetId } from "../../../../contracts/model-channel-presets";
+import { manualModelSuggestions, modelChannelPresets, type ModelChannelPresetId } from "../../../../contracts/model-channel-presets";
 import type {
   ConfigModel,
   ConfigProvider,
@@ -538,11 +538,12 @@ function ModelChannelPresets({ store }: { store: ConfigStore }) {
           key={id}
           type="button"
           className="ui-button ui-button--secondary"
+          aria-label={t("Set up {provider}").replace("{provider}", modelChannelPresets[id].displayName)}
           aria-expanded={selected === id}
           disabled={status !== "ready" || saving}
           onClick={() => open(id)}
         >
-          {t("Set up {provider}").replace("{provider}", modelChannelPresets[id].displayName)}
+          {modelChannelPresets[id].displayName}
         </button>
       ))}
     </fieldset>
@@ -559,6 +560,7 @@ function ChannelEditorForm({ store }: { store: ConfigStore }) {
   const save = store((state) => state.saveChannel);
   if (!form) return null;
   if (form.preset) {
+    const suggestions = manualModelSuggestions(form.preset);
     return (
       <form
         className="provider-channel-editor"
@@ -580,6 +582,24 @@ function ChannelEditorForm({ store }: { store: ConfigStore }) {
             onChange={(event) => setForm({ apiKey: event.target.value })}
           />
         </label>
+        {suggestions && (
+          <label className="provider-channel-wide">
+            <span>{t("Choose or enter a model ID")}</span>
+            <input
+              className="ui-input"
+              list="preset-model-suggestions"
+              required
+              maxLength={256}
+              disabled={saving}
+              value={form.modelsText}
+              onChange={(event) => setForm({ modelsText: event.target.value })}
+            />
+            <datalist id="preset-model-suggestions">
+              {suggestions.map((id) => <option key={id} value={id} />)}
+            </datalist>
+            <span>{t("Examples only. Saving does not verify the key or model access.")} {suggestions.join(" · ")}</span>
+          </label>
+        )}
         <div className="settings-save-status provider-channel-wide" role="status" data-tone={error ? "error" : undefined}>
           {error}
         </div>
@@ -588,7 +608,7 @@ function ChannelEditorForm({ store }: { store: ConfigStore }) {
             {t("Cancel")}
           </button>
           <button type="submit" className="ui-button ui-button--primary" disabled={saving}>
-            {t(saving ? "Loading models…" : "Save and load models")}
+            {suggestions ? t(saving ? "Saving…" : "Save") : t(saving ? "Loading models…" : "Save and load models")}
           </button>
         </div>
       </form>

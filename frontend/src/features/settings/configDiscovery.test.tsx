@@ -122,6 +122,34 @@ it("retries a loopback catalog without losing channel name, model details, or se
   }
 });
 
+it.each([
+  ["腾讯云 Token Plan", "tencent-token-plan-studio", "hy3"],
+  ["智谱", "zhipu-studio", "glm-5.4"],
+])("offers examples but only submits the typed ID for %s", async (name, provider, example) => {
+  const call = vi.fn(async (op: string) => op === "list_provider_channels"
+    ? { ok: true, data: { channels: [] } }
+    : { ok: false, error: "test rejection" });
+  const store = createConfigStore({ configGateway: { call } });
+  try {
+    await store.getState().loadChannels();
+    render(<ConfigTab store={store} />);
+    fireEvent.click(screen.getByRole("button", { name: t("Set up {provider}").replace("{provider}", name) }));
+    expect(screen.getByText(new RegExp(example))).toBeTruthy();
+    const input = screen.getByLabelText(new RegExp(t("Choose or enter a model ID")));
+    fireEvent.change(input, { target: { value: "my/custom" } });
+    const key = screen.getByLabelText(new RegExp(t("API key"), "i"));
+    fireEvent.change(key, { target: { value: "synthetic-placeholder" } });
+    if (!key.closest("form")) throw new Error("Missing preset form");
+    fireEvent.submit(key.closest("form") as HTMLFormElement);
+    await screen.findByText("test rejection");
+    expect(call).toHaveBeenCalledWith("configure_provider_preset", expect.objectContaining({
+      provider, modelId: "my/custom",
+    }), expect.anything());
+  } finally {
+    cleanup();
+  }
+});
+
 it("allows replacing an existing preset key and keeps distinct retry errors without writing credentials", async () => {
   const syntheticKey = "synthetic-rejected-key";
   const channel = { provider: "deepseek-studio", baseUrl: "https://api.deepseek.com", api: "openai-completions",

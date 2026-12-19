@@ -3,7 +3,7 @@ import { localizeHostError } from "../../shared/hostErrors";
 import { t } from "../../shared/i18n";
 import { channelModelDetailsJson, channelModelsFromDetails } from "./channelModelDetails";
 import { fallbackSceneProfiles } from "./sceneProfiles";
-import { matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId } from "../../../../contracts/model-channel-presets";
+import { manualModelSuggestions, matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId } from "../../../../contracts/model-channel-presets";
 
 function localizeError(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
@@ -724,7 +724,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
           api: preset.api,
           authHeader: true,
           apiKey: "",
-          modelsText: "",
+          modelsText: manualModelSuggestions(provider) ? current?.models?.[0]?.id ?? "" : "",
           modelDetailsJson: "{}",
           keyPrefix: null,
           expectedRevision: current?.revision || "",
@@ -836,6 +836,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
         try {
           const response = await call("configure_provider_preset", {
             provider: form.preset,
+            ...(manualModelSuggestions(form.preset) ? { modelId: form.modelsText.trim() } : {}),
             apiKey,
             expectedRevision: form.expectedRevision,
           }, { target, timeoutMs: 30_000 });
