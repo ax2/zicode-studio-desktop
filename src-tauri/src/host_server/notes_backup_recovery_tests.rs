@@ -381,8 +381,9 @@ async fn verify_corpus(
     host: &HostServer,
     client: &reqwest::Client,
     backup: &Value,
-    imported: bool,
+    role: &str,
 ) {
+    let imported = role != "copy";
     let snapshot = get(
         host,
         client,
@@ -476,6 +477,10 @@ async fn verify_corpus(
                     "trash note field {key}"
                 );
             }
+            // Keep the imported trash intact until a new Host opens the same profile.
+            if role == "archive" {
+                continue;
+            }
             let restored = {
                 let manager = host.state.notes.lock().unwrap();
                 manager
@@ -527,12 +532,16 @@ async fn local_complete_copy_and_independent_archive_restore_without_cloud_recov
     if std::env::var("ZICODE_NOTES_BACKUP_CASE").as_deref() == Ok(case.as_str()) {
         let owner = PathBuf::from(std::env::var_os("ZICODE_NOTES_BACKUP_OWNER").unwrap());
         let role = std::env::var("ZICODE_NOTES_BACKUP_ROLE").unwrap();
-        assert!(["source", "copy", "archive"].contains(&role.as_str()));
+        assert!(["source", "copy", "archive", "reopen"].contains(&role.as_str()));
         assert_eq!(
             fs::read_to_string(owner.join("owner.json")).unwrap(),
             OWNER_RECORD
         );
-        let profile = owner.join(format!("profile-{role}"));
+        let profile = if role == "reopen" {
+            owner.join("profile-archive")
+        } else {
+            owner.join(format!("profile-{role}"))
+        };
         let host = start_profile(&profile).await;
         let client = client(&host);
         if role == "source" {
@@ -547,7 +556,7 @@ async fn local_complete_copy_and_independent_archive_restore_without_cloud_recov
             if role == "archive" {
                 import_archive(&owner, &host, &client, &backup).await;
             }
-            verify_corpus(&owner, &host, &client, &backup, role == "archive").await;
+            verify_corpus(&owner, &host, &client, &backup, &role).await;
         }
         host.stop_and_wait().await.unwrap();
         return;
@@ -558,7 +567,7 @@ async fn local_complete_copy_and_independent_archive_restore_without_cloud_recov
     let owner = scratch.join(format!("notes-backup-recovery-{}", uuid::Uuid::new_v4()));
     fs::create_dir(&owner).unwrap();
     fs::write(owner.join("owner.json"), OWNER_RECORD).unwrap();
-    for role in ["source", "copy", "archive"] {
+    for role in ["source", "copy", "archive", "reopen"] {
         if role == "copy" {
             copy_tree(&owner.join("profile-source"), &owner.join("profile-copy"));
             fs::rename(
