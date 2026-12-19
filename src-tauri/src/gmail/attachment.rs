@@ -14,7 +14,7 @@ pub(super) fn check_generation(
 }
 
 /// Confirm the selected message remains in scope before reading or publishing.
-pub(super) async fn consume_confirmed<Authority, T>(
+pub(crate) async fn consume_confirmed<Authority, T>(
     check: impl Fn() -> std::result::Result<Authority, String>,
     load: impl Future<Output = Result<Vec<u8>>>,
     present: impl FnOnce(&[u8]) -> std::result::Result<T, &'static str>,
