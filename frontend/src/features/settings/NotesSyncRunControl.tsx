@@ -67,6 +67,13 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
     void readStatus();
     return () => { generation.current++; requestVersion.current++; };
   }, [readStatus]);
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent).detail === workspaceId && current() && !busy) void readStatus();
+    };
+    window.addEventListener("notes-sync-running", refresh);
+    return () => window.removeEventListener("notes-sync-running", refresh);
+  }, [workspaceId, current, busy, readStatus]);
   useEffect(() => watchNotesSyncLocalChanges(
     () => current() && busy !== "start" && busy !== "cancel" ? workspaceId : undefined,
     readStatus,
@@ -139,7 +146,7 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
     {status?.state === "conflicts" && <p>{t("Conflicting records: {count}").replace("{count}", String(status.conflictCount))}</p>}
     {error ? <p role="alert">{error}</p> : unconfirmedAction && <p role="alert">{t("Could not confirm the sync action. Check the current status before trying again.")}</p>}
     <p className="ui-muted">{t("Only saved notebooks, notes, attachments and deletion records are synced. Drafts and Studio credentials stay local. Saving settings never starts sync.")}</p>
-    <p className="ui-muted">{t("Leaving settings does not cancel sync. Exiting Studio stops the current run; resuming requires another explicit sync.")}</p>
+    <p className="ui-muted">{t("Leaving settings keeps sync running. Exiting Studio stops the current run.")}</p>
     {status?.running ? <button type="button" className="ui-button ui-button--secondary" disabled={!cancelAllowed} onClick={() => void action("cancel")}>{t("Cancel sync")}</button> :
       <button type="button" className="ui-button ui-button--primary" disabled={!startAllowed} onClick={() => {
         if (startAllowed && workspaceId && revision) setConfirmation({ workspaceId, sceneId, revision, ...connection });

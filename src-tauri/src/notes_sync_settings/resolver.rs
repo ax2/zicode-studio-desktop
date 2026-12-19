@@ -21,6 +21,7 @@ pub(crate) fn lock_current_config(
     test_name: Option<&str>,
     workspace: &str,
     expected_revision: &str,
+    grant: Option<(&str, &str)>,
 ) -> Result<File> {
     let store = current_store(root, test_name, workspace)?;
     let lease = store.lock()?;
@@ -31,6 +32,7 @@ pub(crate) fn lock_current_config(
     {
         return Err("notes_sync_settings_changed");
     }
+    super::schedule::check_grant(&store, expected_revision, grant)?;
     Ok(lease)
 }
 
@@ -40,6 +42,7 @@ pub(crate) fn resolve_for_sync(
     workspace: &str,
     enabled: bool,
     expected_revision: &str,
+    grant: Option<(&str, &str)>,
 ) -> Result<SyncRepository> {
     resolve(
         root,
@@ -48,6 +51,7 @@ pub(crate) fn resolve_for_sync(
         enabled,
         expected_revision,
         &SystemSecrets,
+        grant,
     )
 }
 
@@ -58,6 +62,7 @@ pub(super) fn resolve(
     enabled: bool,
     expected_revision: &str,
     secrets: &impl Secrets,
+    grant: Option<(&str, &str)>,
 ) -> Result<SyncRepository> {
     if !enabled {
         return Err("notes_sync_credentials_disabled");
@@ -68,6 +73,7 @@ pub(super) fn resolve(
     if config.revision != expected_revision {
         return Err("notes_sync_settings_changed");
     }
+    super::schedule::check_grant(&store, expected_revision, grant)?;
     let secret = |reference: Option<&str>, kind: &str| -> Result<zeroize::Zeroizing<String>> {
         let reference = reference.ok_or("notes_sync_credentials_missing")?;
         secrets

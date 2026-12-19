@@ -2120,3 +2120,24 @@ body.notes-dragging .notes-result-item {
 .notes-relationship-status > [data-active="false"] {
   visibility: hidden;
 }
+
+.notes-sync-settings {
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.notes-sync-settings > .settings-section {
+  max-width: 48rem;
+  margin: var(--space-3) auto;
+  padding: var(--space-4);
+}
+.notes-sync-settings fieldset { min-width: 0; padding: 0; border: 0; }
+.notes-sync-settings .settings-row { flex-wrap: wrap; gap: var(--space-2); }
+.notes-sync-settings .ui-input { min-width: 0; max-width: 100%; }
+.notes-sync-settings p { margin-block: var(--space-2); }
+.notes-sync-settings .ui-button { margin-block: var(--space-1); }
+.notes-sync-settings .settings-section .settings-section {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+}

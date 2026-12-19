@@ -10,7 +10,7 @@ export interface NotesSyncRunStatus {
 }
 
 export const notesSyncMessages: Record<string, string> = {
-  idle: "No sync is running. Restarting Studio never starts sync automatically.",
+  idle: "No sync is running.",
   running: "Syncing saved notes… You can continue editing.",
   synced: "Saved notes synced successfully.",
   conflicts: "Conflicting changes were kept. Conflict resolution is not available yet.",
@@ -21,7 +21,7 @@ export const notesSyncMessages: Record<string, string> = {
   localChanged: "Notes changed while syncing. Your latest edits are kept. Sync again to merge them.",
   authentication: "The cloud server rejected the credentials. Check the saved username and password.",
   network: "Could not reach the cloud server. Your saved notes and pending queue are kept.",
-  rateLimited: "The server requested a pause. Sync will not retry automatically.",
+  rateLimited: "The server requested a pause. Wait before syncing again.",
   busy: "The notes library is in use. Try syncing again after the current operation finishes.",
   remoteChanged: "The cloud library changed during sync. Try again to merge the latest version.",
   remoteReset: "The existing cloud index is missing. Sync stopped to protect your notes.",

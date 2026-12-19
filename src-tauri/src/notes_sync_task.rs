@@ -1,4 +1,6 @@
-//! Explicit desktop-only saved-note sync. No automatic startup or timer.
+//! Desktop saved-note sync. A timer pulse carries no authorization or destination.
+mod timer;
+pub(crate) use timer::Timers;
 mod reviews;
 mod state;
 pub(crate) use reviews::ReviewContext;
@@ -9,6 +11,8 @@ use tauri::{Emitter, Manager, WebviewWindow};
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
+    #[serde(rename_all = "camelCase")]
+    Tick { workspace_id: String, scene_id: String },
     #[serde(rename_all = "camelCase")]
     Status {
         workspace_id: String,
@@ -31,7 +35,7 @@ pub(crate) enum Request {
 impl Request {
     pub(crate) fn scope(&self) -> (&str, &str) {
         match self {
-            Self::Status {
+            Self::Tick { workspace_id, scene_id } | Self::Status {
                 workspace_id,
                 scene_id,
             }

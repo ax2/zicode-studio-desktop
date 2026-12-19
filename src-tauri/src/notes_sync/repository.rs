@@ -289,6 +289,7 @@ impl SyncRepository {
                 return Err(SyncError::TooLarge);
             }
             let sealed = self.key.seal(&self.vault_id, "index", &bytes)?;
+            drop(self.lock_current()?);
             self.dav
                 .commit(sealed, resource.as_ref().map(|r| r.etag.as_str()))
                 .await?;
@@ -405,6 +406,7 @@ impl SyncRepository {
                         return Err(SyncError::InvalidData);
                     }
                 } else {
+                    drop(self.lock_current()?);
                     self.dav.create_object(&path, sealed).await?;
                 }
                 return Ok(object_hash);
