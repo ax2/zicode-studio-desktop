@@ -66,6 +66,10 @@ static class SyntheticNotesWindow {
     }
 
     [STAThread] static int Main(string[] args) {
+        using (var account = System.Security.Principal.WindowsIdentity.GetCurrent()) {
+            if (new System.Security.Principal.WindowsPrincipal(account).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+                return 6;
+        }
         bool inJob;
         var desktop = new StringBuilder(256);
         uint required;
@@ -119,9 +123,9 @@ static class SyntheticNotesWindow {
   $null = New-Item -ItemType Junction -Path (Join-Path $cache 'Content.IE5') -Target $cacheTarget
   $normalDirectory = [IO.Directory]::CreateDirectory((Join-Path $root 'graceful')).FullName
   $lingerDirectory = [IO.Directory]::CreateDirectory((Join-Path $root 'timeout')).FullName
-  $normal = [StudioNotesCandidateProcess]::Start($exe,$normalDirectory,$root,$desktopName,$environment)
+  $normal = [StudioNotesCandidateProcess]::StartNotes($exe,$normalDirectory,$root,$desktopName,$environment)
   $lingerEnvironment = [string[]](($environment + 'STUDIO_NOTES_FIXTURE_LINGER=1') | Sort-Object)
-  $linger = [StudioNotesCandidateProcess]::Start($exe,$lingerDirectory,$root,$desktopName,$lingerEnvironment)
+  $linger = [StudioNotesCandidateProcess]::StartNotes($exe,$lingerDirectory,$root,$desktopName,$lingerEnvironment)
   $first = Assert-FixtureIdentity $normal $normalDirectory $desktopName $desktop $exe
   $second = Assert-FixtureIdentity $linger $lingerDirectory $desktopName $desktop $exe
   Assert (!$normal.OwnsProcess($second.pid) -and !$linger.OwnsProcess($first.pid)) 'Synthetic Jobs must remain independent'
@@ -151,7 +155,7 @@ static class SyntheticNotesWindow {
 }
 Assert ($desktopClosed -and !(Test-Path -LiteralPath $root)) 'The private desktop or temporary fixture was not cleaned'
 [ordered]@{
-  guiInJobAtEntry=$first.inJob; privateDesktopIdentity=$first.desktop -ceq $desktopName; exactOwnedJobs=$true;
+  nonAdministrator=$true; guiInJobAtEntry=$first.inJob; privateDesktopIdentity=$first.desktop -ceq $desktopName; exactOwnedJobs=$true;
   gracefulExit=$normalCode; timedOutExit=$timeoutCode; twoDescendantsStopped=$true; unrelatedJobPreserved=$true;
   oldLoopbackPort=$first.port; oldPortReleasedAndRebound=$true; privateDesktopClosed=$desktopClosed; temporaryFixtureRemoved=$true
 } | ConvertTo-Json -Compress

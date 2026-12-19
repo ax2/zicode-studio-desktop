@@ -49,6 +49,17 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateProcess(string app, StringBuilder args, IntPtr processAttributes, IntPtr threadAttributes,
         bool inherit, uint flags, IntPtr environment, string directory, ref Issue64Gui.SI startup, out Issue64Gui.PI process);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool SaferCreateLevel(uint scope, uint level, uint flags, out IntPtr handle, IntPtr reserved);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool SaferComputeTokenFromLevel(IntPtr level, IntPtr input,
+        out Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited, uint flags, IntPtr reserved);
+    [DllImport("advapi32.dll")]
+    private static extern bool SaferCloseLevel(IntPtr handle);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcessAsUser(Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited,
+        string app, StringBuilder args, IntPtr pa, IntPtr ta, bool inherit, uint flags,
+        IntPtr environment, string directory, ref Issue64Gui.SI startup, out Issue64Gui.PI process);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 
@@ -74,7 +85,64 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
         return StartOwned(executable, fromLogin ? "--zicode-studio-login" : "", directory, desktop, environment);
     }
 
-    private static StudioNotesCandidateProcess StartOwned(string executable, string arguments, string directory, string desktop, string[] environment) {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IntegrityLabel { public IntPtr Sid; public uint Attributes; }
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr token, int type, IntPtr buffer, int size, out int returned);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool SetTokenInformation(IntPtr token, int type, ref IntegrityLabel label, int size);
+
+    private static int Integrity(IntPtr token) {
+        const int size = 128;
+        var buffer = Marshal.AllocHGlobal(size);
+        try {
+            if (!GetTokenInformation(token, 25, buffer, size, out _)) throw new Win32Exception();
+            var sid = new System.Security.Principal.SecurityIdentifier(Marshal.ReadIntPtr(buffer)).Value;
+            if (!sid.StartsWith("S-1-16-")) throw new InvalidOperationException("Expected integrity label");
+            return Int32.Parse(sid.Substring(7));
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static void LowerToMedium(IntPtr token) {
+        var sid = new System.Security.Principal.SecurityIdentifier("S-1-16-8192");
+        var bytes = new byte[sid.BinaryLength];
+        sid.GetBinaryForm(bytes, 0);
+        var buffer = Marshal.AllocHGlobal(bytes.Length);
+        try {
+            Marshal.Copy(bytes, 0, buffer, bytes.Length);
+            var label = new IntegrityLabel { Sid = buffer, Attributes = 0x20 };
+            if (!SetTokenInformation(token, 25, ref label, Marshal.SizeOf(typeof(IntegrityLabel)) + bytes.Length))
+                throw new Win32Exception();
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    public static StudioNotesCandidateProcess StartNotes(string executable, string profile, string directory, string desktop, string[] environment) {
+        // WebView2 may delegate browser startup outside the Job when the runner is elevated.
+        // Only reduce the verifier's own rights. Never inherit handles or fall back to elevation.
+        using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent()) {
+            if (!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+                return Start(executable, profile, directory, desktop, environment);
+            Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited;
+            // SAFER_SCOPEID_USER, SAFER_LEVELID_NORMALUSER, SAFER_LEVEL_OPEN.
+            if (!SaferCreateLevel(2, 0x20000, 1, out var level, IntPtr.Zero)) throw new Win32Exception();
+            try {
+                if (!SaferComputeTokenFromLevel(level, identity.Token, out limited, 0, IntPtr.Zero))
+                    throw new Win32Exception();
+            } finally { SaferCloseLevel(level); }
+            using (limited)
+            using (var reduced = new System.Security.Principal.WindowsIdentity(limited.DangerousGetHandle())) {
+                if (new System.Security.Principal.WindowsPrincipal(reduced).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+                    throw new InvalidOperationException("Expected a non-administrator Notes verifier");
+                var handle = limited.DangerousGetHandle();
+                if (Integrity(handle) > 8192) LowerToMedium(handle);
+                if (Integrity(handle) > 8192) throw new InvalidOperationException("Expected medium or lower integrity");
+                return StartOwned(executable, "--isolated-profile \"" + profile + "\"", directory, desktop, environment, limited);
+            }
+        }
+    }
+
+    private static StudioNotesCandidateProcess StartOwned(string executable, string arguments, string directory, string desktop, string[] environment,
+        Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited = null) {
         var run = new StudioNotesCandidateProcess();
         var nativeEnvironment = Marshal.StringToHGlobalUni(String.Join("\0", environment) + "\0\0");
         try {
@@ -89,8 +157,12 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
             const uint flags = 0x4 | 0x400 | 0x08000000; // Suspended, Unicode environment, no console.
             var command = new StringBuilder("\"" + executable + "\"");
             if (arguments.Length != 0) command.Append(" ").Append(arguments);
-            if (!CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, flags, nativeEnvironment,
-                directory, ref startup, out run.child)) throw new Win32Exception();
+            bool created = limited == null
+                ? CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, flags, nativeEnvironment,
+                    directory, ref startup, out run.child)
+                : CreateProcessAsUser(limited, executable, command, IntPtr.Zero, IntPtr.Zero, false, flags, nativeEnvironment,
+                    directory, ref startup, out run.child);
+            if (!created) throw new Win32Exception();
             if (!AssignProcessToJobObject(run.job, run.child.process)) {
                 var failure = new Win32Exception();
                 // This original handle still identifies our suspended child before job assignment.
