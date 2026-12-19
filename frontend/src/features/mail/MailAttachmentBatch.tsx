@@ -21,7 +21,7 @@ type Status = "pending" | "skipped" | "saved" | "failed";
 type Review = {
   plan: BatchPlan;
   items: Item[];
-  rows: { status: Status; error?: string }[];
+  rows: { status: Status; error?: string; reselect?: boolean }[];
   committed: boolean;
   error?: string;
 };
@@ -35,10 +35,14 @@ const QueueContext = createContext<{
 
 export const useMailAttachmentBatch = () => useContext(QueueContext);
 
+function needsSave(review: Review, index: number) {
+  return review.rows[index].status === (review.committed ? "failed" : "pending");
+}
+
 function batchError(error: unknown): string {
   switch (String(error).replace(/^Error:\s*/, "")) {
     case "mail_attachment_exists":
-      return t("A file with that name already exists. Choose another name.");
+      return t("This filename is now taken. Choose a folder to preview a new name.");
     case "mail_attachment_batch_changed":
       return t("This attachment preview expired. Choose the destination again.");
     case "mail_attachment_changed":
@@ -84,9 +88,10 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
     else dialog.current.setAttribute("open", "");
   }, [review]);
 
-  async function prepare() {
-    if (!items.length || lock.current || pending.current) return;
-    const snapshot = items;
+  async function prepare(replace?: Review) {
+    if (lock.current || pending.current !== replace?.plan.batchId) return;
+    const snapshot = replace ? replace.items.filter((_, i) => needsSave(replace, i)) : items;
+    if (!snapshot.length) return;
     lock.current = true;
     setBusy(true);
     setError("");
@@ -95,14 +100,20 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
         kind: "prepare", items: snapshot.map(({ name, selection }) => ({ name, selection })),
       });
       if (!plan) return;
-      if (!active.current || plan.rows.length !== snapshot.length) {
+      if (!active.current || pending.current !== replace?.plan.batchId || plan.rows.length !== snapshot.length) {
         await invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
         return;
+      }
+      if (replace) {
+        void invoke({ kind: "cancel", batchId: replace.plan.batchId }).catch(() => {});
+        setItems(snapshot);
+        reviewHeading.current?.focus();
       }
       pending.current = plan.batchId;
       setReview({ plan, items: snapshot, rows: snapshot.map(() => ({ status: "pending" })), committed: false });
     } catch (reason) {
-      if (active.current) setError(batchError(reason));
+      if (active.current && replace) setReview({ ...replace, error: batchError(reason) });
+      else if (active.current) setError(batchError(reason));
     } finally {
       lock.current = false;
       if (active.current) setBusy(false);
@@ -135,7 +146,7 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
   async function save() {
     if (!review || lock.current) return;
     const { items: sources, plan, committed } = review;
-    const indices = review.rows.flatMap((row, index) => row.status === (committed ? "failed" : "pending") ? [index] : []);
+    const indices = review.rows.flatMap((_, index) => needsSave(review, index) ? [index] : []);
     if (!indices.length) return;
     lock.current = true;
     setBusy(true);
@@ -156,7 +167,9 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
           });
           if (!receipt.saved) result = { status: "failed", error: t("Could not download the attachment.") };
         } catch (reason) {
-          result = { status: "failed", error: batchError(reason) };
+          const code = String(reason).replace(/^Error:\s*/, "");
+          result = { status: "failed", error: batchError(reason),
+            reselect: code === "mail_attachment_exists" || code === "mail_attachment_batch_changed" };
         }
         if (active.current) setReview(current => current?.plan === plan ? {
           ...current, rows: current.rows.map((row, rowIndex) => rowIndex === index ? result : row),
@@ -171,6 +184,7 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
     }
   }
 
+  const reselect = review?.error || review?.rows.some(row => row.reselect);
   return <QueueContext.Provider value={{
     items, busy: busy || Boolean(review), limit: LIMIT,
     toggle: item => {
@@ -217,9 +231,9 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
       </ul>
       <div className="ui-toolbar">
         <button className="ui-button ui-button--primary" type="button" disabled={busy ||
-          !review.rows.some(row => row.status === (review.committed ? "failed" : "pending"))}
-          onClick={() => void save()}>
-          {t(review.committed ? "Retry failed attachments" : "Save selected attachments")}
+          !review.rows.some((_, index) => needsSave(review, index))}
+          onClick={() => void (reselect ? prepare(review) : save())}>
+          {t(reselect ? "Choose destination again" : review.committed ? "Retry failed attachments" : "Save selected attachments")}
         </button>
         <button className="ui-button" type="button" disabled={busy}
           onClick={close}>{t(review.committed ? "Done" : "Cancel")}</button>

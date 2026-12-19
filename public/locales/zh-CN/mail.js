@@ -24,6 +24,8 @@ export default {
   "Name conflict": "文件名冲突",
   "Skip attachment": "跳过附件",
   "Attachment skipped.": "已跳过该附件。",
+  "This filename is now taken. Choose a folder to preview a new name.": "文件名已被占用，请重选目录预览新名称。",
+  "Choose destination again": "重新选择保存目录",
   "Retry failed attachments": "仅重试失败的附件",
   "Save selected attachments": "保存所选附件",
   "Review queued attachments ({count})": "预览待保存附件（{count}）",
