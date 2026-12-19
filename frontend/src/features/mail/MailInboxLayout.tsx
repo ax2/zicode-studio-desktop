@@ -1,6 +1,7 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
+import { MailPreviewActive } from "./MailAttachments";
 import { MailActionIcon } from "./MailActionIcon";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import { MailSearchSurface } from "./MailListActions";
@@ -234,6 +235,23 @@ export function MailInboxLayout({ directory, messages, reader, header, directory
   const search = useContext(MailSearchSurface);
   const setSearchTargets = search?.setTargets;
   const searchActive = search?.active === true;
+  const previewActive = useContext(MailPreviewActive);
+  const [retainedVisible, setRetainedVisible] = useState(false);
+  // Back keeps the current message mounted but hides it in compact layouts.
+  // It can become visible again without a click when the pane grows wider.
+  useLayoutEffect(() => {
+    const pane = readerPane.current;
+    if (!pane || reading || !hasReader || searchActive || !previewActive) {
+      setRetainedVisible(false);
+      return;
+    }
+    const sync = () => setRetainedVisible(pane.getClientRects().length > 0);
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [reading, hasReader, searchActive, previewActive]);
   const searchList = useRef<HTMLDivElement>(null);
   const searchReader = useRef<HTMLDivElement>(null);
   const inboxList = useRef<HTMLDivElement>(null);
@@ -353,7 +371,9 @@ export function MailInboxLayout({ directory, messages, reader, header, directory
               setReading(false);
             }}
           >{t("Back to message list")}</button>
-          {reader}
+          <MailPreviewActive.Provider value={previewActive && !searchActive && (reading || retainedVisible)}>
+            {reader}
+          </MailPreviewActive.Provider>
         </> : <p>{t("Choose a message to read.")}</p>}
         </div>
       </section>
