@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { setupCompactHeader } from "./compact-header.js";
+import { setupCompactHeader, updateConnectionIndicator } from "./compact-header.js";
 
 let stop;
 afterEach(() => { stop?.(); document.body.replaceChildren(); delete document.body.dataset.activePlugin; });
@@ -19,4 +19,17 @@ it("keeps a named connection status while changing its icon", async () => {
   expect(icon.dataset.icon).toBe('disconnected'); expect(icon.parentElement.getAttribute('aria-label')).toBeTruthy();
   icon.className = 'connected'; document.querySelector('#status-text').textContent = 'Connected'; await settle();
   expect(icon.dataset.icon).toBe('connected'); expect(icon.querySelector('svg')).toBeTruthy();
+  expect(icon.parentElement.tabIndex).toBe(0);
+  for (const [label, state] of [
+    ["Loading…", "waiting"], ["Connected", "connected"], ["Connecting...", "waiting"],
+    ["Working…", "waiting"], ["Disconnected", "disconnected"], ["Connected", "connected"],
+  ]) {
+    document.querySelector("#status-text").textContent = label;
+    updateConnectionIndicator(icon, label);
+    await settle();
+    expect(icon.dataset.icon).toBe(state);
+    expect(icon.classList.contains("streaming")).toBe(label === "Working…");
+    expect(icon.parentElement.getAttribute("aria-label")).toBe(icon.parentElement.title);
+    expect(icon.parentElement.title).toBeTruthy();
+  }
 });
