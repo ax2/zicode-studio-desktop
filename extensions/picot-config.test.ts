@@ -211,6 +211,44 @@ describe("standard model channel presets", () => {
     }
   });
 
+  it.each([
+    ["kimi-studio", "https://api.moonshot.cn/v1", 404],
+    ["gemini-studio", "https://generativelanguage.googleapis.com/v1beta/openai", 405],
+  ] as const)("requires explicit manual entry after an unavailable %s catalog", async (provider, baseUrl, status) => {
+    const { root, handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
+    const registry = { ...catalogRegistry(), authStorage: { set: vi.fn() }, streamSimple: vi.fn() };
+    const ctx = { modelRegistry: registry };
+    const fetch = vi.fn(async () => new Response(null, { status }));
+    vi.stubGlobal("fetch", fetch);
+    const existing = { id: "local/chat", contextWindow: 32000, maxTokens: 1024,
+      cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0.3 } };
+    expect(await handle("save_provider_channel", {
+      provider, baseUrl, displayName: "Personal label", api: "openai-completions", models: [existing],
+    }, ctx)).toMatchObject({ ok: true });
+    const listed = await handle("list_provider_channels", {}, ctx);
+    const expectedRevision = (listed.data as { channels: { revision: string }[] }).channels[0].revision;
+    const file = join(root, "scene-agent", "models.json");
+    const before = readFileSync(file, "utf8");
+    const params = { provider, expectedRevision, apiKey: "synthetic-only", modelId: "chosen/chat" };
+    expect(await handle("configure_provider_preset", params, ctx)).toMatchObject({
+      ok: false, error: "Model catalog request failed (" + status + ").",
+    });
+    for (const modelId of ["", "bad id", "x".repeat(257)]) {
+      expect(await handle("configure_provider_preset", { ...params, manual: true, modelId }, ctx)).toMatchObject({ ok: false });
+    }
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(registry.authStorage.set).not.toHaveBeenCalled();
+    expect(await handle("configure_provider_preset", { ...params, manual: true }, ctx)).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(file, "utf8")).providers[provider]).toEqual({
+      ...JSON.parse(before).providers[provider], models: [existing, { id: params.modelId }],
+    });
+    expect(registry.authStorage.set).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(baseUrl + "/models", expect.objectContaining({ method: "GET" }));
+    expect(registry.streamSimple).not.toHaveBeenCalled();
+    expect(await handle("configure_provider_preset", { ...params, manual: true }, ctx)).toMatchObject({ ok: false });
+    expect(registry.authStorage.set).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps manual discovery on the configured custom origin and refuses it as a preset", async () => {
     const { handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
     const provider = "openrouter-studio";

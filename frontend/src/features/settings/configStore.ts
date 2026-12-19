@@ -3,7 +3,7 @@ import { localizeHostError } from "../../shared/hostErrors";
 import { t } from "../../shared/i18n";
 import { channelModelDetailsJson, channelModelsFromDetails } from "./channelModelDetails";
 import { fallbackSceneProfiles } from "./sceneProfiles";
-import { manualModelSuggestions, matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId } from "../../../../contracts/model-channel-presets";
+import { manualModelSuggestions, matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId, supportsCatalogFallback, validManualModelId } from "../../../../contracts/model-channel-presets";
 
 function localizeError(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
@@ -99,6 +99,7 @@ export interface ChannelEditorForm {
   keyPrefix: string | null;
   expectedRevision: string;
   preset?: ModelChannelPresetId;
+  catalogFallback?: "available" | "manual";
   copySourceProvider?: string;
   copySourceRevision?: string;
 }
@@ -805,7 +806,10 @@ export function createConfigStore(options: ConfigStoreOptions) {
 
     setChannelForm(patch) {
       const current = getState().channelEditor;
-      set({ channelEditor: current ? { ...current, ...patch } : null });
+      set({
+        channelEditor: current ? { ...current, ...patch } : null,
+        ...(patch.catalogFallback ? { channelEditorError: null } : {}),
+      });
     },
 
     async saveChannel() {
@@ -832,11 +836,19 @@ export function createConfigStore(options: ConfigStoreOptions) {
           set({ channelEditorError: t("Enter the API key for this model channel.") });
           return;
         }
+        const fallback = form.catalogFallback === "manual" && supportsCatalogFallback(form.preset);
+        const manual = fallback || Boolean(manualModelSuggestions(form.preset));
+        const modelId = form.modelsText.trim();
+        if (manual && !validManualModelId(modelId)) {
+          set({ channelEditorError: t("Enter a valid model ID for this channel.") });
+          return;
+        }
         set({ channelSaving: true, channelEditorError: null });
         try {
           const response = await call("configure_provider_preset", {
             provider: form.preset,
-            ...(manualModelSuggestions(form.preset) ? { modelId: form.modelsText.trim() } : {}),
+            ...(manual ? { modelId } : {}),
+            ...(fallback ? { manual: true } : {}),
             apiKey,
             expectedRevision: form.expectedRevision,
           }, { target, timeoutMs: 30_000 });
@@ -857,9 +869,16 @@ export function createConfigStore(options: ConfigStoreOptions) {
           await refreshEverything();
           if (warning && isCurrentScene(form.sceneId, generation)) set({ channelError: warning });
         } catch (error) {
-          if (isCurrentScene(form.sceneId, generation)) {
-            set({ channelSaving: false, channelEditorError: localizeError(error, t("Failed to refresh model catalog.")) });
-          }
+          if (!isCurrentScene(form.sceneId, generation) || getState().channelEditor !== form) return;
+          const status = !manual && supportsCatalogFallback(form.preset) && error instanceof Error
+            ? /^Model catalog request failed \((404|405)\)\.$/.exec(error.message)?.[1] : undefined;
+          set({
+            channelSaving: false,
+            channelEditor: fallback ? form : { ...form, catalogFallback: status ? "available" : undefined },
+            channelEditorError: status
+              ? t("Model catalog unavailable ({status}). Retry or enter a model ID.").replace("{status}", status)
+              : localizeError(error, t("Failed to refresh model catalog.")),
+          });
         }
         return;
       }

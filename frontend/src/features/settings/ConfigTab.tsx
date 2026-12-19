@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { t } from "../../shared/i18n";
 import { Select } from "../../shared/Select";
 import { manualModelSuggestions, modelChannelPresets, type ModelChannelPresetId } from "../../../../contracts/model-channel-presets";
@@ -558,6 +559,11 @@ function ChannelEditorForm({ store }: { store: ConfigStore }) {
   const setForm = store((state) => state.setChannelForm);
   const close = store((state) => state.closeChannelEditor);
   const save = store((state) => state.saveChannel);
+  const modelInput = useRef<HTMLInputElement>(null);
+  const manual = form?.catalogFallback === "manual";
+  useEffect(() => {
+    if (manual) modelInput.current?.focus();
+  }, [manual]);
   if (!form) return null;
   if (form.preset) {
     const suggestions = manualModelSuggestions(form.preset);
@@ -582,22 +588,25 @@ function ChannelEditorForm({ store }: { store: ConfigStore }) {
             onChange={(event) => setForm({ apiKey: event.target.value })}
           />
         </label>
-        {suggestions && (
+        {(suggestions || manual) && (
           <label className="provider-channel-wide">
-            <span>{t("Choose or enter a model ID")}</span>
+            <span>{suggestions ? t("Choose or enter a model ID") : t("Enter a model ID")}</span>
             <input
               className="ui-input"
-              list="preset-model-suggestions"
+              list={suggestions ? "preset-model-suggestions" : undefined}
+              ref={modelInput}
               required
               maxLength={256}
               disabled={saving}
               value={form.modelsText}
               onChange={(event) => setForm({ modelsText: event.target.value })}
             />
-            <datalist id="preset-model-suggestions">
-              {suggestions.map((id) => <option key={id} value={id} />)}
-            </datalist>
-            <span>{t("Examples only. Saving does not verify the key or model access.")} {suggestions.join(" · ")}</span>
+            {suggestions ? <>
+              <datalist id="preset-model-suggestions">
+                {suggestions.map((id) => <option key={id} value={id} />)}
+              </datalist>
+              <span>{t("Examples only. Saving does not verify the key or model access.")} {suggestions.join(" · ")}</span>
+            </> : <span>{t("Saving manually does not verify the key or model access.")}</span>}
           </label>
         )}
         <div className="settings-save-status provider-channel-wide" role="status" data-tone={error ? "error" : undefined}>
@@ -607,8 +616,12 @@ function ChannelEditorForm({ store }: { store: ConfigStore }) {
           <button type="button" className="ui-button ui-button--secondary" disabled={saving} onClick={close}>
             {t("Cancel")}
           </button>
+          {form.catalogFallback && <button type="button" className="ui-button ui-button--secondary" disabled={saving}
+            onClick={() => setForm({ catalogFallback: manual ? "available" : "manual" })}>
+            {manual ? t("Back to catalog") : t("Enter model ID manually")}
+          </button>}
           <button type="submit" className="ui-button ui-button--primary" disabled={saving}>
-            {suggestions ? t(saving ? "Saving…" : "Save") : t(saving ? "Loading models…" : "Save and load models")}
+            {suggestions || manual ? t(saving ? "Saving…" : "Save") : t(saving ? "Loading models…" : "Save and load models")}
           </button>
         </div>
       </form>
