@@ -66,6 +66,9 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
   const allowed = row?.remoteImages === true || once;
   const [images, setImages] = useState<{ account: string; html: string | null | undefined; sources: Map<string, string> } | null>(null);
   useEffect(() => {
+    // Displayed bytes belong to this request scope. Hiding a pane with an
+    // account grant keeps the same effect, but revoking a grant retires it.
+    setImages(null);
     if (!allowed || !invoke || !account || !urls.length) return;
     const sources = new Map<string, string>();
     let current = true;
