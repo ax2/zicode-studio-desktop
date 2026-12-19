@@ -1,6 +1,7 @@
 import { t } from "../../shared/i18n";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { MailPreviewActive } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailImageContext } from "./mail-body-images";
@@ -132,6 +133,44 @@ it("only requests the opted-in account's bounded external images and discards re
   rendered.rerender(view(true, "two"));
   await act(async () => { finish([{ url, src: gif }]); });
   expect(screen.queryByRole("img")).toBeNull();
+});
+
+it("keeps background readers quiet and resumes missing images only while visible", async () => {
+  const url = "https://media.invalid/visible";
+  const invoke = vi.fn(async () => [{ url, src: gif }]);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const view = (active: boolean, enabled = true) => <MailPreviewActive.Provider value={active}>
+    <MailImageContext.Provider value={{ accounts: [{ id: "one", remoteImages: enabled }], invoke: invoke as Invoke }}>
+      <MailBody account="one" text="Message" html={'<img src="' + url + '" alt="Preview"/>'}/>
+    </MailImageContext.Provider>
+  </MailPreviewActive.Provider>;
+  const visibility = (value: boolean) => {
+    hidden.mockReturnValue(value);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  try {
+    const reader = render(view(true));
+    window.dispatchEvent(new Event("online"));
+    expect(invoke).not.toHaveBeenCalled();
+    reader.rerender(view(false));
+    visibility(false);
+    window.dispatchEvent(new Event("online"));
+    expect(invoke).not.toHaveBeenCalled();
+    reader.rerender(view(true));
+    await screen.findByRole("img", { name: "Preview" });
+    reader.rerender(view(false));
+    visibility(true);
+    reader.rerender(view(true));
+    visibility(false);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    reader.rerender(view(false, false));
+    reader.rerender(view(true, false));
+    window.dispatchEvent(new Event("online"));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(invoke).toHaveBeenCalledTimes(1);
+  } finally {
+    hidden.mockRestore();
+  }
 });
 
 it("loads only missing authorized images when an offline reader reconnects", async () => {
