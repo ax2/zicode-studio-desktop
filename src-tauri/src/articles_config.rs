@@ -76,6 +76,14 @@ pub struct BlogServerConfig {
     pub host_key_fingerprint: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmedBlogTarget {
+    host: String,
+    username: String,
+    remote_dir: String,
+}
+
 pub struct PublishingProfile {
     root: PathBuf,
     legacy: Option<(PathBuf, PathBuf)>,
@@ -133,6 +141,22 @@ impl PublishingProfile {
             }
         }
         load(&self.root)
+    }
+
+    pub fn confirms(
+        &self,
+        config: &BlogServerConfig,
+        target: Option<&ConfirmedBlogTarget>,
+    ) -> bool {
+        match target {
+            None => self.legacy.is_none(),
+            Some(target) => {
+                self.legacy.is_some()
+                    && target.host == config.host
+                    && target.username == config.username
+                    && target.remote_dir == config.remote_dir
+            }
+        }
     }
 
     pub fn save(&self, value: &ArticlePublishingConfig) -> Result<(), String> {
@@ -258,6 +282,17 @@ mod tests {
         let mut custom = first.load().unwrap();
         custom.blog.remote_dir = "/first".into();
         first.save(&custom).unwrap();
+        let target = ConfirmedBlogTarget {
+            host: custom.blog.host.clone(),
+            username: custom.blog.username.clone(),
+            remote_dir: custom.blog.remote_dir.clone(),
+        };
+        assert!(first.confirms(&custom.blog, Some(&target)));
+        assert!(!first.confirms(&custom.blog, None));
+        assert!(!second.confirms(&second.load().unwrap().blog, Some(&target)));
+        let library = PublishingProfile::resolve(&root, None).unwrap();
+        assert!(library.confirms(&legacy.blog, None));
+        assert!(!library.confirms(&custom.blog, Some(&target)));
         assert_eq!(
             PublishingProfile::for_site(&root, &a).load().unwrap(),
             custom

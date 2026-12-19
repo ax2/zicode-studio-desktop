@@ -15,6 +15,8 @@ export default {
   "Publish to blog": "发布到博客",
   "Published {count} files to blog": "已发布 {count} 个文件到博客",
   "Sync from source": "从源目录同步",
+  "Upload Articles library to this server": "将文章资料库上传到此服务器",
+  "Upload the entire saved Articles library to this server?": "确认将已保存的整个文章资料库上传到此服务器？",
   "Publishing profile": "发布配置",
   "Articles library": "文章创作资料库",
   "Publishing settings": "发布设置",

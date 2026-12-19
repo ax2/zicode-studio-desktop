@@ -423,7 +423,7 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
           }
         }}>{t("Publishing settings")}</button>
       </header>
-      {publishing && (site || librarySettings) && <section className="ui-card" aria-label={t("Publishing settings")}>
+      {publishing && (site || librarySettings) && <section className="ui-card blog-publishing" aria-label={t("Publishing settings")}>
         {root ? <label className="settings-field">
           {t("Publishing profile")}
           <select className="ui-select" value={librarySettings ? "library" : "site"}

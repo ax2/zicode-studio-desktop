@@ -24,6 +24,8 @@ const EMPTY: ArticlesConfig = {
 
 export function ArticlesConfigTab({ sceneId, siteRoot }: { sceneId: string; siteRoot: string }) {
   const [config, setConfig] = useState<ArticlesConfig>(EMPTY);
+  const [saved, setSaved] = useState<ArticlesConfig>();
+  const [notice, setNotice] = useState("");
   const [appSecret, setAppSecret] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(true);
@@ -39,6 +41,7 @@ export function ArticlesConfigTab({ sceneId, siteRoot }: { sceneId: string; site
     try {
       const loaded = await gateway.getConfig({ sceneId, workspaceId: "", siteRoot });
       setConfig(loaded);
+      setSaved(loaded);
       setLoaded(true);
       setDisabled(false);
     } catch (err) {
@@ -55,6 +58,23 @@ export function ArticlesConfigTab({ sceneId, siteRoot }: { sceneId: string; site
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function publishLibrary() {
+    const { host, username, remoteDir } = config.blog;
+    if (!window.confirm(t("Upload the entire saved Articles library to this server?") +
+        "\n" + siteRoot + "\n" + username + "@" + host + " · " + remoteDir)) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const { uploaded } = await gateway.blogPublish({ sceneId, workspaceId: "", siteRoot }, { host, username, remoteDir });
+      setNotice(t("Published {count} files to blog").replace("{count}", String(uploaded)));
+    } catch (err) {
+      setError(friendlyPluginError(err instanceof Error ? err : new Error(String(err))));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function save(resetHostKey = false) {
     setBusy(true);
@@ -240,6 +260,16 @@ export function ArticlesConfigTab({ sceneId, siteRoot }: { sceneId: string; site
       >
         {t("Reset host key")}
       </button>
+      {siteRoot && <button
+        type="button"
+        className="ui-button ui-button--secondary"
+        disabled={busy || !loaded || saved !== config || !!password || !!appSecret ||
+          !config.blog.host || !config.blog.username || !config.blog.passwordSet || !config.blog.remoteDir}
+        onClick={() => void publishLibrary()}
+      >
+        {t("Upload Articles library to this server")}
+      </button>}
+      {notice && <p role="status">{notice}</p>}
     </div>
   );
 }

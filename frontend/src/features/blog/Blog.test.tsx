@@ -1151,4 +1151,33 @@ it("opens the legacy publishing profile and switches sites without publishing or
     expect(fetcher.mock.calls.every(([url]) => new URL(url).searchParams.get("sceneId") === "writing")).toBe(true);
     expect(vi.mocked(invoke).mock.calls.map(([r]) => r.action)).toEqual(["list", "choose"]);
   } finally { vi.unstubAllGlobals(); }
+});it("confirms a saved site's library upload separately and sends only the reviewed target", async () => {
+  setLocale("en");
+  const site: Site = { root: "C:/fixture", framework: "astro", paths: [], homepagePicks: false, changedPaths: [], pendingPush: false };
+  const blog = { host: "fixture.invalid", username: "editor", remoteDir: "/posts" };
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify(init?.method === "POST"
+    ? { uploaded: 3 }
+    : { wechat: { appId: "", author: "", siteUrl: "", openComment: false }, blog: { ...blog, passwordSet: true } })));
+  vi.stubGlobal("fetch", fetcher);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    const view = render(<Blog invoke={vi.fn(async () => site) as Invoke} sceneId="writing" />);
+    fireEvent.click(await view.findByRole("button", { name: "Publishing settings" }));
+    await view.findByDisplayValue("fixture.invalid");
+    const upload = view.getByRole("button", { name: "Upload Articles library to this server" }) as HTMLButtonElement;
+    fireEvent.click(upload);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("editor@fixture.invalid"));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    confirm.mockReturnValue(true);
+    fireEvent.click(upload);
+    await view.findByText("Published 3 files to blog");
+    const [url, options] = fetcher.mock.calls[1];
+    expect(new URL(url).pathname).toBe("/v2/articles/blog/publish");
+    expect(JSON.parse(String(options?.body))).toEqual({ sceneId: "writing", siteRoot: site.root, confirmedTarget: blog });
+    fireEvent.change(view.getByDisplayValue("fixture.invalid"), { target: { value: "changed.invalid" } });
+    expect(upload.disabled).toBe(true);
+  } finally {
+    confirm.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });

@@ -246,10 +246,10 @@ export class ArticlesHttpGateway implements ArticlesGateway {
     }) as Promise<{ publishId: string }>;
   }
 
-  blogPublish(scope: ArticlesScope) {
+  blogPublish(scope: ArticlesScope, confirmedTarget?: Pick<ArticlesConfig["blog"], "host" | "username" | "remoteDir">) {
     return this.#request("/v2/articles/blog/publish", {
       method: "POST",
-      body: JSON.stringify({ sceneId: scope.sceneId }),
+      body: JSON.stringify({ sceneId: scope.sceneId, siteRoot: scope.siteRoot, confirmedTarget }),
     }) as Promise<{ uploaded: number }>;
   }
 }

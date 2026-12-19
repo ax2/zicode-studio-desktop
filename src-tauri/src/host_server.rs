@@ -1992,11 +1992,17 @@ fn articles_system_root() -> Result<PathBuf, (StatusCode, Json<Value>)> {
         .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "system root unavailable"))
 }
 
-fn article_publishing_profile(root: &std::path::Path, site: Option<&str>)
-    -> Result<crate::articles_config::PublishingProfile, (StatusCode, Json<Value>)>
-{
-    crate::articles_config::PublishingProfile::resolve(root, site)
-        .map_err(|_| plugin_api_error(StatusCode::CONFLICT, "blog_site_changed", "Selected blog site changed"))
+fn article_publishing_profile(
+    root: &std::path::Path,
+    site: Option<&str>,
+) -> Result<crate::articles_config::PublishingProfile, (StatusCode, Json<Value>)> {
+    crate::articles_config::PublishingProfile::resolve(root, site).map_err(|_| {
+        plugin_api_error(
+            StatusCode::CONFLICT,
+            "blog_site_changed",
+            "Selected blog site changed",
+        )
+    })
 }
 
 async fn get_articles_config_http(
@@ -2067,7 +2073,8 @@ async fn save_articles_config_http(
             existing.blog.host_key_fingerprint.clone()
         },
     };
-    profile.save(&updated)
+    profile
+        .save(&updated)
         .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "config_save_failed", &error))?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -2183,6 +2190,8 @@ async fn wechat_publish_article_http(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BlogPublishArticlesRequest {
+    site_root: Option<String>,
+    confirmed_target: Option<crate::articles_config::ConfirmedBlogTarget>,
     scene_id: String,
 }
 
@@ -2192,13 +2201,21 @@ async fn blog_publish_articles_http(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     ensure_articles_authorized(&state, &request.scene_id)?;
     let system_root = articles_system_root()?;
-    let mut config = crate::articles_config::load(&system_root).map_err(|error| {
+    let profile = article_publishing_profile(&system_root, request.site_root.as_deref())?;
+    let mut config = profile.load().map_err(|error| {
         plugin_api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "config_unavailable",
             &error,
         )
     })?;
+    if !profile.confirms(&config.blog, request.confirmed_target.as_ref()) {
+        return Err(plugin_api_error(
+            StatusCode::CONFLICT,
+            "blog_target_changed",
+            "Publishing target changed. Reopen publishing settings and confirm the destination.",
+        ));
+    }
     if config.blog.remote_dir.is_empty() {
         return Err(plugin_api_error(
             StatusCode::PRECONDITION_FAILED,
@@ -2216,7 +2233,7 @@ async fn blog_publish_articles_http(
     .map_err(|error| plugin_api_error(StatusCode::BAD_REQUEST, "blog_publish_failed", &error))?;
     if let Some(fingerprint) = new_fingerprint {
         config.blog.host_key_fingerprint = Some(fingerprint);
-        crate::articles_config::save(&system_root, &config).map_err(|error| {
+        profile.save(&config).map_err(|error| {
             plugin_api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "config_save_failed",
