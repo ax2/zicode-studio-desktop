@@ -2057,6 +2057,15 @@ body.notes-dragging .notes-result-item {
   .notes-document-toolbar .notes-format-btn { min-width: var(--control-height-sm); height: var(--control-height-sm); }
 }
 
+@container notes-document (max-width: 15rem) {
+  .notes-document-toolbar .notes-format-bar { padding-inline: var(--space-0-5); }
+  .notes-document-toolbar .notes-format-btn,
+  .notes-document-toolbar .notes-format-color {
+    min-width: var(--control-height-xs);
+    padding-inline: var(--space-0-5);
+  }
+}
+
 @media (max-height: 560px) {
   .notes-content-input, .notes-preview { min-height: min(62dvh, 420px); }
   .notes-document-toolbar { margin-block: var(--space-1); }

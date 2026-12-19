@@ -1713,7 +1713,18 @@ function NoteEditor({ store }: { store: NotesStore }) {
               title={t("Insert image")}
               aria-label={t("Insert image")}
               disabled={attachmentBusy}
-              onClick={() => { if (!composingRef.current) void store.getState().attachFile("image"); }}
+              onClick={async event => {
+                if (composingRef.current) return;
+                const button = event.currentTarget;
+                const editor = contentRef.current;
+                const doc = button.ownerDocument;
+                await store.getState().attachFile("image");
+                const current = store.getState().selectedNote;
+                if (editor?.isConnected && editor === contentRef.current && current && referenceKey(current) === noteKey &&
+                    (doc.activeElement === doc.body || doc.activeElement === button)) {
+                  editor.focus({ preventScroll: true });
+                }
+              }}
             >
               <Icon svg={ICONS.image} />
             </button>
