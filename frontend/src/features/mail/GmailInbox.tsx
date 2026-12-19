@@ -173,7 +173,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     try {
       return await invoke<T>(action);
     } catch (reason) {
-      if (gmailErrorCode(reason) === "gmail_permission_denied") {
+      if (epoch.current === generation && gmailErrorCode(reason) === "gmail_permission_denied") {
         const current = await invoke<Grant>({ kind: "status", accountId: id }).catch(() => null);
         if (current && epoch.current === generation) saveGrant(current);
       }
