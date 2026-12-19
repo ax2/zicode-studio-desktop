@@ -40,12 +40,14 @@ try {
   $profile = Join-Path $root 'profile'
   $run = [StudioNotesCandidateProcess]::StartNotes($package.executable, $profile,
     (Split-Path $package.executable), $name, (Get-NotesCandidateEnvironment $root))
+  $record.runnerAdministrator = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
   $null = Wait-NotesCandidateEndpoints $run $package $desktop $profile $client $record
   $record.status = 'verified'
 } finally {
   if ($client) { $client.Dispose() }
   try {
     if ($run) {
+      $record.jobProcessesBeforeClose = $run.ActiveProcesses()
       $record.ownedProcessesRemaining = $run.Stop($desktop)
       if ($record.ownedProcessesRemaining) { throw 'Baseline Job did not stop' }
     }

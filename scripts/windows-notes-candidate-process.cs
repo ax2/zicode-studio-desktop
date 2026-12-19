@@ -89,7 +89,7 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
             if (!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
                 return Start(executable, profile, directory, desktop, environment);
             Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited;
-            const uint flags = 0x1 | 0x4; // DISABLE_MAX_PRIVILEGE | LUA_TOKEN
+            const uint flags = 0x4; // LUA_TOKEN: match a standard user, including ordinary desktop rights.
             if (!CreateRestrictedToken(identity.Token, flags, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out limited))
                 throw new Win32Exception();
             using (limited)
