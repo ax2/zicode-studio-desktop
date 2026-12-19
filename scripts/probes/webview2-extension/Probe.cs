@@ -51,13 +51,23 @@ static class Probe
         var env = await CoreWebView2Environment.CreateAsync(null, directory, options);
         Console.WriteLine(phase + " WebView2 " + env.BrowserVersionString);
         var exited = new TaskCompletionSource<CoreWebView2BrowserProcessExitKind>();
-        env.BrowserProcessExited += (_, e) => exited.TrySetResult(e.BrowserProcessExitKind);
         Check(Path.GetFullPath(env.UserDataFolder) == directory, "temporary data directory");
         var controller = await env.CreateCoreWebView2ControllerAsync(handle);
+        var pid = controller.CoreWebView2.BrowserProcessId;
+        Check(pid != 0, "browser process identified");
+        env.BrowserProcessExited += (_, e) =>
+        {
+            if (e.BrowserProcessId == pid) exited.TrySetResult(e.BrowserProcessExitKind);
+        };
         Exception failure = null;
         try { await Verify(controller, phase); }
         catch (Exception error) { failure = error; }
-        finally { controller.Close(); }
+        finally
+        {
+            Console.WriteLine("closing controller");
+            controller.Close();
+            Console.WriteLine("controller closed");
+        }
         Check(await exited.Task == CoreWebView2BrowserProcessExitKind.Normal, "normal browser exit");
         GC.KeepAlive(env);
         if (failure != null) throw new InvalidOperationException("Verification failed", failure);
@@ -72,6 +82,17 @@ static class Probe
         Check(!view.Settings.IsWebMessageEnabled && !view.Settings.AreHostObjectsAllowed, "bridges off");
         view.SetVirtualHostNameToFolderMapping("fixture.test", Path.Combine(Root, "site"),
             CoreWebView2HostResourceAccessKind.Deny);
+        // A and B must not share the page's storage, independently of chrome.storage.
+        await Visit(view, "https://fixture.test/other.html", "");
+        var marker = await view.ExecuteScriptAsync("localStorage.getItem('profile')");
+        if (phase == "install" || phase == "separate")
+        {
+            Check(marker == "null", "empty origin storage");
+            var value = phase == "install" ? "A" : "B";
+            await view.ExecuteScriptAsync("localStorage.setItem('profile', '" + value + "')");
+            marker = await view.ExecuteScriptAsync("localStorage.getItem('profile')");
+        }
+        Check(marker == (phase == "separate" ? "\"B\"" : "\"A\""), "origin storage matches profile");
         var profile = view.Profile;
         var idPath = Path.Combine(Root, "fixture.id");
         var id = phase == "install" ? null : File.ReadAllText(idPath);
@@ -132,6 +153,7 @@ static class Probe
             }));
             Application.Run();
         }
+        Console.WriteLine("message loop returned and owner disposed");
         return status;
     }
 }

@@ -28,7 +28,7 @@ Windows 继续使用现有 WebView2 和独立的浏览器引擎适配器。Studi
 pwsh -NoProfile -File scripts/probes/webview2-extension/run.ps1 -Sdk $sdkDirectory
 ```
 
-脚本只复制仓库自有夹具和指定 SDK 的运行库至全新的 `.cache/task-scratch/20/<GUID>`。四个隐藏宿主依次运行，各自等待 `BrowserProcessExited` 报告 `Normal` 后返回。每阶段有 30 秒看门狗，失败保留临时资料供检查，全程成功后清理本次临时目录。
+脚本只复制仓库自有夹具和指定 SDK 的运行库至全新的 `.cache/task-scratch/20/<GUID>`。四个隐藏宿主依次运行，各自等待 `BrowserProcessExited` 报告 `Normal` 后返回。每阶段有依赖消息循环的 30 秒计时器。外层脚本另限每个宿主进程 45 秒，超时只终止本次启动的探针宿主。失败保留临时资料和分阶段日志，全程成功后清理本次临时目录。
 
 | 阶段 | 观察 | 宿主总耗时 |
 | --- | --- | --- |
@@ -40,6 +40,14 @@ pwsh -NoProfile -File scripts/probes/webview2-extension/run.ps1 -Sdk $sdkDirecto
 宿主直接导航到自有 `popup.html`，页面读到内容脚本写入的值。`chrome.action.getTitle` 返回声明标题，`getPopup` 与 `chrome.runtime.getURL` 一致，`getManifest` 返回的权限列表仅含 `storage`。未验证原生工具栏弹出行为。一次在扩展页面停留时直接禁用后，下一次导航未完成预期跳转。探针改为先回到合成页再禁用，连续两轮四进程验证通过。实际管理入口应覆盖关闭活动扩展页的处理。
 
 各阶段回读 WebView2 消息和宿主对象开关均为关闭。夹具未申请 `nativeMessaging`，宿主没有注册原生消息、Studio Host 或 Pi。该结果仅覆盖独立探针，无法证明第三方扩展在生产宿主中的权限边界，也无法判断旧版 Studio 退出超时原因。普通 Studio 配置保持关闭扩展，管理入口由 [#1516](https://github.com/ax2/zicode-studio-desktop/issues/1516) 跟踪。
+
+## 退出与同源资料隔离复核
+
+2026 年 12 月 20 日，复用以上运行时和 SDK。两个独立目录访问相同的合成站点，首次读取 localStorage 均为空，分别写入 A 和 B。重新打开 A 以及移除扩展后重启 A 均读回 A。扩展存储仍单独核对。四阶段依次耗时 10,206、5,627、11,434、9,122 ms。每次均在关闭控制器后核对对应浏览器进程 ID 的正常退出事件，确认消息循环返回和父窗口释放，再由外层检查进程退出码与日志。
+
+独立负向测试以仅休眠的合成宿主代替探针，45 秒后报告超时且保留最后一条输出。另一个合成宿主直接返回 0，也因缺少浏览器退出和窗口释放记录被拒绝。真实 WebView2 复测未复现旧超时，无法据此推断旧超时的唯一原因。
+
+Studio 的 [浏览器运行时](../../src-tauri/src/browser/runtime.rs) 在应用退出时释放引擎，再注销[资料进程观察器](../../src-tauri/src/browser/native_profile_lifecycle.rs)。同一资料重开有进程退出等待，但应用退出路径本身不逐个等待 Normal 事件。本探针独立运行，未测 Studio 全进程退出、真实扩展权限或第三方接口。生产扩展开关保持关闭。
 
 ## 接入边界
 
