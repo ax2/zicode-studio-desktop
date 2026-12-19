@@ -1,12 +1,12 @@
 // @vitest-environment node
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, promises as fsPromises, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, mkdirSync, promises as fsPromises, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import staging from "./stage-local-resources.js";
 
-it("replaces same-size stale files beside the EXE and reuses matching prepared resources", async () => {
+it("replaces same-size stale UI files beside the EXE independently of prepared resources", async () => {
   const root = mkdtempSync(join(tmpdir(), "studio-local-resources-"));
   try {
     const debug = join(root, "debug");
@@ -18,7 +18,7 @@ it("replaces same-size stale files beside the EXE and reuses matching prepared r
     writeFileSync(live, "old");
     expect(await staging.stageLocalResources(root,debug,{ui:"public"})).toBe(1);
     expect(readFileSync(live,"utf8")).toBe("new");
-    expect(statSync(live,{bigint:true}).ino).toBe(statSync(prepared,{bigint:true}).ino);
+    expect(statSync(live,{bigint:true}).ino).not.toBe(statSync(prepared,{bigint:true}).ino);
     expect(await staging.stageLocalResources(root,debug,{ui:"public"})).toBe(0);
     writeFileSync(join(root,"ui/mail.js"),"latest");
     expect(await staging.stageLocalResources(root,debug,{ui:"public"})).toBe(1);
@@ -29,6 +29,30 @@ it("replaces same-size stale files beside the EXE and reuses matching prepared r
   }
 });
 
+
+it("detaches legacy shared UI and extension links once while keeping large runtimes linked", async () => {
+  const root = mkdtempSync(join(tmpdir(), "studio-resource-isolation-"));
+  try {
+    const debug = join(root, "debug");
+    const resources = { ui: "public", dist: "extensions", runtime: "pi" };
+    for (const [source, target] of Object.entries(resources)) {
+      const prepared = join(debug, "build", target);
+      for (const dir of [join(root, source), prepared, join(debug, target)]) mkdirSync(dir, { recursive: true });
+      writeFileSync(join(root, source, "asset"), "current");
+      writeFileSync(join(prepared, "asset"), "current");
+      linkSync(join(prepared, "asset"), join(debug, target, "asset"));
+    }
+    expect(await staging.stageLocalResources(root, debug, resources)).toBe(2);
+    expect(await staging.stageLocalResources(root, debug, resources)).toBe(0);
+    for (const target of ["public", "extensions"]) {
+      writeFileSync(join(debug, "build", target, "asset"), "another");
+      expect(readFileSync(join(debug, target, "asset"), "utf8")).toBe("current");
+    }
+    expect(statSync(join(debug, "pi", "asset")).nlink).toBe(2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 async function withLinkedCheckout(test) {
   const root = mkdtempSync(join(tmpdir(), "studio-runtime-worktree-"));
