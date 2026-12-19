@@ -30,13 +30,18 @@ function pointer(element: HTMLElement, type: string, coordinate: number, pointer
   fireEvent(element, event);
 }
 
-it("clamps captured drag, restores on cancel, and persists only the completed resize", () => {
+function dragFixture() {
   render(<SizingFixture />);
   const divider = screen.getByRole("separator", { name: "Resize message list width" });
   Object.defineProperty(divider, "setPointerCapture", { value: vi.fn() });
   const parent = divider.parentElement;
   if (!parent) throw new Error("Missing resize surface");
   vi.spyOn(parent, "getBoundingClientRect").mockReturnValue({ width: 1000 } as DOMRect);
+  return divider;
+}
+
+it("clamps captured drag, restores on cancel, and persists only the completed resize", () => {
+  const divider = dragFixture();
   const value = () => Number(divider.getAttribute("aria-valuenow"));
   pointer(divider, "pointerdown", 390);
   pointer(divider, "pointermove", 440, 2);
@@ -57,6 +62,27 @@ it("clamps captured drag, restores on cancel, and persists only the completed re
   expect(value()).toBe(63);
   fireEvent.keyDown(divider, { key: "Enter" });
   expect(value()).toBe(39);
+});
+
+it.each(["Escape", "blur", "hidden", "lostpointercapture"])("discards an interrupted drag on %s before a late pointerup", reason => {
+  const divider = dragFixture();
+  const release = vi.fn();
+  Object.defineProperty(divider, "hasPointerCapture", { value: () => true });
+  Object.defineProperty(divider, "releasePointerCapture", { value: release });
+  fireEvent.keyDown(divider, { key: "ArrowRight" });
+  const saved = localStorage.getItem(storage);
+  pointer(divider, "pointerdown", 420);
+  pointer(divider, "pointermove", 490);
+  pointer(divider, "lostpointercapture", 490, 2);
+  expect(divider.getAttribute("aria-valuenow")).toBe("49");
+  if (reason === "Escape") fireEvent.keyDown(divider, { key: "Escape" });
+  else if (reason === "blur") fireEvent.blur(divider);
+  else if (reason === "hidden") divider.style.display = "none";
+  else pointer(divider, "lostpointercapture", 490);
+  pointer(divider, "pointerup", 490);
+  expect(release).toHaveBeenCalledWith(1);
+  expect(divider.getAttribute("aria-valuenow")).toBe("42");
+  expect(localStorage.getItem(storage)).toBe(saved);
 });
 
 it("round-trips both pane sizes and reading mode through the local Host after origin storage is cleared", async () => {

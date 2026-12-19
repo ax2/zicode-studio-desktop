@@ -55,17 +55,26 @@ export function MailPaneDivider({ pane, controls, className = "" }: { pane: Pane
   const value = sizing.sizes[pane];
   const horizontal = pane === "rows";
   const position = (event: { clientX: number; clientY: number }) => horizontal ? event.clientY : event.clientX;
-  const cancelDrag = () => {
+  const cancelDrag = (handle: HTMLHRElement) => {
     const current = drag.current;
-    if (current) sizing.update(pane, current.first, false);
+    if (!current) return;
     drag.current = undefined;
+    if (handle.hasPointerCapture?.(current.pointer)) handle.releasePointerCapture(current.pointer);
+    sizing.update(pane, current.first, false);
   };
 
   return <hr tabIndex={0} aria-orientation={horizontal ? "horizontal" : "vertical"} aria-label={t(rule.label)}
     aria-controls={controls} aria-valuemin={rule.min} aria-valuemax={rule.max} aria-valuenow={value}
     aria-valuetext={pane === "directory" ? `${value} px` : `${value}%`}
     className={`mail-pane-divider ${className}`}
+    onBlur={event => cancelDrag(event.currentTarget)}
     onKeyDown={event => {
+      if (event.key === "Escape" && drag.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelDrag(event.currentTarget);
+        return;
+      }
       const rtl = !horizontal && getComputedStyle(event.currentTarget).direction === "rtl";
       const step = rtl ? -rule.step : rule.step;
       const increase = horizontal ? "ArrowDown" : "ArrowRight";
@@ -99,10 +108,12 @@ export function MailPaneDivider({ pane, controls, className = "" }: { pane: Pane
     onPointerUp={event => {
       const current = drag.current;
       if (!current || current.pointer !== event.pointerId) return;
+      // Compact mode can hide a captured handle before its blur event arrives.
+      if (getComputedStyle(event.currentTarget).display === "none") return cancelDrag(event.currentTarget);
       drag.current = undefined;
       const next = current.first + (position(event) - current.position) * current.scale;
       sizing.update(pane, next);
     }}
-    onPointerCancel={event => { if (drag.current?.pointer === event.pointerId) cancelDrag(); }}
-    onLostPointerCapture={cancelDrag} />;
+    onPointerCancel={event => { if (drag.current?.pointer === event.pointerId) cancelDrag(event.currentTarget); }}
+    onLostPointerCapture={event => { if (drag.current?.pointer === event.pointerId) cancelDrag(event.currentTarget); }} />;
 }
