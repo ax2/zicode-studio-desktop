@@ -17,6 +17,7 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-header-actions, .mail-settings .ui-toolbar { flex-wrap: wrap; }
 .mail-workspace-actions { flex-wrap: nowrap; gap: var(--space-1); overflow-x: auto; }
 .mail-workspace-actions > .ui-button { flex: 0 0 auto; gap: var(--space-1); }
+.mail-workspace-actions > .ui-button:focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
 .mail-workspace-actions > .ui-button[aria-pressed="true"] {
   background: var(--accent-subtle);
   border-color: var(--accent);

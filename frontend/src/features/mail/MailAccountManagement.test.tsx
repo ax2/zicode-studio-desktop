@@ -88,6 +88,19 @@ async function manage() {
   fireEvent.click(screen.getByRole("button", { name: "Manage mail accounts" }));
 }
 
+it("returns focus after a different mailbox loads and the settings button is enabled again", async () => {
+  const mail = fixture();
+  render(<Mail {...mail.props} />);
+  await manage();
+  const settings = screen.getByRole("button", { name: "Settings" });
+  const open = accountRow(first).getByRole("button", { name: `Open mailbox ${first}` });
+  open.focus();
+  fireEvent.click(open);
+  expect(settings.hasAttribute("disabled")).toBe(true);
+  await screen.findByRole("button", { name: "gmail-a draft" });
+  expect(document.activeElement).toBe(settings);
+});
+
 beforeEach(() => setLocale("en"));
 afterEach(() => {
   cleanup();
