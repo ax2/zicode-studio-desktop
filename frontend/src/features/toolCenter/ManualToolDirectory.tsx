@@ -504,23 +504,6 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         trigger, sceneId: scope.sceneId, workspaceId: scope.workspaceId,
         keepOwner: snapshotWorkbenchDraft(readers.current.get(tool.toolId)?.()?.values ?? {}) ? kept : undefined })} />
     <div hidden={activeTool !== null} className="manual-tool-directory-list">
-    <div className="ui-toolbar">
-      <input ref={filePicker} type="file" multiple hidden aria-label={t("Choose or drop up to four files")} onChange={event => {
-        pickFiles(event.currentTarget.files);
-        event.currentTarget.value = "";
-      }} />
-      <button type="button" className="ui-button ui-button--secondary" onClick={() => filePicker.current?.click()}
-        onDragOver={acceptFileDrag} onDrop={event => dropFiles(event)}>{t("Choose or drop up to four files")}</button>
-      {intake && <button type="button" className="ui-button ui-button--ghost" onClick={() => {
-        clearPickedFile(); setPage(null); setCursor({ offset: 0, revision: null });
-      }}>{t(intake.files.length === 1 ? "Clear selected file" : "Clear selected files")}</button>}
-    </div>
-    {fileError && <p role="alert">{t(fileError)}</p>}
-    {intake && <p className="tool-center-source" role="status">
-      {intake.files.length === 1
-        ? t("Selected: {name} · {bytes} bytes").replace("{bytes}", String(intake.files[0].size)).replace("{name}", () => intake.files[0].name)
-        : t("Selected files: {names}. Their contents have not been shared.").replace("{names}", () => intake.files.map(file => file.name).join(", "))}
-    </p>}
     {accessStore && <fieldset className="ui-toolbar" aria-label={t("Tool list")}>
       {(["all", "favorites", "recent"] as const).map(value => <button key={value} type="button"
         className={`ui-button ui-button--${effectiveView === value ? "primary" : "secondary"}`} aria-pressed={effectiveView === value}
@@ -540,16 +523,19 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         }}>{t("Confirm clear")}</button>
       </fieldset>}
     </fieldset>}
-    <label className="tool-input-field">
-      <span><input type="checkbox" checked={fileToolsOnly} disabled={Boolean(intake) || !fileFilter.ready || !directoryFilter.ready}
-        onChange={event => { fileFilter.setEnabled(event.target.checked); if (event.target.checked) directoryFilter.setEnabled(false); setCursor({ offset: 0, revision: null }); }} /> {t("Only file resource tools")}</span>
-    </label>
-    {typeof api.projectDirectories?.choose === "function" && <label className="tool-input-field">
-      <span><input type="checkbox" checked={directoryToolsOnly} disabled={Boolean(intake) || !fileFilter.ready || !directoryFilter.ready}
-        onChange={event => { directoryFilter.setEnabled(event.target.checked); if (event.target.checked) fileFilter.setEnabled(false); setCursor({ offset: 0, revision: null }); }} /> {t("Only folder tools")}</span>
-    </label>}
     <div className="tool-directory-filters">
-    {page?.sources && <label className="tool-input-field">{t("Tool source")}
+    <label className="tool-input-field tool-filter-wide">{t("Search individual tools")}
+      <input ref={searchInput} type="search" className="ui-input" value={composition ?? query} maxLength={128}
+        aria-label={t("Search individual tools")} placeholder={t("Search tools by name, use, alias, or pinyin initials")}
+        onCompositionStart={event => setComposition(event.currentTarget.value)}
+        onCompositionEnd={event => { setComposition(null); updateQuery(event.currentTarget.value); }}
+        onChange={event => {
+          const value = event.currentTarget.value;
+          if (composition !== null || (event.nativeEvent as InputEvent).isComposing) setComposition(value);
+          else updateQuery(value);
+        }} />
+    </label>
+    {page?.sources && <label className="tool-input-field tool-filter-wide">{t("Tool source")}
       <select className="ui-select" aria-label={t("Tool source")} value={source} disabled={loading} onChange={event => {
         setSource(event.target.value); setCursor({ offset: 0, revision: null });
       }}>
@@ -588,23 +574,38 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         {page.categories.map(item => <option key={JSON.stringify([item.id, item.count])} value={item.id}>{toolCategoryTitle(item.id)} · {item.count}</option>)}
       </select>
     </label>}
-    <label className="tool-input-field">{t("Search individual tools")}
-      <input ref={searchInput} type="search" className="ui-input" value={composition ?? query} maxLength={128}
-        aria-label={t("Search individual tools")} placeholder={t("Search tools by name, use, alias, or pinyin initials")}
-        onCompositionStart={event => setComposition(event.currentTarget.value)}
-        onCompositionEnd={event => { setComposition(null); updateQuery(event.currentTarget.value); }}
-        onChange={event => {
-          const value = event.currentTarget.value;
-          if (composition !== null || (event.nativeEvent as InputEvent).isComposing) setComposition(value);
-          else updateQuery(value);
-        }} />
-    </label>
     </div>
-    {(query || source || availability || category || fileFilter.enabled || directoryFilter.enabled || effectiveView !== "all") &&
-      <button type="button" className="ui-button ui-button--secondary" disabled={!fileFilter.ready || !directoryFilter.ready}
-        onClick={() => { setComposition(null); setQuery(""); setSource(""); setAvailability(""); setCategory(""); setView("all");
-          fileFilter.setEnabled(false); directoryFilter.setEnabled(false); setCursor({ offset: 0, revision: null });
-        }}>{t("Clear filters and show all tools")}</button>}
+    <div className="ui-toolbar tool-resource-filters">
+      <input ref={filePicker} type="file" multiple hidden aria-label={t("Choose or drop up to four files")} onChange={event => {
+        pickFiles(event.currentTarget.files);
+        event.currentTarget.value = "";
+      }} />
+      <button type="button" className="ui-button ui-button--secondary" onClick={() => filePicker.current?.click()}
+        onDragOver={acceptFileDrag} onDrop={event => dropFiles(event)}>{t("Choose or drop up to four files")}</button>
+      {intake && <button type="button" className="ui-button ui-button--ghost" onClick={() => {
+        clearPickedFile(); setPage(null); setCursor({ offset: 0, revision: null });
+      }}>{t(intake.files.length === 1 ? "Clear selected file" : "Clear selected files")}</button>}
+      <label>
+        <input type="checkbox" checked={fileToolsOnly} disabled={Boolean(intake) || !fileFilter.ready || !directoryFilter.ready}
+          onChange={event => { fileFilter.setEnabled(event.target.checked); if (event.target.checked) directoryFilter.setEnabled(false); setCursor({ offset: 0, revision: null }); }} /> {t("Only file resource tools")}
+      </label>
+      {typeof api.projectDirectories?.choose === "function" && <label>
+        <input type="checkbox" checked={directoryToolsOnly} disabled={Boolean(intake) || !fileFilter.ready || !directoryFilter.ready}
+          onChange={event => { directoryFilter.setEnabled(event.target.checked); if (event.target.checked) fileFilter.setEnabled(false); setCursor({ offset: 0, revision: null }); }} /> {t("Only folder tools")}
+      </label>}
+      {(query || source || availability || category || fileFilter.enabled || directoryFilter.enabled || effectiveView !== "all") &&
+        <button type="button" className="ui-button ui-button--ghost" disabled={!fileFilter.ready || !directoryFilter.ready}
+          onClick={() => { setComposition(null); setQuery(""); setSource(""); setAvailability(""); setCategory(""); setView("all");
+            fileFilter.setEnabled(false); directoryFilter.setEnabled(false); setCursor({ offset: 0, revision: null });
+            searchInput.current?.focus();
+          }}>{t("Clear filters and show all tools")}</button>}
+    </div>
+    {fileError && <p role="alert">{t(fileError)}</p>}
+    {intake && <p className="tool-center-source" role="status">
+      {intake.files.length === 1
+        ? t("Selected: {name} · {bytes} bytes").replace("{bytes}", String(intake.files[0].size)).replace("{name}", () => intake.files[0].name)
+        : t("Selected files: {names}. Their contents have not been shared.").replace("{names}", () => intake.files.map(file => file.name).join(", "))}
+    </p>}
     <p className="tool-center-source">{t("Open a tool or drop files on a file tool to review sharing.")}</p>
     {fileToolsOnly && <p className="tool-center-source">{t("Shows enabled tools with file read permission. File type hints are plugin declarations; check supported formats before sharing.")}</p>}
     {!intake && fileFilter.enabled && fileFilter.fileName && <p role="status" className="tool-center-source">
