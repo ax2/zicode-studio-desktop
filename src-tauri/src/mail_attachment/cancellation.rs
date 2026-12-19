@@ -32,6 +32,10 @@ impl Transfer {
         }
     }
 
+    pub(crate) fn preview_token(&self) -> CancellationToken {
+        self.stop.child_token()
+    }
+
     pub(crate) async fn cancelled(&self) {
         self.stop.cancelled().await;
     }

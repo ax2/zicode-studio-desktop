@@ -20,14 +20,14 @@ use names::filename as download_filename;
 
 pub(super) enum ReadTarget {
     Save(Destination),
-    Preview(preview::Format),
+    Preview(preview::Format, tokio_util::sync::CancellationToken),
 }
 
 impl ReadTarget {
     pub(super) fn verify(&self) -> Result<(), &'static str> {
         match self {
             Self::Save(target) => target.verify(),
-            Self::Preview(_) => Ok(()),
+            Self::Preview(..) => Ok(()),
         }
     }
     pub(super) fn present(&self, bytes: &[u8]) -> Result<serde_json::Value, &'static str> {
@@ -36,7 +36,7 @@ impl ReadTarget {
                 save(target.path(), bytes)?;
                 Ok(serde_json::json!({"saved": true}))
             }
-            Self::Preview(format) => format.render(bytes),
+            Self::Preview(format, stop) => format.render_active(bytes, stop),
         }
     }
     pub(super) fn complete(self) {

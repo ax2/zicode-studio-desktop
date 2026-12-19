@@ -301,7 +301,10 @@ pub(crate) async fn mail_alibaba(
               let attachment = selected_attachment()?;
               let target = if preview {
                   if batch.is_some() {return Err("mail_preview_unsupported".into())}
-                  crate::mail_attachment::ReadTarget::Preview(crate::mail_attachment::preview::Format::select(&attachment.name,attachment.size as u64)?)
+                  crate::mail_attachment::ReadTarget::Preview(
+                      crate::mail_attachment::preview::Format::select(&attachment.name,attachment.size as u64)?,
+                      active.as_ref().ok_or("mail_preview_invalid")?.transfer.preview_token(),
+                  )
               } else {
                   let Some(target)=crate::mail_attachment::destination(&window,&workspace_id,&attachment.name,&selection,batch)? else { return Ok(json!({"saved":false})); };
                   crate::mail_attachment::ReadTarget::Save(target)
