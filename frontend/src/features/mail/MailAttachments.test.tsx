@@ -157,7 +157,25 @@ it.each([
   expect(view.queryByRole("link")).toBeNull();
 });
 
-it.each(["close", "account", "permission", "stale", "unmount"] as const)("discards a pending preview after %s", async change => {
+it("does not steal focus from a new preview of a same-named attachment", async () => {
+  setLocale("en");
+  const items = [1, 2].map(id => ({ id, name: "note.txt", size: 12, selection: String(id) }));
+  const invoke = vi.fn().mockResolvedValue({ kind: "text", text: "Sample" });
+  const view = render(<MailAttachments items={items} invoke={invoke as Invoke} message={{accountId: "a", id: "mail"}} />);
+  const [first, second] = view.getAllByRole("button", { name: "Preview attachment note.txt" });
+  fireEvent.click(first);
+  await view.findByText("Sample");
+  fireEvent.click(view.getByRole("button", { name: "Close preview" }));
+  fireEvent.click(second);
+  await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+  const close = view.getByRole("button", { name: "Close preview" });
+  expect(document.activeElement).toBe(close);
+  fireEvent.keyDown(close, { key: "Escape" });
+  expect(view.queryByLabelText("Attachment preview")).toBeNull();
+  expect(document.activeElement).toBe(second);
+});
+
+it.each(["escape", "close", "account", "permission", "stale", "unmount"] as const)("discards a pending preview after %s", async change => {
   setLocale("en");
   const item = [{id: 0, name: "proof.jpg", size: 10, selection: "part"}];
   const message = {accountId: "a", id: "same"};
@@ -167,7 +185,8 @@ it.each(["close", "account", "permission", "stale", "unmount"] as const)("discar
   const view = render(<MailAttachments items={item} invoke={invoke as Invoke} message={message} />);
   fireEvent.click(view.getByRole("button", {name: "Preview attachment proof.jpg"}));
   await view.findByText("Loading attachment preview…");
-  if (change === "close") fireEvent.click(view.getByRole("button", {name: "Close preview"}));
+  if (change === "escape") fireEvent.keyDown(view.getByRole("button", {name: "Close preview"}), {key: "Escape"});
+  else if (change === "close") fireEvent.click(view.getByRole("button", {name: "Close preview"}));
   else if (change === "unmount") view.unmount();
   else view.rerender(<MailAttachments items={item} invoke={invoke as Invoke}
     message={change === "account" ? {...message, accountId: "b"} : message}

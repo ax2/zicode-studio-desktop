@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 import { useMailAttachmentBatch } from "./MailAttachmentBatch";
@@ -53,10 +53,11 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
   const previewSequence = useRef(0);
   const pending = useRef<(() => void) | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const previewOrigin = useRef<HTMLButtonElement | null>(null);
+  const returnFocus = useRef<HTMLButtonElement | null>(null);
   const [preview, setPreview] = useState<{
     context: typeof context.current;
     item: Attachment;
+    origin: HTMLButtonElement;
     content?: AttachmentContent;
     error?: string;
   } | null>(null);
@@ -79,10 +80,20 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
     pending.current = null;
   }, [ownerContext]);
   const previewItem = preview?.item;
-  useEffect(() => { if (previewItem) closeButton.current?.focus(); }, [previewItem]);
+  useLayoutEffect(() => {
+    if (previewItem) closeButton.current?.focus();
+    else returnFocus.current?.focus();
+    returnFocus.current = null;
+  }, [previewItem]);
   if (!invoke || !items?.length) return null;
   const visiblePreview = preview?.context === context.current ? preview : null;
-  async function openPreview(item: Attachment) {
+  function dismissPreview() {
+    pending.current?.();
+    pending.current = null;
+    returnFocus.current = visiblePreview?.origin ?? null;
+    setPreview(null);
+  }
+  async function openPreview(item: Attachment, origin: HTMLButtonElement) {
     if (!previewActive || !invoke || !canDownload || stale || !item.selection) return;
     const owner = context.current;
     pending.current?.();
@@ -94,7 +105,8 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
     };
     pending.current = cancel;
     const current = () => context.current === owner && previewSequence.current === request;
-    setPreview({ context: owner, item });
+    const active = { context: owner, item, origin };
+    setPreview(active);
     try {
       const content = await invoke<AttachmentContent>({ kind: "downloadAttachment", ...message,
         part: item.id, selection: item.selection, preview: true, requestId });
@@ -106,13 +118,13 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
             Number.isSafeInteger(content.pageCount) && content.pageCount >= content.pages.length)) {
         throw new Error("mail_preview_invalid");
       }
-      setPreview({ context: owner, item, content });
+      setPreview({ ...active, content });
     } catch (error) {
       if (!current()) return;
       const reason = String(error).replace(/^Error:\s*/, "");
       if (/mail_attachment_changed|mail_attachment_missing/.test(reason)) onStale?.();
       if (/gmail_reauthorize|mail_client_password_or_admin_policy/.test(reason)) onReauthorize?.();
-      setPreview({ context: owner, item, error: t(reason === "mail_preview_too_large"
+      setPreview({ ...active, error: t(reason === "mail_preview_too_large"
         ? "Attachment exceeds the preview limit." : "Could not preview this attachment. You can still save it.") });
     } finally {
       if (pending.current === cancel) pending.current = null;
@@ -162,7 +174,7 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
           : item.selection && <button className="ui-button" type="button"
             disabled={!canDownload || stale || visiblePreview?.item.id === item.id}
             aria-label={`${t("Preview attachment")} ${item.name}`}
-            onClick={event => { previewOrigin.current = event.currentTarget; void openPreview(item); }}>{t("Preview attachment")}</button>}
+            onClick={event => void openPreview(item, event.currentTarget)}>{t("Preview attachment")}</button>}
         <button className="ui-button" type="button" aria-disabled={busy || stale || !canDownload || undefined}
           aria-describedby={canDownload ? undefined : connectionHint} aria-label={`${t("Download attachment")} ${item.name}`}
           onClick={() => void save(item)}>{t("Download attachment")}</button>
@@ -177,15 +189,15 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
       </li>;
     })}
   </ul>
-  {visiblePreview && <section className="mail-attachment-preview" aria-label={t("Attachment preview")}>
+  {visiblePreview && <section className="mail-attachment-preview" aria-label={t("Attachment preview")}
+    onKeyDown={event => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismissPreview();
+    }}>
     <strong translate="no">{visiblePreview.item.name}</strong>
-    <button key={visiblePreview.item.id} type="button" ref={closeButton} className="ui-button" onClick={() => {
-      pending.current?.();
-      pending.current = null;
-      setPreview(null);
-      const origin = previewOrigin.current;
-      requestAnimationFrame(() => origin?.focus());
-    }}>{t("Close preview")}</button>
+    <button key={visiblePreview.item.id} type="button" ref={closeButton} className="ui-button" onClick={dismissPreview}>{t("Close preview")}</button>
     {visiblePreview.error ? <p role="alert">{visiblePreview.error}</p>
       : visiblePreview.content?.kind === "text" ? <pre translate="no">{visiblePreview.content.text}</pre>
       : visiblePreview.content?.kind === "pdf" ? <PdfPreview {...visiblePreview.content} name={visiblePreview.item.name} />
