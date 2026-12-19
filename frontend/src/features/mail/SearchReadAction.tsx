@@ -24,12 +24,14 @@ export function useSearchReadChange(listener: Listener) {
   }, [target, listener]);
 }
 
-export function SearchReadAction({ message, invoke, describe, unread, blocked, onConfirmed, onUncertain, markRead, cancelAutoRead }: {
+export function SearchReadAction({ message, invoke, describe, unread, blocked, writing, onWriting, onConfirmed, onUncertain, markRead, cancelAutoRead }: {
+  writing: boolean; onWriting: (writing: boolean) => void;
   markRead: RefObject<((signal: AbortSignal) => void) | null>; cancelAutoRead: () => void;
   message: MessageRef; invoke: Invoke; describe: (reason: unknown) => string;
   unread: boolean; blocked: boolean; onConfirmed: (unread: boolean) => void; onUncertain: () => void;
 }) {
-  const [pending, setPending] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const pending = checking || writing;
   const [error, setError] = useState("");
   const locked = useRef(false);
   const sync = useContext(Inbox);
@@ -56,10 +58,10 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, o
   });
   async function toggle(signal?: AbortSignal) {
     const request = available.current;
-    if (!request || locked.current || !navigator.onLine) return;
+    if (!request || writing || locked.current || !navigator.onLine) return;
     if (!signal) cancelAutoRead();
     locked.current = true;
-    setPending(true);
+    setChecking(true);
     setError("");
     const { accountId } = message;
     const gmail = "id" in message;
@@ -77,6 +79,7 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, o
       // A permission check can outlive the selected reader, status or transport.
       if (available.current !== request || signal?.aborted || !navigator.onLine) return;
       submitted = true;
+      onWriting(true);
       const receipt = await request.invoke<MailManagementReceipt | null>(gmail
         ? { kind: "modifyMessages", accountId, ids: [id], addLabels: request.unread ? [] : ["UNREAD"], removeLabels: request.unread ? ["UNREAD"] : [] }
         : { kind: "setRead", accountId, folder: message.folder ?? "INBOX", uidValidity: message.uidValidity, uids: [id], read: request.unread });
@@ -92,7 +95,8 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, o
       } else setError(describe(reason));
     } finally {
       locked.current = false;
-      setPending(false);
+      if (submitted) onWriting(false);
+      setChecking(false);
     }
   }
   return <>

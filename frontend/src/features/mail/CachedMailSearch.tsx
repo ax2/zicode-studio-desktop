@@ -61,6 +61,8 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
   const markRead = useRef<((signal: AbortSignal) => void) | null>(null);
   const autoRead = useAutoRead(active && autoMarkRead, current, signal => markRead.current?.(signal));
   automaticRead.current = { enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess };
+  // A submitted write can outlive its reader while another account is open.
+  const [pendingWrites, setPendingWrites] = useState(() => new Set<string>());
   const [scope, setScope] = useState(current);
   const [folder, setFolder] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -86,6 +88,7 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
   const readingRequest = useRef<ReadingRequest | null>(null);
   const readingOwner = readingRequest.current;
   const readingAccess = reading && searchBodyAccess(reading.hit, gmail, alibaba);
+  const readKey = JSON.stringify(readingAccess?.message);
   const [verifiedReadAccess, setVerifiedReadAccess] = useState<ReadingRequest | null>(null);
   const [failedReadAccess, setFailedReadAccess] = useState<{ owner: ReadingRequest; attempt: number } | null>(null);
   const [readAccessAttempt, setReadAccessAttempt] = useState(0);
@@ -518,7 +521,14 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
       <div className="ui-toolbar mail-message-actions">
         <button className="ui-button ui-button--sm" type="button" onClick={returnToResults}>{t("Back to search results")}</button>
         {readingAccess && selectedHit && typeof selectedHit.unread === "boolean" && reading.status === "ready" &&
-          <SearchReadAction key={JSON.stringify(readingAccess.message)} message={readingAccess.message} invoke={readingAccess.invoke}
+          <SearchReadAction key={readKey} message={readingAccess.message} invoke={readingAccess.invoke}
+            writing={pendingWrites.has(readKey)}
+            onWriting={writing => setPendingWrites(current => {
+              const next = new Set(current);
+              if (writing) next.add(readKey);
+              else next.delete(readKey);
+              return next;
+            })}
             markRead={markRead} cancelAutoRead={autoRead.cancel}
             describe={readingAccess.error} unread={selectedHit.unread} blocked={!online || !active || searchBlocked}
             onConfirmed={unread => setPage(current => current && { ...current, items: current.items.map(hit =>
