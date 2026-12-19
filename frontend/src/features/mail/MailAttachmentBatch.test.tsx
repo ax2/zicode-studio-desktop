@@ -127,3 +127,72 @@ it("removes an inaccessible failed attachment without losing other queued retrie
   click("Done");
   expect(screen.queryByRole("button", { name: /Review queued attachments/ })).toBeNull();
 });
+
+it.each(["mail_attachment_exists", "mail_attachment_batch_changed"])(
+  "previews only failed rows again after %s and requires fresh approval",
+  async reason => {
+    setLocale("en");
+    const selections = ["a", "b", "c"].map(letter => letter.repeat(64));
+    const batch = vi.fn(async (request: Record<string, unknown>) => {
+      if (request.kind !== "prepare") return null;
+      if (Array.isArray(request.items) && request.items.length === 3)
+        return { batchId: "first", rows: [1, 2, 3].map(n => ({ fileName: "invoice-" + n, conflict: true })) };
+      return { batchId: "again", rows: [{ fileName: "invoice (4).pdf", conflict: true }] };
+    });
+    const download = vi.fn().mockResolvedValueOnce({ saved: true })
+      .mockRejectedValueOnce(new Error(reason)).mockResolvedValueOnce({ saved: true });
+    render(<MailAttachmentBatch invoke={batch as Invoke}>
+      <MailAttachmentBatchButton />
+      {selections.map((selection, i) => <MailAttachments key={selection}
+        message={{ accountId: "gmail", id: String(i) }} messageTitle={"Email " + i}
+        invoke={download as Invoke} items={[{ id: 0, name: "invoice.pdf", size: 13, selection }]} />)}
+    </MailAttachmentBatch>);
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    for (const button of screen.getAllByRole("button", { name: "Queue attachment invoice.pdf" })) fireEvent.click(button);
+    click("Review queued attachments (3)");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getAllByRole("checkbox")[2]);
+    click("Save selected attachments");
+    await within(dialog).findByRole("alert");
+    batch.mockResolvedValueOnce(null);
+    click("Choose destination again");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Choose destination again" }).hasAttribute("disabled")).toBe(false));
+    expect(download).toHaveBeenCalledTimes(2);
+    click("Choose destination again");
+    await within(dialog).findByText("invoice (4).pdf");
+    expect(batch).toHaveBeenLastCalledWith({ kind: "cancel", batchId: "first" });
+    expect(batch).toHaveBeenCalledWith({ kind: "prepare", items: [{ name: "invoice.pdf", selection: selections[1] }] });
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(1);
+    expect(download).toHaveBeenCalledTimes(2);
+    click("Save selected attachments");
+    await within(dialog).findByText("Attachment saved.");
+    expect(batch).toHaveBeenLastCalledWith({ kind: "commit", batchId: "again", indices: [0] });
+    expect(download).toHaveBeenCalledTimes(3);
+    expect(download).toHaveBeenLastCalledWith(expect.objectContaining({ selection: selections[1], batch: { batchId: "again", index: 0 } }));
+  },
+);
+
+it("excludes skipped items when approval expires before the first download", async () => {
+  setLocale("en");
+  const a = "a".repeat(64), b = "b".repeat(64);
+  const row = { fileName: "invoice.pdf", conflict: false };
+  const batch = vi.fn().mockResolvedValue(null).mockResolvedValueOnce({ batchId: "expired", rows: [row, row] })
+    .mockRejectedValueOnce(Error("mail_attachment_batch_changed"))
+    .mockResolvedValueOnce({ batchId: "new", rows: [row] });
+  const download = vi.fn();
+  render(<MailAttachmentBatch invoke={batch}>
+    <MailAttachmentBatchButton />
+    <MailAttachments message={{ accountId: "gmail", id: "message" }} invoke={download}
+      items={[a, b].map((selection, id) => ({ id, name: "invoice.pdf", size: 32, selection }))} />
+  </MailAttachmentBatch>);
+  for (const button of screen.getAllByRole("button", { name: "Queue attachment invoice.pdf" })) fireEvent.click(button);
+  fireEvent.click(screen.getByText("Review queued attachments (2)"));
+  fireEvent.click((await screen.findAllByRole("checkbox"))[0]);
+  fireEvent.click(screen.getByText("Save selected attachments"));
+  fireEvent.click(await screen.findByText("Choose destination again"));
+  await waitFor(() => expect(screen.getAllByRole("checkbox")).toHaveLength(1));
+  expect(batch).toHaveBeenCalledWith({ kind: "prepare", items: [{ name: "invoice.pdf", selection: b }] });
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(batch).toHaveBeenLastCalledWith({ kind: "cancel", batchId: "new" });
+  expect(download).not.toHaveBeenCalled();
+});
