@@ -329,6 +329,8 @@ export function MailInboxLayout({ directory, messages, reader, header, directory
           if (!searchActive) inboxScroll.current = event.currentTarget.scrollTop;
         }}>
         {messages(button => {
+          // Scroll events can still be queued when the reader hides the list.
+          if (inboxList.current) inboxScroll.current = inboxList.current.scrollTop;
           origin.current = button;
           focusTarget.current = "reader";
           setReading(true);

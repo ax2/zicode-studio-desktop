@@ -334,6 +334,19 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   overscroll-behavior: contain;
 }
 .mail-local[data-mail-workspace] .mail-list-mode.mail-search-layout { padding: var(--space-1); }
+.mail-local[data-mail-workspace] .mail-list-mode:has(> .mail-message-actions):has(.mail-message-row :focus-visible) {
+  scroll-padding-block-start: 40%;
+}
+.mail-local[data-mail-workspace] .mail-list-mode > .mail-message-actions {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  max-block-size: 40%;
+  overflow: auto;
+  background: var(--bg-solid);
+  padding-block: var(--space-1);
+  border-block-end: 1px solid var(--border);
+}
 .mail-local .mail-list-mode .mail-search-query > label { flex-basis: 8rem; }
 .mail-local .mail-list-mode .mail-search-filters > label { flex-basis: 12rem; }
 .mail-local .mail-list-mode .mail-search-query .ui-button { margin-inline: 0; }

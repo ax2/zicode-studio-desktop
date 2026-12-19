@@ -76,6 +76,41 @@ async function fixture(provider: "gmail" | "alibaba", autoMarkRead = true, modif
   };
 }
 
+it.each(["gmail", "alibaba"] as const)("keeps the latest %s scroll offset and unrelated checks when marking from the reader", async provider => {
+  const { open, writes } = await fixture(provider, false);
+  const first = screen.getByRole("button", { name: "First Unread" });
+  const list = first.closest<HTMLElement>(".mail-list-mode")!;
+  // The click can arrive before the latest scroll event.
+  list.scrollTop = 840;
+  await open("First");
+  expect(list.scrollTop).toBe(840);
+  const next = screen.getByRole("checkbox", { name: "Select message: Next" });
+  const other = screen.getByRole("checkbox", { name: "Select message: Empty" });
+  await click(next);
+  await click(other);
+  const reader = within(screen.getByRole("region", { name: "Manage this message" }));
+  await click(reader.getByRole("button", { name: "Mark as read" }));
+  expect(next).toHaveProperty("checked", true);
+  expect(other).toHaveProperty("checked", true);
+  expect(first.getAttribute("aria-pressed")).toBe("true");
+  await click(reader.getByRole("button", { name: "Mark as unread" }));
+  const batch = within(screen.getByRole("region", { name: "Selected messages: 2" }));
+  await click(batch.getByRole("button", { name: "Mark as read" }));
+  expect(writes().map(r => r.ids ?? r.uids)).toEqual(provider === "gmail"
+    ? [["1"], ["1"], ["2", "4"]] : [[1], [1], [2, 4]]);
+  expect(next).toHaveProperty("checked", false);
+  expect(other).toHaveProperty("checked", false);
+  expect(list.scrollTop).toBe(840);
+  expect(first.textContent).toContain("Unread");
+  await click(screen.getByRole("checkbox", { name: "Unread only" }));
+  expect(next.isConnected).toBe(false);
+  await click(reader.getByRole("button", { name: "Mark as read" }));
+  expect(first.isConnected).toBe(false);
+  await click(reader.getByRole("button", { name: "Mark as unread" }));
+  expect(screen.getByRole("button", { name: "First Unread" }).getAttribute("aria-pressed")).toBe("true");
+  expect(list.scrollTop).toBe(840);
+});
+
 it.each(["gmail", "alibaba"] as const)("marks only the %s body visible for two continuous seconds and respects manual unread", async provider => {
   const { open, writes } = await fixture(provider);
   await open("First");
