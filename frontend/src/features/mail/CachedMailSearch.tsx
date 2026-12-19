@@ -4,12 +4,14 @@ import { useAutoRead } from "./mail-auto-read";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { needsInlineImages } from "./mail-body-images";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
 import { MailAttachments, MailAttachmentReturn } from "./MailAttachments";
 import { type CreateMailReply, gmailReplyNeedsRefresh } from "./GmailInbox";
 import { MailBody } from "./MailBody";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import type { MailReadingLayout } from "./MailInboxLayout";
+import type { SearchTargets } from "./MailListActions";
 import { searchBodyAccess, type SearchMailBody } from "./mail-search-body";
 import type { Invoke } from "./index";
 
@@ -37,7 +39,7 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({autoMarkRead = false, accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false}: {
+export function CachedMailSearch({autoMarkRead = false, accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false, sharedSurface, onReadingChange}: {
   autoMarkRead?: boolean;
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
@@ -47,6 +49,8 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
   replyBlocked?: boolean;
   splitPanes?: boolean;
   readingLayout?: MailReadingLayout;
+  sharedSurface?: SearchTargets | null;
+  onReadingChange?: (reading: boolean) => void;
   active?: boolean;
   autoDownloadMessageBody?: boolean;
 }) {
@@ -70,6 +74,7 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
   const [page, setPage] = useState<Page | null>(null);
   const [offset, setOffset] = useState(0);
   const [reading, setReading] = useState<Reading | null>(null);
+  useLayoutEffect(() => () => onReadingChange?.(false), [onReadingChange]);
   const [attachmentRefresh, setAttachmentRefresh] = useState<{ error?: string } | null>(null);
   const [replying, setReplying] = useState(false);
   const [replyError, setReplyError] = useState<{message:string; refresh?:boolean} | null>(null);
@@ -172,10 +177,11 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
     if (active && article?.contains(active)) focusOnRemoval.current = active;
     readingRequest.current = null;
     openedResult.current = null;
+    onReadingChange?.(false);
     setReading(null);
     setAttachmentRefresh(null);
     setReplyError(null);
-  }, []);
+  }, [onReadingChange]);
   const clear=useCallback(()=>{
     requestedOffset.current = null;
     displayedOffset.current = null;
@@ -346,6 +352,8 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
     if (resultButton || action === "download") autoRead.begin(hit.unread);
     else autoRead.cancel();
     const request = { hit, pending: true, canDownload: false };
+    // Reveal the compact pane in the same commit as the heading, before focus moves.
+    onReadingChange?.(true);
     if (resultButton) openedResult.current = { button: resultButton, focusPending: true };
     readingRequest.current = request;
     // An explicit online action keeps the selected message but replaces the pending read request.
@@ -571,6 +579,10 @@ export function CachedMailSearch({autoMarkRead = false, accounts, current, invok
     </article>;
 
   if (!splitPanes) return <fieldset><legend>{t("Search cached inboxes")}</legend>{results}{reader}</fieldset>;
+  if (sharedSurface !== undefined) return sharedSurface && <>
+    {createPortal(results, sharedSurface.list)}
+    {createPortal(reader ?? <p>{t("Choose a search result to read.")}</p>, sharedSurface.reader)}
+  </>;
   return <div className="mail-inbox-layout mail-search-layout" style={sizing} data-resizable={sizing ? "" : undefined}
     data-external-directory="" data-reading-layout={readingLayout} data-reading={reading ? "" : undefined}>
     <section id={listId} className="mail-inbox-messages" aria-label={t("Search results")}>{results}</section>

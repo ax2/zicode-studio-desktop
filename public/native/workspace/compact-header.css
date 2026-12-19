@@ -30,6 +30,8 @@
   .activity-utilities .status:is(:hover, :focus-visible) > .status-indicator.connected { transform: none; }
 }
 .activity-utilities .status-indicator svg, .activity-utilities .quick-tools-menu > summary svg { display: none; }
+.activity-utilities .status-indicator[data-icon="waiting"] { background-image: none; color: var(--warning); }
+.activity-utilities .status-indicator[data-icon="waiting"] svg { display: block; width: 100%; height: 100%; }
 .activity-utilities .quick-tools-menu > summary::before {
   content: "";
   width: var(--space-5);

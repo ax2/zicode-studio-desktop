@@ -2,6 +2,8 @@ import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
 import { MailWorkspaceActions } from "./MailWorkspaceActions";
+import { MailPreviewActive } from "./MailAttachments";
+import { MailSearchSurface, type SearchTargets } from "./MailListActions";
 import { useMailPanePreferences } from "./mail-pane-preferences";
 import { useFolderRefreshPreference } from "./mailbox-refresh";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -58,6 +60,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const readingLayout = panePreferences.value.layout;
   const folderRefresh = useFolderRefreshPreference(preferencesTransport);
   const searchPane = useRef<HTMLDivElement>(null);
+  const [searchTargets, setSearchTargets] = useState<SearchTargets | null>(null);
+  const [searchHasResult, setSearchHasResult] = useState(false);
   const focusPane = useRef<MailPane | null>(null);
   const searchReturnPane = useRef<Exclude<MailPane, "search">>("inbox");
   const preferences = useMailPreferences(preferencesTransport);
@@ -263,7 +267,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   useLayoutEffect(() => {
     if (busy || view !== "mail" || focusPane.current !== pane) return;
     focusPane.current = null;
-    if (pane === "search") searchPane.current?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
+    if (pane === "search") (searchTargets?.list ?? searchPane.current)?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
     if (pane === "drafts") composeBody.current?.focus();
   });
 
@@ -469,6 +473,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     ? observedReadAccess.get(account) === true
     : alibaba ? passwordOwner === account && !alibabaAuthorization?.readRejected : undefined;
   const inWorkspace = navigationTarget !== undefined;
+  const searchInInbox = inWorkspace && Boolean(gmail || alibaba) && !preferences.initializing;
+  const searchActive = searchInInbox && pane === "search";
   const showInbox = !inWorkspace || pane === "inbox";
   const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? folderRefresh.scheduledInterval : undefined;
   const settingsBlocked = preferences.phase === "saving" || (view === "accounts" && busy);
@@ -477,8 +483,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
     <MailWorkspaceActions active={workspaceActive} settings={view !== "mail"} settingsBlocked={settingsBlocked}
       settingsButton={settingsButton} showMailboxActions={inWorkspace && view === "mail" && Boolean(account)}
-      composeBlocked={draftBlocked || mailBusy} searchActive={pane === "search"}
-      onSettings={() => view === "mail" ? setView("settings") : closeMailSettings()}
+      composeBlocked={draftBlocked || mailBusy} fallbackSearch={!searchInInbox || pane === "drafts"}
+      searchActive={pane === "search"} onSettings={() => view === "mail" ? setView("settings") : closeMailSettings()}
       onCompose={startNewDraft} onSearch={toggleSearch}/>
     {view === "mail" && <header className="ui-toolbar mail-header">
       <h2>{t("Mail")}</h2>
@@ -513,15 +519,22 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     </section>}
     <div className="mail-workspace-body" hidden={view !== "mail"} ref={mailBody}>
     <SearchReadSync>
-    <div className="mail-workspace-search" ref={searchPane} hidden={inWorkspace && pane !== "search"}>
+    <div className="mail-workspace-search" ref={searchPane} hidden={searchInInbox || (inWorkspace && pane !== "search")}>
+    <MailPreviewActive.Provider value={workspaceActive && view === "mail" && (!inWorkspace || pane === "search")}>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
       active={!inWorkspace || (workspaceActive && view === "mail" && pane === "search")}
       autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail"}
       autoDownloadMessageBody={inWorkspace && workspaceActive && pane === "search" && preferences.inbox.autoDownloadMessageBody}
-      onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace} readingLayout={readingLayout}/>}
+      onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace} readingLayout={readingLayout}
+      sharedSurface={searchInInbox ? searchTargets : undefined} onReadingChange={setSearchHasResult}/>}
+    </MailPreviewActive.Provider>
     </div>
-    <div className="mail-workspace-inbox" hidden={!showInbox}>
+    <div className="mail-workspace-inbox" hidden={!showInbox && !searchActive}>
+    <MailPreviewActive.Provider value={workspaceActive && view === "mail" && showInbox}>
+    <MailSearchSurface.Provider value={searchInInbox ? {
+      active: searchActive, hasResult: searchHasResult, toggle: toggleSearch, setTargets: setSearchTargets,
+    } : null}>
     <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}
       navigationTarget={navigationTarget} navigationHidden={view !== "mail"}
       openDrafts={inWorkspace && account ? () => {
@@ -548,6 +561,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       onConfigured={reportAlibabaCredential} readRejected={alibabaAuthorization?.readRejected} onReadRejection={reportAlibabaReadRejection}
       onReply={openReply} draftBusy={draftBlocked} {...preferences.inbox}/>}
     </MailAccountTree>
+    </MailSearchSurface.Provider>
+    </MailPreviewActive.Provider>
     </div>
     </SearchReadSync>
     <div className="mail-workspace-drafts" hidden={inWorkspace && pane !== "drafts"}>

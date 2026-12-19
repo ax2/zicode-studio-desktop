@@ -156,8 +156,8 @@ it("recognizes a legacy Archive but does not guess IMAP Trash from its display n
   });
   render(<AlibabaInbox id="a" folder="INBOX" invoke={remote as Invoke} setFolder={vi.fn()} discard={() => true}
     onReply={vi.fn()} onConfigured={vi.fn()} onBusy={vi.fn()} />);
-  await screen.findByText("The IMAP server has not declared an available Trash folder.");
-  fireEvent.click(screen.getByRole("checkbox", { name: "Select message: Inbox fixture" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select message: Inbox fixture" }));
+  expect(screen.queryByText("The IMAP server has not declared an available Trash folder.")).toBeNull();
   expect(button("Archive messages")).toHaveProperty("disabled", false);
   expect(button("Move to Trash")).toHaveProperty("disabled", true);
 });
@@ -375,7 +375,7 @@ it.each(["automatic body read", "attachment refresh"] as const)(
     });
     if (operation === "automatic body read") {
       fireEvent.click(button("Refresh from server"));
-      await screen.findByText("Showing messages retrieved from the server.");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
     }
     fireEvent.click(screen.getByRole("button", {name: /Inbox fixture/}));
     if (operation === "attachment refresh") {
@@ -431,7 +431,7 @@ it("recovers stale Alibaba inbox attachments without losing the open message", a
   expect(old.getAttribute("aria-disabled")).toBe("true");
 
   fireEvent.click(button("Refresh from server"));
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   expect(reads).toBe(0);
   fireEvent.click(message);
   fireEvent.click(old);
@@ -486,9 +486,11 @@ it("ignores an old Alibaba attachment rejection after opening the same UID in an
 });
 
 it.each([
-  { folder: "INBOX", subject: "Inbox fixture", refresh: "Show offline inbox" },
-  { folder: "Archive", subject: "Archive fixture", refresh: "Show saved messages" },
-])("keeps reading the same message when refreshing the offline $folder", async ({ folder, subject, refresh }) => {
+  { folder: "INBOX", subject: "Inbox fixture" },
+  { folder: "Archive", subject: "Archive fixture" },
+])("keeps reading the same message when refreshing the offline $folder", async ({ folder, subject }) => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const refresh = "Refresh saved messages";
   const a = setup("alibaba", false);
   const initial = a.remote.getMockImplementation();
   if (!initial) throw Error("Missing transport fixture");
@@ -553,7 +555,9 @@ it.each([
   await waitFor(() => expect(reading().getByRole("button", { name: action }).matches(":disabled")).toBe(false));
   const beforeRefresh = a.remote.mock.calls.length;
   refreshed = true;
-  fireEvent.click(button("Show offline inbox"));
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  fireEvent(window, new Event("offline"));
+  fireEvent.click(button("Refresh saved messages"));
   const updated = await screen.findByRole("button", { name: /Refreshed cached header/ });
   expect(updated.getAttribute("aria-pressed")).toBe("true");
   expect(a.kinds().slice(beforeRefresh)).toEqual(["cachedPage"]);
@@ -589,7 +593,7 @@ it("automatically finishes pending refresh pages without waiting for manual pagi
   const a=setup("alibaba",true,2);
   await screen.findByText("Inbox fixture");
   fireEvent.click(button("Refresh from server"));
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   expect(a.kinds().filter(kind=>kind==="catchUp")).toHaveLength(2);
 });
 it.each(["mail_connect", "mail_tls", "mail_protocol", "mail_inbox_unavailable", "mail_list_failed"])(
@@ -798,7 +802,7 @@ it("reads a cached body from the same IMAP folder and epoch after an inbox refre
   fireEvent.change(folder, { target: { value: "Archive" } });
   await screen.findByText("Archive fixture");
   fireEvent.click(button("Refresh from server"));
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   fireEvent.click(await screen.findByRole("button", { name: /Inbox fixture/ }));
   await screen.findByText("Saved Archive body");
   expect(a.remote).toHaveBeenCalledWith({
@@ -872,7 +876,7 @@ it("drops the old Alibaba selection when the same UID appears in a new mailbox g
   });
   await screen.findByText("Inbox fixture");
   fireEvent.click(button("Refresh from server"));
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   fireEvent.click(screen.getByRole("button", { name: /Inbox fixture/ }));
   await screen.findByRole("button", { name: "Try again" });
   fireEvent.click(button("Load older messages"));
@@ -1045,11 +1049,11 @@ it("keeps an expired online cursor on the existing explicit refresh path", async
   const a = offlineCursorFixture();
   await screen.findByText("Inbox fixture");
   fireEvent.click(button("Refresh from server"));
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   const start = a.remote.mock.calls.length;
   fireEvent.click(button("Load older messages"));
   await screen.findByText("The inbox changed. Refresh it before continuing.");
-  expect(screen.getByText("Showing messages retrieved from the server.")).toBeTruthy();
+  expect(button("Load older messages")).toBeTruthy();
   expect(a.pagesSince(start)).toEqual([]);
 });
 
@@ -1083,7 +1087,7 @@ it.each(["mail_connect", "mail_client_password_or_admin_policy"])("continues the
   fireEvent.change(screen.getByLabelText("IMAP folder"), { target: { value: "Archive" } });
   await screen.findByText(activeArchive.subject);
   fireEvent.click(button("Refresh from server"));
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   fireEvent.click(screen.getByRole("button", { name: /Archived generation seven/ }));
   await screen.findByText("Currently reading in Archive");
   const start = a.remote.mock.calls.length;
@@ -1103,7 +1107,7 @@ it.each(["mail_connect", "mail_client_password_or_admin_policy"])("continues the
     { kind: "cachedPage", ...request, cursor: olderCursor },
   ]);
   fireEvent.click(button("Refresh from server"));
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   fireEvent.click(button("Load older messages"));
   await screen.findByRole("button", { name: /Older server Archive mail/ });
   expect(a.remote).toHaveBeenLastCalledWith({ kind: "sync", ...request });
@@ -1141,7 +1145,7 @@ it.each(["refresh", "body"])("keeps Alibaba mailbox navigation local after a dis
   fireEvent.change(screen.getByLabelText("IMAP folder"), {target: {value: "Archive"}});
   await screen.findByText(activeArchive.subject);
   fireEvent.click(button("Refresh from server"));
-  await screen.findByText("Showing messages retrieved from the server.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh from server" }).getAttribute("aria-busy")).toBe("false"));
   fireEvent.click(screen.getByRole("button", {name: /Archived generation seven/}));
   await screen.findByText("Saved Archive body");
 
