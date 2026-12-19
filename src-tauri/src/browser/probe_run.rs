@@ -402,7 +402,7 @@ pub fn main() {
     .unwrap();
     let output = root.join(format!("report-{phase}.json"));
     let shell_profile = root.join("studio-shell");
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(move |app| {
             tauri::WebviewWindowBuilder::new(
                 app,
@@ -418,12 +418,27 @@ pub fn main() {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let result = run(&handle, root, origin, phase);
-                let success = result.is_ok();
+                // Match Studio shutdown even if an assertion left a controller open.
+                // WebView2 COM observers must be released while the UI loop is alive.
+                let shutdown = ui(&handle, |_| {
+                    let engine = ENGINE.with(|slot| slot.take());
+                    drop(engine);
+                    engine::native_profile_lifecycle::shutdown();
+                    Ok(())
+                });
+                let result = match (result, shutdown) {
+                    (Ok(report), Ok(())) => Ok(report),
+                    (Err(error), Ok(())) => Err(error),
+                    (Ok(_), Err(error)) => Err(format!("Browser shutdown failed: {error}")),
+                    (Err(error), Err(exit)) => Err(format!("{error}; browser shutdown failed: {exit}")),
+                };
+                let mut success = result.is_ok();
                 let report =
                     result.unwrap_or_else(|error| json!({"status":"failed","error":error}));
                 if let Err(error) =
                     std::fs::write(&output, serde_json::to_vec_pretty(&report).unwrap())
                 {
+                    success = false;
                     eprintln!("Cannot save acceptance report: {error}");
                 }
                 EXIT_CODE.store(
@@ -434,7 +449,10 @@ pub fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("Native browser acceptance stopped unexpectedly");
-    std::process::exit(EXIT_CODE.load(std::sync::atomic::Ordering::SeqCst));
+    // On Windows the event loop can return zero even when a probe assertion failed.
+    let code = app.run_return(|_, _| {});
+    let verdict = EXIT_CODE.load(std::sync::atomic::Ordering::SeqCst);
+    std::process::exit(if verdict == 0 { code } else { verdict });
 }
