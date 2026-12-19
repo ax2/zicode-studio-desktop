@@ -112,7 +112,7 @@ it("preserves cached attachment details and resumes downloads after reconnection
   const props = { items, invoke: invoke as Invoke, message: { accountId: "gmail", id: "42" } };
   const view = render(<MailAttachments {...props} canDownload={false} />);
   const button = screen.getByRole("button", { name: "Download attachment evidence.bin" });
-  expect(screen.getByText("evidence.bin · 27 B")).toBeTruthy();
+  expect(button.closest("li")?.textContent).toContain("evidence.bin 27 B");
   const hint = screen.getByText("Connect this mail account to download attachments.");
   expect(button.getAttribute("aria-describedby")).toBe(hint.id);
   expect(button.getAttribute("aria-disabled")).toBe("true");

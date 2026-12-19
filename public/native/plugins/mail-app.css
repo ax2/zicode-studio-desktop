@@ -408,7 +408,28 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   .mail-local .mail-pane-reset { display: none; }
 }
 
-.mail-attachment-preview { display: grid; gap: 0.5rem; justify-items: start; }
+.mail-attachments { margin-block: var(--space-3); }
+.mail-attachments h4 { margin-block: var(--space-2); }
+.mail-attachments ul { margin: 0; padding: 0; list-style: none; }
+.mail-attachments li, .mail-attachment-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  border-block-start: 1px solid var(--border);
+}
+.mail-attachments .mail-attachment-name, .mail-attachment-preview strong {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.mail-attachment-name small { display: block; }
+.mail-attachment-preview :is(pre, img, p) { flex-basis: 100%; min-inline-size: 0; margin: 0; }
 .mail-attachment-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 24rem; overflow: auto; }
 .mail-attachment-preview img { max-inline-size: 100%; max-block-size: 24rem; object-fit: contain; }
-.mail-attachment-return { position: sticky; bottom: 0; }
+.mail-attachments .mail-attachment-preview pre { font-size: inherit; }
+@container mail-workspace (max-width: 34rem) {
+  .mail-attachments .mail-attachment-name { flex-basis: 100%; }
+  .mail-attachments li .ui-button { margin: 0; }
+}
