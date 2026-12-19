@@ -7,7 +7,7 @@ export type InlineMailImage = { cid: string; src: string };
 export function needsInlineImages(body: { html?: string | null; inlineImages?: InlineMailImage[] }): boolean {
   return body.inlineImages === undefined && Boolean(body.html && /cid:/i.test(body.html));
 }
-export type MailImagePolicy = { accounts: readonly { id: string; remoteImages?: boolean }[]; invoke: Invoke };
+export type MailImagePolicy = { accounts: readonly { id: string; remoteImages?: boolean }[]; invoke: Invoke; choose?: (id: string, enabled: boolean) => Promise<boolean> };
 
 export const MailImageContext = createContext<MailImagePolicy | null>(null);
 export const maxRemoteImages = 4;
@@ -56,7 +56,14 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
     if (active) resume.current?.();
   }, [active]);
   const invoke = policy?.invoke;
-  const allowed = Boolean(account && policy?.accounts.some(row => row.id === account && row.remoteImages === true));
+  const row = account ? policy?.accounts.find(item => item.id === account) : undefined;
+  const undecided = Boolean(row && row.remoteImages === undefined && policy?.choose && urls.length);
+  const [single, setSingle] = useState<{ account: string; urls: string[] }>();
+  const once = undecided && active && single?.account === account && single?.urls === urls;
+  useEffect(() => {
+    if (!once && single) setSingle(undefined);
+  }, [once, single]);
+  const allowed = row?.remoteImages === true || once;
   const [images, setImages] = useState<{ account: string; html: string | null | undefined; sources: Map<string, string> } | null>(null);
   useEffect(() => {
     if (!allowed || !invoke || !account || !urls.length) return;
@@ -75,7 +82,9 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
       if (!missing.length) return;
       loading = true;
       try {
-        const rows = await invoke<{ url: string; src: string }[]>({ kind: "fetchRemoteImages", account, urls: missing });
+        const rows = await invoke<{ url: string; src: string }[]>({
+          kind: once ? "fetchRemoteImagesOnce" : "fetchRemoteImages", account, urls: missing,
+        });
         if (!current || !Array.isArray(rows)) return;
         const previousCount = sources.size;
         for (const row of rows) {
@@ -105,6 +114,10 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
       window.removeEventListener("online", retry);
       document.removeEventListener("visibilitychange", retry);
     };
-  }, [account, allowed, html, invoke, urls]);
-  return allowed && images?.account === account && images?.html === html ? images?.sources : undefined;
+  }, [account, allowed, html, invoke, once, urls]);
+  return {
+    sources: allowed && images?.account === account && images?.html === html ? images?.sources : undefined,
+    choose: active && undecided && !once && account && policy?.choose ? policy.choose : undefined,
+    showOnce: () => { if (account && active && undecided) setSingle({ account, urls }); },
+  };
 }

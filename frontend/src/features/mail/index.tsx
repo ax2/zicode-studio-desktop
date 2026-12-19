@@ -483,7 +483,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const showInbox = !inWorkspace || pane === "inbox";
   const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? folderRefresh.scheduledInterval : undefined;
   const settingsBlocked = preferences.phase === "saving" || (view === "accounts" && busy);
-  return <MailPaneSizing preferences={panePreferences}><MailImageContext.Provider value={{ accounts, invoke }}><MailLinkContext.Provider value={workspaceActive ? openMailLink : undefined}>
+  return <MailPaneSizing preferences={panePreferences}><MailImageContext.Provider value={{ accounts, invoke, choose: (id, enabled) => {
+    const target = accounts.find(row => row.id === id);
+    return target ? manageAccount(target, { kind: "setRemoteImages", enabled }) : Promise.resolve(false);
+  } }}><MailLinkContext.Provider value={workspaceActive ? openMailLink : undefined}>
     <MailSidebarDivider target={navigationTarget} active={workspaceActive && view === "mail" && Boolean(accounts.length)}/>
     <section className="mail-local" data-mail-workspace={inWorkspace ? "" : undefined}>
     <MailWorkspaceActions active={workspaceActive} settings={view !== "mail"} settingsBlocked={settingsBlocked}

@@ -107,7 +107,7 @@ export function MailBody({ text, html, inlineImages = noInlineImages, account, o
     }
     return [...urls];
   }, [template]);
-  const remote = useRemoteMailImages(account, html, remoteUrls);
+  const { sources: remote, choose, showOnce } = useRemoteMailImages(account, html, remoteUrls);
   const openLink = useContext(MailLinkContext);
   const owner = useMemo(() => ({ account, html, text, openLink }), [account, html, text, openLink]);
   const [review, setReview] = useState<{ owner: object; url: URL; label: string; trigger: HTMLButtonElement }>();
@@ -122,6 +122,7 @@ export function MailBody({ text, html, inlineImages = noInlineImages, account, o
   const plain = useMemo(() => text ? linkText(text, link) : null, [text, link]);
   if (!formatted && text === null) return <p>{t("This email has no plain-text body. Remote content is not loaded.")}</p>;
   return <>
+    {formatted && choose && account && <MailImageChoice key={account} account={account} choose={choose} showOnce={showOnce}/>}
     {formatted ? <div ref={observe} className="mail-read-body" translate="no">{formatted}</div>
       : <pre ref={text?.trim() ? observe : undefined} className="mail-read-body" translate="no">{plain ?? t("Empty message")}</pre>}
     {request && openLink && <MailLinkReview {...request} onCancel={() => setReview(undefined)}
@@ -132,4 +133,31 @@ export function MailBody({ text, html, inlineImages = noInlineImages, account, o
         void openLink(request.url.href);
       }}/>}
   </>;
+}
+
+function MailImageChoice({ account, choose, showOnce }: {
+  account: string;
+  choose: (id: string, enabled: boolean) => Promise<boolean>;
+  showOnce: () => void;
+}) {
+  const [status, setStatus] = useState<"ready" | "saving" | "failed">("ready");
+  const busy = status === "saving";
+  async function remember(enabled: boolean) {
+    setStatus("saving");
+    try {
+      setStatus(await choose(account, enabled) ? "ready" : "failed");
+    } catch {
+      setStatus("failed");
+    }
+  }
+  return <fieldset className="mail-image-choice" aria-label={t("External mail images")}>
+    <p>{t("Loading external images may reveal when you opened this message and your network address to the sender.")}</p>
+    <button type="button" className="ui-button ui-button--primary" disabled={busy}
+      onClick={() => void remember(true)}>{t("Show for this account")}</button>
+    <button type="button" className="ui-button ui-button--secondary" disabled={busy}
+      onClick={showOnce}>{t("Only this message")}</button>
+    <button type="button" className="ui-button ui-button--secondary" disabled={busy}
+      onClick={() => void remember(false)}>{t("Block for this account")}</button>
+    {status === "failed" && <p role="alert">{t("Could not save image preferences. Try again.")}</p>}
+  </fieldset>;
 }

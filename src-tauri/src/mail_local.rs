@@ -40,6 +40,7 @@ pub(crate) enum Request {
     WritePanePreferences { patch: pane_preferences::Patch },
     SetRemoteImages { account: String, enabled: bool },
     FetchRemoteImages { account: String, urls: Vec<String> },
+    FetchRemoteImagesOnce { account: String, urls: Vec<String> },
     WriteDirectoryPreferences {
         account: String,
         generation: i64,
@@ -169,7 +170,8 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
         Request::ReadPanePreferences { legacy } => pane_preferences::read(&mut db, legacy),
         Request::WritePanePreferences { patch } => pane_preferences::write(&mut db, patch),
         Request::SetRemoteImages { account, enabled } => remote_images::set(&db, scope, &account, enabled),
-        Request::FetchRemoteImages { account, urls } => remote_images::fetch(&db, scope, &account, urls),
+        Request::FetchRemoteImages { account, urls } => remote_images::fetch(&db, scope, &account, urls, false),
+        Request::FetchRemoteImagesOnce { account, urls } => remote_images::fetch(&db, scope, &account, urls, true),
         Request::WritePreferences { auto_download_message_body, page_size, show_message_snippet, auto_mark_read } =>
             preferences::write(&mut db, auto_download_message_body, page_size, show_message_snippet, auto_mark_read),
         Request::WriteDirectoryPreferences { account, generation, current, collapsed, expanded } => {

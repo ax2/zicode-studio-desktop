@@ -61,18 +61,35 @@ pub(super) fn set(
     Ok(json!({ "remoteImages": allowed }))
 }
 
+// The reader can request one bounded batch without persisting an account grant.
+// Recheck before each URL. A stale prompt cannot override a later account decision.
+fn can_fetch(db: &Connection, scope: &str, account: &str, once: bool) -> Result<bool, String> {
+    if !once {
+        return enabled(db, scope, account);
+    }
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM accounts a WHERE a.scope=? AND a.id=?
+         AND NOT EXISTS(SELECT 1 FROM mail_remote_image_preferences p
+                        WHERE p.scope=a.scope AND p.account=a.id))",
+        params![scope, account],
+        |row| row.get(0),
+    )
+    .map_err(|_| "mail_storage".into())
+}
+
 pub(super) fn fetch(
     db: &Connection,
     scope: &str,
     account: &str,
     urls: Vec<String>,
+    once: bool,
 ) -> Result<Value, String> {
     if urls.is_empty() || urls.len() > MAX_IMAGES || urls.iter().any(|url| url.len() > 2048) {
         return Err("mail_invalid".into());
     }
     let mut images = Vec::new();
     for url in urls {
-        if !enabled(db, scope, account)? {
+        if !can_fetch(db, scope, account, once)? {
             break;
         }
         let Ok(page) = crate::public_http::get_https_image(&url, MAX_IMAGE_BYTES) else {
@@ -136,6 +153,8 @@ mod tests {
         )
         .unwrap();
         db.execute_batch(SCHEMA).unwrap();
+        assert!(can_fetch(&db, "scope-one", "a", true).unwrap());
+        assert!(!can_fetch(&db, "scope-one", "missing", true).unwrap());
         assert!(!enabled(&db, "scope-one", "a").unwrap());
         set(&db, "scope-one", "a", true).unwrap();
         assert!(enabled(&db, "scope-one", "a").unwrap());
@@ -147,18 +166,22 @@ mod tests {
                 &db,
                 "scope-one",
                 "b",
-                vec!["https://unused.invalid/test".into()]
+                vec!["https://unused.invalid/test".into()],
+                false
             )
             .unwrap(),
             json!([])
         );
         set(&db, "scope-one", "a", false).unwrap();
+        assert!(!can_fetch(&db, "scope-one", "a", true).unwrap());
+        assert!(can_fetch(&db, "scope-two", "a", true).unwrap());
         assert_eq!(
             fetch(
                 &db,
                 "scope-one",
                 "a",
-                vec!["https://unused.invalid/test".into()]
+                vec!["https://unused.invalid/test".into()],
+                false
             )
             .unwrap(),
             json!([])
