@@ -1,3 +1,6 @@
+import { MailReadStatus } from "./MailMessageHeader";
+import { SearchReadAction } from "./SearchReadAction";
+import { useAutoRead } from "./mail-auto-read";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { needsInlineImages } from "./mail-body-images";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -21,7 +24,7 @@ function subscribeConnectionChange(update: () => void) {
 
 type Account = { id: string; address: string; provider: string };
 type Folder = { id: string; name: string };
-type Hit = { folder?: string | null; account: string; address: string; provider: string; id: string; epoch: number | null; subject: string; sender: string; hasAttachment?: boolean };
+type Hit = { folder?: string | null; account: string; address: string; provider: string; id: string; epoch: number | null; subject: string; sender: string; hasAttachment?: boolean; unread?: boolean };
 type Page = { items: Hit[]; more: boolean };
 type Reading = { hit: Hit; refreshing?: boolean } & (
   { status: "loading" } | { status: "missing"; error?: string } |
@@ -34,7 +37,8 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false}: {
+export function CachedMailSearch({autoMarkRead = false, accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false}: {
+  autoMarkRead?: boolean;
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
   observedReadAccess: ReadonlyMap<string, boolean>;
@@ -50,6 +54,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const sizing = useMailPaneStyle(readingLayout);
   const online = useSyncExternalStore(subscribeConnectionChange, () => navigator.onLine);
   const automaticRead = useRef({ enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess });
+  const markRead = useRef<((signal: AbortSignal) => void) | null>(null);
+  const autoRead = useAutoRead(active && autoMarkRead, current, signal => markRead.current?.(signal));
   automaticRead.current = { enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess };
   const [scope, setScope] = useState(current);
   const [folder, setFolder] = useState("");
@@ -337,6 +343,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     if (download && (!canDownloadFrom(hit.account) || previous?.hit !== hit || !mayDownload)) return;
     if (previous?.pending && isSameMessage(previous.hit, hit)) return;
     if (action === "cache" && attachmentRefresh && previous && isSameMessage(previous.hit, hit)) return;
+    if (resultButton || action === "download") autoRead.begin(hit.unread);
+    else autoRead.cancel();
     const request = { hit, pending: true, canDownload: false };
     if (resultButton) openedResult.current = { button: resultButton, focusPending: true };
     readingRequest.current = request;
@@ -485,8 +493,9 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       <ul className="mail-inbox-list">{page.items.map((hit, index)=><li key={JSON.stringify([hit.account,hit.provider,hit.folder,hit.epoch,hit.id])}>
         <button ref={index === 0 ? firstResult : undefined} className="ui-button" type="button" aria-pressed={Boolean(reading && isSameMessage(reading.hit, hit))}
           onClick={event => void open(hit, "cache", event.currentTarget)}><strong translate="no">{hit.subject || t("No subject")}</strong>
-          <small>
+          <small className="mail-message-list-meta">
             <span translate="no">{hit.sender} · {hit.address}{hit.folder && <> · {hit.folder === "INBOX" ? t("Inbox") : hit.folder}</>}</span>
+            <MailReadStatus unread={hit.unread} />
             {hit.hasAttachment === true && <> · {t("Attachments")}</>}
           </small>
         </button></li>)}</ul>
@@ -494,9 +503,20 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       {page.more && <button className="ui-button" type="button" aria-disabled={searchBlocked || undefined} onClick={event => navigatePage(offset + 40, event.currentTarget)}>{t("Next")}</button>}
     </>}
   </>;
+  const selectedHit = reading && page?.items.find(hit => isSameMessage(hit, reading.hit));
   const reader = reading && <article ref={readingArticle} aria-label={t("Cached message")} aria-busy={loadingBody || replying}>
+      <MailReadStatus unread={selectedHit?.unread} />
       <h3 ref={readingHeading} tabIndex={-1} translate="no">{reading.hit.subject||t("No subject")}</h3>
-      <button className="ui-button" type="button" onClick={returnToResults}>{t("Back to search results")}</button>
+      <div className="ui-toolbar mail-message-actions">
+        <button className="ui-button ui-button--sm" type="button" onClick={returnToResults}>{t("Back to search results")}</button>
+        {readingAccess && selectedHit && typeof selectedHit.unread === "boolean" && reading.status === "ready" &&
+          <SearchReadAction key={JSON.stringify(readingAccess.message)} message={readingAccess.message} invoke={readingAccess.invoke}
+            markRead={markRead} cancelAutoRead={autoRead.cancel}
+            describe={readingAccess.error} unread={selectedHit.unread} blocked={!online || !active || searchBlocked}
+            onConfirmed={unread => setPage(current => current && { ...current, items: current.items.map(hit =>
+              isSameMessage(hit, selectedHit) ? { ...hit, unread } : hit) })}
+            onUncertain={() => window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: selectedHit.account }))} />}
+      </div>
       <p translate="no">{reading.hit.sender} · {reading.hit.address}</p>
       {reading.status === "loading" && <p role="status">{t("Loading…")}</p>}
       {(reading.status === "failed" || reading.status === "missing") && reading.error && <p role="alert">{reading.error}</p>}
@@ -519,6 +539,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       {reading.status === "ready" && <>
         {reading.body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}
         <MailBody key={JSON.stringify([reading.hit.provider, reading.hit.folder, reading.hit.epoch, reading.hit.id])}
+          observe={autoRead.observe}
           text={reading.body.text} html={reading.body.html} inlineImages={reading.body.inlineImages} account={reading.hit.account}/>
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
           invoke={readingAccess.invoke} message={readingAccess.message} messageTitle={reading.hit.subject}

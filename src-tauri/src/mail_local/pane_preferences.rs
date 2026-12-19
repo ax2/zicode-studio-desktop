@@ -165,7 +165,7 @@ mod tests {
         assert_eq!(
             super::super::preferences::read(&mut db).unwrap(),
             json!({
-                "autoDownloadMessageBody": false, "pageSize": 30, "showMessageSnippet": false
+                "autoDownloadMessageBody": false, "pageSize": 30, "showMessageSnippet": false, "autoMarkRead": false
             })
         );
     }

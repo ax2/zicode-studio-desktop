@@ -1,4 +1,6 @@
 import { useMailBodyPrefetch } from "./mail-body-prefetch";
+import { useSearchReadChange } from "./SearchReadAction";
+import { useAutoRead } from "./mail-auto-read";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
@@ -80,7 +82,8 @@ export function mailError(error:unknown) {
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
 }
-export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder,folderRefreshInterval}:{
+export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder,folderRefreshInterval}:{
+  autoMarkRead?: boolean;
   id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
   onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean,connection?:MailConnection)=>void;onBusy:(activity:AlibabaActivity)=>void;
   readRejected?:boolean;onReadRejection?:(rejected:boolean)=>void;autoDownloadMessageBody?:boolean;
@@ -357,6 +360,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
   function readCached(ref: MessageRef, allowServer: boolean) {
     if (lock.current || ref.uidValidity !== page?.uidValidity || (ref.folder ?? "INBOX") !== folder ||
         !page.messages.some(item => item.uid === ref.uid)) return;
+    autoRead.begin(page.messages.find(item => item.uid === ref.uid)?.unread);
     setSelected(ref);
     setBody(null);
     setAttachmentRefresh(null);
@@ -401,8 +405,18 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       messages: current.messages.map(item => item.uid === selected.uid ? { ...item, hasAttachments: true } : item),
     } : current);
   }, [body, folder, selected]);
+  function applyReadState(uidValidity: number, uids: number[], unread: boolean) {
+    setPage(current => current && current.uidValidity === uidValidity ? {
+      ...current, messages: current.messages.map(item => uids.includes(item.uid) ? { ...item, unread } : item),
+    } : current);
+  }
+  useSearchReadChange((ref, unread) => {
+    if (ref.accountId !== id || !("uid" in ref) || (ref.folder ?? "INBOX") !== folder) return;
+    applyReadState(ref.uidValidity, [ref.uid], unread);
+  });
   function manage(action: MailManagementAction, uids: number[]) {
     if (!page || !canReadFromServer || lock.current) return;
+    autoRead.cancel();
     const target = { folder, uidValidity: page.uidValidity, uids };
     const destination = action.kind === "move" ? action.target : archive;
     if (action.kind !== "read" && (moveSupport !== true || (action.kind === "trash" ? !trash : !destination))) return;
@@ -435,11 +449,21 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
           setLocalBodyFailed(false);
         }
       },
+      receipt => {
+        if (action.kind !== "read" || !uids.every(uid => receipt.completed.includes(uid))) return false;
+        applyReadState(target.uidValidity, uids, !action.read);
+        managementSelection.clear();
+        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
+        return true;
+      },
     ), () => {}, { scopeCurrent, readError: true });
   }
   const chosen=selected && (selected.folder ?? "INBOX") === folder && selected.uidValidity === page?.uidValidity
     ? page.messages.find(m=>m.uid===selected.uid) : undefined;
   const headerLimited = chosen?.headerLimited || body?.summary?.headerLimited;
+  const autoRead = useAutoRead(autoMarkRead && canReadFromServer && !managementSelection.ids.length, JSON.stringify([id, folder, page?.uidValidity]), () => {
+    if (chosen?.unread && body?.summary?.uid === chosen.uid) manage({ kind: "read", read: true }, [chosen.uid]);
+  });
   const olderPageFallback = useCachedInbox || (online && !canReadFromServer);
   const loadOlderFromServer = online && !olderPageFallback;
   const authorization = <fieldset disabled={busy} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
@@ -462,6 +486,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
     {!embedded && authorization}
     <fieldset className="mail-inbox-frame" disabled={busy}><legend>{t("Inbox")}</legend>
       <MailInboxLayout
+        onLeaveReader={autoRead.cancel}
         layout={readingLayout}
         directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="imap" label={t("IMAP folder")} directories={folders} current={folder} onSelect={id => {
           onOpenFolder?.();
@@ -500,11 +525,11 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
             </button>}
           </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
         </>}
-        reader={selected && chosen && <article aria-label={t("Selected message")}><MailMessageHeader details={alibabaHeader(chosen, body?.summary)} />
+        reader={selected && chosen && <article aria-label={t("Selected message")}><MailMessageHeader unread={chosen.unread} details={alibabaHeader(chosen, body?.summary)} />
              <MailMessageActions ids={[chosen.uid]} onAction={manage} {...manageOptions} />
             {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
             {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}
-            {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody key={`body-${JSON.stringify(selected)}`} text={body.text} html={body.html} inlineImages={body.inlineImages} account={id}/>
+            {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}<MailBody key={`body-${JSON.stringify(selected)}`} observe={autoRead.observe} text={body.text} html={body.html} inlineImages={body.inlineImages} account={id}/>
               <MailAttachments key={JSON.stringify(selected)} items={body.attachments} invoke={invoke} message={{accountId:id,...selected}} messageTitle={body.summary?.subject ?? chosen.subject}
                 canDownload={canReadFromServer} stale={attachmentRefresh === selected}
                 onReauthorize={onReadRejection && (() => { if (live.current) onReadRejection(true); })} onStale={() => {

@@ -54,6 +54,8 @@ pub(crate) enum Request {
         page_size: Option<Value>,
         #[serde(rename = "showMessageSnippet")]
         show_message_snippet: Option<bool>,
+        #[serde(rename = "autoMarkRead")]
+        auto_mark_read: Option<bool>,
     },
     PickAttachment { account: String, id: String, revision: i64 },
     RemoveAttachment { account: String, id: String, revision: i64, attachment: String },
@@ -168,8 +170,8 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
         Request::WritePanePreferences { patch } => pane_preferences::write(&mut db, patch),
         Request::SetRemoteImages { account, enabled } => remote_images::set(&db, scope, &account, enabled),
         Request::FetchRemoteImages { account, urls } => remote_images::fetch(&db, scope, &account, urls),
-        Request::WritePreferences { auto_download_message_body, page_size, show_message_snippet } =>
-            preferences::write(&mut db, auto_download_message_body, page_size, show_message_snippet),
+        Request::WritePreferences { auto_download_message_body, page_size, show_message_snippet, auto_mark_read } =>
+            preferences::write(&mut db, auto_download_message_body, page_size, show_message_snippet, auto_mark_read),
         Request::WriteDirectoryPreferences { account, generation, current, collapsed, expanded } => {
             let valid_id = |value: &str| !value.is_empty() && !value.chars().any(char::is_control);
             if generation < 0 || (current.is_none() && collapsed.is_none() && expanded.is_none()) ||
@@ -348,7 +350,7 @@ fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: 
     let attachment_lookups = sources.iter().map(|(_, sql)| *sql).collect::<Vec<_>>();
     let sql = format!(
         "WITH hits AS MATERIALIZED (
-            SELECT account, address, provider, id, epoch, subject, sender, folder
+            SELECT account, address, provider, id, epoch, subject, sender, folder, unread
             FROM ({}) ORDER BY address, account, folder, id, epoch LIMIT 41 OFFSET ?4
         ) SELECT hits.*, CASE hits.provider {} END
           FROM hits ORDER BY address, account, folder, id, epoch",
@@ -363,7 +365,10 @@ fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: 
             "epoch": r.get::<_, Option<u32>>(4)?, "subject": r.get::<_, String>(5)?,
             "sender": r.get::<_, String>(6)?, "folder": r.get::<_, Option<String>>(7)?,
         });
-        let metadata = r.get::<_, Option<String>>(8)?;
+        if let Some(unread) = r.get::<_, Option<bool>>(8)? {
+            item["unread"] = json!(unread);
+        }
+        let metadata = r.get::<_, Option<String>>(9)?;
         if metadata.as_deref().is_some_and(has_attachment_metadata) {
             item["hasAttachment"] = json!(true);
         }
@@ -396,11 +401,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let profile = directory.path().join("mail.sqlite3");
         let other_profile = directory.path().join("other-mail.sqlite3");
-        let defaults = json!({ "autoDownloadMessageBody": true, "pageSize": 20, "showMessageSnippet": true });
-        let manual = json!({ "autoDownloadMessageBody": false, "pageSize": 10, "showMessageSnippet": false });
+        let defaults = json!({ "autoDownloadMessageBody": true, "pageSize": 20, "showMessageSnippet": true, "autoMarkRead": false });
+        let manual = json!({ "autoDownloadMessageBody": false, "pageSize": 10, "showMessageSnippet": false, "autoMarkRead": true });
         assert_eq!(operate(&profile, "first", Request::ReadPreferences).unwrap(), defaults);
         let save = serde_json::from_value(json!({
-            "kind": "writePreferences", "autoDownloadMessageBody": false, "pageSize": 10, "showMessageSnippet": false
+            "kind": "writePreferences", "autoDownloadMessageBody": false, "pageSize": 10, "showMessageSnippet": false, "autoMarkRead": true
         })).unwrap();
         assert_eq!(operate(&profile, "first", save).unwrap(), manual);
         assert_eq!(operate(&profile, "second", Request::ReadPreferences).unwrap(), manual);
@@ -408,7 +413,7 @@ mod tests {
         let legacy_write = serde_json::from_value(json!({
             "kind": "writePreferences", "autoDownloadMessageBody": true
         })).unwrap();
-        let mixed = json!({ "autoDownloadMessageBody": true, "pageSize": 10, "showMessageSnippet": false });
+        let mixed = json!({ "autoDownloadMessageBody": true, "pageSize": 10, "showMessageSnippet": false, "autoMarkRead": true });
         assert_eq!(operate(&profile, "first", legacy_write).unwrap(), mixed);
         for value in [json!(0), json!(15), json!(31), json!(30.0), json!("20"), Value::Null] {
             let invalid = serde_json::from_value(json!({
@@ -431,11 +436,11 @@ mod tests {
              INSERT INTO mail_preferences VALUES(1, 0);",
         ).unwrap();
         assert_eq!(operate(&file, "main", Request::ReadPreferences).unwrap(),
-            json!({ "autoDownloadMessageBody": false, "pageSize": 20, "showMessageSnippet": true }));
+            json!({ "autoDownloadMessageBody": false, "pageSize": 20, "showMessageSnippet": true, "autoMarkRead": false }));
         let save = serde_json::from_value(json!({
             "kind": "writePreferences", "pageSize": 30, "showMessageSnippet": false
         })).unwrap();
-        let expected = json!({ "autoDownloadMessageBody": false, "pageSize": 30, "showMessageSnippet": false });
+        let expected = json!({ "autoDownloadMessageBody": false, "pageSize": 30, "showMessageSnippet": false, "autoMarkRead": false });
         assert_eq!(operate(&file, "main", save).unwrap(), expected);
         assert_eq!(operate(&file, "main", Request::ReadPreferences).unwrap(), expected);
     }
@@ -477,7 +482,7 @@ mod tests {
         db.execute(
             "INSERT INTO gmail_cache VALUES ('here','gmail','page','20:',?1)",
             [
-                json!({"items":[{"id":"a00","subject":"REÇU CAFÉ %","from":"ÉQUIPE DE NUIT"}]})
+                json!({"items":[{"id":"a00","subject":"REÇU CAFÉ %","from":"ÉQUIPE DE NUIT","unread":false}]})
                     .to_string(),
             ],
         )
@@ -491,7 +496,7 @@ mod tests {
             "INSERT INTO alibaba_inbox(scope,account,folder,epoch,uid,meta,body) VALUES
               ('here','ali','Archive',7,42,?1,'Facture pour le CAFÉ _ ΟΣΤΡΑΚΟ'),
               ('here','ali','Archive',3,42,?1,'Ancien CAFÉ périmé')",
-            [json!({"subject":"Facture","sender":"receipts@example.test","senderName":"ÉQUIPE LOCALE 财务团队"}).to_string()],
+            [json!({"subject":"Facture","sender":"receipts@example.test","senderName":"ÉQUIPE LOCALE 财务团队","unread":true}).to_string()],
         )
         .unwrap();
         db.execute(
@@ -573,6 +578,9 @@ mod tests {
         let legacy = search("here", Some("gmail"), Some("INBOX"), "équipe de nuit", 0);
         assert_eq!(legacy["items"].as_array().unwrap().len(), 1);
         assert_eq!(legacy["items"][0]["id"], "a00");
+        assert_eq!(legacy["items"][0]["unread"], false);
+        assert_eq!(archive["items"][0]["unread"], true);
+        assert!(missing_headers.iter().all(|item| item.get("unread").is_none()));
         for (symbol, account) in [("%", "gmail"), ("_", "ali")] {
             let literal = search("here", None, None, symbol, 0);
             assert_eq!(literal["items"].as_array().unwrap().len(), 1);

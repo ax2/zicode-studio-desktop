@@ -24,7 +24,7 @@ async function openMail(local: Invoke, alibaba?: Invoke, gmail?: Invoke) {
   };
 }
 
-const defaults = { autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
+const defaults = { autoMarkRead: false, autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
 
 it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored settings to %s", async provider => {
   setLocale("en");
@@ -41,7 +41,7 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
       case "drafts": return [];
       case "readPreferences": return savedPreferences;
       case "writePreferences": {
-        savedPreferences = { autoDownloadMessageBody: request.autoDownloadMessageBody === true,
+        savedPreferences = { autoMarkRead: request.autoMarkRead === true, autoDownloadMessageBody: request.autoDownloadMessageBody === true,
           pageSize: Number(request.pageSize), showMessageSnippet: request.showMessageSnippet === true };
         return savedPreferences;
       }
@@ -96,11 +96,14 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(checkbox().checked).toBe(true);
   fireEvent.click(checkbox());
+  const markRead = () => settings().getByRole<HTMLInputElement>("checkbox", { name: "Mark messages as read after 2 seconds of viewing" });
+  expect(markRead().checked).toBe(false);
+  fireEvent.click(markRead());
   fireEvent.click(snippets());
   fireEvent.change(pageSize(), { target: { value: "30" } });
   fireEvent.click(settings().getByRole("button", { name: "Save mail settings" }));
   await settings().findByText("Mail settings saved.");
-  expect(savedPreferences).toEqual({ autoDownloadMessageBody: false, pageSize: 30, showMessageSnippet: false });
+  expect(savedPreferences).toEqual({ autoMarkRead: true, autoDownloadMessageBody: false, pageSize: 30, showMessageSnippet: false });
   fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
   expect(screen.queryByText("Preview from the saved message")).toBeNull();
   await close();
@@ -108,6 +111,7 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
   remote.mockClear();
   await start();
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(markRead().checked).toBe(true);
   await settings().findByRole("checkbox", { name: "Automatically download the message body" });
   expect(checkbox().checked).toBe(false);
   expect(snippets().checked).toBe(false);
@@ -130,6 +134,7 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
 
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   fireEvent.click(settings().getByRole("button", { name: "Restore defaults" }));
+  expect(markRead().checked).toBe(false);
   expect(checkbox().checked).toBe(true);
   expect(snippets().checked).toBe(true);
   expect(pageSize().value).toBe("20");
@@ -142,7 +147,7 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
   await act(async () => fireEvent.click(inbox.getByRole("button", { name: "Show offline inbox" })));
   expect(remote).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "cachedPage", limit: 20 }));
   expect(local.mock.calls.filter(([request]) => request.kind === "writePreferences")).toEqual([
-    [{ kind: "writePreferences", autoDownloadMessageBody: false, pageSize: 30, showMessageSnippet: false }],
+    [{ kind: "writePreferences", autoMarkRead: true, autoDownloadMessageBody: false, pageSize: 30, showMessageSnippet: false }],
     [{ kind: "writePreferences", ...defaults }],
   ]);
 });
@@ -215,7 +220,7 @@ function managementFixture(provider: "gmail" | "alibaba", failed = false) {
       case "drafts": return [];
       case "readPreferences": return saved;
       case "writePreferences":
-        saved = { autoDownloadMessageBody: Boolean(request.autoDownloadMessageBody),
+        saved = { autoMarkRead: Boolean(request.autoMarkRead), autoDownloadMessageBody: Boolean(request.autoDownloadMessageBody),
           showMessageSnippet: Boolean(request.showMessageSnippet), pageSize: Number(request.pageSize) };
         return saved;
       default: throw Error("Unexpected local mail operation");
@@ -265,11 +270,10 @@ it.each([
   await screen.findByRole("button", { name: /Selected fixture/ });
   remote.mockClear();
   await markSelectedRead();
-  await waitFor(() => expect(remote).toHaveBeenCalledWith(expect.objectContaining({ kind: "cachedPage", accountId, limit: 10 })));
   const row = screen.getByRole("button", { name: /Selected fixture/ });
   await within(row).findByText("Read");
   expect(remote.mock.calls.filter(([request]) => ["list", "sync", "cachedPage"].includes(String(request.kind)))
-    .map(([request]) => [request.kind, request.limit])).toEqual(failed ? [[provider === "gmail" ? "list" : "sync", 10], ["cachedPage", 10]] : [["cachedPage", 10]]);
+    .map(([request]) => [request.kind, request.accountId, request.limit])).toEqual(failed ? [[provider === "gmail" ? "list" : "sync", accountId, 10], ["cachedPage", accountId, 10]] : []);
 
   const picker = screen.getByRole<HTMLSelectElement>("combobox", { name: "Mail account" });
   await waitFor(() => expect(picker.disabled).toBe(false));
@@ -282,7 +286,7 @@ it.each([
 
 it.each(["gmail", "alibaba"] as const)("does not apply the old %s readback when page size changes during recovery", async provider => {
   setLocale("en");
-  const { start, remote, accountId, hold, finish, readPending } = managementFixture(provider);
+  const { start, remote, accountId, hold, finish, readPending } = managementFixture(provider, true);
   await start();
   await screen.findByRole("button", { name: /Selected fixture/ });
   hold();

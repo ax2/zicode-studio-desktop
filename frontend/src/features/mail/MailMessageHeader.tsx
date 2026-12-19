@@ -59,6 +59,11 @@ export function MailUnreadFilter({ checked, onChange }: { checked: boolean; onCh
   </label>;
 }
 
+export function MailReadStatus({ unread }: { unread?: boolean }) {
+  if (typeof unread !== "boolean") return null;
+  return <span className={unread ? "mail-message-unread" : "mail-message-read"}>{t(unread ? "Unread" : "Read")}</span>;
+}
+
 export function MailMessageListHeading({ details, unread, snippet, hasAttachments }: {
   details: MessageDetails; unread?: boolean; snippet?: string; hasAttachments?: boolean;
 }) {
@@ -70,22 +75,21 @@ export function MailMessageListHeading({ details, unread, snippet, hasAttachment
     {(sender || date || typeof unread === "boolean" || hasAttachments) && <small className="mail-message-list-meta">
       {sender && <bdi translate="no">{sender}</bdi>}
       {date && <HeaderTime date={date} compact />}
-      {typeof unread === "boolean" && <span className={unread ? "mail-message-unread" : undefined}>
-        {t(unread ? "Unread" : "Read")}
-      </span>}
+      <MailReadStatus unread={unread} />
       {hasAttachments && <span>{t("Has attachments")}</span>}
     </small>}
     {preview && <bdi className="mail-message-list-snippet" translate="no">{preview}</bdi>}
   </>;
 }
 
-export function MailMessageHeader({ details }: { details: MessageDetails }) {
+export function MailMessageHeader({ details, unread }: { details: MessageDetails; unread?: boolean }) {
   const sender = senderText(details);
   const to = headerText(details.to);
   const cc = headerText(details.cc);
   const date = messageTime(details);
   return <header className="mail-message-header">
     <h3><HeaderSubject subject={details.subject} /></h3>
+    <MailReadStatus unread={unread} />
     {(sender || to || cc || date) && <dl>
       {sender && <><dt>{t("Mail from")}</dt><dd><bdi translate="no">{sender}</bdi></dd></>}
       {to && <><dt>{t("Mail to")}</dt><dd><bdi translate="no">{to}</bdi></dd></>}

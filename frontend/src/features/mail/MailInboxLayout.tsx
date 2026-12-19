@@ -212,7 +212,8 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   );
 }
 
-export function MailInboxLayout({ directory, messages, reader, layout = "columns" }: {
+export function MailInboxLayout({ directory, messages, reader, layout = "columns", onLeaveReader }: {
+  onLeaveReader?: () => void;
   directory: ReactNode;
   messages: (openReader: (origin: HTMLButtonElement) => void) => ReactNode;
   reader: ReactNode;
@@ -303,6 +304,7 @@ export function MailInboxLayout({ directory, messages, reader, layout = "columns
             ref={compactBack}
             onClick={() => {
               focusTarget.current = "messages";
+              onLeaveReader?.();
               setReading(false);
             }}
           >{t("Back to message list")}</button>

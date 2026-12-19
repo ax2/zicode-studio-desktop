@@ -82,7 +82,8 @@ function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], re
 
 const noInlineImages: InlineMailImage[] = [];
 
-export function MailBody({ text, html, inlineImages = noInlineImages, account }: {
+export function MailBody({ text, html, inlineImages = noInlineImages, account, observe }: {
+  observe?: (node: HTMLElement | null) => void;
   text: string | null; html?: string | null; inlineImages?: InlineMailImage[]; account?: string;
 }) {
   const template = useMemo(() => {
@@ -118,8 +119,8 @@ export function MailBody({ text, html, inlineImages = noInlineImages, account }:
   const plain = useMemo(() => text ? linkText(text, link) : null, [text, link]);
   if (!formatted && text === null) return <p>{t("This email has no plain-text body. Remote content is not loaded.")}</p>;
   return <>
-    {formatted ? <div className="mail-read-body" translate="no">{formatted}</div>
-      : <pre className="mail-read-body" translate="no">{plain ?? t("Empty message")}</pre>}
+    {formatted ? <div ref={observe} className="mail-read-body" translate="no">{formatted}</div>
+      : <pre ref={text?.trim() ? observe : undefined} className="mail-read-body" translate="no">{plain ?? t("Empty message")}</pre>}
     {request && openLink && <MailLinkReview {...request} onCancel={() => setReview(undefined)}
       onConfirm={() => {
         if (confirmed.current === request) return;
