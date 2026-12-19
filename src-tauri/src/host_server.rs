@@ -271,6 +271,9 @@ pub struct HostServer {
     state: Arc<HostState>,
 }
 
+#[cfg(test)]
+type ConfigureTestBroker = Box<dyn FnOnce(&mut CapabilityBroker) + Send>;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HostMode {
     Desktop,
@@ -348,6 +351,26 @@ impl HostServer {
         auth: Arc<Mutex<RemoteAuth>>,
         workspace_roots: HashMap<String, PathBuf>,
         mode: HostMode,
+    ) -> Result<Self, String> {
+        Self::start_with_mode_inner(
+            static_dir,
+            runtimes,
+            auth,
+            workspace_roots,
+            mode,
+            #[cfg(test)]
+            None,
+        )
+        .await
+    }
+
+    async fn start_with_mode_inner(
+        static_dir: PathBuf,
+        runtimes: NativePiManager,
+        auth: Arc<Mutex<RemoteAuth>>,
+        workspace_roots: HashMap<String, PathBuf>,
+        mode: HostMode,
+        #[cfg(test)] configure_test_broker: Option<ConfigureTestBroker>,
     ) -> Result<Self, String> {
         let lifecycle = lifecycle::HostLifecycle::default();
         let mut startup = lifecycle.startup_guard();
@@ -454,6 +477,14 @@ impl HostServer {
         let capability_broker = CapabilityBroker::new(plugin_root.clone())
             .map_err(|error| format!("Cannot initialize plugin capability broker: {error}"))?
             .with_workspace_registry(workspace_roots.clone(), system_root.clone());
+        #[cfg(test)]
+        let capability_broker = {
+            let mut broker = capability_broker;
+            if let Some(configure) = configure_test_broker {
+                configure(&mut broker);
+            }
+            broker
+        };
         let http_get_audit = match plugin_services::HttpGetAudit::new(plugin_root.clone()) {
             Ok(audit) => Some(audit),
             Err(error) => {

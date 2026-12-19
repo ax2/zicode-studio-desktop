@@ -144,18 +144,8 @@ async fn real_http_view_directory_is_opt_in_and_cannot_load_a_capability() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-#[tokio::test]
-async fn real_http_manual_directory_pages_and_loads_without_worker_or_pi() {
-    let scratch = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.cache/task-scratch");
-    let root = scratch.join(format!("manual-catalog-{}", uuid::Uuid::new_v4()));
-    let source = root.join("source");
+fn write_worker_catalog_fixture(source: &std::path::Path) {
     std::fs::create_dir_all(source.join("runtime")).unwrap();
-    std::fs::create_dir_all(root.join("public")).unwrap();
-    std::fs::write(
-        root.join("owner.json"),
-        r#"{"purpose":"manual tool directory HTTP acceptance; retain failure, remove pass"}"#,
-    )
-    .unwrap();
     std::fs::write(source.join("plugin.json"),serde_json::to_vec(&json!({
         "schemaVersion":2,"id":"com.zicode.manual-catalog","name":"Manual catalog fixture",
         "engines":{"zicode":">=0.1.0 <1.0.0","pluginApi":"^1.0.0"},
@@ -173,6 +163,20 @@ async fn real_http_manual_directory_pages_and_loads_without_worker_or_pi() {
         "throw new Error('metadata must not execute');",
     )
     .unwrap();
+}
+
+#[tokio::test]
+async fn real_http_manual_directory_pages_and_loads_without_worker_or_pi() {
+    let scratch = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.cache/task-scratch");
+    let root = scratch.join(format!("manual-catalog-{}", uuid::Uuid::new_v4()));
+    let source = root.join("source");
+    std::fs::create_dir_all(root.join("public")).unwrap();
+    std::fs::write(
+        root.join("owner.json"),
+        r#"{"purpose":"manual tool directory HTTP acceptance; retain failure, remove pass"}"#,
+    )
+    .unwrap();
+    write_worker_catalog_fixture(&source);
     let metadata =
         crate::metadata_store::MetadataStore::open(&root.join("metadata.sqlite3")).unwrap();
     let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(metadata)))));
@@ -566,5 +570,230 @@ async fn real_http_manual_directory_pages_and_loads_without_worker_or_pi() {
         .canonicalize()
         .unwrap()
         .starts_with(scratch.canonicalize().unwrap()));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an attested Windows Worker build"]
+async fn cold_directory_isolates_corrupt_signed_package_before_first_worker() {
+    const CATALOG: &str = "com.zicode.manual-catalog";
+    const BAD: &str = "com.zicode.catalog-integrity-fixture";
+    const BAD_CAPABILITY: &str = "devtools.json.object.inspect";
+    const WASI: &str = "runtime/tools.wasm";
+    const HEALTHY: &str = "com.zicode.devtools.json-object";
+    let worker = PathBuf::from(std::env::var_os("ZICODE_TEST_WORKER_EXE").expect("retained Windows Worker path"));
+    let worker_sha = sha256_hex(&std::fs::read(&worker).unwrap());
+    const WORKER_SOURCE: &str = "52144d65328608fa409987e02ab28ef0a28a1d4c";
+    const WORKER_RUN: &str = "49693170796";
+    // This digest comes from the installed executable receipt for the attested
+    // Windows candidate, not from an argument supplied alongside the executable.
+    assert_eq!(
+        worker_sha,
+        "b75d28828901ce66fa93405ac4240b40600dbdc3d82e0ff6994ca2d55194be4b",
+        "Worker must match the attested Windows candidate"
+    );
+
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let scratch = project.join(".cache/task-scratch");
+    let root = scratch.join(format!("cold-worker-catalog-{}", uuid::Uuid::new_v4()));
+    let public = root.join("public");
+    let catalog_fixture = root.join("metadata-catalog");
+    std::fs::create_dir_all(&public).unwrap();
+    write_worker_catalog_fixture(&catalog_fixture);
+    let healthy_fixture = project.join("tests/fixtures/devtools-json-object-candidate06");
+    let receipt: Value = serde_json::from_slice(&std::fs::read(
+        project.join("tests/fixtures/devtools-json-object-candidate06.verification.json"),
+    ).unwrap()).unwrap();
+    let artifact = receipt["files"].as_array().unwrap();
+    for file in artifact {
+        let bytes = std::fs::read(healthy_fixture.join(file["path"].as_str().unwrap())).unwrap();
+        assert_eq!(bytes.len() as u64, file["size"].as_u64().unwrap());
+        assert_eq!(sha256_hex(&bytes), file["sha256"].as_str().unwrap());
+    }
+    let module = std::fs::read(healthy_fixture.join(WASI)).unwrap();
+    let signed = crate::plugin_package::write_test_signed_package_with_files(
+        &root.join("signed-fixture"),
+        &json!({
+            "schemaVersion": 2,
+            "id": BAD,
+            "name": "Catalog Integrity Fixture",
+            "description": "Test-only signed fixture for catalog integrity checks",
+            "version": "0.1.0",
+            "publisher": "Studio isolated catalog fixture",
+            "engines": {"zicode": ">=0.8.0 <1.0.0", "pluginApi": "^1.0.0"},
+            "activationEvents": [],
+            "requiredProfiles": {"tool.directory.v1": "=1.0.0-preview.1"},
+            "runtime": {"wasi": WASI},
+            "permissions": {"required": [], "optional": []},
+            "contributes": {
+                "capabilities": [{
+                    "id": BAD_CAPABILITY,
+                    "title": "Integrity Fixture",
+                    "directory": {"categoryId": "data"},
+                    "inputSchema": {"type": "object", "properties": {"value": {}}, "required": ["value"]}
+                }]
+            }
+        }),
+        "catalog-integrity.zicode-plugin",
+        &[11; 32],
+        &[(WASI, module.as_slice())],
+    );
+    let signed_fixture_sha = sha256_hex(&std::fs::read(&signed).unwrap());
+    let registry_root = root.join("test-plugin-registry");
+    {
+        let mut seed = PluginRegistry::open(registry_root.clone()).unwrap();
+        assert_eq!(seed.install_developer(&catalog_fixture).unwrap(), CATALOG);
+        assert_eq!(seed.install_developer(&healthy_fixture).unwrap(), HEALTHY);
+        let preview = seed.preview_signed(&signed).unwrap();
+        assert!(!preview.trusted);
+        assert_eq!(seed.install_signed(&signed, true).unwrap(), BAD);
+        for id in [CATALOG, HEALTHY, BAD] {
+            seed.set_enabled("programming", id, true).unwrap();
+        }
+        seed.verify_current_integrity(BAD).unwrap();
+        let (entry, runtime) = seed.plugin_runtime_entry("programming", BAD).unwrap();
+        assert_eq!(runtime, "wasi");
+        assert_eq!(std::fs::read(entry).unwrap(), module);
+        let page = seed
+            .manual_catalog(&crate::plugin_registry::manual_catalog::CatalogQuery {
+                scene_id: "programming".into(),
+                plugin_id: Some(BAD.into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["items"][0]["capabilityId"], BAD_CAPABILITY);
+        assert_eq!(page["items"][0]["categoryId"], "data");
+        assert_eq!(page["items"][0]["runtime"], "wasi");
+        assert_eq!(page["items"][0]["enabled"], true);
+    }
+    let installed_manifest = registry_root.join("signed").join(BAD).join("plugin.json");
+    let mut bytes = std::fs::read(&installed_manifest).unwrap();
+    // The manifest remains valid and has the same semantics. Its changed bytes
+    // must still fail the signed integrity check when the Host opens the registry.
+    bytes.push(b'\n');
+    serde_json::from_slice::<Value>(&bytes).unwrap();
+    std::fs::write(&installed_manifest, bytes).unwrap();
+
+    let metadata = crate::metadata_store::MetadataStore::open(&root.join("metadata.sqlite3")).unwrap();
+    let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(metadata)))));
+    let (events_tx, events_rx) = std::sync::mpsc::channel();
+    let cold = std::time::Instant::now();
+    let host = HostServer::start_with_mode_inner(
+        public,
+        NativePiManager::new(16),
+        auth,
+        HashMap::new(),
+        HostMode::IsolatedDesktop,
+        Some(Box::new(move |broker| {
+            broker.worker_executable = Some(worker);
+            broker.worker_observer = Some(Arc::new(move |phase, pid| {
+                let _ = events_tx.send((phase, pid));
+            }));
+        })),
+    )
+    .await
+    .unwrap();
+    let cold_ms = cold.elapsed().as_millis();
+    let startup_events = events_rx.try_iter().count();
+    assert_eq!(startup_events, 0, "cold Host startup started a Worker");
+    let token = &host.state.desktop_token;
+    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(8)).build().unwrap();
+    let diagnostics: Value = client
+        .get(format!("{}/v2/plugins?sceneId=programming&summary=true", host.origin()))
+        .header("x-zicode-desktop-token", token)
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert!(diagnostics["diagnostics"].as_array().unwrap().iter().any(|entry|
+        entry["package"] == BAD && entry["code"] == "signed_trust_invalid"
+    ));
+
+    let url = format!("{}/v2/plugin-tool-directory", host.origin());
+    let quarantined: Value = client
+        .get(&url)
+        .header("x-zicode-desktop-token", token)
+        .query(&[("sceneId", "programming"), ("pluginId", BAD)])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(quarantined["total"], 0, "damaged package remained in the catalogue");
+    let search = std::time::Instant::now();
+    let page: Value = client.get(&url)
+        .header("x-zicode-desktop-token", token)
+        .query(&[("sceneId", "programming"), ("query", CATALOG)])
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let search_ms = search.elapsed().as_millis();
+    assert_eq!(page["total"], 205);
+    assert!(!page.to_string().contains("inputSchema"));
+    assert!(!page["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|source| source["pluginId"] == BAD));
+    let revision = page["revision"].as_str().unwrap();
+    let detail: Value = client.get(format!("{url}/detail"))
+        .header("x-zicode-desktop-token", token)
+        .query(&[("sceneId", "programming"), ("pluginId", CATALOG), ("capabilityId", "text.204"), ("revision", revision)])
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(detail["capability"]["id"], "text.204");
+    assert!(detail["capability"]["inputSchema"].is_object());
+    assert_eq!(events_rx.try_iter().count(), 0, "listing or detail started a Worker");
+
+    let invocation = format!("{}/v2/plugin-capabilities/invoke", host.origin());
+    let workspace = uuid::Uuid::new_v4().to_string();
+    let request = |plugin: &str, capability: &str, input: Value| {
+        client.post(&invocation).header("x-zicode-desktop-token", token).json(&json!({
+            "sceneId": "programming",
+            "workspaceId": workspace,
+            "pluginId": plugin,
+            "capabilityId": capability,
+            "input": input
+        }))
+    };
+    let bad: Value = request(BAD, BAD_CAPABILITY, json!({"value":{"fixture":"must not execute"}}))
+        .send().await.unwrap().json().await.unwrap();
+    assert!(bad["error"]["code"].is_string());
+    assert!(bad.get("result").is_none());
+    assert_eq!(events_rx.try_iter().count(), 0, "rejected package started a Worker");
+
+    let value = json!({"asset": "owned"});
+    let first = std::time::Instant::now();
+    let inspected: Value = request(HEALTHY, "devtools.json.object.inspect", json!({"value":value}))
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let first_execution_ms = first.elapsed().as_millis();
+    assert_eq!(inspected["result"]["data"]["value"], value);
+    let input = json!({"value":value});
+    let received: Value = request(HEALTHY, "devtools.json.object.receive", input)
+        .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(received["result"]["data"]["receivedValue"], value);
+    let events: Vec<_> = events_rx.try_iter().collect();
+    for phase in ["started", "reaped", "pipes_closed"] {
+        assert_eq!(events.iter().filter(|(name, _)| *name == phase).count(), 2);
+    }
+    println!("{}", json!({
+        "surface": "cold isolated Windows Host, catalog HTTP, generated test-signed fixture and attested Worker",
+        "signedFixtureSha256": signed_fixture_sha,
+        "workerSourceCommit": WORKER_SOURCE,
+        "workerRunId": WORKER_RUN,
+        "workerSha256": worker_sha,
+        "metadataFixtureTools": 205,
+        "realOperationsExecuted": 2,
+        "hostStartMs": cold_ms,
+        "searchMs": search_ms,
+        "firstExecutionMs": first_execution_ms,
+        "workerCounts": {
+            "startup":startup_events,
+            "listAndDetail":0,
+            "rejectedPackage":0,
+            "explicitHealthyCalls":2
+        }
+    }));
+    host.stop_and_wait().await.unwrap();
+    assert!(root.canonicalize().unwrap().starts_with(scratch.canonicalize().unwrap()));
     std::fs::remove_dir_all(root).unwrap();
 }
