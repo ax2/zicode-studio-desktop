@@ -398,6 +398,8 @@ dialog.mail-attachment-batch, dialog.mail-link-review {
   border: 0;
 }
 .mail-pane-divider {
+  display: grid;
+  place-items: center;
   align-self: stretch;
   margin: 0;
   border: 0;
@@ -407,6 +409,21 @@ dialog.mail-attachment-batch, dialog.mail-link-review {
   touch-action: none;
   user-select: none;
   -webkit-app-region: no-drag;
+}
+.mail-pane-divider::before {
+  content: "";
+  inline-size: var(--space-1);
+  block-size: var(--space-8);
+  border-radius: var(--radius-xs);
+  background-color: var(--text-secondary);
+  pointer-events: none;
+}
+.mail-pane-divider[aria-orientation="horizontal"]::before {
+  inline-size: var(--space-8);
+  block-size: var(--space-1);
+}
+.mail-pane-divider:is(:hover, :focus-visible, :active)::before {
+  background-color: var(--accent);
 }
 .mail-pane-divider[aria-orientation="horizontal"] {
   background-size: 100% 1px;
