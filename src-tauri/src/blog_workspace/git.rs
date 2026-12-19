@@ -19,6 +19,27 @@ const PROTOCOLS: &str = "ssh:https:file";
 pub(super) struct Status {
     pub changed: Vec<String>,
     pub pending: bool,
+    pub pending_review: Option<PendingReview>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PendingReview {
+    review_id: String,
+    repository: Option<String>,
+    branch: String,
+    commit: String,
+}
+
+fn retry_id(
+    root: &Path,
+    name: &str,
+    oid: &str,
+    origin: &(String, String),
+) -> Result<String, String> {
+    let encoded =
+        serde_json::to_vec(&("retry", root, name, oid, origin)).map_err(|_| "blog_git_refresh")?;
+    Ok(format!("{:x}", Sha256::digest(encoded)))
 }
 
 fn git_command(root: &Path, args: &[&str]) -> Command {
@@ -517,10 +538,29 @@ pub(super) fn status(root: &Path) -> Result<Status, String> {
         .collect();
     let name = branch(root)?;
     let pending = match pending(root, &name) {
-        Some(oid) => pending_belongs_to_site(root, layout, prefix, &oid)?,
-        None => false,
+        Some(oid) if pending_belongs_to_site(root, layout, prefix, &oid)? => Some(oid),
+        _ => None,
     };
-    Ok(Status { changed, pending })
+    let pending_review = if let Some(oid) = &pending {
+        // Keep the recovery state even when origin was removed or misconfigured.
+        if let Ok(origin) = review_origin(root) {
+            Some(PendingReview {
+                review_id: retry_id(root, &name, oid, &origin)?,
+                repository: github_repository(&origin.1).map(str::to_owned),
+                branch: name,
+                commit: oid.clone(),
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Ok(Status {
+        changed,
+        pending: pending.is_some(),
+        pending_review,
+    })
 }
 
 fn github_remote(value: &str) -> bool {
@@ -614,6 +654,11 @@ pub(super) fn check_remote(root: &Path) -> Result<serde_json::Value, String> {
 pub(super) fn release_review(root: &Path) -> Result<serde_json::Value, String> {
     let branch = sync_branch(root)?;
     let origin = run(root, &["remote", "get-url", "--all", "origin"])?;
+    let repository = github_repository(&origin).ok_or("blog_git_remote")?;
+    review_pushed_commit(root, repository, &branch)
+}
+
+fn github_repository(origin: &str) -> Option<&str> {
     let origin = origin.trim_end();
     let repository = [
         "https://github.com/",
@@ -622,10 +667,8 @@ pub(super) fn release_review(root: &Path) -> Result<serde_json::Value, String> {
     ]
     .iter()
     .find_map(|prefix| origin.strip_prefix(prefix))
-    .filter(|_| github_remote(origin))
-    .ok_or("blog_git_remote")?;
-    let repository = repository.strip_suffix(".git").unwrap_or(repository);
-    review_pushed_commit(root, repository, &branch)
+    .filter(|_| github_remote(origin))?;
+    Some(repository.strip_suffix(".git").unwrap_or(repository))
 }
 
 fn review_pushed_commit(
@@ -807,6 +850,18 @@ fn sync_reviewed(
         }
         return Ok(());
     }
+    let verify_retry = |oid: &str| -> Result<(), String> {
+        let current = retry_id(root, name, oid, &review_origin(root)?)?;
+        if confirmation_id != Some(current.as_str()) || branch(root)? != name {
+            return Err("blog_git_refresh".into());
+        }
+        Ok(())
+    };
+    if let Some(oid) = &pending {
+        if selection.is_empty() {
+            verify_retry(oid)?;
+        }
+    }
     let review = if pending.is_none() {
         let origin = review_origin(root)?;
         let changes = records(root)?;
@@ -862,6 +917,13 @@ fn sync_reviewed(
                 run(root, &["merge-base", "--is-ancestor", &oid, remote])
                     .map_err(|_| "blog_git_push_diverged")?;
                 published = true;
+            }
+        }
+        if selection.is_empty() {
+            // The remote check can block while another client changes the checkout.
+            verify_retry(&oid)?;
+            if head(root)? != oid || self::pending(root, name).as_ref() != Some(&oid) {
+                return Err("blog_git_refresh".into());
             }
         }
         if published {
@@ -1045,7 +1107,17 @@ mod tests {
         assert!(status(&first).unwrap().pending);
         let committed = head(&first).unwrap();
         run(&first, &["remote", "set-url", "--push", "origin", remote]).unwrap();
-        push(&first, &[]).unwrap();
+        let retry = status(&first).unwrap().pending_review.unwrap();
+        sync_reviewed(
+            &first,
+            "main",
+            "push",
+            vec![],
+            &[],
+            &[],
+            Some(&retry.review_id),
+        )
+        .unwrap();
         assert_eq!(head(&first).unwrap(), committed);
         assert!(!status(&first).unwrap().pending);
         pull(&peer).unwrap();

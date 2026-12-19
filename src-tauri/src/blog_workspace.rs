@@ -95,6 +95,7 @@ fn listing(root: Option<&Path>) -> Result<Value, String> {
         "localPublishing": cfg!(windows),
         "homepagePicks": site::resolve(root, "@homepagePicks", false).is_ok(),
         "changedPaths": state.as_ref().map(|s| &s.changed).cloned().unwrap_or_default(),
+        "pendingReview": state.as_ref().ok().and_then(|s| s.pending_review.as_ref()),
         "pendingPush": state.as_ref().is_ok_and(|s| s.pending),
         "localCommitPaths": tracking.as_ref().map(|(local, _)| local),
         "upstreamChangedPaths": tracking.as_ref().map(|(_, upstream)| upstream),

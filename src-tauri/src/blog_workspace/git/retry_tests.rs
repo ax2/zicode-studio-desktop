@@ -126,7 +126,16 @@ fn reviewed_push_rejects_same_size_edits_and_changed_destination() {
 }
 
 fn retry_push(repo: &Path) -> Result<(), String> {
-    sync_reviewed(repo, "main", "push", vec![], &[], &[], None)
+    let review = status(repo)?.pending_review;
+    sync_reviewed(
+        repo,
+        "main",
+        "push",
+        vec![],
+        &[],
+        &[],
+        review.as_ref().map(|r| r.review_id.as_str()),
+    )
 }
 
 fn pending_first(checkouts: &Checkouts) -> String {
@@ -504,4 +513,51 @@ fn verified_release_links_use_workflows_and_revision_from_pushed_tree() {
     );
     let nested = super::review_pushed_commit(&root.join("src"), "example/fixture", "main").unwrap();
     assert_eq!(nested, receipt);
+}
+
+#[test]
+fn retry_rechecks_the_reviewed_destination_even_with_identical_history() {
+    let checkouts = Checkouts::new();
+    let repo = &checkouts.first;
+    let original = head(&checkouts.origin).unwrap();
+    let oid = pending_first(&checkouts);
+    let review = status(repo).unwrap().pending_review.unwrap();
+    assert_eq!(review.commit, oid);
+    assert_eq!(review.repository, None);
+    assert_eq!(
+        sync_reviewed(repo, "main", "push", vec![], &[], &[], None),
+        Err("blog_git_refresh".into())
+    );
+    let other = checkouts.origin.with_file_name("other.git");
+    run(
+        repo,
+        &[
+            "clone",
+            "--bare",
+            checkouts.origin.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    run(
+        repo,
+        &["remote", "set-url", "origin", other.to_str().unwrap()],
+    )
+    .unwrap();
+    checkouts.push_url(&other);
+    assert_eq!(
+        sync_reviewed(
+            repo,
+            "main",
+            "push",
+            vec![],
+            &[],
+            &[],
+            Some(&review.review_id)
+        ),
+        Err("blog_git_refresh".into())
+    );
+    assert_eq!(head(&other).unwrap(), original);
+    assert_eq!(head(&checkouts.origin).unwrap(), original);
+    assert_eq!(pending(repo, "main"), Some(oid));
 }
