@@ -31,42 +31,46 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, o
   const [error, setError] = useState("");
   const locked = useRef(false);
   const target = useContext(Inbox);
-  const generation = useRef(0);
-  useLayoutEffect(() => () => { generation.current++; }, [blocked, unread, invoke]);
+  const available = useRef<{ unread: boolean; invoke: Invoke } | null>(null);
+  useLayoutEffect(() => {
+    available.current = blocked ? null : { unread, invoke };
+    return () => { available.current = null; };
+  }, [blocked, unread, invoke]);
 
   useImperativeHandle(markRead, () => signal => {
     if (unread) void toggle(signal);
   });
   async function toggle(signal?: AbortSignal) {
-    if (blocked || locked.current || !navigator.onLine) return;
+    const request = available.current;
+    if (!request || locked.current || !navigator.onLine) return;
     if (!signal) cancelAutoRead();
     locked.current = true;
     setPending(true);
     setError("");
     const { accountId } = message;
-    const started = generation.current;
     const gmail = "id" in message;
     const id = gmail ? message.id : message.uid;
     let submitted = false;
     try {
       if (gmail) {
-        const grant = await invoke<{ connected: boolean; modify?: boolean }>({ kind: "status", accountId });
+        const grant = await request.invoke<{ connected: boolean; modify?: boolean }>({ kind: "status", accountId });
         if (!grant?.connected || !grant.modify) throw Error("gmail_permission_denied");
       } else {
-        const status = await invoke<{ enabled: boolean; configured: boolean }>({ kind: "credentialStatus", accountId });
+        const status = await request.invoke<{ enabled: boolean; configured: boolean }>({ kind: "credentialStatus", accountId });
         if (!status?.enabled) throw Error("mail_credentials_disabled");
         if (!status.configured) throw Error("mail_password_missing");
       }
-      if (generation.current !== started || signal?.aborted || !navigator.onLine) return;
+      // A permission check can outlive the selected reader, status or transport.
+      if (available.current !== request || signal?.aborted || !navigator.onLine) return;
       submitted = true;
-      const receipt = await invoke<MailManagementReceipt | null>(gmail
-        ? { kind: "modifyMessages", accountId, ids: [id], addLabels: unread ? [] : ["UNREAD"], removeLabels: unread ? ["UNREAD"] : [] }
-        : { kind: "setRead", accountId, folder: message.folder ?? "INBOX", uidValidity: message.uidValidity, uids: [id], read: unread });
+      const receipt = await request.invoke<MailManagementReceipt | null>(gmail
+        ? { kind: "modifyMessages", accountId, ids: [id], addLabels: request.unread ? [] : ["UNREAD"], removeLabels: request.unread ? ["UNREAD"] : [] }
+        : { kind: "setRead", accountId, folder: message.folder ?? "INBOX", uidValidity: message.uidValidity, uids: [id], read: request.unread });
       if (!receipt || receipt.error || receipt.incomplete.length || receipt.unknown.length || !receipt.completed.includes(id)) {
         throw Error(receipt?.error ?? "mail_management_failed");
       }
-      target?.current?.(message, !unread);
-      onConfirmed(!unread);
+      target?.current?.(message, !request.unread);
+      onConfirmed(!request.unread);
     } catch (reason) {
       if (submitted) {
         setError(t("The mail action could not be confirmed. Check the refreshed list before retrying."));

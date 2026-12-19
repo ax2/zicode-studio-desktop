@@ -7,11 +7,12 @@ function foreground() {
 // Only an explicit open can start a new attempt. Returning to the window,
 // a cache update or manually marking unread must never restart the timer.
 export function useAutoRead(enabled: boolean, scope: string, mark: (signal: AbortSignal) => void) {
-  const [attempt, setAttempt] = useState<AbortController | null>(null);
+  const [pending, setPending] = useState<{ scope: string; controller: AbortController } | null>(null);
+  const attempt = enabled && pending?.scope === scope ? pending.controller : null;
   const latest = useRef(mark);
   useLayoutEffect(() => { latest.current = mark; });
   const cancel = useCallback(() => attempt?.abort(), [attempt]);
-  useLayoutEffect(() => cancel, [cancel, enabled, scope]);
+  useLayoutEffect(() => cancel, [cancel]);
 
   function begin(unread: boolean | undefined) {
     cancel();
@@ -22,12 +23,12 @@ export function useAutoRead(enabled: boolean, scope: string, mark: (signal: Abor
     window.addEventListener("blur", stop, { signal });
     window.addEventListener("offline", stop, { signal });
     document.addEventListener("visibilitychange", stop, { signal });
-    setAttempt(controller);
+    setPending({ scope, controller });
   }
 
   const observe = useCallback((body: HTMLElement | null) => {
     if (!attempt || attempt.signal.aborted) return;
-    if (!body || !body.textContent?.trim() || !foreground()) return attempt.abort();
+    if (!body?.textContent?.trim() || !foreground()) return attempt.abort();
     let timer: number | undefined;
     let submitted = false;
     const observer = new IntersectionObserver(entries => {

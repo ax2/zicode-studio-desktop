@@ -49,9 +49,9 @@ async function fixture(provider: "gmail" | "alibaba", autoMarkRead = true, modif
     }
     if (r.kind === "cachedBody") {
       await pendingBody;
-      const row = rows.find(item => gmail ? item.id === r.id : item.uid === r.uid)!;
-      if (row.subject === "Failed") throw Error("mail_storage");
-      const text = row.subject === "Empty" ? " " : row.subject + " body";
+      const row = rows.find(item => gmail ? item.id === r.id : item.uid === r.uid);
+      if (!row || row.subject === "Failed") throw Error("mail_storage");
+      const text = row.subject === "Empty" ? " " : `${row.subject} body`;
       return { ...row, summary: row, plainText: text, text };
     }
     if (r.kind === "modifyMessages" || r.kind === "setRead") {
@@ -66,7 +66,7 @@ async function fixture(provider: "gmail" | "alibaba", autoMarkRead = true, modif
   vi.useFakeTimers();
   return {
     writes: () => remote.mock.calls.map(([r]) => r).filter(r => r.kind === "modifyMessages" || r.kind === "setRead"),
-    open: (subject: string) => click(screen.getByRole("button", { name: subject + " Unread" })),
+    open: (subject: string) => click(screen.getByRole("button", { name: `${subject} Unread` })),
     switchApp: () => rerender(view(false)),
     holdGrant: () => { deferred = new Promise(resolve => { release = resolve; }); },
     holdBody: () => { pendingBody = new Promise(resolve => { release = resolve; }); },
