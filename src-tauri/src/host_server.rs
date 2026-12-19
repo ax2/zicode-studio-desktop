@@ -4070,6 +4070,96 @@ mod tests {
             .set_enabled("programming", "com.zicode.articles", true)
             .unwrap();
 
+        // Exercise the real settings routes in the isolated profile. No upload is requested.
+        let site = temp.path().join("synthetic-site");
+        fs::create_dir_all(site.join("content/posts")).unwrap();
+        fs::write(site.join("hugo.toml"), "").unwrap();
+        let site = site.canonicalize().unwrap();
+        let selected = crate::app_paths::data_root()
+            .unwrap()
+            .join("blog-workspace.json");
+        fs::create_dir_all(selected.parent().unwrap()).unwrap();
+        fs::write(&selected, serde_json::to_vec(&site).unwrap()).unwrap();
+        let displayed = crate::process_command::working_directory(&site);
+        let site_root = displayed.to_str().unwrap();
+        let system = crate::app_paths::system_root().unwrap();
+        let mut legacy = crate::articles_config::ArticlePublishingConfig::default();
+        legacy.blog.source_dir = Some(site_root.to_owned());
+        legacy.blog.host = "fixture.invalid".into();
+        legacy.blog.username = "editor".into();
+        legacy.blog.password = "synthetic-login".into();
+        legacy.blog.host_key_fingerprint = Some("synthetic-pin".into());
+        legacy.wechat.app_id = "fixture".into();
+        legacy.wechat.app_secret = "synthetic-app".into();
+        crate::articles_config::save(&system, &legacy).unwrap();
+        let read_config = || {
+            client
+                .get(format!("{}/v2/articles/config", host.origin()))
+                .query(&[("sceneId", "programming"), ("siteRoot", site_root)])
+        };
+        let config: Value = read_config()
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(config["blog"]["passwordSet"], true);
+        assert_eq!(config["wechat"]["appSecretSet"], true);
+        assert!(!config.to_string().contains("synthetic-login"));
+        assert!(!config.to_string().contains("synthetic-app"));
+        let save_config = |login: &str, app: &str| {
+            post(
+                "config",
+                json!({
+                    "sceneId": "programming", "siteRoot": site_root,
+                    "blog": {"host": "fixture.invalid", "username": login, "password": ""},
+                    "wechat": {"appId": app, "appSecret": ""}
+                }),
+            )
+        };
+        save_config("editor", "fixture")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let profile =
+            crate::articles_config::PublishingProfile::resolve(&system, Some(site_root)).unwrap();
+        let saved = profile.load().unwrap();
+        assert_eq!(saved.blog.password, legacy.blog.password);
+        assert_eq!(
+            saved.blog.host_key_fingerprint,
+            legacy.blog.host_key_fingerprint
+        );
+        assert_eq!(saved.wechat.app_secret, legacy.wechat.app_secret);
+        save_config("new-editor", "new-app")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let changed = profile.load().unwrap();
+        assert!(changed.blog.password.is_empty());
+        assert!(changed.wechat.app_secret.is_empty());
+        assert_eq!(crate::articles_config::load(&system).unwrap(), legacy);
+        fs::remove_file(&selected).unwrap();
+        assert_eq!(
+            read_config().send().await.unwrap().status(),
+            reqwest::StatusCode::CONFLICT
+        );
+        assert_eq!(
+            save_config("editor", "fixture")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            reqwest::StatusCode::CONFLICT
+        );
+        assert_eq!(profile.load().unwrap(), changed);
+
         let markdown =
             "---\ntitle: Synthetic draft\nslug: \"local-draft\"\ndraft: true\n---\nArticle body\n";
         let saved = post(

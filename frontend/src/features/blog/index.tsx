@@ -121,6 +121,13 @@ function ArticleStatusIcons({
 export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; sceneId?: string }) {
   const [librarySettings, setLibrarySettings] = useState(() => location.hash === "#/blog/publishing/library");
   const [publishing, setPublishing] = useState(() => location.hash === "#/blog/publishing/library");
+  function updatePublishingRoute(library: boolean) {
+    if (library || location.hash === "#/blog/publishing/library") {
+      const url = new URL(location.href);
+      url.hash = library ? "/blog/publishing/library" : "";
+      history.replaceState(history.state, "", url);
+    }
+  }
   useEffect(() => {
     const open = () => { setLibrarySettings(true); setPublishing(true); };
     window.addEventListener("zicode:blog-publishing", open);
@@ -372,6 +379,7 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
             const next = await invoke<Site>({ action: "choose" });
             if (next.root !== root) {
               setLibrarySettings(false);
+              updatePublishingRoute(false);
               editPosition.current = null;
               setPreview(false);
               setEdit(null);
@@ -418,16 +426,18 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
         )}
         <button type="button" className="ui-button" aria-expanded={publishing} onClick={() => {
           setPublishing(!publishing);
-          if (publishing && location.hash === "#/blog/publishing/library") {
-            history.replaceState(history.state, "", location.pathname + location.search);
-          }
+          updatePublishingRoute(!publishing && librarySettings);
         }}>{t("Publishing settings")}</button>
       </header>
       {publishing && (site || librarySettings) && <section className="ui-card blog-publishing" aria-label={t("Publishing settings")}>
         {root ? <label className="settings-field">
           {t("Publishing profile")}
           <select className="ui-select" value={librarySettings ? "library" : "site"}
-            onChange={event => setLibrarySettings(event.target.value === "library")}>
+            onChange={event => {
+              const library = event.target.value === "library";
+              setLibrarySettings(library);
+              updatePublishingRoute(library);
+            }}>
             <option value="site">{root}</option>
             <option value="library">{t("Articles library")}</option>
           </select>
