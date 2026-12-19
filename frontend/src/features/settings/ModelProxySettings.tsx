@@ -75,7 +75,7 @@ export function ModelProxySettings({
         </>
       ) : (
         <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-          <div className="settings-row">
+          <div className="settings-row model-proxy-row">
             <label className="settings-label" htmlFor="model-proxy-address">{t("HTTP proxy address")}</label>
             <input
               id="model-proxy-address"

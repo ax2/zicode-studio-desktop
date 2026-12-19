@@ -565,6 +565,8 @@ export default {
   "Show all providers": "显示全部渠道",
   Protection: "保护",
   "Require login": "需要登录",
+  "Model channels": "模型渠道",
+  "Open or create an AI session in Chat to manage models and API keys.": "请先在「对话」中打开或新建 AI 会话，再回到这里管理模型和密钥。",
   "Custom model channels": "自定义模型渠道",
   "Model channel presets": "常用模型渠道",
   "Set up {provider}": "配置 {provider}",

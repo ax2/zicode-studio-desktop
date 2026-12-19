@@ -52,7 +52,34 @@
   gap: var(--space-3);
 }
 
+[data-settings-panel="configuration"] :is(.settings-help, .settings-api-keys-empty, .provider-channel-editor label, .provider-channel-editor .config-field) {
+  color: var(--text-secondary);
+}
+
+.provider-channel-presets [aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--bg-glass);
+  color: var(--text-primary);
+}
+
+.model-proxy-row {
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.model-proxy-row .settings-label,
+.model-proxy-row .ui-button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.model-proxy-row .ui-input {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
 .provider-channel-presets {
+  justify-content: flex-start;
   min-inline-size: 0;
   border: 0;
   padding: 0;

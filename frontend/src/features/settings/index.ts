@@ -151,7 +151,7 @@ export function setupSettingsPanel(options: SettingsPanelOptions = {}): Settings
         }
       } else if (tab === "extensions") {
         void packageBrowseStore.getState().loadInstalled();
-      } else if (tab === "configuration") {
+      } else if (tab === "configuration" && !widgetsStore.getState().toolsOnly) {
         void configStore.getState().loadAll();
       } else if (tab === "remote-access") {
         void remoteAccessStore.getState().load();
