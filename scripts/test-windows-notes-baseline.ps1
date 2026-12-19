@@ -23,6 +23,7 @@ foreach ($helper in 'Get-NotesBaseline','Get-OrdinaryNotesPackageFile','Expand-N
 $baseline = Get-NotesBaseline '0.8.0'
 $root = [IO.Directory]::CreateTempSubdirectory('studio-notes-restart-').FullName
 $installer = Join-Path $root 'baseline.exe'
+$diagnostic = Join-Path $root 'webview.log'
 $desktop = [IntPtr]::Zero
 $client = $null
 $run = $null
@@ -38,9 +39,8 @@ try {
   if ($desktop -eq [IntPtr]::Zero) { throw 'Could not create the private desktop' }
   $client = New-NotesLoopbackClient
   $profile = Join-Path $root 'profile'
-  $diagnostic = Join-Path $root 'webview.log'
   $environment = Get-NotesCandidateEnvironment $root | ForEach-Object {
-    if ($_ -like 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=*') { $_ + ' --enable-logging --log-file="' + $diagnostic + '"' }
+    if ($_ -like 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=*') { $_ + ' --disable-gpu --enable-logging --log-file="' + $diagnostic + '"' }
     else { $_ }
   }
   $run = [StudioNotesCandidateProcess]::StartNotes($package.executable, $profile,
@@ -61,7 +61,11 @@ try {
     if ($desktop -ne [IntPtr]::Zero) { $record.privateDesktopClosed = [Issue64Gui]::CloseDesktop($desktop) }
     # Only classify error source files from the disposable baseline. Never export log text.
     if (Test-Path -LiteralPath $diagnostic -PathType Leaf) {
-      $record.errorSources = @(Get-Content -LiteralPath $diagnostic -Tail 400 | ForEach-Object {
+      $failures = @(Get-Content -LiteralPath $diagnostic -Tail 400 | Where-Object { $_ -match ':(?:ERROR|FATAL):' })
+      $record.categories = @('sandbox','denied','access','crash','elevat','admin','desktop','profile','integrity','GPU','permission','job','process','token','policy','directory' |
+        Where-Object { $failures -match $_ })
+      $record.codes = @([regex]::Matches(($failures -join ' '), '\b0x[0-9a-fA-F]{8}\b') | ForEach-Object Value | Sort-Object -Unique)
+      $record.errorSources = @($failures | ForEach-Object {
         if ($_ -match ':(?:ERROR|FATAL):(?:[\w\\/.-]+[\\/])?([a-z0-9_]+\.cc)\((\d+)\)') { $Matches[1] + ':' + $Matches[2] }
       } | Sort-Object -Unique)
     }
