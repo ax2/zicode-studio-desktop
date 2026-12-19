@@ -190,7 +190,21 @@ impl Nutstore {
     ) -> Result<(), SyncError> {
         if let Some(etag) = expected {
             self.index.get().ok_or(SyncError::UnsupportedServer)?;
-            return conditional_put(dav, "index.zns", bytes, etag).await;
+            // Do not advance the local baseline until this conditional write is visible.
+            // Another writer may already have published a later version.
+            conditional_put(dav, "index.zns", bytes.clone(), etag).await?;
+            let saved = dav
+                .get("index.zns", Folder::Index.limit())
+                .await?
+                .ok_or(SyncError::UnsupportedServer)?;
+            if saved.etag == etag {
+                return Err(SyncError::UnsupportedServer);
+            }
+            return if saved.bytes == bytes {
+                Ok(())
+            } else {
+                Err(SyncError::RemoteChanged)
+            };
         }
         match self.create(dav, "index.zns", &bytes).await? {
             Creation::Created => Ok(()),
