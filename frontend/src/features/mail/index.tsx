@@ -517,6 +517,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
       active={!inWorkspace || (workspaceActive && view === "mail" && pane === "search")}
+      autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail"}
       autoDownloadMessageBody={inWorkspace && workspaceActive && pane === "search" && preferences.inbox.autoDownloadMessageBody}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace} readingLayout={readingLayout}/>}
     </div>
@@ -536,10 +537,12 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       }}>
     {!alibaba&&!gmail&&<p>{t("Local drafts only. No mailbox is connected.")}</p>}
     {!preferences.initializing&&gmail&&owner&&<GmailInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} address={owner.address} label={directory.current} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
+      autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail" && showInbox}
       readingLayout={readingLayout} onOpenFolder={openInbox} folderRefreshInterval={folderRefreshInterval}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       openDefaultBrowserSettings={openDefaultBrowserSettings} grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked} {...preferences.inbox}/>}
     {!preferences.initializing&&alibaba&&<AlibabaInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
+      autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail" && showInbox}
       readingLayout={readingLayout} onOpenFolder={openInbox} folderRefreshInterval={folderRefreshInterval}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       onConfigured={reportAlibabaCredential} readRejected={alibabaAuthorization?.readRejected} onReadRejection={reportAlibabaReadRejection}

@@ -5,11 +5,12 @@ import type { Invoke } from "./index";
 
 const pageSizes = [10, 20, 30] as const;
 type Preferences = {
+  autoMarkRead: boolean;
   autoDownloadMessageBody: boolean;
   pageSize: (typeof pageSizes)[number];
   showMessageSnippet: boolean;
 };
-const defaults: Preferences = { autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
+const defaults: Preferences = { autoMarkRead: false, autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
 
 type Snapshot = {
   transport: Invoke;
@@ -24,12 +25,12 @@ function preferenceValue(response: Partial<Preferences>, legacyRead = false): Pr
   const showMessageSnippet = response?.showMessageSnippet ?? (legacyRead ? defaults.showMessageSnippet : undefined);
   if (typeof autoDownloadMessageBody !== "boolean" || typeof showMessageSnippet !== "boolean" ||
       pageSize === undefined || !pageSizes.includes(pageSize)) throw Error("mail_invalid");
-  return { autoDownloadMessageBody, pageSize, showMessageSnippet };
+  return { autoMarkRead: response.autoMarkRead === true, autoDownloadMessageBody, pageSize, showMessageSnippet };
 }
 
 function samePreferences(a: Preferences, b: Preferences | null) {
   return a.autoDownloadMessageBody === b?.autoDownloadMessageBody &&
-    a.pageSize === b.pageSize && a.showMessageSnippet === b.showMessageSnippet;
+    a.pageSize === b.pageSize && a.showMessageSnippet === b.showMessageSnippet && a.autoMarkRead === b.autoMarkRead;
 }
 
 export function useMailPreferences(transport?: Invoke) {
@@ -69,6 +70,7 @@ export function useMailPreferences(transport?: Invoke) {
 
   return {
     value: state?.value ?? null,
+    autoMarkRead: state?.value?.autoMarkRead === true && state.phase !== "saving" && state.phase !== "save-error",
     phase: state?.phase ?? "loading",
     initializing: Boolean(transport && snapshot?.transport !== transport),
     inbox: {
@@ -130,8 +132,14 @@ export function MailSettings({ preferences, folderRefresh }: {
                 onChange={event => edit({ ...value, showMessageSnippet: event.target.checked })} />
               {t("Show message snippets in the list")}
             </label>
-            <p>{t("Both options are on by default for all accounts in this profile.")}</p>
+            <p>{t("Automatic downloads and snippets are on by default for all accounts in this profile.")}</p>
             <p>{t("Remote images are blocked by default. HTML messages are displayed in a safe reader.")}</p>
+            <label>
+              <input type="checkbox" checked={value.autoMarkRead}
+                onChange={event => edit({ ...value, autoMarkRead: event.target.checked })} />
+              {t("Mark messages as read after 2 seconds of viewing")}
+            </label>
+            <p>{t("Off by default for all accounts. Updates the server only while online and viewing the message body in the active window.")}</p>
           </fieldset>
           <fieldset disabled={saving}>
             <legend>{t("Sync and offline")}</legend>

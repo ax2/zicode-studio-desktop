@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../../shared/i18n";
 import type { MessageRef } from "./MailAttachments";
 import type { MailManagementReceipt } from "./MailMessageActions";
@@ -22,7 +22,8 @@ export function useSearchReadChange(listener: Listener) {
   }, [target, listener]);
 }
 
-export function SearchReadAction({ message, invoke, describe, unread, blocked, onConfirmed, onUncertain }: {
+export function SearchReadAction({ message, invoke, describe, unread, blocked, onConfirmed, onUncertain, markRead, cancelAutoRead }: {
+  markRead: RefObject<((signal: AbortSignal) => void) | null>; cancelAutoRead: () => void;
   message: MessageRef; invoke: Invoke; describe: (reason: unknown) => string;
   unread: boolean; blocked: boolean; onConfirmed: (unread: boolean) => void; onUncertain: () => void;
 }) {
@@ -33,8 +34,12 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, o
   const generation = useRef(0);
   useLayoutEffect(() => () => { generation.current++; }, [blocked, unread, invoke]);
 
-  async function toggle() {
+  useImperativeHandle(markRead, () => signal => {
+    if (unread) void toggle(signal);
+  });
+  async function toggle(signal?: AbortSignal) {
     if (blocked || locked.current || !navigator.onLine) return;
+    if (!signal) cancelAutoRead();
     locked.current = true;
     setPending(true);
     setError("");
@@ -52,7 +57,7 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, o
         if (!status?.enabled) throw Error("mail_credentials_disabled");
         if (!status.configured) throw Error("mail_password_missing");
       }
-      if (generation.current !== started || !navigator.onLine) return;
+      if (generation.current !== started || signal?.aborted || !navigator.onLine) return;
       submitted = true;
       const receipt = await invoke<MailManagementReceipt | null>(gmail
         ? { kind: "modifyMessages", accountId, ids: [id], addLabels: unread ? [] : ["UNREAD"], removeLabels: unread ? ["UNREAD"] : [] }

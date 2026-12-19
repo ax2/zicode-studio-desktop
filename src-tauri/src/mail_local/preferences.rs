@@ -15,6 +15,7 @@ fn migrate(db: &Transaction<'_>) -> rusqlite::Result<()> {
             auto_download_message_body INTEGER NOT NULL CHECK(auto_download_message_body IN (0, 1)),
             page_size INTEGER NOT NULL DEFAULT 20 CHECK(page_size IN (10, 20, 30)),
             show_message_snippet INTEGER NOT NULL DEFAULT 1 CHECK(show_message_snippet IN (0, 1)),
+            auto_mark_read INTEGER NOT NULL DEFAULT 0 CHECK(auto_mark_read IN (0, 1)),
             folder_refresh_minutes INTEGER CHECK(folder_refresh_minutes IN (0, 1, 5, 15)),
             pane_preferences TEXT
         );",
@@ -48,6 +49,12 @@ fn migrate(db: &Transaction<'_>) -> rusqlite::Result<()> {
             folder_refresh_minutes INTEGER CHECK(folder_refresh_minutes IN (0, 1, 5, 15));",
         )?;
     }
+    if !columns.iter().any(|column| column == "auto_mark_read") {
+        db.execute_batch(
+            "ALTER TABLE mail_preferences ADD COLUMN
+            auto_mark_read INTEGER NOT NULL DEFAULT 0 CHECK(auto_mark_read IN (0, 1));",
+        )?;
+    }
     if !columns.iter().any(|column| column == "pane_preferences") {
         db.execute_batch("ALTER TABLE mail_preferences ADD COLUMN pane_preferences TEXT;")?;
     }
@@ -66,20 +73,22 @@ fn response(row: &Row<'_>) -> rusqlite::Result<Value> {
         "autoDownloadMessageBody": row.get::<_, bool>(0)?,
         "pageSize": row.get::<_, i64>(1)?,
         "showMessageSnippet": row.get::<_, bool>(2)?,
+        "autoMarkRead": row.get::<_, bool>(3)?,
     }))
 }
 
 pub(super) fn read(db: &mut Connection) -> Result<Value, String> {
     let tx = transaction(db).map_err(|_| "mail_storage")?;
     let value = tx.query_row(
-        "SELECT auto_download_message_body, page_size, show_message_snippet FROM mail_preferences WHERE singleton = 1",
+        "SELECT auto_download_message_body, page_size, show_message_snippet, auto_mark_read
+         FROM mail_preferences WHERE singleton = 1",
         [],
         response,
     ).optional().map_err(|_| "mail_storage")?;
     tx.commit().map_err(|_| "mail_storage")?;
     Ok(value.unwrap_or_else(|| {
         json!({
-            "autoDownloadMessageBody": true, "pageSize": 20, "showMessageSnippet": true
+            "autoDownloadMessageBody": true, "pageSize": 20, "showMessageSnippet": true, "autoMarkRead": false
         })
     }))
 }
@@ -89,6 +98,7 @@ pub(super) fn write(
     auto_download: Option<bool>,
     page_size: Option<Value>,
     show_snippet: Option<bool>,
+    auto_mark_read: Option<bool>,
 ) -> Result<Value, String> {
     let page_size = page_size
         .map(|value| {
@@ -100,14 +110,15 @@ pub(super) fn write(
         .transpose()?;
     let tx = transaction(db).map_err(|_| "mail_storage")?;
     let value = tx.query_row(
-        "INSERT INTO mail_preferences(singleton, auto_download_message_body, page_size, show_message_snippet)
-         VALUES(1, COALESCE(?1, 1), COALESCE(?2, 20), COALESCE(?3, 1))
+        "INSERT INTO mail_preferences(singleton, auto_download_message_body, page_size, show_message_snippet, auto_mark_read)
+         VALUES(1, COALESCE(?1, 1), COALESCE(?2, 20), COALESCE(?3, 1), COALESCE(?4, 0))
          ON CONFLICT(singleton) DO UPDATE SET
             auto_download_message_body = COALESCE(?1, auto_download_message_body),
             page_size = COALESCE(?2, page_size),
-            show_message_snippet = COALESCE(?3, show_message_snippet)
-         RETURNING auto_download_message_body, page_size, show_message_snippet",
-        params![auto_download, page_size, show_snippet],
+            show_message_snippet = COALESCE(?3, show_message_snippet),
+            auto_mark_read = COALESCE(?4, auto_mark_read)
+         RETURNING auto_download_message_body, page_size, show_message_snippet, auto_mark_read",
+        params![auto_download, page_size, show_snippet, auto_mark_read],
         response,
     ).map_err(|_| "mail_storage")?;
     tx.commit().map_err(|_| "mail_storage")?;
@@ -169,7 +180,7 @@ mod tests {
             read_folder_refresh(&mut db, None).unwrap(),
             json!({ "minutes": 5 })
         );
-        let original = write(&mut db, Some(false), Some(json!(30)), Some(false)).unwrap();
+        let original = write(&mut db, Some(false), Some(json!(30)), Some(false), Some(true)).unwrap();
         assert_eq!(
             read_folder_refresh(&mut db, Some(0)).unwrap(),
             json!({ "minutes": 0 })
@@ -195,7 +206,8 @@ mod tests {
             json!({ "minutes": 15 })
         );
         assert_eq!(read(&mut db).unwrap(), original);
-        let updated = write(&mut db, None, Some(json!(10)), Some(true)).unwrap();
+        let updated = write(&mut db, None, Some(json!(10)), Some(true), None).unwrap();
+        assert_eq!(updated["autoMarkRead"], true);
         assert_eq!(read(&mut db).unwrap(), updated);
         assert_eq!(
             read_folder_refresh(&mut db, None).unwrap(),

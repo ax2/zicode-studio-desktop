@@ -1,5 +1,6 @@
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
+import { useAutoRead } from "./mail-auto-read";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
@@ -70,7 +71,8 @@ export function gmailError(e: unknown): string {
     default:return t("Mail operation failed. Check the account and try again.");
   }
 }
-export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder,folderRefreshInterval,openDefaultBrowserSettings}:{
+export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder,folderRefreshInterval,openDefaultBrowserSettings}:{
+  autoMarkRead?: boolean;
   id:string;address:string;label:string;setLabel:(label:string)=>void;invoke:Invoke;onGrant:(access: GmailAccess, authorized?: boolean) => void;
   onGrantLost:(loss:GmailGrantLoss)=>void;onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;autoDownloadMessageBody?:boolean;
   pageSize?: number; showMessageSnippet?: boolean;
@@ -491,8 +493,14 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     void run("read", () => invoke<Body>({ kind: "read", accountId: id, id: m.id }),
       fresh => acceptFreshBody(m.id, fresh));
   }
+  const autoRead = useAutoRead(autoMarkRead && grant.connected && grant.modify === true && !managementSelection.ids.length, JSON.stringify([id, label]), () => {
+    if (message && body?.id === message.id && page?.items.some(item => item.id === message.id && item.unread)) {
+      manage({ kind: "read", read: true }, [message.id]);
+    }
+  });
   function select(m: Message, mode: "open" | "cache" | "download" = "open") {
     if (operation.current || (mode === "open" && body && message?.id === m.id && staleAttachments.has(m.id))) return;
+    autoRead.begin(m.unread);
     setMessage(m);setBody(null);setReplyRefresh(false);setLocalBodyFailed(false);
     const target = { accountId: id, id: m.id };
     void run("read", async isCurrent => {
@@ -533,6 +541,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
   });
   function manage(action: MailManagementAction, ids: string[]) {
     if (!grant.modify || operation.current) return;
+    autoRead.cancel();
     async function readManagedPage(kind: "list" | "cachedPage") {
       const limit = activePageSize.current;
       const next = await invoke<Page | null>({ kind, accountId: id, label, cursor: null, limit });
@@ -649,6 +658,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
     </div>}
     <fieldset className="mail-inbox-frame" disabled={Boolean(busy)}><legend>{t("Inbox")}</legend>
       <MailInboxLayout
+        onLeaveReader={autoRead.cancel}
         layout={readingLayout}
         directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="gmail" label={t("Gmail label")} directories={labels} current={label} onSelect={id => {
           onOpenFolder?.();
@@ -686,7 +696,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
         </>}
         reader={message && <article aria-label={t("Selected message")}><MailMessageHeader unread={page?.items.find(item => item.id === message.id)?.unread} details={gmailHeader(message, body)} />
              <MailMessageActions ids={[message.id]} onAction={manage} {...manageOptions} />
-            {body?<><MailBody key={`body-${body.id}`} text={body.plainText} html={body.html} inlineImages={body.inlineImages} account={id}/>
+            {body?<><MailBody key={`body-${body.id}`} observe={autoRead.observe} text={body.plainText} html={body.html} inlineImages={body.inlineImages} account={id}/>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}} messageTitle={message.subject}
                 canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
                 onReauthorize={() => onGrantLost("connection")} onStale={() => {

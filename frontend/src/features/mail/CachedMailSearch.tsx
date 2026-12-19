@@ -1,5 +1,6 @@
 import { MailReadStatus } from "./MailMessageHeader";
 import { SearchReadAction } from "./SearchReadAction";
+import { useAutoRead } from "./mail-auto-read";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { needsInlineImages } from "./mail-body-images";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -36,7 +37,8 @@ function isSameMessage(left: Hit, right: Hit): boolean {
     left.epoch === right.epoch && left.id === right.id;
 }
 
-export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false}: {
+export function CachedMailSearch({autoMarkRead = false, accounts, current, invoke, gmail, alibaba, canDownloadFromCurrent, observedReadAccess, onReadRejected, onReply, replyBlocked = false, splitPanes = false, readingLayout = "columns", active = true, autoDownloadMessageBody = false}: {
+  autoMarkRead?: boolean;
   accounts: Account[]; current: string; invoke: Invoke; gmail?: Invoke; alibaba?: Invoke;
   canDownloadFromCurrent?: boolean;
   observedReadAccess: ReadonlyMap<string, boolean>;
@@ -52,6 +54,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
   const sizing = useMailPaneStyle(readingLayout);
   const online = useSyncExternalStore(subscribeConnectionChange, () => navigator.onLine);
   const automaticRead = useRef({ enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess });
+  const markRead = useRef<((signal: AbortSignal) => void) | null>(null);
+  const autoRead = useAutoRead(active && autoMarkRead, current, signal => markRead.current?.(signal));
   automaticRead.current = { enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess };
   const [scope, setScope] = useState(current);
   const [folder, setFolder] = useState("");
@@ -339,6 +343,8 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
     if (download && (!canDownloadFrom(hit.account) || previous?.hit !== hit || !mayDownload)) return;
     if (previous?.pending && isSameMessage(previous.hit, hit)) return;
     if (action === "cache" && attachmentRefresh && previous && isSameMessage(previous.hit, hit)) return;
+    if (resultButton || action === "download") autoRead.begin(hit.unread);
+    else autoRead.cancel();
     const request = { hit, pending: true, canDownload: false };
     if (resultButton) openedResult.current = { button: resultButton, focusPending: true };
     readingRequest.current = request;
@@ -505,6 +511,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
         <button className="ui-button ui-button--sm" type="button" onClick={returnToResults}>{t("Back to search results")}</button>
         {readingAccess && selectedHit && typeof selectedHit.unread === "boolean" && reading.status === "ready" &&
           <SearchReadAction key={JSON.stringify(readingAccess.message)} message={readingAccess.message} invoke={readingAccess.invoke}
+            markRead={markRead} cancelAutoRead={autoRead.cancel}
             describe={readingAccess.error} unread={selectedHit.unread} blocked={!online || !active || searchBlocked}
             onConfirmed={unread => setPage(current => current && { ...current, items: current.items.map(hit =>
               isSameMessage(hit, selectedHit) ? { ...hit, unread } : hit) })}
@@ -532,6 +539,7 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       {reading.status === "ready" && <>
         {reading.body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}
         <MailBody key={JSON.stringify([reading.hit.provider, reading.hit.folder, reading.hit.epoch, reading.hit.id])}
+          observe={autoRead.observe}
           text={reading.body.text} html={reading.body.html} inlineImages={reading.body.inlineImages} account={reading.hit.account}/>
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
           invoke={readingAccess.invoke} message={readingAccess.message} messageTitle={reading.hit.subject}
