@@ -63,9 +63,14 @@ export function setupWindowChrome({ doc = document, invoke = globalThis.__TAURI_
   positionControls();
   draw();
   void refresh();
-  const dragSurfaces = "[data-window-drag], #page-header-actions, .browser-tabs, .browser-tabs-frame, .browser-tab-strip, .notes-editor-toolbar";
+  const dragSurfaces = "[data-window-drag], #page-header-actions, .page-header-content, .mail-workspace-actions, .browser-tabs, .browser-tabs-frame, .browser-tab-strip, .notes-editor-toolbar";
   const draggable = event => event.button === 0 && (event.target === header || event.target.matches(dragSurfaces));
-  const down = event => { if (draggable(event) && event.detail === 1) void control("drag").catch(report); };
+  const down = event => {
+    if (!draggable(event) || event.defaultPrevented) return;
+    // Do not let WebView text selection capture a native caption gesture.
+    event.preventDefault();
+    if (event.detail === 1) void control("drag").catch(report);
+  };
   const doubleClick = event => { if (draggable(event)) void act("toggleMaximize"); };
   const resize = () => {
     positionControls();
