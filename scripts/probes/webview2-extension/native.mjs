@@ -27,14 +27,14 @@ const server = Bun.serve({
     );
   },
 });
-try {
+async function run(phase) {
   const start = performance.now();
   const child = Bun.spawn(
     [
       resolve("target/debug/browser-engine-probe.exe"),
       root,
       `http://127.0.0.1:${server.port}`,
-      "extension",
+      phase,
     ],
     {
       stdout: "ignore",
@@ -43,20 +43,43 @@ try {
   );
   const timer = setTimeout(() => child.kill(), 45000);
   const code = await child.exited.finally(() => clearTimeout(timer));
-  const report = JSON.parse(await readFile(join(root, "report-extension.json"), "utf8"));
-  console.log({ root, code, elapsedMs: Math.round(performance.now() - start), report });
+  const report = JSON.parse(await readFile(join(root, `report-${phase}.json`), "utf8"));
+  const elapsedMs = Math.round(performance.now() - start);
+  console.log({ root, code, elapsedMs, report });
+  if (code !== 0 || report.status !== "passed" || report.phase !== phase)
+    throw new Error("Native extension stage failed");
+  return { ...report, code, elapsedMs };
+}
+try {
+  const first = await run("extension");
   if (
-    code !== 0 ||
-    report.status !== "passed" ||
-    report.nativeBridgesDisabled !== true ||
-    report.peerIsolated !== true ||
-    report.disabled !== true ||
-    report.removed !== true ||
-    report.storage !== "saved" ||
-    report.matched !== true ||
-    report.nonMatching !== true
+    first.nativeBridgesDisabled !== true ||
+    first.peerIsolated !== true ||
+    first.disabled !== true ||
+    first.matched !== true ||
+    first.nonMatching !== true
   )
-    throw new Error("Native extension acceptance failed");
+    throw new Error("Missing installation evidence");
+  await Bun.sleep(1500);
+  const resumed = await run("extension-resume");
+  if (
+    resumed.disabledAfterRestart !== true ||
+    resumed.removed !== true ||
+    resumed.storage !== "saved"
+  )
+    throw new Error("Missing restart evidence");
+  await Bun.sleep(1500);
+  const removed = await run("extension-removed");
+  const report = [first, resumed, removed];
+  if (
+    removed.absentAfterRestart !== true ||
+    report.some(
+      (stage) =>
+        !Number.isInteger(stage.browserPid) || stage.browserPid <= 0 || stage.id !== first.id,
+    ) ||
+    new Set(report.map((stage) => stage.browserPid)).size !== 3
+  )
+    throw new Error("Inconsistent extension or browser identity");
   // Keep the receipt, discard only the disposable profile created by this successful run.
   if (dirname(root) !== owner || (await realpath(root)) !== root)
     throw new Error("Probe root changed");

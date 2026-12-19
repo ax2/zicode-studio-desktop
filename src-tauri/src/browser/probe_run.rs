@@ -369,14 +369,14 @@ pub fn main() {
     let args: Vec<_> = std::env::args().collect();
     if args.len() != 4 {
         eprintln!(
-            "Usage: browser-engine-probe <owned-root> <numeric-loopback-origin> <first|second|extension>"
+            "Usage: browser-engine-probe <owned-root> <numeric-loopback-origin> <first|second|extension|extension-resume|extension-removed>"
         );
         std::process::exit(2);
     }
     let root = PathBuf::from(&args[1]);
     let origin = args[2].clone();
     let phase = args[3].clone();
-    if phase == "extension" {
+    if phase.starts_with("extension") {
         assert!(!std::env::vars_os().any(|(key, _)|
             key.to_string_lossy().to_ascii_uppercase().starts_with("WEBVIEW2_")
         ), "Unexpected WebView2 overrides");
@@ -399,7 +399,7 @@ pub fn main() {
         std::fs::read_to_string(root.join("owner.txt")).unwrap(),
         "browser-p0-native-acceptance"
     );
-    assert!(matches!(phase.as_str(), "first" | "second" | "extension"));
+    assert!(matches!(phase.as_str(), "first" | "second" | "extension" | "extension-resume" | "extension-removed"));
     policy::BrowserPolicy::isolated_probe(&origin).expect("Invalid isolated fixture origin");
     require(
         !policy::BrowserPolicy::public_web().permits(&origin),
@@ -423,8 +423,8 @@ pub fn main() {
             .build()?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                let result = if phase == "extension" {
-                    probe_extension::verify(&handle, &root, &origin)
+                let result = if phase.starts_with("extension") {
+                    probe_extension::verify(&handle, &root, &origin, &phase)
                 } else {
                     run(&handle, root, origin, phase)
                 };
