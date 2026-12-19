@@ -372,6 +372,40 @@ it.each(["gmail", "alibaba"] as const)("filters only known unread %s rows in the
     ["status", "credentialStatus", "cachedLabels", "cachedFolders", "cachedPage", "cachedBody"].includes(String(request.kind)))).toBe(true);
 });
 
+it.each(["gmail", "alibaba"] as const)("updates the loaded %s inbox count and filter from the search reader", async provider => {
+  setLocale("en");
+  const gmail = provider === "gmail";
+  const account = { id: "a", provider, address: "a@example.test" };
+  const row = { id: "7", uid: 7, subject: "Incoming invoice", unread: true, sender: "", from: "", snippet: "", date: "" };
+  const local = vi.fn(async (r: Record<string, unknown>) => {
+    if (r.kind === "accounts") return [account];
+    if (r.kind === "search") return { items: [{ ...row, account: "a", address: account.address, provider, epoch: gmail ? null : 8 }], more: false };
+    return [];
+  });
+  const remote = vi.fn(async (r: Record<string, unknown>) => {
+    if (r.kind === "cachedPage") return gmail ? { items: [row], nextCursor: null } : { uidValidity: 8, messages: [row], next: null };
+    if (r.kind === "cachedLabels" || r.kind === "cachedFolders") return [];
+    if (r.kind === "status") return { connected: true, read: true, modify: true };
+    if (r.kind === "credentialStatus") return { enabled: true, configured: true };
+    if (r.kind === "cachedBody") return { plainText: "Invoice text", text: "Invoice text" };
+    if (r.kind === "modifyMessages" || r.kind === "setRead") return { completed: [gmail ? "7" : 7], incomplete: [], unknown: [], error: null };
+    throw Error("Unexpected provider operation");
+  });
+  render(<Mail invoke={local as Invoke} gmailTransport={gmail ? remote as Invoke : undefined} transport={gmail ? undefined : remote as Invoke} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Unread only" }));
+  const inbox = screen.getByRole("button", { name: "Inbox", current: "page" });
+  expect(inbox.getAttribute("aria-description")).toBe("1 confirmed unread in loaded messages");
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "invoice" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  const search = within(screen.getByRole("group", { name: "Search cached inboxes" }));
+  fireEvent.click(await search.findByRole("button", { name: /Incoming invoice/ }));
+  fireEvent.click(await search.findByRole("button", { name: "Mark as read" }));
+  await screen.findByText("No known unread messages loaded.");
+  expect(inbox.getAttribute("aria-description")).toBe("0 confirmed unread in loaded messages");
+  expect(search.getByText("Invoice text")).toBeTruthy();
+  expect(remote.mock.calls.filter(([r]) => r.kind === "cachedPage")).toHaveLength(1);
+});
+
 it("keeps the sidebar outside the inbox and remembers the reading split after reopening", async () => {
   const navigation = document.createElement("aside");
   document.body.append(navigation);

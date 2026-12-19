@@ -512,6 +512,106 @@ it.each(["query", "account", "application"])("drops a pending cache refresh retr
   expect(invoke).toHaveBeenCalledTimes(3);
 });
 
+it("confirms only the selected Gmail account's read state once and keeps the cached body", async () => {
+  const invoke = vi.fn().mockResolvedValue({ items: [firstHit, secondHit].map(hit => ({ ...hit, unread: true })), more: false });
+  let confirm!: () => void;
+  const receipt = new Promise<void>(resolve => { confirm = resolve; });
+  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedBody") return { plainText: "Cached invoice" };
+    if (request.kind === "status") return { connected: true, modify: true };
+    await receipt;
+    return { completed: ["42"], incomplete: [], unknown: [], error: null };
+  });
+  beginAllAccountSearch(invoke as Invoke, gmail as Invoke);
+  fireEvent.click(await screen.findByRole("button", { name: /Second fixture/ }));
+  const mark = await screen.findByRole("button", { name: "Mark as read" });
+  expect(gmail).toHaveBeenCalledTimes(1);
+  fireEvent.click(mark);
+  fireEvent.click(mark);
+  await waitFor(() => expect(gmail).toHaveBeenLastCalledWith({
+    kind: "modifyMessages", accountId: "b", ids: ["42"], addLabels: [], removeLabels: ["UNREAD"],
+  }));
+  expect(gmail).toHaveBeenCalledTimes(3);
+  expect(screen.getAllByText("Unread")).toHaveLength(3);
+  await act(async () => confirm());
+  expect(screen.getByText("Cached invoice")).toBeTruthy();
+  expect(screen.getAllByText("Read")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: /First fixture.*Unread/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Mark as unread" }));
+  await waitFor(() => expect(screen.getAllByText("Unread")).toHaveLength(3));
+  expect(gmail).toHaveBeenLastCalledWith({
+    kind: "modifyMessages", accountId: "b", ids: ["42"], addLabels: ["UNREAD"], removeLabels: [],
+  });
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it("does not attempt Gmail management while offline and allows a fresh check after reconnect", async () => {
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    const invoke = vi.fn().mockResolvedValue({ items: [{ ...secondHit, unread: true }], more: false });
+    const gmail = vi.fn(async (request: Record<string, unknown>) => request.kind === "cachedBody"
+      ? { plainText: "Saved invoice" } : { connected: false });
+    beginAllAccountSearch(invoke as Invoke, gmail as Invoke);
+    fireEvent.click(await screen.findByRole("button", { name: /Second fixture/ }));
+    const mark = await screen.findByRole("button", { name: "Mark as read" });
+    expect(mark.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(mark);
+    expect(gmail).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    fireEvent.click(mark);
+    await screen.findByRole("alert");
+    expect(gmail).toHaveBeenLastCalledWith({ kind: "status", accountId: "b" });
+    expect(screen.getAllByText("Unread")).toHaveLength(2);
+  } finally {
+    online.mockRestore();
+  }
+});
+
+it.each(["denied", "left", "unknown"] as const)("keeps Gmail search state safe when the request is %s", async scenario => {
+  const invoke = vi.fn().mockResolvedValue({ items: [{ ...secondHit, unread: true }], more: false });
+  let resolveGrant!: () => void;
+  const grant = new Promise<void>(resolve => { resolveGrant = resolve; });
+  const gmail = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedBody") return { plainText: "Cached invoice" };
+    if (request.kind === "status") {
+      await grant;
+      return { connected: true, modify: scenario !== "denied" };
+    }
+    return { completed: [], incomplete: [], unknown: ["42"], error: null };
+  });
+  beginAllAccountSearch(invoke as Invoke, gmail as Invoke);
+  fireEvent.click(await screen.findByRole("button", { name: /Second fixture/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mark as read" }));
+  if (scenario === "left") fireEvent.click(screen.getByRole("button", { name: "Back to search results" }));
+  await act(async () => resolveGrant());
+  expect(gmail.mock.calls.filter(([request]) => request.kind === "modifyMessages")).toHaveLength(scenario === "unknown" ? 1 : 0);
+  if (scenario !== "left") expect(screen.getByRole("alert").textContent).toMatch(scenario === "unknown" ? /could not be confirmed/ : /Reconnect Gmail/);
+  expect(invoke).toHaveBeenCalledTimes(scenario === "unknown" ? 2 : 1);
+  expect(screen.getByRole("button", { name: /Second fixture.*Unread/ })).toBeTruthy();
+});
+
+it("marks only the matching Alibaba folder and UID validity unread", async () => {
+  setLocale("en");
+  const account = { id: "a", provider: "alibaba", address: firstHit.address };
+  const hit = { ...firstHit, provider: "alibaba", epoch: 71, folder: "Orders", unread: false };
+  const local = vi.fn().mockResolvedValue({ items: [hit, { ...hit, folder: "INBOX", subject: "Inbox fixture" }], more: false });
+  const remote = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "cachedFolders") return [];
+    if (request.kind === "cachedBody") return { text: "Cached order" };
+    if (request.kind === "credentialStatus") return { enabled: true, configured: true };
+    return { completed: [42], incomplete: [], unknown: [], error: null };
+  });
+  render(<CachedMailSearch observedReadAccess={observedReadAccess} accounts={[account]} current="a" invoke={local as Invoke} alibaba={remote as Invoke} />);
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "fixture" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.click(await screen.findByRole("button", { name: /First fixture/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mark as unread" }));
+  await waitFor(() => expect(screen.getAllByText("Unread")).toHaveLength(2));
+  expect(remote).toHaveBeenLastCalledWith({ kind: "setRead", accountId: "a", folder: "Orders", uidValidity: 71, uids: [42], read: false });
+  expect(screen.getByRole("button", { name: /Inbox fixture.*Read/ })).toBeTruthy();
+});
+
 it("refreshes unread state on the current search page and in its open reader", async () => {
   const invoke = vi.fn().mockResolvedValueOnce(firstPage)
     .mockResolvedValueOnce({ ...secondPage, items: [{ ...secondHit, unread: true }] })

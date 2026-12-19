@@ -1,4 +1,5 @@
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
+import { useSearchReadChange } from "./SearchReadAction";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
@@ -517,6 +518,19 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       else setBody(result.body);
     });
   }
+  function applyReadState(ids: string[], unread: boolean) {
+    const remove = label === "UNREAD" && !unread;
+    const update = (item: Message) => ids.includes(item.id) ? { ...item, unread } : item;
+    setPage(current => current && { ...current, items: remove
+      ? current.items.filter(item => !ids.includes(item.id)) : current.items.map(update) });
+    if (remove && message && ids.includes(message.id)) {
+      setMessage(null);
+      setBody(null);
+    } else setMessage(current => current && update(current));
+  }
+  useSearchReadChange((ref, unread) => {
+    if (ref.accountId === id && "id" in ref) applyReadState([ref.id], unread);
+  });
   function manage(action: MailManagementAction, ids: string[]) {
     if (!grant.modify || operation.current) return;
     async function readManagedPage(kind: "list" | "cachedPage") {
@@ -548,14 +562,7 @@ export function GmailInbox({id,address,label,setLabel,invoke,onGrant,onGrantLost
       },
       receipt => {
         if (action.kind !== "read" || !ids.every(key => receipt.completed.includes(key))) return false;
-        const remove = label === "UNREAD" && action.read;
-        const update = (item: Message) => ids.includes(item.id) ? { ...item, unread: !action.read } : item;
-        setPage(current => current && { ...current, items: remove
-          ? current.items.filter(item => !ids.includes(item.id)) : current.items.map(update) });
-        if (remove && message && ids.includes(message.id)) {
-          setMessage(null);
-          setBody(null);
-        } else setMessage(current => current && update(current));
+        applyReadState(ids, !action.read);
         managementSelection.clear();
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
         return true;

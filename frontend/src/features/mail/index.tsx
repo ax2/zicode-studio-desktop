@@ -14,6 +14,7 @@ import {CachedMailSearch} from './CachedMailSearch';
 import {MailDelivery} from "./MailDelivery";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
+import { SearchReadSync } from "./SearchReadAction";
 import { mailAccountActions, preferredAccount } from "./mail-account-lifecycle";
 import { MailAttachmentBatch } from "./MailAttachmentBatch";
 import { MailSettings, useMailPreferences } from "./MailSettings";
@@ -511,6 +512,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       </div>
     </section>}
     <div className="mail-workspace-body" hidden={view !== "mail"} ref={mailBody}>
+    <SearchReadSync>
     <div className="mail-workspace-search" ref={searchPane} hidden={inWorkspace && pane !== "search"}>
     {account&&<CachedMailSearch key={`search-${searchVersion}`} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
       observedReadAccess={observedReadAccess} onReadRejected={searchReadRejected}
@@ -544,6 +546,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       onReply={openReply} draftBusy={draftBlocked} {...preferences.inbox}/>}
     </MailAccountTree>
     </div>
+    </SearchReadSync>
     <div className="mail-workspace-drafts" hidden={inWorkspace && pane !== "drafts"}>
     {account&&draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
       <p role="alert">{t("Could not load this account’s saved drafts.")}</p>

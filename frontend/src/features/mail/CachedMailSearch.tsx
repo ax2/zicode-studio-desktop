@@ -1,4 +1,5 @@
 import { MailReadStatus } from "./MailMessageHeader";
+import { SearchReadAction } from "./SearchReadAction";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { needsInlineImages } from "./mail-body-images";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -496,10 +497,19 @@ export function CachedMailSearch({accounts, current, invoke, gmail, alibaba, can
       {page.more && <button className="ui-button" type="button" aria-disabled={searchBlocked || undefined} onClick={event => navigatePage(offset + 40, event.currentTarget)}>{t("Next")}</button>}
     </>}
   </>;
+  const selectedHit = reading && page?.items.find(hit => isSameMessage(hit, reading.hit));
   const reader = reading && <article ref={readingArticle} aria-label={t("Cached message")} aria-busy={loadingBody || replying}>
-      <MailReadStatus unread={page?.items.find(hit => isSameMessage(hit, reading.hit))?.unread} />
+      <MailReadStatus unread={selectedHit?.unread} />
       <h3 ref={readingHeading} tabIndex={-1} translate="no">{reading.hit.subject||t("No subject")}</h3>
-      <button className="ui-button" type="button" onClick={returnToResults}>{t("Back to search results")}</button>
+      <div className="ui-toolbar mail-message-actions">
+        <button className="ui-button ui-button--sm" type="button" onClick={returnToResults}>{t("Back to search results")}</button>
+        {readingAccess && selectedHit && typeof selectedHit.unread === "boolean" && reading.status === "ready" &&
+          <SearchReadAction key={JSON.stringify(readingAccess.message)} message={readingAccess.message} invoke={readingAccess.invoke}
+            describe={readingAccess.error} unread={selectedHit.unread} blocked={!online || !active || searchBlocked}
+            onConfirmed={unread => setPage(current => current && { ...current, items: current.items.map(hit =>
+              isSameMessage(hit, selectedHit) ? { ...hit, unread } : hit) })}
+            onUncertain={() => window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: selectedHit.account }))} />}
+      </div>
       <p translate="no">{reading.hit.sender} · {reading.hit.address}</p>
       {reading.status === "loading" && <p role="status">{t("Loading…")}</p>}
       {(reading.status === "failed" || reading.status === "missing") && reading.error && <p role="alert">{reading.error}</p>}

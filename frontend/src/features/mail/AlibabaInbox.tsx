@@ -1,4 +1,5 @@
 import { useMailBodyPrefetch } from "./mail-body-prefetch";
+import { useSearchReadChange } from "./SearchReadAction";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
@@ -401,6 +402,15 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       messages: current.messages.map(item => item.uid === selected.uid ? { ...item, hasAttachments: true } : item),
     } : current);
   }, [body, folder, selected]);
+  function applyReadState(uidValidity: number, uids: number[], unread: boolean) {
+    setPage(current => current && current.uidValidity === uidValidity ? {
+      ...current, messages: current.messages.map(item => uids.includes(item.uid) ? { ...item, unread } : item),
+    } : current);
+  }
+  useSearchReadChange((ref, unread) => {
+    if (ref.accountId !== id || !("uid" in ref) || (ref.folder ?? "INBOX") !== folder) return;
+    applyReadState(ref.uidValidity, [ref.uid], unread);
+  });
   function manage(action: MailManagementAction, uids: number[]) {
     if (!page || !canReadFromServer || lock.current) return;
     const target = { folder, uidValidity: page.uidValidity, uids };
@@ -437,10 +447,7 @@ export function AlibabaInbox({id,folder,setFolder,invoke,discard,onReply,onConfi
       },
       receipt => {
         if (action.kind !== "read" || !uids.every(uid => receipt.completed.includes(uid))) return false;
-        setPage(current => current && current.uidValidity === target.uidValidity ? {
-          ...current,
-          messages: current.messages.map(item => uids.includes(item.uid) ? { ...item, unread: !action.read } : item),
-        } : current);
+        applyReadState(target.uidValidity, uids, !action.read);
         managementSelection.clear();
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
         return true;
