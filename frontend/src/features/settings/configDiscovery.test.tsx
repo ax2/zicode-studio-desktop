@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { modelChannelPresets } from "../../../../contracts/model-channel-presets";
 import { t } from "../../shared/i18n";
 import { ConfigTab } from "./ConfigTab";
 import { type ConfigGatewayResult, createConfigStore } from "./configStore";
@@ -13,6 +14,16 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
   ModelRuntime: { create: vi.fn() },
   SessionManager: { inMemory: vi.fn() },
 }));
+
+function isolateConfig(root: string, broker: "" | "system") {
+  vi.resetModules();
+  vi.stubEnv("PI_CODING_AGENT_DIR", join(root, "agent"));
+  vi.stubEnv("PI_DESKTOP_DATA_DIR", root);
+  vi.stubEnv("PI_DESKTOP_INSTANCE_DIR", join(root, "instance"));
+  vi.stubEnv("PI_DESKTOP_WORKSPACE_DIR", root);
+  vi.stubEnv("PI_DESKTOP_SCENE_ID", "programming");
+  vi.stubEnv("PI_DESKTOP_CREDENTIAL_BROKER", broker);
+}
 
 it("retries a loopback catalog without losing channel name, model details, or settings", async () => {
   const root = mkdtempSync(join(tmpdir(), "studio-model-catalog-"));
@@ -36,13 +47,7 @@ it("retries a loopback catalog without losing channel name, model details, or se
     });
     const address = catalog.address();
     if (!address || typeof address === "string") throw new Error("Fixture listener missing");
-    vi.resetModules();
-    vi.stubEnv("PI_CODING_AGENT_DIR", agent);
-    vi.stubEnv("PI_DESKTOP_DATA_DIR", root);
-    vi.stubEnv("PI_DESKTOP_INSTANCE_DIR", join(root, "instance"));
-    vi.stubEnv("PI_DESKTOP_WORKSPACE_DIR", root);
-    vi.stubEnv("PI_DESKTOP_SCENE_ID", "programming");
-    vi.stubEnv("PI_DESKTOP_CREDENTIAL_BROKER", "");
+    isolateConfig(root, "");
     const baseUrl = `http://127.0.0.1:${address.port}/v1`;
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       if (url !== `${baseUrl}/models`) throw new Error("Fixture permits only its own local catalog");
@@ -149,6 +154,84 @@ it.each([
     cleanup();
   }
 });
+
+it.each(["tencent-token-plan-studio", "zhipu-studio"] as const)(
+  "rotates only the credential for %s and refuses a custom endpoint under the same ID",
+  async provider => {
+    const root = mkdtempSync(join(tmpdir(), "studio-manual-channel-"));
+    const agent = join(root, "agent");
+    const config = join(agent, "models.json");
+    const read = (name: string) => readFileSync(join(agent, name), "utf8");
+    try {
+      mkdirSync(agent);
+      isolateConfig(root, "system");
+      const fetch = vi.fn();
+      vi.stubGlobal("fetch", fetch);
+      const { handlePicotConfig } = await import("../../../../extensions/picot-config");
+      const { providerKeyReference } = await import("../../../../extensions/model-channels");
+      const models = [
+        { id: "custom/primary", name: "Custom", input: ["text"], reasoning: true, contextWindow: 32000,
+          maxTokens: 2048, cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0.3 } },
+        { id: "custom/browser", input: ["text", "image"] },
+      ];
+      const channel = { ...modelChannelPresets[provider], displayName: "Personal label", models,
+        authHeader: true, apiKey: providerKeyReference(provider) };
+      writeFileSync(config, JSON.stringify({ providers: { [provider]: channel } }));
+      const defaults = JSON.stringify({ defaultProvider: provider, defaultModel: models[0].id });
+      writeFileSync(join(agent, "settings.json"), defaults);
+      const browser = { provider, modelId: models[1].id };
+      const routing = JSON.stringify({ schemaVersion: 1, browser });
+      writeFileSync(join(agent, "module-models.json"), routing);
+      const available = () => models.map(model => ({ ...model, provider, api: channel.api, baseUrl: channel.baseUrl }));
+      const registry = {
+        getAll: available, getAvailable: available, getProviderAuthStatus: () => ({ configured: true }),
+        getProviderDisplayName: () => channel.displayName, getApiKeyForProvider: vi.fn(),
+        authStorage: { set: vi.fn() }, refresh: vi.fn(), streamSimple: vi.fn(),
+      };
+      const call = (op: string, params = {}) => handlePicotConfig(op, params, { modelRegistry: registry });
+      const invoke = vi.fn(async () => null);
+      const store = createConfigStore({ invoke, configGateway: {
+        call: (op, params) => call(op, params ?? {}) as Promise<ConfigGatewayResult>,
+      } });
+      expect(await call("set_model_visibility", { provider, modelId: models[0].id, visible: false })).toMatchObject({ ok: true });
+      await store.getState().loadChannels();
+      store.getState().openChannelPreset(provider);
+      expect(store.getState().channelEditor?.modelsText).toBe(models[0].id);
+      const apiKey = "synthetic-replacement";
+      store.getState().setChannelForm({ apiKey });
+      await store.getState().saveChannel();
+      expect(store.getState().channelEditor).toBeNull();
+      expect(registry.authStorage.set).toHaveBeenCalledExactlyOnceWith(provider, { type: "api_key", key: apiKey });
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("store_scene_credential", { sceneId: "programming", provider, secret: apiKey });
+      expect(existsSync(join(agent, "auth.json"))).toBe(false);
+      expect(JSON.parse(read("models.json")).providers[provider]).toEqual(channel);
+      expect(read("settings.json")).toBe(defaults);
+      expect(read("module-models.json")).toBe(routing);
+      expect(await call("get_module_models")).toMatchObject({ ok: true, data: { browser, effectiveBrowserModel: browser } });
+      expect(JSON.parse(read("picot-models.json")).visibility).toEqual({ [provider + "/" + models[0].id]: false });
+
+      const custom = JSON.stringify({ providers: { [provider]: { ...channel, baseUrl: "https://custom.invalid/v1" } } });
+      writeFileSync(config, custom);
+      await store.getState().loadChannels();
+      store.getState().openChannelPreset(provider);
+      expect(store.getState().channelEditor).toBeNull();
+      expect(await call("configure_provider_preset", { provider, apiKey, modelId: models[0].id,
+        expectedRevision: store.getState().channels[0].revision })).toMatchObject({
+        ok: false, error: expect.stringContaining("custom endpoint"),
+      });
+      expect(read("models.json")).toBe(custom);
+      expect(registry.authStorage.set).toHaveBeenCalledTimes(1);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(registry.getApiKeyForProvider).not.toHaveBeenCalled();
+      expect(registry.streamSimple).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it("allows replacing an existing preset key and keeps distinct retry errors without writing credentials", async () => {
   const syntheticKey = "synthetic-rejected-key";
