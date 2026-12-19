@@ -444,7 +444,15 @@ fn pull_caps_the_number_of_displayed_paths() {
 #[test]
 fn pull_marks_a_hidden_shared_path_as_incomplete() {
     let checkouts = Checkouts::new();
-    let hidden = format!("src/content/blog/{}.md", "文".repeat(172));
+    // Exceed the UI's UTF-8 path budget without exceeding a filesystem component limit.
+    // Git for Windows also counts the absolute temporary checkout prefix.
+    #[cfg(windows)]
+    for repo in [&checkouts.first, &checkouts.second] {
+        run(repo, &["config", "--local", "core.longpaths", "true"]).unwrap();
+    }
+    let component = "文".repeat(56);
+    let hidden = format!("src/content/blog/{component}/{component}/{component}.md");
+    assert!(hidden.len() > 512);
     commit_files(
         &checkouts.first,
         &[(ARTICLE, FIRST_REVISION), (&hidden, FIRST_REVISION)],
