@@ -1096,6 +1096,7 @@ it("clears combined search, source and favorites without closing an opened draft
   expect(container.textContent).toContain("No tools match the selected filters.");
   gateway.searchTools.mockResolvedValue(page);
   await click(container, "Clear filters and show all tools");
+  expect(document.activeElement).toBe(container.querySelector('input[aria-label="Search individual tools"]'));
   await act(async () => { await vi.advanceTimersByTimeAsync(201); });
   expect(gateway.searchTools).toHaveBeenLastCalledWith("programming", { query: "", offset: 0, revision: null }, expect.any(AbortSignal));
   expect(search.value).toBe("");expect(source.value).toBe("");
