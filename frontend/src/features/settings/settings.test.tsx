@@ -311,7 +311,14 @@ describe("settings React panel", () => {
       document.querySelector('[data-settings-panel="general"]')?.classList.contains("active"),
     ).toBe(true);
 
-    fireEvent.click(required('[data-settings-tab="configuration"]'));
+    const models = required('[data-settings-tab="configuration"]');
+    expect(models.textContent).toBe(t("Models"));
+    expect(required('[data-settings-panel="general"] #settings-auth-section').hasAttribute("hidden")).toBe(true);
+    const panelModels = required('[data-settings-panel="configuration"]');
+    expect(panelModels.querySelector("#toggle-auth")).toBeNull();
+    expect(panelModels.querySelector(".settings-section .provider-channel-presets")).toBeTruthy();
+    expect(panelModels.querySelector(".settings-section-title")?.textContent).toContain(t("Model channels"));
+    fireEvent.click(models);
     expect(
       document.querySelector('[data-settings-panel="configuration"]')?.classList.contains("active"),
     ).toBe(true);
@@ -319,6 +326,21 @@ describe("settings React panel", () => {
       document.querySelector('[data-settings-panel="general"]')?.classList.contains("active"),
     ).toBe(false);
     expect(store.getState().activeTab).toBe("configuration");
+  });
+
+  it("explains tool-only sessions once and restores model controls when Chat is available", () => {
+    const { store, controller } = renderApp();
+    act(() => {
+      controller.widgetsStore.getState().setTarget({ runtimeMode: "tools" });
+      store.getState().openSettings("auth");
+    });
+    const models = required<HTMLElement>('[data-settings-panel="configuration"]');
+    expect(models.textContent).toContain(t("Open or create an AI session in Chat to manage models and API keys."));
+    expect(models.querySelector("#provider-channel-add")).toBeNull();
+    expect(models.querySelector("#settings-api-keys")).toBeNull();
+    act(() => controller.widgetsStore.getState().setTarget({ runtimeMode: "ai" }));
+    expect(models.querySelector("#provider-channel-add")).toBeTruthy();
+    expect(models.querySelector("#settings-api-keys")).toBeTruthy();
   });
 
   it("keeps all vanilla sub-panel mount points and widget ids in the DOM", () => {

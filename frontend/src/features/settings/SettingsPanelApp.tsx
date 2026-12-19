@@ -119,6 +119,7 @@ export function SettingsContent({
   const activeTab = store((state) => state.activeTab);
   const open = store((state) => state.open);
   const embedded = store((state) => state.embedded);
+  const toolsOnly = controller.widgetsStore((state) => state.toolsOnly);
 
   useEffect(() => {
     // Every mount creates a fresh React-owned DOM subtree. The vanilla
@@ -166,7 +167,7 @@ export function SettingsContent({
         className={`settings-tab${activeTab === "configuration" ? " active" : ""}`}
         data-settings-panel="configuration"
       >
-        <ConfigTab store={controller.configStore} widgets={controller.widgetsStore} />
+        <ConfigTab store={controller.configStore} toolsOnly={toolsOnly} />
       </div>
       <div
         className={`settings-tab${activeTab === "remote-access" ? " active" : ""}`}
@@ -1121,6 +1122,21 @@ export function GeneralTab({
     <div className="settings-body settings-general">
       <AppearancePreferences />
       <DesktopIntegrationSettings />
+      <div className="settings-section" id="settings-auth-section" hidden>
+        <div className="settings-section-title">{t("Protection")}</div>
+        <div className="settings-row">
+          <span className="settings-label">{t("Require login")}</span>
+          <button
+            type="button"
+            className={`settings-toggle${toggles.auth ? " on" : ""}`}
+            id="toggle-auth"
+            role="switch"
+            aria-checked={Boolean(toggles.auth)}
+            aria-label={t("Require login")}
+            onClick={() => widgets.getState().toggle("auth")}
+          ></button>
+        </div>
+      </div>
       <section className="settings-section settings-general-group" aria-labelledby="settings-agent-title">
         <h2 className="settings-section-title" id="settings-agent-title">{t("Agent")}</h2>
         <div className="settings-row" id="setting-auto-compact">

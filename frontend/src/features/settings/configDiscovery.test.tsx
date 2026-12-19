@@ -7,7 +7,6 @@ import { expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
 import { ConfigTab } from "./ConfigTab";
 import { type ConfigGatewayResult, createConfigStore } from "./configStore";
-import { createSettingsWidgetsStore } from "./settingsWidgetsStore";
 
 vi.mock("@earendil-works/pi-coding-agent", () => ({
   createAgentSession: vi.fn(),
@@ -86,7 +85,7 @@ it("retries a loopback catalog without losing channel name, model details, or se
       call: (op, params) => handlePicotConfig(op, (params ?? {}) as Record<string, unknown>, ctx) as Promise<ConfigGatewayResult>,
     } });
     await store.getState().loadChannels();
-    render(<ConfigTab store={store} widgets={createSettingsWidgetsStore()} />);
+    render(<ConfigTab store={store} />);
     const discover = screen.getByRole<HTMLButtonElement>("button", { name: t("Discover models") });
     fireEvent.click(discover);
     expect((await screen.findByRole("alert")).textContent).toMatch(/代理|proxy/i);
@@ -139,7 +138,7 @@ it("allows replacing an existing preset key and keeps distinct retry errors with
   } });
   try {
     await store.getState().loadChannels();
-    render(<ConfigTab store={store} widgets={createSettingsWidgetsStore()} />);
+    render(<ConfigTab store={store} />);
     fireEvent.click(screen.getByRole("button", { name: t("Set up {provider}").replace("{provider}", "DeepSeek") }));
     const key = screen.getByLabelText<HTMLInputElement>(new RegExp(t("API key"), "i"));
     expect(key.type).toBe("password");

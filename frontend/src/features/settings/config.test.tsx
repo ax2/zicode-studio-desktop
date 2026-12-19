@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../shared/i18n";
 import { ConfigTab } from "./ConfigTab";
 import { type ConfigGatewayLike, type ConfigGatewayResult, createConfigStore } from "./configStore";
-import { createSettingsWidgetsStore } from "./settingsWidgetsStore";
 
 function makeGateway(overrides: Record<string, unknown> = {}): {
   gateway: ConfigGatewayLike;
@@ -194,7 +193,7 @@ describe("settings config store", () => {
     });
     const store = createConfigStore({ configGateway: gateway });
     await store.getState().loadApiKeys();
-    render(<ConfigTab store={store} widgets={createSettingsWidgetsStore()} />);
+    render(<ConfigTab store={store} />);
 
     const summary = document.querySelector(".api-key-row-summary")?.textContent || "";
     const counts = (summary.match(/\d+/g) || []).slice(0, 3);
@@ -362,7 +361,7 @@ describe("settings config React tab", () => {
     await store.getState().loadChannels();
     await store.getState().loadConfigEditor();
     await store.getState().loadModelsEditor();
-    render(<ConfigTab store={store} widgets={createSettingsWidgetsStore()} />);
+    render(<ConfigTab store={store} />);
     expect(screen.getByText("OpenAI")).toBeTruthy();
     expect(screen.getByText("team-proxy")).toBeTruthy();
     const presets = screen.getByRole("group", { name: t("Model channel presets") });
@@ -386,7 +385,7 @@ describe("settings provider filter", () => {
         { provider: "beta", displayName: "Beta", configured: true },
       ],
     });
-    const view = render(<ConfigTab store={store} widgets={createSettingsWidgetsStore()} />);
+    const view = render(<ConfigTab store={store} />);
     return { view, calls };
   }
 

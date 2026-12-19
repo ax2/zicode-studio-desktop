@@ -22,7 +22,7 @@ export const SETTINGS_TABS: SettingsTabDef[] = [
   { key: "updates", label: "Software updates" },
   { key: "extensions", label: "Extensions" },
   { key: "usage", label: "Usage" },
-  { key: "configuration", label: "Configuration" },
+  { key: "configuration", label: "Models" },
   { key: "remote-access", label: "Remote access" },
   { key: "chat", label: "Agent Inbox" },
 ];

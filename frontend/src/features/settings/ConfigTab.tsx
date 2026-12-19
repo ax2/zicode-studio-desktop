@@ -8,48 +8,26 @@ import type {
   ProviderChannel,
 } from "./configStore";
 import { ModelProxySettings } from "./ModelProxySettings";
-import type { SettingsWidgetsStore } from "./settingsWidgetsStore";
 
-export function ConfigTab({
-  store,
-  widgets,
-}: {
-  store: ConfigStore;
-  widgets: SettingsWidgetsStore;
-}) {
+export function ConfigTab({ store, toolsOnly = false }: { store: ConfigStore; toolsOnly?: boolean }) {
   const configEditor = store((state) => state.configEditor);
   const modelsEditor = store((state) => state.modelsEditor);
-  const authEnabled = widgets((state) => state.toggles.auth);
+  if (toolsOnly) {
+    return (
+      <div className="settings-body">
+        <section className="settings-section">
+          <h2 className="settings-section-title">{t("Model channels")}</h2>
+          <p role="status">{t("Open or create an AI session in Chat to manage models and API keys.")}</p>
+        </section>
+        <ModelProxySettings />
+      </div>
+    );
+  }
   return (
     <div className="settings-body">
       <div className="settings-section">
-        <div className="settings-section-title">{t("Authentication")}</div>
-        <p className="settings-help">
-          {t("Keys are stored in the operating system credential vault, separately from model configuration.")}
-        </p>
-        <div className="settings-api-keys" id="settings-api-keys">
-          <ApiKeysPanel store={store} />
-        </div>
-      </div>
-      <ModelProxySettings />
-      <div className="settings-section" id="settings-auth-section" style={{ display: "none" }}>
-        <div className="settings-section-title">{t("Protection")}</div>
-        <div className="settings-row">
-          <span className="settings-label">{t("Require login")}</span>
-          <button
-            type="button"
-            className={`settings-toggle${authEnabled ? " on" : ""}`}
-            id="toggle-auth"
-            role="switch"
-            aria-checked={Boolean(authEnabled)}
-            aria-label={t("Require login")}
-            onClick={() => widgets.getState().toggle("auth")}
-          ></button>
-        </div>
-      </div>
-      <div className="settings-section">
         <div className="settings-section-title settings-section-title-row">
-          <span>{t("Custom model channels")}</span>
+          <span>{t("Model channels")}</span>
           <button
             type="button"
             className="ui-button ui-button--secondary"
@@ -69,11 +47,21 @@ export function ConfigTab({
           )}
         </p>
         <ModelChannelPresets store={store} />
+        <ChannelEditorForm store={store} />
         <div className="provider-channel-list" id="provider-channel-list">
           <ProviderChannelsPanel store={store} />
         </div>
-        <ChannelEditorForm store={store} />
       </div>
+      <div className="settings-section">
+        <div className="settings-section-title">{t("Authentication")}</div>
+        <p className="settings-help">
+          {t("Keys are stored in the operating system credential vault, separately from model configuration.")}
+        </p>
+        <div className="settings-api-keys" id="settings-api-keys">
+          <ApiKeysPanel store={store} />
+        </div>
+      </div>
+      <ModelProxySettings />
       <div className="settings-section">
         <div className="settings-section-title">{t("Agent")}</div>
         <div className="settings-config-meta">
@@ -542,6 +530,7 @@ function ModelChannelPresets({ store }: { store: ConfigStore }) {
   const status = store((state) => state.channelStatus);
   const saving = store((state) => state.channelSaving);
   const open = store((state) => state.openChannelPreset);
+  const selected = store((state) => state.channelEditor?.preset);
   return (
     <fieldset className="settings-config-actions provider-channel-presets" aria-label={t("Model channel presets")}>
       {(Object.keys(modelChannelPresets) as ModelChannelPresetId[]).map((id) => (
@@ -549,6 +538,7 @@ function ModelChannelPresets({ store }: { store: ConfigStore }) {
           key={id}
           type="button"
           className="ui-button ui-button--secondary"
+          aria-expanded={selected === id}
           disabled={status !== "ready" || saving}
           onClick={() => open(id)}
         >
@@ -597,7 +587,7 @@ function ChannelEditorForm({ store }: { store: ConfigStore }) {
           <button type="button" className="ui-button ui-button--secondary" disabled={saving} onClick={close}>
             {t("Cancel")}
           </button>
-          <button type="submit" className="ui-button" disabled={saving}>
+          <button type="submit" className="ui-button ui-button--primary" disabled={saving}>
             {t(saving ? "Loading models…" : "Save and load models")}
           </button>
         </div>

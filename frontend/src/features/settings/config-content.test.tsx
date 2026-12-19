@@ -4,7 +4,6 @@ import { afterEach, expect, it } from "vitest";
 import { setLocale } from "../../shared/i18n";
 import { ConfigTab } from "./ConfigTab";
 import { createConfigStore } from "./configStore";
-import { createSettingsWidgetsStore } from "./settingsWidgetsStore";
 
 afterEach(() => { cleanup();setLocale("zh-CN"); });
 
@@ -17,7 +16,7 @@ it("preserves configured names and paths while translating surrounding model con
     configEditor: { path: "Settings", content: "{}", loading: false, saving: false, message: null },
     modelsEditor: { path: "Update", content: "{}", loading: false, saving: false, message: null },
   });
-  const view = render(<ConfigTab store={store} widgets={createSettingsWidgetsStore()} />);
+  const view = render(<ConfigTab store={store} />);
   const assertNames = () => {
     expect(view.container.querySelector(".api-key-row-info .api-key-row-name")?.textContent).toBe("Settings");
     expect(view.container.querySelector(".provider-channel-row strong")?.textContent).toBe("Settings");
