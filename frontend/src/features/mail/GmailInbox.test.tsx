@@ -494,9 +494,13 @@ it.each([false, true])("rechecks the saved Gmail grant after a read permission e
 
 it("retries a temporarily unavailable saved Gmail connection while retaining the cached reading and draft", async () => {
   let checks = 0;
+  let finishFirstRetry!: () => void;
+  const firstRetry = new Promise<void>(resolve => { finishFirstRetry = resolve; });
   const { calls } = fixture(async request => {
     if (request.kind === "status") {
-      if (++checks <= 2) throw Error("gmail_credentials_unavailable");
+      const attempt = ++checks;
+      if (attempt === 2) await firstRetry;
+      if (attempt <= 2) throw Error("gmail_credentials_unavailable");
       return { connected: true, read: true, send: false };
     }
     if (request.kind === "cachedLabels") return [{ id: "Archive", name: "Archive" }];
@@ -519,10 +523,18 @@ it("retries a temporarily unavailable saved Gmail connection while retaining the
   expect(inbox.queryByRole("button", { name: "Sign in to read Gmail" })).toBeNull();
   expect(inbox.getByRole("button", { name: "Refresh from server" }).matches(":disabled")).toBe(true);
   expect(send.matches(":disabled")).toBe(true);
+  await waitFor(() => expect(screen.queryByText("Checking local delivery status…")).toBeNull());
+  expect(calls).toHaveBeenLastCalledWith({ kind: "delivery", accountId: "one", draftId: draft.id, revision: draft.revision });
+  expect(checks).toBe(1);
   calls.mockClear();
   retry.focus();
   fireEvent.click(retry);
+  expect(retry.matches(":disabled")).toBe(true);
+  fireEvent.click(retry);
+  expect(calls.mock.calls).toEqual([[{ kind: "status", accountId: "one" }]]);
+  await act(async () => finishFirstRetry());
   await waitFor(() => expect(retry.matches(":disabled")).toBe(false));
+  expect(calls).toHaveBeenCalledTimes(1);
   expect(inbox.getByText("Could not read the saved Gmail connection.")).toBeTruthy();
   expect(inbox.getByText("Saved Gmail body")).toBeTruthy();
   expect(send.matches(":disabled")).toBe(true);
