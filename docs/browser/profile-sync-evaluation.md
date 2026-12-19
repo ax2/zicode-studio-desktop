@@ -25,6 +25,18 @@
 
 收到的书签按原有标识和相对顺序追加，现有条目保持原样。分批接收同一文件夹中的条目时，若上级文件夹的标识、名称和归属均与本机一致，则沿用本机文件夹及其位置。接收预览会标出重复条目和文件夹冲突，并禁止选择这些条目。已有且一致的上级文件夹本身无法重复选择，其中的新条目仍可选择。预览后书签库变更时，须重新审阅。自动传输、多设备同步、身份恢复和独立设备验收仍在 [#1013](https://github.com/ax2/zicode-studio-desktop/issues/1013) 跟踪。版本冲突合并和历史恢复由 [#1014](https://github.com/ax2/zicode-studio-desktop/issues/1014) 跟踪。
 
+## Windows 候选内的配对与撤权资源
+
+先按候选流程验证安装器来源和摘要，再从同一安装器解出完整运行目录。使用独立确认的 40 位提交号、同次构建的 `receipt.json` 和解包目录中的 `zicode-studio-desktop.exe` 路径运行只读检查。无需启动应用或替换模块。
+
+```powershell
+node scripts/verify-windows-candidate-frozen-source.mjs $approvedSha $receiptJson $extractedStudioExe
+```
+
+核对结果中的 `browserSync`。脚本从 EXE 旁的 `public/` 读取九个模块，对照冻结提交中的 Git 对象，分别记录源码和打包文件的 SHA-256。`exact: false` 只允许整份文件转换为 Windows CRLF 换行，其他字节变化、缺失文件和链接会使检查失败。此命令只核对指定资源和冻结输入，安装器来源与解包目录的对应关系仍由候选流程确认。
+
+安装版启动验收的 `-CheckFrontend` 另行比对同组文件与 Host 实际响应的字节和类型。双资料验收应直接使用候选自带的撤权界面，检查取消保留配对、对端离线时明确批准本机撤权、重启后仍拒绝未完成传输且已接收内容保留。两台独立设备由 [#1015](https://github.com/ax2/zicode-studio-desktop/issues/1015) 跟踪。
+
 ## 本机原型和生产门槛
 
 ```powershell
