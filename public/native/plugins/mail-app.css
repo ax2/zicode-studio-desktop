@@ -354,7 +354,9 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   .mail-local[data-mail-workspace] .mail-inbox-layout[data-reading] > .mail-inbox-reader { display: block; }
 }
 
-.mail-attachment-batch, .mail-link-review {
+dialog.mail-link-review { margin: auto; }
+dialog.mail-link-review > .mail-link-details { margin-block: var(--space-3); }
+.mail-attachment-batch, dialog.mail-link-review {
   inline-size: min(42rem, calc(100% - 2rem));
   max-block-size: calc(100% - 2rem);
   overflow: auto;
