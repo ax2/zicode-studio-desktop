@@ -2,13 +2,18 @@ name: Windows Notes baseline ownership
 
 on:
   workflow_dispatch:
+    inputs:
+      windows_2025:
+        description: Compare the same baseline on Windows Server 2025
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   ownership:
-    runs-on: windows-2022
+    runs-on: ${{ inputs.windows_2025 && 'windows-2025' || 'windows-2022' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
