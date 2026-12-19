@@ -22,6 +22,7 @@ export interface NotesAppHandle {
   setProject(project: ProjectInfo | null): void;
   openNote(notebookId: string, noteId: string): Promise<void>;
   newNote(): Promise<void>;
+  openSyncSettings(): Promise<void>;
   openAssociatedFile: NotesState["openAssociatedFile"];
   openWidgetShortcut: NotesState["openWidgetShortcut"];
   refreshTrayPinnedNotes(): Promise<void>;
@@ -73,6 +74,21 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
   const getWorkspaceId = () => options.getTarget?.()?.workspaceId;
   const refreshSyncedNotes = () => store.getState().load({ preserveSelection: true, refreshOpenNote: true });
   const stopSyncRefresh = watchNotesSyncLocalChanges(getWorkspaceId, refreshSyncedNotes);
+  // Only pulse the native scheduler. It owns consent, deadlines and deduplication.
+  let ticking = false;
+  const timer = invoke && setInterval(async () => {
+    const workspaceId = getWorkspaceId(), sceneId = store.getState().getSceneId();
+    if (!workspaceId || !sceneId || ticking) return;
+    ticking = true;
+    try {
+      const result = await invoke("notes_sync_task", { request: { kind: "tick", workspaceId, sceneId } }) as { running?: boolean };
+      if (result?.running && !destroyed && workspaceId === getWorkspaceId() && sceneId === store.getState().getSceneId()) {
+        window.dispatchEvent(new CustomEvent("notes-sync-running", { detail: { workspaceId, sceneId } }));
+      }
+    } catch {
+      // A closing workspace or a locked configuration can be retried next pulse.
+    } finally { ticking = false; }
+  }, 30_000);
   let destroyed = false;
   let unlistenSyncChanges: (() => void) | undefined;
   void options.listenToSyncChanges?.((workspaceId) => {
@@ -120,6 +136,7 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
 
   const handleKeydown = (event: KeyboardEvent) => {
     if (document.body.dataset.activePlugin !== "com.zicode.notes" || isImeComposing(event)) return;
+    if (store.getState().mode === "sync-settings") return;
     const meta = event.ctrlKey || event.metaKey;
     if (!meta) return;
     const key = event.key.toLowerCase();
@@ -220,6 +237,9 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     async refreshTrayPinnedNotes() {
       await tray?.refresh();
     },
+    openSyncSettings() {
+      return store.getState().openSyncSettings();
+    },
     newNote() {
       return store.getState().newNote();
     },
@@ -240,6 +260,7 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     },
     destroy() {
       destroyed = true;
+      if (timer !== undefined) clearInterval(timer);
       stopSyncRefresh();
       stopTray?.();
       tray?.dispose();

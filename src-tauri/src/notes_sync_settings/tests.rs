@@ -3,6 +3,7 @@ mod isolation;
 
 use super::*;
 mod resolver;
+mod schedule;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -491,4 +492,50 @@ fn windows_system_credentials_roundtrip_in_fresh_named_scope() {
         .state,
         "credentialStorageDisabled"
     );
+}
+
+pub(crate) fn save_fixture(root: &Path, workspace: &str, previous: Option<String>) -> String {
+    let secrets = MemorySecrets::default();
+    save(root, Some("fixture"), workspace, true, &secrets,
+        request(connection(), previous, Some("synthetic"), Some(&SyncKey::generate().1)))
+        .unwrap().revision.unwrap()
+}
+
+#[cfg(windows)]
+pub(crate) struct ScheduledFixture {
+    pub revision: String,
+    accounts: [String; 2],
+}
+
+#[cfg(windows)]
+impl ScheduledFixture {
+    pub fn new(root: &Path, workspace: &str, server: &crate::notes_sync::tests::Server) -> Self {
+        let profile = Some("periodic-fixture");
+        let connection = Connection {
+            endpoint: server.endpoint().into(),
+            username: "fixture-user".into(),
+            vault_id: crate::notes_sync::tests::VAULT.into(),
+        };
+        let saved = save(root, profile, workspace, true, &secrets::SystemSecrets,
+            request(connection, None, Some("fixture-password"), Some(&SyncKey::generate().1))).unwrap();
+        let revision = saved.revision.unwrap();
+        let accounts = ["password", "key"].map(|kind| account(root, profile, workspace, &revision, kind));
+        let fixture = Self { revision, accounts };
+        assert_eq!(saved.state, "configured");
+        fixture
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ScheduledFixture {
+    fn drop(&mut self) {
+        let mut clean = true;
+        for target in &self.accounts {
+            let _ = secrets::SystemSecrets.delete(target);
+            clean &= matches!(secrets::SystemSecrets.get(target), Ok(None));
+        }
+        if !std::thread::panicking() {
+            assert!(clean, "temporary credential cleanup failed");
+        }
+    }
 }

@@ -2,6 +2,19 @@ use super::*;
 use crate::notes_sync_task::{Request, Status};
 
 impl HostServer {
+    pub(crate) fn can_enable_notes_schedule(
+        &self,
+        workspace: &str,
+        scene: &str,
+        revision: &str,
+    ) -> Result<bool, String> {
+        ensure_notes_authorized(&self.state, scene, true)
+            .map_err(|_| "notes_sync_permission_denied".to_owned())?;
+        self.state
+            .notes_sync_runs
+            .completed_for(workspace, scene, revision)
+    }
+
     pub(crate) async fn notes_sync_task(
         &self,
         request: Request,
@@ -22,15 +35,61 @@ impl HostServer {
         {
             return Err("notes_sync_workspace_unavailable".into());
         }
-        match request {
+        let (workspace_id, scene_id, revision, generation) = match request {
             Request::Status { workspace_id, .. } => {
-                self.state.notes_sync_runs.status(&workspace_id)
+                return self.state.notes_sync_runs.status(&workspace_id);
             }
             Request::Cancel {
                 workspace_id,
                 run_id,
                 ..
-            } => self.state.notes_sync_runs.cancel(&workspace_id, &run_id),
+            } => return self.state.notes_sync_runs.cancel(&workspace_id, &run_id),
+            Request::Tick {
+                workspace_id,
+                scene_id,
+            } => {
+                let status = self.state.notes_sync_runs.status(&workspace_id)?;
+                if !enabled || !status.can_schedule() {
+                    return Ok(status);
+                }
+                let scope = (
+                    root.clone(),
+                    test_name.clone(),
+                    workspace_id.clone(),
+                    scene_id.clone(),
+                );
+                let policy = self
+                    .state
+                    .lifecycle
+                    .blocking(move || {
+                        crate::notes_sync_settings::schedule::status(
+                            &scope.0,
+                            scope.1.as_deref(),
+                            &scope.2,
+                            &scope.3,
+                        )
+                    })
+                    .await
+                    .map_err(|_| "notes_sync_task_unavailable")??;
+                let Some(policy) = policy
+                    .filter(|p| p.mode == crate::notes_sync_settings::schedule::Mode::Enabled)
+                else {
+                    return Ok(status);
+                };
+                if !self.state.notes_sync_timers.due(
+                    &policy.generation,
+                    policy.interval_minutes,
+                    std::time::Instant::now(),
+                )? {
+                    return Ok(status);
+                }
+                (
+                    workspace_id,
+                    scene_id,
+                    policy.revision,
+                    Some(policy.generation),
+                )
+            }
             Request::Start {
                 workspace_id,
                 scene_id,
@@ -42,32 +101,43 @@ impl HostServer {
                 if !confirmed {
                     return Err("notes_sync_confirmation_required".into());
                 }
-                let review_context = crate::notes_sync_task::ReviewContext {
-                    scene: scene_id.clone(),
-                    revision: revision.clone(),
-                };
-                let repository = super::notes_sync_repository::resolve(
-                    &self.state,
-                    super::notes_sync_repository::Context {
-                        root,
-                        test_name,
-                        workspace: workspace_id.clone(),
-                        scene: scene_id.clone(),
-                        revision,
-                        enabled,
-                    },
-                )
-                .await
-                .map_err(|_| "notes_sync_task_unavailable")??;
-                self.launch_notes_sync_with_context(
-                    &workspace_id,
-                    &scene_id,
-                    repository,
-                    Some(review_context),
-                    on_local_change,
-                )
+                (workspace_id, scene_id, revision, None)
+            }
+        };
+        ensure_notes_authorized(&self.state, &scene_id, true)
+            .map_err(|_| "notes_sync_permission_denied".to_owned())?;
+        let scheduled = generation.is_some();
+        let review_context = crate::notes_sync_task::ReviewContext {
+            scene: scene_id.clone(),
+            revision: revision.clone(),
+        };
+        let repository = super::notes_sync_repository::resolve(
+            &self.state,
+            super::notes_sync_repository::Context {
+                root,
+                test_name,
+                workspace: workspace_id.clone(),
+                scene: scene_id.clone(),
+                revision,
+                enabled,
+                generation,
+            },
+        )
+        .await
+        .map_err(|_| "notes_sync_task_unavailable")??;
+        if scheduled {
+            let status = self.state.notes_sync_runs.status(&workspace_id)?;
+            if !status.can_schedule() {
+                return Ok(status);
             }
         }
+        self.launch_notes_sync_with_context(
+            &workspace_id,
+            &scene_id,
+            repository,
+            Some(review_context),
+            on_local_change,
+        )
     }
 
     #[cfg(test)]

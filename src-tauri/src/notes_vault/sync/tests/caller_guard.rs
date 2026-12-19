@@ -32,12 +32,21 @@ async fn stale_caller_configuration_sends_no_requests_or_changes_to_saved_notes(
 
 #[tokio::test]
 async fn configuration_changed_during_network_rejects_old_apply_then_manual_retry_recovers() {
-    let server = Server::start().await;
+    // Revocation before PUT must block writes. Revocation after a successful
+    // index PUT still has to fence the local apply and preserve retry safety.
+    for after_commit in [false, true] {
+        verify_revocation(after_commit).await;
+    }
+}
+
+async fn verify_revocation(after_commit: bool) {
+    let server = Arc::new(Server::start().await);
     let (key, recovery) = SyncKey::generate();
     let current = Arc::new(AtomicBool::new(true));
     let check = current.clone();
+    let remote = server.clone();
     let repository = server.configured(key).unwrap().with_guard(move || {
-        if check.load(Ordering::SeqCst) {
+        if check.load(Ordering::SeqCst) && !(after_commit && remote.index().is_some()) {
             Ok(Box::new(()) as Box<dyn Send>)
         } else {
             Err(SyncError::ConfigurationChanged)
@@ -56,7 +65,9 @@ async fn configuration_changed_during_network_rejects_old_apply_then_manual_retr
             repository.synchronize_saved(&storage, &fixture.workspace_id, &cancel),
             async {
                 signal.notified().await;
-                current.store(false, Ordering::SeqCst);
+                if !after_commit {
+                    current.store(false, Ordering::SeqCst);
+                }
                 server.release_index_read();
             }
         )
@@ -64,10 +75,10 @@ async fn configuration_changed_during_network_rejects_old_apply_then_manual_retr
     .await
     .unwrap();
     assert_eq!(result.err(), Some(SyncError::ConfigurationChanged));
-    assert!(
-        server.index().is_some(),
-        "already approved requests may commit remotely before configuration changes are observed"
-    );
+    assert_eq!(server.index().is_some(), after_commit);
+    if !after_commit {
+        assert!(server.object_put_paths().is_empty());
+    }
     fixture.restart();
     assert_eq!(fixture.vault.capture_sync().unwrap().records, original);
     fixture.vault.storage_guard = None;
@@ -78,6 +89,7 @@ async fn configuration_changed_during_network_rejects_old_apply_then_manual_retr
         .synchronize_saved(&storage, &fixture.workspace_id, &CancellationToken::new())
         .await
         .unwrap();
+    assert!(server.index().is_some());
     fixture.restart();
     assert_eq!(fixture.vault.capture_sync().unwrap().records, original);
 }

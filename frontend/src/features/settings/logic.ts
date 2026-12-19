@@ -19,17 +19,16 @@ export interface SettingsTabDef {
 export const SETTINGS_TABS: SettingsTabDef[] = [
   { key: "general", label: "General" },
   { key: "system", label: "System information" },
-  { key: "notes-sync", label: "Notes cloud sync" },
   { key: "updates", label: "Software updates" },
   { key: "extensions", label: "Extensions" },
   { key: "usage", label: "Usage" },
   { key: "configuration", label: "Configuration" },
   { key: "remote-access", label: "Remote access" },
   { key: "chat", label: "Agent Inbox" },
-
 ];
 
-const VALID_TAB_KEYS = new Set<string>([...SETTINGS_TABS.map((tab) => tab.key), "articles"]);
+// Legacy settings URLs still route into their owning apps.
+const VALID_TAB_KEYS = new Set<string>([...SETTINGS_TABS.map((tab) => tab.key), "notes-sync", "articles"]);
 
 export function normalizeSettingsTabKey(rawTabKey: unknown): SettingsTabKey {
   const raw = typeof rawTabKey === "string" ? rawTabKey : "general";

@@ -199,3 +199,30 @@ it("does not call an unreadable saved configuration unconfigured", async () => {
   expect(view.getByRole("status").textContent).toBe("Cloud sync status is unavailable.");
   expect(view.queryByText("Cloud sync is not configured.")).toBeNull();
 });
+
+it("requires confirmation and binds pause and off to the latest grant", async () => {
+  const changes: Record<string, unknown>[] = [];
+  const invoke = vi.fn(async (command, { request }) => {
+    if (command === "notes_sync_task") return { runId: null, running: false, state: "idle", conflictCount: 0, retryAfterSeconds: null };
+    if (request.kind === "history") return [];
+    if (request.kind === "scheduleStatus") return null;
+    if (request.kind === "status") return { ...configured, syncAvailable: true };
+    if (request.kind !== "setSchedule") throw Error();
+    changes.push(request.change);
+    return { ...request.change, scene: request.sceneId, generation: String(changes.length) };
+  });
+  const view = render(<NotesSyncTab getWorkspaceId={workspace} invoke={invoke} />);
+  await view.findByText("Periodic sync is off.");
+  fireEvent.change(view.getByLabelText("Interval in minutes"), { target: { value: "60" } });
+  fireEvent.click(view.getByText("Enable periodic sync"));
+  expect(changes).toEqual([]);
+  fireEvent.click(view.getByText("Confirm periodic downloads and uploads"));
+  fireEvent.click(await view.findByText("Pause periodic sync"));
+  await view.findByText("Periodic sync is paused.");
+  fireEvent.click(view.getByText("Turn off periodic sync"));
+  await view.findByText("Periodic sync is off.");
+  expect(changes).toEqual(["enabled", "paused", "off"].map((mode, i) => ({
+    mode, revision: "revision-a", intervalMinutes: 60, expectedGeneration: i ? String(i) : null, confirmed: !i,
+  })));
+  expect(invoke.mock.calls.some(([, args]) => args.request.kind === "start")).toBe(false);
+});

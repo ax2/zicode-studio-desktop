@@ -79,7 +79,7 @@ async function stageLocalResources(configDir, debugDir, resources) {
       if (existing && !existing.isDirectory()) throw Error("Expected a resource directory: " + target);
       if (!existing) fs.mkdirSync(target, { recursive: true });
       for (const name of fs.readdirSync(source)) {
-        yield* files(path.join(source, name), path.join(target, name), path.join(prepared, name));
+        yield* files(path.join(source, name), path.join(target, name), prepared && path.join(prepared, name));
       }
       return;
     }
@@ -92,7 +92,9 @@ async function stageLocalResources(configDir, debugDir, resources) {
       if (error.code !== "ENOENT") throw error;
     });
     if (existing && !existing.isFile()) throw Error("Expected a regular resource file: " + file.target);
-    if (existing?.size !== file.size) return { file };
+    // Detach old hard links even when the bytes still match. Another worktree
+    // can overwrite Cargo's prepared files in place after this comparison.
+    if (existing?.size !== file.size || (!file.prepared && existing.nlink > 1)) return { file };
     // Keep each pair within the batch until both reads have closed, including on failure.
     const [source, target] = await Promise.allSettled([
       digest(file.source, file.size), digest(file.target, file.size),
@@ -104,7 +106,7 @@ async function stageLocalResources(configDir, debugDir, resources) {
   }
 
   async function repair({ file: { source, target, prepared, size }, expected }) {
-    const intermediate = fs.lstatSync(prepared, { throwIfNoEntry: false });
+    const intermediate = prepared && fs.lstatSync(prepared, { throwIfNoEntry: false });
     const temporary = target + "." + randomUUID() + ".tmp";
     try {
       if (intermediate?.isFile() && intermediate.size === size &&
@@ -142,7 +144,11 @@ async function stageLocalResources(configDir, debugDir, resources) {
     }
     const batch = [];
     const destinations = new Set();
-    for (const file of files(resourceSource(source, destination), target, path.join(debugDir, "build", relative))) {
+    // Generated UI and extensions belong to the runnable checkout. The large
+    // shared tool runtimes can still reuse matching prepared files.
+    const independent = ["public", "extensions"].includes(relative.split(path.sep)[0].toLowerCase());
+    const prepared = independent ? null : path.join(debugDir, "build", relative);
+    for (const file of files(resourceSource(source, destination), target, prepared)) {
       const key = process.platform === "win32" ? file.target.toLowerCase() : file.target;
       if (batch.length === comparisonBatchSize || destinations.has(key)) {
         await stageBatch(batch);

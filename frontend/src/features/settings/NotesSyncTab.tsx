@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { NotesSyncRunControl } from "./NotesSyncRunControl";
+import { NotesSyncSchedule } from "./NotesSyncSchedule";
 import { NotesSyncHistory } from "./NotesSyncHistory";
 
 type Connection = { endpoint: string; username: string; vaultId: string };
@@ -112,6 +113,7 @@ export function NotesSyncTab({ getWorkspaceId, getSceneId, invoke }: {
     }
   }
 
+  const scene = getSceneId?.() || "programming";
   return <section className="settings-section" aria-label={t("Notes cloud sync")}>
     <h2 className="settings-section-title">{t("Notes cloud sync")}</h2>
     <p className="ui-muted">{t(status?.syncAvailable ? "Saving settings never starts sync. Use Sync now to review the destination and sync saved notes." : "Saving these settings does not connect to WebDAV or upload notes. The sync task is not connected yet.")}</p>
@@ -143,5 +145,10 @@ export function NotesSyncTab({ getWorkspaceId, getSceneId, invoke }: {
       restore={revision => void action("restore", revision)} />}
     {status?.syncAvailable && <NotesSyncRunControl workspaceId={scope.current} revision={status.revision} connection={status.connection}
       ready={status.state === "configured" && !disabled && !dirty} getWorkspaceId={getWorkspaceId} getSceneId={getSceneId} onRefreshSettings={load} invoke={native} />}
+    {status?.syncAvailable && status.revision && scope.current && native && <NotesSyncSchedule
+      key={JSON.stringify([scope.current, getSceneId?.(), status.revision])}
+      workspaceId={scope.current} sceneId={getSceneId?.() || "programming"} revision={status.revision}
+      ready={status.state === "configured" && !disabled && !dirty} invoke={native}
+      current={() => scope.current === getWorkspaceId?.() && (getSceneId?.() || "programming") === scene} />}
   </section>;
 }

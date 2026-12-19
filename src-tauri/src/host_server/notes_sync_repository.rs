@@ -9,6 +9,7 @@ pub(super) struct Context {
     pub scene: String,
     pub revision: String,
     pub enabled: bool,
+    pub generation: Option<String>,
 }
 pub(super) fn resolve(
     state: &Arc<HostState>,
@@ -22,6 +23,7 @@ pub(super) fn resolve(
             &context.workspace,
             context.enabled,
             &context.revision,
+            context.generation.as_deref().map(|g| (context.scene.as_str(), g)),
         )
         .map_err(str::to_owned)?;
         Ok(repository.with_guard(move || {
@@ -43,6 +45,7 @@ pub(super) fn resolve(
                 context.test_name.as_deref(),
                 &context.workspace,
                 &context.revision,
+                context.generation.as_deref().map(|g| (context.scene.as_str(), g)),
             )
             .map_err(|_| SyncError::ConfigurationChanged)?;
             Ok(Box::new(lease) as Box<dyn Send>)

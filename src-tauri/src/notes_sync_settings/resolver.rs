@@ -21,6 +21,7 @@ pub(crate) fn lock_current_config(
     test_name: Option<&str>,
     workspace: &str,
     expected_revision: &str,
+    grant: Option<(&str, &str)>,
 ) -> Result<File> {
     let store = current_store(root, test_name, workspace)?;
     let lease = store.lock()?;
@@ -31,6 +32,7 @@ pub(crate) fn lock_current_config(
     {
         return Err("notes_sync_settings_changed");
     }
+    super::schedule::check_grant(&store, expected_revision, grant)?;
     Ok(lease)
 }
 
@@ -40,6 +42,7 @@ pub(crate) fn resolve_for_sync(
     workspace: &str,
     enabled: bool,
     expected_revision: &str,
+    grant: Option<(&str, &str)>,
 ) -> Result<SyncRepository> {
     resolve(
         root,
@@ -48,6 +51,7 @@ pub(crate) fn resolve_for_sync(
         enabled,
         expected_revision,
         &SystemSecrets,
+        grant,
     )
 }
 
@@ -58,6 +62,7 @@ pub(super) fn resolve(
     enabled: bool,
     expected_revision: &str,
     secrets: &impl Secrets,
+    grant: Option<(&str, &str)>,
 ) -> Result<SyncRepository> {
     if !enabled {
         return Err("notes_sync_credentials_disabled");
@@ -68,6 +73,7 @@ pub(super) fn resolve(
     if config.revision != expected_revision {
         return Err("notes_sync_settings_changed");
     }
+    super::schedule::check_grant(&store, expected_revision, grant)?;
     let secret = |reference: Option<&str>, kind: &str| -> Result<zeroize::Zeroizing<String>> {
         let reference = reference.ok_or("notes_sync_credentials_missing")?;
         secrets
@@ -77,12 +83,18 @@ pub(super) fn resolve(
     let password = secret(config.password_ref.as_deref(), "password")?;
     let recovery = secret(config.key_ref.as_deref(), "key")?;
     let key = SyncKey::from_recovery(&recovery).map_err(|_| "notes_sync_invalid_key")?;
-    SyncRepository::configured(
+    let repository = SyncRepository::configured(
         &config.connection.endpoint,
         config.connection.username,
         password.to_string(),
         &config.connection.vault_id,
         key,
     )
-    .map_err(|_| "notes_sync_settings_invalid")
+    .map_err(|_| "notes_sync_settings_invalid")?;
+    // The same cloud library can be selected by different local workspaces.
+    // Serialize transfers separately from the short-lived configuration lock.
+    let shared = Storage::open(root, &format!("destination-{}", repository.destination_scope()), true)?
+        .ok_or("notes_sync_settings_unavailable")?;
+    let lease = shared.lock().map_err(|code| if code == "notes_sync_settings_busy" { "notes_sync_task_busy" } else { code })?;
+    Ok(repository.with_destination_lease(lease))
 }

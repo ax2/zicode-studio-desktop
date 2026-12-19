@@ -51,7 +51,7 @@ export interface NotesSnapshot {
   tags: string[];
 }
 
-export type NotesMode = "library" | "new-notebook" | "capture" | "trash";
+export type NotesMode = "library" | "new-notebook" | "capture" | "trash" | "sync-settings";
 
 export interface TrashEntry {
   notebookId: string;

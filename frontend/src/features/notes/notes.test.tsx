@@ -3146,6 +3146,7 @@ describe("notes React components", () => {
 
   it.each([
     ["trash", ".notes-nav-button", "Trash", "trash", null],
+    ["cloud sync", ".notes-nav-button", "Notes cloud sync", "sync-settings", null],
     ["new notebook", ".notes-new-notebook", "New notebook", "new-notebook", null],
     ["new sub-notebook", '[data-notebook-id="book-2"] > summary .notes-notebook-new-sub', null, "new-notebook", "book-2"],
   ] as const)("keeps the editor visible while saving before opening %s", async (_entry, selector, label, mode, parentId) => {
@@ -4225,6 +4226,39 @@ describe("notes React components", () => {
 });
 
 describe("sync changes to open notes", () => {
+  it("pulses only the active scope, drops stale replies and stops on disposal", async () => {
+    vi.useFakeTimers();
+    let target = { workspaceId: "ws-1", sceneId: "programming" };
+    let reply!: (value: unknown) => void;
+    const invoke = vi.fn().mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }))
+      .mockRejectedValueOnce(new Error("temporary"))
+      .mockResolvedValue({ running: true });
+    const event = vi.fn();
+    window.addEventListener("notes-sync-running", event);
+    const app = setupNotesApp({ gateway: gatewayStub({}), getTarget: () => target, invoke });
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(invoke).toHaveBeenCalledWith("notes_sync_task", { request: { kind: "tick", ...target } });
+      target = { workspaceId: "ws-2", sceneId: "writing" };
+      reply({ running: true });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(event).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(invoke).toHaveBeenCalledTimes(3);
+      expect(invoke).toHaveBeenLastCalledWith("notes_sync_task", { request: { kind: "tick", ...target } });
+      expect(event).toHaveBeenCalledOnce();
+      expect(event.mock.calls[0][0].detail).toEqual(target);
+    } finally {
+      app?.destroy();
+      window.removeEventListener("notes-sync-running", event);
+      const count = invoke.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      vi.useRealTimers();
+      expect(invoke).toHaveBeenCalledTimes(count);
+    }
+  });
+
   it("refreshes a clean open editor from local storage without saving", async () => {
     let saved: Note = { ...NOTE, content: "Original local content", version: 1 };
     const save = vi.fn(async () => ({ note: saved }));

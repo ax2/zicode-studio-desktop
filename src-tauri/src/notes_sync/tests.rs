@@ -58,6 +58,10 @@ impl Server {
         });
         Self { url, state, task }
     }
+    #[cfg(windows)]
+    pub(crate) fn endpoint(&self) -> &str {
+        &self.url
+    }
     pub(crate) async fn connect(&self, key: SyncKey) -> Result<SyncRepository, SyncError> {
         SyncRepository::connect(
             &self.url,

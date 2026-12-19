@@ -52,6 +52,14 @@ impl Runs {
             }),
         }
     }
+    pub(crate) fn completed_for(&self, workspace: &str, scene: &str, revision: &str) -> Result<bool, String> {
+        let records = self.0.lock().map_err(|_| "notes_sync_task_unavailable")?;
+        let Some(record) = records.get(workspace) else { return Ok(false) };
+        let record = record.lock().map_err(|_| "notes_sync_task_unavailable")?;
+        Ok(!record.status.running && record.status.state == "synced"
+            && record.context.as_ref().is_some_and(|ctx| ctx.scene == scene && ctx.revision == revision))
+    }
+
     pub(crate) fn begin(&self, workspace: &str) -> Result<Run, String> {
         let mut records = self.0.lock().map_err(|_| "notes_sync_task_unavailable")?;
         if records.get(workspace).is_some_and(|record| {
@@ -146,7 +154,9 @@ impl Run {
                         SyncError::ConfigurationChanged => "settingsChanged",
                         SyncError::LocalChanged => "localChanged",
                         SyncError::Authentication => "authentication",
-                        SyncError::Network => "network",
+                        // Retry transient gateway failures on the next regular interval.
+                        // WebDAV 429 and 503 keep their separate persisted Retry-After.
+                        SyncError::Network | SyncError::Http(408 | 500 | 502 | 504) => "network",
                         SyncError::Busy => "busy",
                         SyncError::RemoteChanged => "remoteChanged",
                         SyncError::RemoteReset => "remoteReset",

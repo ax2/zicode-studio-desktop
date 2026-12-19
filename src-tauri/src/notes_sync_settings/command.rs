@@ -11,6 +11,10 @@ pub(crate) enum Request {
     #[serde(rename_all = "camelCase")]
     History { workspace_id: String },
     #[serde(rename_all = "camelCase")]
+    ScheduleStatus { workspace_id: String, scene_id: String },
+    #[serde(rename_all = "camelCase")]
+    SetSchedule { workspace_id: String, scene_id: String, change: super::schedule::Change },
+    #[serde(rename_all = "camelCase")]
     Restore {
         workspace_id: String,
         expected_revision: String,
@@ -33,6 +37,8 @@ pub(crate) async fn notes_sync_settings(
     crate::require_workspace_window(&window)?;
     let workspace = match &request {
         Request::Status { workspace_id }
+        | Request::ScheduleStatus { workspace_id, .. }
+        | Request::SetSchedule { workspace_id, .. }
         | Request::History { workspace_id }
         | Request::Restore { workspace_id, .. }
         | Request::Save { workspace_id, .. }
@@ -56,8 +62,25 @@ pub(crate) async fn notes_sync_settings(
     let enabled = crate::desktop_profile::system_credentials_enabled();
     let root = crate::app_paths::system_root()?;
     let test_name = crate::desktop_profile::test_profile_name().map(str::to_owned);
+    let eligible = match &request {
+        Request::SetSchedule { workspace_id, scene_id, change } if change.mode == super::schedule::Mode::Enabled => {
+            if !enabled { return Err("notes_sync_credentials_disabled".into()); }
+            window.try_state::<crate::host_server::HostServer>()
+                .ok_or("notes_sync_workspace_unavailable")?
+                .can_enable_notes_schedule(workspace_id, scene_id, &change.revision)?
+        }
+        _ => false,
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let status: Status = match request {
+            Request::ScheduleStatus { workspace_id, scene_id } => {
+                return serde_json::to_value(super::schedule::status(&root, test_name.as_deref(), &workspace_id, &scene_id)
+                    .map_err(str::to_owned)?).map_err(|_| "notes_sync_settings_unavailable".into());
+            }
+            Request::SetSchedule { workspace_id, scene_id, change } => {
+                return serde_json::to_value(super::schedule::change(&root, test_name.as_deref(), &workspace_id, &scene_id, change, eligible)
+                    .map_err(str::to_owned)?).map_err(|_| "notes_sync_settings_unavailable".into());
+            }
             Request::History { workspace_id } => {
                 let entries = super::history(&root, test_name.as_deref(), &workspace_id)
                     .map_err(str::to_owned)?;

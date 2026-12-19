@@ -1645,6 +1645,25 @@ describe("setupPluginShell", () => {
   });
 });
 
+it("restores the former Notes sync settings link into Notes after catalog hydration", async () => {
+  history.replaceState(null, "", "/app/workspaces/a?app=core.settings#/settings/notes-sync");
+  const testRegistry = registry();
+  Object.defineProperty(testRegistry, "hostBacked", { value: true });
+  let finish;
+  vi.spyOn(testRegistry, "setScene").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const notesApp = { renderContent: vi.fn(), renderNavigation: vi.fn(), openSyncSettings: vi.fn() };
+  const settingsApp = { setOpenHandler: handler => handler("notes-sync"), renderContent: vi.fn() };
+  const shell = setupPluginShell({ registry: testRegistry, notesApp, settingsApp });
+  expect(notesApp.openSyncSettings).not.toHaveBeenCalled();
+  finish();
+  await vi.waitFor(() => expect(notesApp.openSyncSettings).toHaveBeenCalledOnce());
+  expect(shell.getActivePluginId()).toBe("com.zicode.notes");
+  expect(new URL(location.href).searchParams.get("app")).toBe("com.zicode.notes");
+  expect(location.hash).toBe("");
+  expect(settingsApp.renderContent).not.toHaveBeenCalled();
+  shell.destroy();
+});
+
 it("restores the legacy Articles settings link in Blog after host hydration", async () => {
   history.replaceState(null, "", "/?app=core.settings#/settings/articles");
   const testRegistry = registry();

@@ -9,12 +9,17 @@ async fn fixture() -> (PathBuf, HostServer, String) {
         .join("../.cache/task-scratch/notes-sync-entry")
         .join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(root.join("public")).unwrap();
+    let workspace = uuid::Uuid::new_v4().to_string();
+    let host = open_host(&root, &workspace).await;
+    (root, host, workspace)
+}
+
+async fn open_host(root: &std::path::Path, workspace: &str) -> HostServer {
     let metadata = MetadataStore::open(&root.join("metadata.sqlite3")).unwrap();
     let auth = Arc::new(Mutex::new(RemoteAuth::new(Arc::new(Mutex::new(metadata)))));
-    let workspace = uuid::Uuid::new_v4().to_string();
     let system = root.join("system");
     std::fs::create_dir_all(&system).unwrap();
-    let roots = HashMap::from([(workspace.clone(), system.clone())]);
+    let roots = HashMap::from([(workspace.to_owned(), system.clone())]);
     let host = HostServer::start_with_mode(
         root.join("public"),
         NativePiManager::new(8),
@@ -29,8 +34,12 @@ async fn fixture() -> (PathBuf, HostServer, String) {
         .unwrap()
         .with_workspace_registry(host.state.data.workspace_roots(), system);
     *host.state.notes.lock().unwrap() = storage;
-    (root, host, workspace)
+    host
 }
+
+#[cfg(windows)]
+mod periodic;
+
 async fn completed(host: &HostServer, workspace: &str) -> Status {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -267,4 +276,150 @@ async fn explicit_cancel_duplicate_start_permission_and_shutdown_preserve_the_re
         weak.upgrade().is_none(),
         "sync job must not retain Host state past shutdown"
     );
+}
+
+#[tokio::test]
+async fn revoking_a_schedule_during_index_read_blocks_even_the_first_object_put() {
+    use crate::notes_sync::SyncError;
+    use crate::notes_sync_settings::{
+        self as settings,
+        schedule::{change, Change, Mode},
+    };
+    for action in ["pause", "off", "replace"] {
+        let server = Server::start().await;
+        let (root, host, workspace) = fixture().await;
+        let revision = settings::save_fixture(&root, &workspace, None);
+        let update = |mode, expected_generation| {
+            change(
+                &root,
+                Some("fixture"),
+                &workspace,
+                "programming",
+                Change {
+                    revision: revision.clone(),
+                    expected_generation,
+                    mode,
+                    interval_minutes: 15,
+                    confirmed: mode == Mode::Enabled,
+                },
+                mode == Mode::Enabled,
+            )
+            .unwrap()
+        };
+        let policy = update(Mode::Enabled, None);
+        reqwest::Client::builder().no_proxy().build().unwrap()
+            .post(format!("{}/v2/notes/notebooks", host.origin()))
+            .json(&json!({"workspaceId":workspace,"sceneId":"programming","title":"Synthetic pending book"}))
+            .send().await.unwrap().error_for_status().unwrap();
+        let observed = Arc::new(tokio::sync::Notify::new());
+        server.hold_index_read(observed.clone());
+        let (key, recovery) = SyncKey::generate();
+        let scope = (
+            root.clone(),
+            workspace.clone(),
+            revision.clone(),
+            policy.generation.clone(),
+        );
+        let repository = server.configured(key).unwrap().with_guard(move || {
+            let lease = settings::lock_current_config(
+                &scope.0,
+                Some("fixture"),
+                &scope.1,
+                &scope.2,
+                Some(("programming", &scope.3)),
+            )
+            .map_err(|_| SyncError::ConfigurationChanged)?;
+            Ok(Box::new(lease) as Box<dyn Send>)
+        });
+        host.launch_notes_sync(&workspace, "programming", repository)
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), observed.notified())
+            .await
+            .unwrap();
+        match action {
+            "replace" => {
+                settings::save_fixture(&root, &workspace, Some(revision.clone()));
+            }
+            "pause" => {
+                update(Mode::Paused, Some(policy.generation));
+            }
+            _ => {
+                update(Mode::Off, Some(policy.generation));
+            }
+        }
+        server.release_index_read();
+        let status = completed(&host, &workspace).await;
+        let calls = server.request_count();
+        let tick = host
+            .notes_sync_task(
+                Request::Tick {
+                    workspace_id: workspace.clone(),
+                    scene_id: "programming".into(),
+                },
+                root.clone(),
+                Some("fixture".into()),
+                true,
+                |_| panic!("revoked schedule applied notes"),
+            )
+            .await
+            .unwrap();
+        assert!(!tick.running);
+        assert_eq!(calls, server.request_count());
+        let puts = server.object_put_paths().len();
+        let published = server.index().is_some();
+        // An explicitly authorized retry can still drain the pending local queue.
+        host.launch_notes_sync(
+            &workspace,
+            "programming",
+            server
+                .configured(SyncKey::from_recovery(&recovery).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        let retry = completed(&host, &workspace).await;
+        dispose(root, host).await;
+        assert_eq!(status.state, "settingsChanged", "{action}");
+        assert_eq!(puts, 0, "unexpected upload after {action}");
+        assert!(!published);
+        assert_eq!(retry.state, "synced");
+        assert!(server.index().is_some());
+    }
+}
+
+#[tokio::test]
+async fn gateway_recovery_allows_next_interval_but_rate_limit_survives_a_new_repository() {
+    let server = Server::start().await;
+    let (_, recovery) = SyncKey::generate();
+    let (root, host, workspace) = fixture().await;
+    let start = || {
+        let repository = server
+            .configured(SyncKey::from_recovery(&recovery).unwrap())
+            .unwrap();
+        host.launch_notes_sync(&workspace, "programming", repository)
+            .unwrap()
+    };
+    for code in [408, 500, 502, 504] {
+        server.set_status(Some(code));
+        start();
+        let failure = completed(&host, &workspace).await;
+        assert_eq!(failure.state, "network");
+        assert!(failure.can_schedule());
+    }
+    server.set_status(None);
+    start();
+    assert_eq!(completed(&host, &workspace).await.state, "synced");
+    server.set_status(Some(429));
+    start();
+    let limited = completed(&host, &workspace).await;
+    assert_eq!(limited.state, "rateLimited");
+    assert!(!limited.can_schedule());
+    assert!(limited.retry_at_unix_seconds.is_some());
+    let before = server.request_count();
+    server.set_status(None);
+    start();
+    let retry = completed(&host, &workspace).await;
+    assert_eq!(retry.state, "rateLimited");
+    assert_eq!(retry.retry_at_unix_seconds, limited.retry_at_unix_seconds);
+    assert_eq!(server.request_count(), before);
+    dispose(root, host).await;
 }

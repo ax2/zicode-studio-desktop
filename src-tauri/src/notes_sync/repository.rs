@@ -24,6 +24,7 @@ pub struct SyncRepository {
     key: SyncKey,
     initialized: OnceCell<()>,
     current: Option<CurrentGuard>,
+    _destination_lease: Option<std::fs::File>,
 }
 
 impl SyncRepository {
@@ -43,7 +44,15 @@ impl SyncRepository {
             key,
             initialized: OnceCell::new(),
             current: None,
+            _destination_lease: None,
         })
+    }
+
+    pub(crate) fn destination_scope(&self) -> String { self.dav.scope() }
+
+    pub(crate) fn with_destination_lease(mut self, lease: std::fs::File) -> Self {
+        self._destination_lease = Some(lease);
+        self
     }
 
     #[cfg(test)]
@@ -280,6 +289,7 @@ impl SyncRepository {
                 return Err(SyncError::TooLarge);
             }
             let sealed = self.key.seal(&self.vault_id, "index", &bytes)?;
+            drop(self.lock_current()?);
             self.dav
                 .commit(sealed, resource.as_ref().map(|r| r.etag.as_str()))
                 .await?;
@@ -376,6 +386,13 @@ impl SyncRepository {
         Ok((records, bytes))
     }
 
+    // Both cached retries and freshly encrypted objects cross the same consent
+    // boundary. Never keep the settings lease across the network await.
+    async fn put_current_object(&self, path: &str, sealed: Vec<u8>) -> Result<(), SyncError> {
+        drop(self.lock_current()?);
+        self.dav.create_object(path, sealed).await
+    }
+
     async fn upload_object(
         &self,
         content_hash: &str,
@@ -396,7 +413,7 @@ impl SyncRepository {
                         return Err(SyncError::InvalidData);
                     }
                 } else {
-                    self.dav.create_object(&path, sealed).await?;
+                    self.put_current_object(&path, sealed).await?;
                 }
                 return Ok(object_hash);
             }
@@ -407,8 +424,7 @@ impl SyncRepository {
             transfer.put(content_hash, &sealed)?;
         }
         // Immutable content first. Interrupted upload cannot publish a dangling index.
-        self.dav
-            .create_object(&format!("objects/{object_hash}"), sealed)
+        self.put_current_object(&format!("objects/{object_hash}"), sealed)
             .await?;
         Ok(object_hash)
     }

@@ -60,6 +60,7 @@ impl HostServer {
                 scene: scene.to_owned(),
                 revision: revision.to_owned(),
                 enabled,
+                generation: None,
             },
         )
         .await
