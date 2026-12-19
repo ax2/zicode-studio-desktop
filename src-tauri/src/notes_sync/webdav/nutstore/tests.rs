@@ -24,6 +24,11 @@ enum Fault {
     RateLimit,
     MissingMovedResource,
     DifferentMovedResource,
+    InterruptedMove,
+    IgnoreIndexUpdate,
+    ConcurrentIndexUpdate,
+    InterruptAfterUpdate,
+    FailIndexRead,
 }
 
 #[derive(Default)]
@@ -61,6 +66,9 @@ async fn serve(
     let mut state = state.lock().unwrap();
     let current = state.files.get(path);
     match parts.method.as_str() {
+        "GET" if path == "index.zns" && state.fault == Fault::FailIndexRead => {
+            response(StatusCode::BAD_GATEWAY)
+        }
         "GET" => match current {
             Some(current) => HttpResponse::builder()
                 .header(header::ETAG, etag(current))
@@ -86,6 +94,17 @@ async fn serve(
             if expected.is_some() && !correct && state.fault != Fault::IgnoreCas {
                 return response(StatusCode::PRECONDITION_FAILED);
             }
+            if path == "index.zns" {
+                match state.fault {
+                    Fault::ConcurrentIndexUpdate => {
+                        state.files.insert(path.into(), vec![3]);
+                        return response(StatusCode::NO_CONTENT);
+                    }
+                    Fault::IgnoreIndexUpdate => return response(StatusCode::NO_CONTENT),
+                    Fault::InterruptAfterUpdate => state.fault = Fault::FailIndexRead,
+                    _ => {}
+                }
+            }
             // Like Nutstore, this fixture deliberately ignores If-None-Match on PUT.
             state.files.insert(path.to_owned(), bytes.to_vec());
             response(if exists {
@@ -105,6 +124,9 @@ async fn serve(
                 path.rsplit_once('/').map(|(parent, _)| parent),
                 destination.rsplit_once('/').map(|(parent, _)| parent)
             );
+            if state.fault == Fault::InterruptedMove {
+                return response(StatusCode::BAD_GATEWAY);
+            }
             if state.fault == Fault::PhantomConflict {
                 return response(StatusCode::CONFLICT);
             }
@@ -439,4 +461,91 @@ async fn syncs_incremental_changes_and_restores_from_an_empty_client() {
     let state = fixture.state.lock().unwrap();
     assert_eq!(state.files, after_update);
     assert_eq!(state.protected_puts.len(), 1);
+}
+
+#[tokio::test]
+async fn cleans_an_interrupted_move_before_retrying_without_overwrite() {
+    let fixture = Fixture::new(Fault::None).await;
+    let dav = fixture.client(true);
+    dav.initialize().await.unwrap();
+    fixture.state.lock().unwrap().fault = Fault::InterruptedMove;
+    assert_eq!(dav.commit(vec![1], None).await, Err(SyncError::Http(502)));
+    assert!(fixture.state.lock().unwrap().files.is_empty());
+    fixture.state.lock().unwrap().fault = Fault::None;
+    dav.commit(vec![1], None).await.unwrap();
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.files.len(), 1);
+    assert_eq!(state.files["index.zns"], [1]);
+    assert!(state.protected_puts.is_empty());
+    assert!(!state.deletes.iter().any(|name| name == "index.zns"));
+}
+
+#[tokio::test]
+async fn rejects_unconfirmed_and_superseded_conditional_index_updates() {
+    let fixture = Fixture::new(Fault::None).await;
+    let dav = fixture.client(true);
+    dav.initialize().await.unwrap();
+    dav.commit(vec![1], None).await.unwrap();
+    fixture.state.lock().unwrap().fault = Fault::IgnoreIndexUpdate;
+    let original = etag(&[1]);
+    assert_eq!(
+        dav.commit(vec![2], Some(&original)).await,
+        Err(SyncError::UnsupportedServer)
+    );
+    {
+        let mut state = fixture.state.lock().unwrap();
+        assert_eq!(state.files["index.zns"], [1]);
+        state.fault = Fault::ConcurrentIndexUpdate;
+    }
+    assert_eq!(
+        dav.commit(vec![2], Some(&original)).await,
+        Err(SyncError::RemoteChanged)
+    );
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.files["index.zns"], [3]);
+    assert_eq!(state.protected_puts.len(), 2);
+    assert!(state
+        .protected_puts
+        .iter()
+        .all(|(path, tag)| { path == "index.zns" && tag.as_deref() == Some(original.as_str()) }));
+}
+
+#[tokio::test]
+async fn retries_an_unconfirmed_incremental_sync_without_rewriting_the_index() {
+    use crate::notes_sync::{Manifest, Snapshot, SyncKey, SyncOutcome, SyncRepository};
+
+    let fixture = Fixture::new(Fault::None).await;
+    let (key, _) = SyncKey::generate();
+    let writer = SyncRepository::connect_fixture(fixture.client(true), VAULT, key)
+        .await
+        .unwrap();
+    let empty = Manifest::empty(VAULT).unwrap();
+    let mut local = Snapshot::from([("note/one".into(), b"first".to_vec())]);
+    let SyncOutcome::Synced { manifest, .. } = writer.synchronize(&empty, &local).await.unwrap()
+    else {
+        panic!("initial sync failed");
+    };
+    local.insert("note/one".into(), b"updated".to_vec());
+    fixture.state.lock().unwrap().fault = Fault::InterruptAfterUpdate;
+    assert!(matches!(
+        writer.synchronize(&manifest, &local).await,
+        Err(SyncError::Http(502))
+    ));
+    let committed = {
+        let mut state = fixture.state.lock().unwrap();
+        state.fault = Fault::None;
+        state.files.clone()
+    };
+    let SyncOutcome::Synced {
+        manifest, snapshot, ..
+    } = writer.synchronize(&manifest, &local).await.unwrap()
+    else {
+        panic!("retry failed");
+    };
+    assert_eq!(manifest.generation, 2);
+    assert_eq!(snapshot, local);
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.files, committed);
+    assert_eq!(state.protected_puts.len(), 1);
+    assert!(state.protected_puts[0].1.is_some());
 }
