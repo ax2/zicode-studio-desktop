@@ -50,9 +50,12 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
     private static extern bool CreateProcess(string app, StringBuilder args, IntPtr processAttributes, IntPtr threadAttributes,
         bool inherit, uint flags, IntPtr environment, string directory, ref Issue64Gui.SI startup, out Issue64Gui.PI process);
     [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool CreateRestrictedToken(
-        IntPtr original, uint flags, uint disabledCount, IntPtr disabled, uint deletedCount, IntPtr deleted,
-        uint restrictedCount, IntPtr restricted, out Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited);
+    private static extern bool SaferCreateLevel(uint scope, uint level, uint flags, out IntPtr handle, IntPtr reserved);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool SaferComputeTokenFromLevel(IntPtr level, IntPtr input,
+        out Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited, uint flags, IntPtr reserved);
+    [DllImport("advapi32.dll")]
+    private static extern bool SaferCloseLevel(IntPtr handle);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateProcessAsUser(Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited,
         string app, StringBuilder args, IntPtr pa, IntPtr ta, bool inherit, uint flags,
@@ -123,9 +126,12 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
             if (!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
                 return Start(executable, profile, directory, desktop, environment);
             Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited;
-            const uint flags = 0x4; // LUA_TOKEN: match a standard user, including ordinary desktop rights.
-            if (!CreateRestrictedToken(identity.Token, flags, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out limited))
-                throw new Win32Exception();
+            // SAFER_SCOPEID_USER, SAFER_LEVELID_NORMALUSER, SAFER_LEVEL_OPEN.
+            if (!SaferCreateLevel(2, 0x20000, 1, out var level, IntPtr.Zero)) throw new Win32Exception();
+            try {
+                if (!SaferComputeTokenFromLevel(level, identity.Token, out limited, 0, IntPtr.Zero))
+                    throw new Win32Exception();
+            } finally { SaferCloseLevel(level); }
             using (limited)
             using (var reduced = new System.Security.Principal.WindowsIdentity(limited.DangerousGetHandle())) {
                 if (new System.Security.Principal.WindowsPrincipal(reduced).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
