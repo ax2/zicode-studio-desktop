@@ -45,6 +45,8 @@ try {
   }
   $run = [StudioNotesCandidateProcess]::StartNotes($package.executable, $profile,
     (Split-Path $package.executable), $name, $environment)
+  $record.initialRestrictedLevel = $run.InitialRestrictedLevel
+  $record.launchLevel = $run.LaunchLevel
   $run.ObserveChildren()
   $record.runnerAdministrator = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
   $null = Wait-NotesCandidateEndpoints $run $package $desktop $profile $client $record

@@ -82,6 +82,40 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
         return StartOwned(executable, fromLogin ? "--zicode-studio-login" : "", directory, desktop, environment);
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IntegrityLabel { public IntPtr Sid; public uint Attributes; }
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr token, int type, IntPtr buffer, int size, out int returned);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool SetTokenInformation(IntPtr token, int type, ref IntegrityLabel label, int size);
+
+    private static int Integrity(IntPtr token) {
+        const int size = 128;
+        var buffer = Marshal.AllocHGlobal(size);
+        try {
+            if (!GetTokenInformation(token, 25, buffer, size, out _)) throw new Win32Exception();
+            var sid = new System.Security.Principal.SecurityIdentifier(Marshal.ReadIntPtr(buffer)).Value;
+            if (!sid.StartsWith("S-1-16-")) throw new InvalidOperationException("Expected integrity label");
+            return Int32.Parse(sid.Substring(7));
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    public int InitialRestrictedLevel { get; private set; }
+    public int LaunchLevel { get; private set; }
+
+    private static void LowerToMedium(IntPtr token) {
+        var sid = new System.Security.Principal.SecurityIdentifier("S-1-16-8192");
+        var bytes = new byte[sid.BinaryLength];
+        sid.GetBinaryForm(bytes, 0);
+        var buffer = Marshal.AllocHGlobal(bytes.Length);
+        try {
+            Marshal.Copy(bytes, 0, buffer, bytes.Length);
+            var label = new IntegrityLabel { Sid = buffer, Attributes = 0x20 };
+            if (!SetTokenInformation(token, 25, ref label, Marshal.SizeOf(typeof(IntegrityLabel)) + bytes.Length))
+                throw new Win32Exception();
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
+
     public static StudioNotesCandidateProcess StartNotes(string executable, string profile, string directory, string desktop, string[] environment) {
         // WebView2 may delegate browser startup outside the Job when the runner is elevated.
         // Only reduce the verifier's own rights. Never inherit handles or fall back to elevation.
@@ -96,7 +130,15 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
             using (var reduced = new System.Security.Principal.WindowsIdentity(limited.DangerousGetHandle())) {
                 if (new System.Security.Principal.WindowsPrincipal(reduced).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
                     throw new InvalidOperationException("Expected a non-administrator Notes verifier");
-                return StartOwned(executable, "--isolated-profile \"" + profile + "\"", directory, desktop, environment, limited);
+                var handle = limited.DangerousGetHandle();
+                var initial = Integrity(handle);
+                if (initial > 8192) LowerToMedium(handle);
+                var final = Integrity(handle);
+                if (final > 8192) throw new InvalidOperationException("Expected medium or lower integrity");
+                var run = StartOwned(executable, "--isolated-profile \"" + profile + "\"", directory, desktop, environment, limited);
+                run.InitialRestrictedLevel = initial;
+                run.LaunchLevel = final;
+                return run;
             }
         }
     }
