@@ -42,6 +42,13 @@ it("keeps the previous frontend bundles when a feature fails to compile", () => 
     expect(read("fixture.js")).toBe("previous feature");
     expect(read("retired.js")).toBe("previous retired resource");
 
+    fs.writeFileSync(feature, 'import { useImperativeHandle } from "react"; export const hook = useImperativeHandle;');
+    const missing = build();
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("useImperativeHandle");
+    expect(read("vendor.js")).toBe("previous vendor");
+    expect(read("fixture.js")).toBe("previous feature");
+
     fs.writeFileSync(feature, 'export const generation = "new feature";');
     const succeeded = build();
     expect(succeeded.status, succeeded.stderr).toBe(0);

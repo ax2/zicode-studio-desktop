@@ -77,6 +77,31 @@ async function run() {
   });
   // A failed feature build must leave the previous vendor bundle in place.
   const outputs = [...vendorOutputs, ...featureOutputs];
+  // Link the emitted modules against the same React entry as the WebView.
+  // Catch missing named exports before replacing any working runtime files.
+  const files = new Map(outputs.map(file => [file.path, file.contents]));
+  await build({
+    entryPoints: featureOutputs.map(file => file.path).filter(name => name.endsWith(".js")),
+    splitting: true,
+    outdir,
+    bundle: true,
+    format: "esm",
+    write: false,
+    plugins: [{
+      name: "check-react-exports",
+      setup(builder) {
+        builder.onResolve({ filter: /.*/ }, ({ path: specifier, kind }) => {
+          if (kind === "entry-point") return { path: specifier };
+          if (specifier === "react" || specifier.startsWith("react/") ||
+              specifier === "react-dom" || specifier.startsWith("react-dom/")) {
+            return { path: vendorOutputs[0].path };
+          }
+          return { path: specifier, external: true };
+        });
+        builder.onLoad({ filter: /.*/ }, ({ path: name }) => ({ contents: files.get(name) }));
+      },
+    }],
+  });
   mkdirSync(outdir, { recursive: true });
   for (const file of outputs) writeBuildOutput(file.path, file.contents);
   pruneReactOutputs(outdir, outputs.map((file) => file.path));
