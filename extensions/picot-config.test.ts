@@ -126,6 +126,48 @@ describe("standard model channel presets", () => {
     expect(readFileSync(settings, "utf8")).toBe(serialized);
   });
 
+  it.each([
+    ["tencent-token-plan-studio", "https://tokenhub.tencentmaas.com/plan/v3"],
+    ["zhipu-studio", "https://open.bigmodel.cn/api/paas/v4"],
+  ])("stores just the chosen ID without a network call for %s", async (provider, baseUrl) => {
+    const { root, handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const params = { provider, expectedRevision: "", apiKey: "synthetic-placeholder" };
+    for (const modelId of ["", "bad\nid", "x".repeat(257)]) {
+      expect(await handle("configure_provider_preset", { ...params, modelId }, {})).toMatchObject({ ok: false });
+    }
+    expect(await handle("configure_provider_preset", { ...params, modelId: "test/chat" }, {})).toMatchObject({ ok: true });
+    const raw = readFileSync(join(root, "scene-agent", "models.json"), "utf8");
+    expect(raw).not.toContain(params.apiKey);
+    expect(JSON.parse(raw).providers[provider]).toMatchObject({
+      baseUrl, api: "openai-completions", models: [{ id: "test/chat" }],
+    });
+    expect(await handle("list_provider_channels", {}, {})).toMatchObject({
+      data: { channels: expect.arrayContaining([expect.objectContaining({ provider, catalogSync: null })]) },
+    });
+    expect(await handle("discover_provider_models", { provider }, {})).toMatchObject({ ok: false });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["gemini-studio", "https://generativelanguage.googleapis.com/v1beta/openai"],
+    ["kimi-studio", "https://api.moonshot.cn/v1"],
+  ])("only requests the compatible catalog for %s and retries rejected keys", async (provider, baseUrl) => {
+    const { handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ data: [{ id: "test-chat" }] }));
+    vi.stubGlobal("fetch", fetch);
+    const params = { provider, expectedRevision: "", apiKey: "synthetic-placeholder" };
+    expect(await handle("configure_provider_preset", params, {})).toMatchObject({ ok: false, error: expect.stringContaining("401") });
+    expect(await handle("configure_provider_preset", params, {})).toMatchObject({ ok: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [url, init] of fetch.mock.calls) {
+      expect(url).toBe(baseUrl + "/models");
+      expect(init).toMatchObject({ method: "GET", redirect: "error" });
+    }
+  });
+
   it("validates and refreshes OpenRouter through its authenticated user catalog", async () => {
     const { root, handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
     const provider = "openrouter-studio";

@@ -8,7 +8,7 @@ import {
   safeModelHealthError,
 } from "./model-health-response";
 import { fetchOpenAIModelIds } from "./openai-model-catalog";
-import { matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId } from "../contracts/model-channel-presets";
+import { manualModelSuggestions, matchesModelChannelPreset, modelChannelPresets, type ModelChannelPresetId } from "../contracts/model-channel-presets";
 // Configuration data plane for the native ZiCode Studio Desktop Settings → Configuration tab.
 //
 // The legacy `embedded-server.ts` served these operations over its own HTTP/WS
@@ -852,6 +852,10 @@ async function refreshRegistry(registry?: CatalogRegistry): Promise<boolean> {
   }
 }
 
+function usesManualCatalog(provider: string, config: Parameters<typeof matchesModelChannelPreset>[1]): boolean {
+  return Boolean(manualModelSuggestions(provider)) && matchesModelChannelPreset(provider as ModelChannelPresetId, config);
+}
+
 function asString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -1131,7 +1135,7 @@ export async function handlePicotConfig(
           catalogSync:
             provider === QVERIS_PROVIDER_ID
               ? "qveris"
-              : ["openai-completions", "openai-responses"].includes(asString(config.api))
+              : !usesManualCatalog(provider, config) && ["openai-completions", "openai-responses"].includes(asString(config.api))
                 ? "openai"
                 : null,
           configured:
@@ -1214,7 +1218,12 @@ export async function handlePicotConfig(
         if ((current ? channelRevision(current) : "") !== expectedRevision) {
           throw new Error("Model channel changed while syncing. Refresh and try again.");
         }
-        const found = await fetchOpenAIModelIds(preset.baseUrl, apiKey, globalThis.fetch,
+        const manual = manualModelSuggestions(provider);
+        const modelId = asString(params.modelId);
+        if (manual && (!modelId || modelId.length > 256 || /[\s\p{Cc}]/u.test(modelId))) {
+          throw new Error("Enter a valid model ID for this channel.");
+        }
+        const found = manual ? [modelId] : await fetchOpenAIModelIds(preset.baseUrl, apiKey, globalThis.fetch,
           provider === "openrouter-studio" ? OPENROUTER_PRESET_CATALOG : { redirect: "error" });
         // OpenAI's general models endpoint also lists non-conversational products.
         const modelIds = provider === "openai-studio" ? found.filter((id) =>
@@ -1258,6 +1267,7 @@ export async function handlePicotConfig(
         if (!config) throw new Error("Model channel no longer exists. Refresh and try again.");
         requireEnabledModelChannel(provider);
         const api = asString(config.api);
+        if (usesManualCatalog(provider, config)) throw new Error("Add models manually for this channel.");
         if (!["openai-completions", "openai-responses"].includes(api) || provider === QVERIS_PROVIDER_ID) {
           throw new Error("Model discovery requires an OpenAI-compatible channel.");
         }

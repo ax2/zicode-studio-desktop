@@ -630,6 +630,11 @@
     gap: var(--space-2);
   }
 
+  .provider-channel-presets {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 144px), 1fr));
+  }
+
   .settings-config-actions .settings-save-status {
     width: 100%;
     margin-right: 0;

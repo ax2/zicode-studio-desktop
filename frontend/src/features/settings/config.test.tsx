@@ -362,10 +362,12 @@ describe("settings config React tab", () => {
     await store.getState().loadConfigEditor();
     await store.getState().loadModelsEditor();
     render(<ConfigTab store={store} />);
-    expect(screen.getByText("OpenAI")).toBeTruthy();
+    expect(screen.getAllByText("OpenAI")).toHaveLength(2);
     expect(screen.getByText("team-proxy")).toBeTruthy();
     const presets = screen.getByRole("group", { name: t("Model channel presets") });
-    expect(within(presets).getAllByRole("button")).toHaveLength(3);
+    expect(within(presets).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "OpenAI", "DeepSeek", "腾讯云 Token Plan", "Google Gemini", "OpenRouter", "Kimi", "智谱",
+    ]);
     expect(document.getElementById("inline-config-textarea")).toBeTruthy();
     expect(document.getElementById("inline-models-textarea")).toBeTruthy();
     expect(document.querySelector(".api-model-row")?.getAttribute("data-model-id")).toBe("gpt-5.2");
