@@ -68,6 +68,23 @@ it("starts collapsed and restores notebook expansion and custom order in a new s
   const { store: collapsed } = await fixture();
   expect(collapsed.getState().expandedNotebookIds.size).toBe(0);
 });
+it("keeps the branch stable until notebook actions are explicitly toggled", async () => {
+  const { store } = await fixture();
+  const view = render(<NotesNav store={store} />);
+  const trigger = view.getAllByRole("button", { name: t("Notebook actions") })[0];
+  const group = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  if (!group) throw new Error("Missing action group");
+  fireEvent.click(trigger);
+  fireEvent.mouseLeave(trigger);
+  expect(group.dataset.expanded).toBe("true");
+  expect(store.getState().expandedNotebookIds.size).toBe(0);
+  const rect = vi.spyOn(trigger, "getClientRects").mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+  fireEvent.keyDown(group.querySelector("button") ?? group, { key: "Escape" });
+  rect.mockRestore();
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(group.hasAttribute("data-expanded")).toBe(false);
+});
 it("reorders the notebook tree through its drop handler without changing hierarchy", async () => {
   const { store } = await fixture();
   const view = render(<NotesNav store={store} />);
