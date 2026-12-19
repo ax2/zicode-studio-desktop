@@ -15,6 +15,7 @@ export default {
   "This commit contains no GitHub Actions workflows.": "此提交没有 GitHub Actions 工作流。",
   "Choose the site's deployment workflow. Confirm the branch and deployment on GitHub.": "选择站点的部署工作流，在 GitHub 核对分支并确认发布。",
   "View GitHub runs for this commit": "查看此提交的 GitHub 检查结果",
+  "Local changes are not included in this commit. Review and push them before deploying updates.": "此提交不包含本地改动。要发布这些改动，请先审核并推送。",
   "Verify pushed commit": "核对已推送的提交",
   "Publish with GitHub Actions": "通过 GitHub Actions 发布",
   "Push the reviewed commit, then check GitHub again.": "请先推送已审核的提交，再核对 GitHub。",
