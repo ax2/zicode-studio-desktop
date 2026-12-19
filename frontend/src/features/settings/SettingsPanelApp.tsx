@@ -14,7 +14,7 @@ import {
   loadCustomTemplates,
   saveCustomTemplates,
 } from "../chat/chatTemplates";
-import { ArticlesConfigTab } from "./ArticlesConfigTab";
+
 import { DesktopIntegrationSettings } from "./DesktopIntegrationSettings";
 import { type BackupStore, formatBackupSize, hasRestorableBackupMetadata } from "./backupStore";
 import { ConfigTab } from "./ConfigTab";
@@ -180,14 +180,7 @@ export function SettingsContent({
         className={`settings-tab${activeTab === "chat" ? " active" : ""}`}
         data-settings-panel="chat"
       />
-      <div
-        className={`settings-tab${activeTab === "articles" ? " active" : ""}`}
-        data-settings-panel="articles"
-      >
-        {activeTab === "articles" ? (
-          <ArticlesConfigTab getSceneId={controller.getSceneId ?? (() => "")} />
-        ) : null}
-      </div>
+
     </section>
   );
 }

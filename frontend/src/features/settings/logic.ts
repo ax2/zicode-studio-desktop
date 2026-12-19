@@ -25,11 +25,10 @@ export const SETTINGS_TABS: SettingsTabDef[] = [
   { key: "configuration", label: "Configuration" },
   { key: "remote-access", label: "Remote access" },
   { key: "chat", label: "Agent Inbox" },
-  { key: "articles", label: "Article Publishing" },
 ];
 
-// Keep the original link routable while the settings navigation lists only current tabs.
-const VALID_TAB_KEYS = new Set<string>([...SETTINGS_TABS.map((tab) => tab.key), "notes-sync"]);
+// Legacy settings URLs still route into their owning apps.
+const VALID_TAB_KEYS = new Set<string>([...SETTINGS_TABS.map((tab) => tab.key), "notes-sync", "articles"]);
 
 export function normalizeSettingsTabKey(rawTabKey: unknown): SettingsTabKey {
   const raw = typeof rawTabKey === "string" ? rawTabKey : "general";

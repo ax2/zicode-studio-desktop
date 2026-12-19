@@ -315,3 +315,38 @@
   border: 0;
   background: white;
 }
+
+.blog-publishing,
+.blog-publishing .articles-config,
+.blog-publishing .settings-field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.blog-publishing .articles-config {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+}
+.blog-publishing .articles-config > :is(h2, p) {
+  flex-basis: 100%;
+}
+.blog-publishing .articles-config > section {
+  flex: 1 1 100%;
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.blog-publishing .settings-row {
+  display: flex;
+  align-items: center;
+}
+.blog-publishing .ui-select {
+  max-width: 100%;
+}
+@container blog-workspace (min-width: 760px) {
+  .blog-publishing .articles-config > section {
+    flex-basis: 48%;
+    align-self: stretch;
+  }
+}

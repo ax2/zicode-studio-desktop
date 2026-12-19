@@ -1,3 +1,4 @@
+import { ArticlesConfigTab } from "./ArticlesConfigTab";
 import { ScheduledSync } from "./ScheduledSync";
 import { GitHubRelease } from "./GitHubRelease";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -117,7 +118,21 @@ function ArticleStatusIcons({
   </span>;
 }
 
-export function Blog({ invoke }: { invoke: Invoke }) {
+export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; sceneId?: string }) {
+  const [librarySettings, setLibrarySettings] = useState(() => location.hash === "#/blog/publishing/library");
+  const [publishing, setPublishing] = useState(() => location.hash === "#/blog/publishing/library");
+  function updatePublishingRoute(library: boolean) {
+    if (library || location.hash === "#/blog/publishing/library") {
+      const url = new URL(location.href);
+      url.hash = library ? "/blog/publishing/library" : "";
+      history.replaceState(history.state, "", url);
+    }
+  }
+  useEffect(() => {
+    const open = () => { setLibrarySettings(true); setPublishing(true); };
+    window.addEventListener("zicode:blog-publishing", open);
+    return () => window.removeEventListener("zicode:blog-publishing", open);
+  }, []);
   const [site, setSite] = useState<Site | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [preview, setPreview] = useState(false);
@@ -363,6 +378,8 @@ export function Blog({ invoke }: { invoke: Invoke }) {
           onClick={() => navigate(async () => {
             const next = await invoke<Site>({ action: "choose" });
             if (next.root !== root) {
+              setLibrarySettings(false);
+              updatePublishingRoute(false);
               editPosition.current = null;
               setPreview(false);
               setEdit(null);
@@ -407,7 +424,27 @@ export function Blog({ invoke }: { invoke: Invoke }) {
             invoke={invoke}
           />
         )}
+        <button type="button" className="ui-button" aria-expanded={publishing} onClick={() => {
+          setPublishing(!publishing);
+          updatePublishingRoute(!publishing && librarySettings);
+        }}>{t("Publishing settings")}</button>
       </header>
+      {publishing && (site || librarySettings) && <section className="ui-card blog-publishing" aria-label={t("Publishing settings")}>
+        {root ? <label className="settings-field">
+          {t("Publishing profile")}
+          <select className="ui-select" value={librarySettings ? "library" : "site"}
+            onChange={event => {
+              const library = event.target.value === "library";
+              setLibrarySettings(library);
+              updatePublishingRoute(library);
+            }}>
+            <option value="site">{root}</option>
+            <option value="library">{t("Articles library")}</option>
+          </select>
+        </label> : <p>{t("Articles library")}</p>}
+        <ArticlesConfigTab key={JSON.stringify([sceneId, root, librarySettings])}
+          sceneId={sceneId} siteRoot={librarySettings ? "" : root} />
+      </section>}
       <details className="blog-site-details blog-directory-help" open={!root || undefined}>
         <summary>{t("Which folder should I choose?")}</summary>
         <div id={directoryHelpId}>
@@ -707,7 +744,7 @@ export function Blog({ invoke }: { invoke: Invoke }) {
   );
 }
 
-export function setupBlogApp(invoke: Invoke) {
+export function setupBlogApp(invoke: Invoke, getSceneId: () => string = () => "programming") {
   let root: Root | null = null;
   let mount: HTMLElement | null = null;
   return {
@@ -718,7 +755,7 @@ export function setupBlogApp(invoke: Invoke) {
         root = createRoot(mount);
       }
       if (mount.parentNode !== el) el.append(mount);
-      root?.render(<Blog invoke={invoke} />);
+      root?.render(<Blog invoke={invoke} sceneId={getSceneId()} />);
     },
     handlesCommand(id: string) {
       return id === "blog.open";
@@ -726,7 +763,7 @@ export function setupBlogApp(invoke: Invoke) {
     executeCommand() {},
     deactivate() {},
     async refresh() {},
-    async setTarget() {},
+    async setTarget() { root?.render(<Blog invoke={invoke} sceneId={getSceneId()} />); },
     destroy() {
       root?.unmount();
       root = null;

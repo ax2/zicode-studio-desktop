@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "../../i18n.js";
 import { BuiltinPluginRegistry } from "./plugin-registry.js";
+import { setupLazyBuiltinContent } from "./lazy-builtin-content.js";
+import { setupSettingsPanel } from "../../../frontend/src/features/settings/index.ts";
 import { setupPluginShell } from "./plugin-shell.js";
 import { setupPluginViewHost } from "./plugin-view-host.js";
 import { setupBrowserApp } from "../browser/browser-app.js";
@@ -1660,6 +1662,54 @@ it("restores the former Notes sync settings link into Notes after catalog hydrat
   expect(location.hash).toBe("");
   expect(settingsApp.renderContent).not.toHaveBeenCalled();
   shell.destroy();
+});
+
+it("restores the legacy Articles settings link in Blog after host hydration", async () => {
+  history.replaceState(null, "", "/?app=core.settings#/settings/articles");
+  const testRegistry = registry();
+  Object.defineProperty(testRegistry, "hostBacked", { value: true });
+  let hydrate;
+  vi.spyOn(testRegistry, "setScene").mockImplementation(() => new Promise(resolve => { hydrate = resolve; }));
+  const invoke = vi.fn(async () => ({ root: "C:/fixture", framework: "astro", paths: [], changedPaths: [], pendingPush: false }));
+  const fetcher = vi.fn(async url => url === "/health" ? new Response("{}") : new Response(JSON.stringify({
+    blog: { host: new URL(url).searchParams.get("siteRoot") || "library.invalid", username: "author", remoteDir: "/blog", passwordSet: true },
+    wechat: { appId: "", siteUrl: "", author: "", openComment: false },
+  })));
+  vi.stubGlobal("fetch", fetcher);
+  const settingsApp = setupSettingsPanel();
+  const blog = setupLazyBuiltinContent({
+    commandId: "blog.open",
+    load: () => import("../../../frontend/src/features/blog/index.tsx"),
+    setup: ({ setupBlogApp }) => setupBlogApp(invoke, () => "writing"),
+  });
+  const shell = setupPluginShell({
+    registry: testRegistry, settingsApp,
+    builtinApps: { "com.zicode.blog": blog },
+  });
+  try {
+    hydrate();
+    await vi.waitFor(() => expect(shell.getActivePluginId()).toBe("com.zicode.blog"));
+    expect(location.hash).toBe("#/blog/publishing/library");
+    expect(new URL(location.href).searchParams.get("app")).toBe("com.zicode.blog");
+    const host = () => document.querySelector(".blog-publishing input[value='library.invalid']");
+    await vi.waitFor(() => expect(host()).toBeTruthy(), { timeout: 5000 });
+    const profile = document.querySelector(".blog-publishing select");
+    profile.value = "site";
+    profile.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector(".blog-publishing input[value='C:/fixture']")).toBeTruthy());
+    expect(location.hash).toBe("");
+    settingsApp.openSettings("articles");
+    await vi.waitFor(() => expect(host()).toBeTruthy());
+    const requests = fetcher.mock.calls.filter(([url]) => url !== "/health");
+    expect(requests.every(([url, init]) => !init?.method && new URL(url).pathname === "/v2/articles/config")).toBe(true);
+    expect(requests.map(([url]) => new URL(url).searchParams.get("siteRoot"))).toContain("C:/fixture");
+    expect(invoke.mock.calls.every(([request]) => request.action === "list")).toBe(true);
+    expect(invoke).toHaveBeenCalled();
+  } finally {
+    shell.destroy();
+    blog.destroy();
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each(["#/settings", "#/settings/configuration", "#/settings/unknown"]) (

@@ -1,7 +1,6 @@
 //! Article publishing configuration: WeChat Official Account and the blog
-//! server (Astro static site) credentials. The config is global (not
-//! workspace- or scene-scoped) and lives under the system root so a single
-//! publishing destination is shared across all scenes.
+//! server (Astro static site) credentials. Legacy Articles uses the global
+//! profile. Explicit Blog requests use the selected canonical site identity.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -75,6 +74,90 @@ pub struct BlogServerConfig {
     /// the first successful connection.
     #[serde(default)]
     pub host_key_fingerprint: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmedBlogTarget {
+    host: String,
+    username: String,
+    remote_dir: String,
+}
+
+pub struct PublishingProfile {
+    root: PathBuf,
+    legacy: Option<(PathBuf, PathBuf)>,
+}
+
+impl PublishingProfile {
+    pub fn resolve(system_root: &Path, requested: Option<&str>) -> Result<Self, String> {
+        let Some(requested) = requested.filter(|value| !value.is_empty()) else {
+            return Ok(Self {
+                root: system_root.to_owned(),
+                legacy: None,
+            });
+        };
+        let selected = crate::blog_workspace::selected_publishing_site(requested)?;
+        Ok(Self::for_site(system_root, &selected))
+    }
+
+    fn for_site(system_root: &Path, site: &Path) -> Self {
+        use sha2::{Digest, Sha256};
+        let key = Sha256::digest(site.as_os_str().as_encoded_bytes());
+        Self {
+            root: system_root
+                .join("articles")
+                .join("sites")
+                .join(format!("{key:x}")),
+            legacy: Some((system_root.to_owned(), site.to_owned())),
+        }
+    }
+
+    pub fn load(&self) -> Result<ArticlePublishingConfig, String> {
+        if let Some((legacy_root, site)) = &self.legacy {
+            if !config_path(&self.root)
+                .try_exists()
+                .map_err(|e| e.to_string())?
+            {
+                let previous = load(legacy_root)?;
+                if previous
+                    .blog
+                    .source_dir
+                    .as_deref()
+                    .and_then(|dir| {
+                        PathBuf::from(crate::articles::translate_source_dir(dir))
+                            .canonicalize()
+                            .ok()
+                    })
+                    .as_deref()
+                    == Some(site.as_path())
+                {
+                    return Ok(previous);
+                }
+            }
+        }
+        load(&self.root)
+    }
+
+    pub fn confirms(
+        &self,
+        config: &BlogServerConfig,
+        target: Option<&ConfirmedBlogTarget>,
+    ) -> bool {
+        match target {
+            None => self.legacy.is_none(),
+            Some(target) => {
+                self.legacy.is_some()
+                    && target.host == config.host
+                    && target.username == config.username
+                    && target.remote_dir == config.remote_dir
+            }
+        }
+    }
+
+    pub fn save(&self, value: &ArticlePublishingConfig) -> Result<(), String> {
+        save(&self.root, value)
+    }
 }
 
 pub fn config_path(system_root: &Path) -> PathBuf {
@@ -171,6 +254,64 @@ mod tests {
         assert!(redacted["wechat"].get("appSecret").is_none());
         assert!(redacted["blog"].get("password").is_none());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn site_settings_isolate_targets_and_inherit_only_a_matching_legacy_source() {
+        let root = tmp_root();
+        let a = root.join("a");
+        let b = root.join("b");
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let a = a.canonicalize().unwrap();
+        let b = b.canonicalize().unwrap();
+        let mut legacy = ArticlePublishingConfig::default();
+        legacy.blog.password = "synthetic".into();
+        save(&root, &legacy).unwrap();
+        let first = PublishingProfile::for_site(&root, &a);
+        let second = PublishingProfile::for_site(&root, &b);
+        assert!(first.load().unwrap().blog.password.is_empty());
+        legacy.blog.source_dir = Some(a.to_string_lossy().into_owned());
+        save(&root, &legacy).unwrap();
+        assert_eq!(first.load().unwrap(), legacy);
+        assert!(second.load().unwrap().blog.password.is_empty());
+        let mut custom = first.load().unwrap();
+        custom.blog.remote_dir = "/first".into();
+        first.save(&custom).unwrap();
+        let target = ConfirmedBlogTarget {
+            host: custom.blog.host.clone(),
+            username: custom.blog.username.clone(),
+            remote_dir: custom.blog.remote_dir.clone(),
+        };
+        assert!(first.confirms(&custom.blog, Some(&target)));
+        for changed in [
+            BlogServerConfig {
+                host: "changed.invalid".into(),
+                ..custom.blog.clone()
+            },
+            BlogServerConfig {
+                username: "changed".into(),
+                ..custom.blog.clone()
+            },
+            BlogServerConfig {
+                remote_dir: "/changed".into(),
+                ..custom.blog.clone()
+            },
+        ] {
+            assert!(!first.confirms(&changed, Some(&target)));
+        }
+        assert!(!first.confirms(&custom.blog, None));
+        assert!(!second.confirms(&second.load().unwrap().blog, Some(&target)));
+        let library = PublishingProfile::resolve(&root, None).unwrap();
+        assert!(library.confirms(&legacy.blog, None));
+        assert!(!library.confirms(&custom.blog, Some(&target)));
+        assert_eq!(
+            PublishingProfile::for_site(&root, &a).load().unwrap(),
+            custom
+        );
+        assert!(second.load().unwrap().blog.remote_dir.is_empty());
+        assert_eq!(load(&root).unwrap(), legacy);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

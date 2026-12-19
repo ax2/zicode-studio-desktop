@@ -1121,3 +1121,63 @@ it("restores a stale copy for recovery without replacing the current file versio
   expect((second.getByLabelText("Markdown text") as HTMLTextAreaElement).value).toBe("My unsaved copy");
   expect(invoke.mock.calls.find(([request]) => request.action === "save")?.[0].expected).toBe(original);
 });
+
+it("opens the legacy publishing profile and switches sites without publishing or losing an article draft", async () => {
+  setLocale("en");
+  const makeSite = (root: string): Site => ({ root, framework: "astro", paths: [], homepagePicks: false, changedPaths: [], pendingPush: false });
+  const invoke = vi.fn(async request => makeSite(request.action === "choose" ? "C:/second" : "C:/first")) as Invoke;
+  const config = (host: string) => ({
+    wechat: { appId: "", appSecretSet: true, siteUrl: "", author: "", thumbImagePath: null, openComment: false, fansCanComment: false },
+    blog: { host, username: "", passwordSet: true, remoteDir: "", sourceDir: null },
+  });
+  const fetcher = vi.fn(async (input: string) => new Response(JSON.stringify(config(new URL(input).searchParams.get("siteRoot") || "library"))));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const view = render(<Blog invoke={invoke} sceneId="writing" />);
+    fireEvent.click(await view.findByRole("button", { name: "New article" }));
+    const body = await view.findByLabelText("Markdown text") as HTMLTextAreaElement;
+    fireEvent.change(body, { target: { value: "unsaved" } });
+    fireEvent.click(view.getByRole("button", { name: "Publishing settings" }));
+    await view.findByDisplayValue("C:/first");
+    expect(body.value).toBe("unsaved");
+    act(() => window.dispatchEvent(new Event("zicode:blog-publishing")));
+    await view.findByDisplayValue("library");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      fireEvent.click(view.getByRole("button", { name: "Choose blog folder" }));
+      await view.findByDisplayValue("C:/second");
+    } finally { confirm.mockRestore(); }
+    expect(fetcher.mock.calls.map(([url]) => new URL(url).searchParams.get("siteRoot"))).toEqual(["C:/first", "", "C:/second"]);
+    expect(fetcher.mock.calls.every(([url]) => new URL(url).searchParams.get("sceneId") === "writing")).toBe(true);
+    expect(vi.mocked(invoke).mock.calls.map(([r]) => r.action)).toEqual(["list", "choose"]);
+  } finally { vi.unstubAllGlobals(); }
+});it("confirms a saved site's library upload separately and sends only the reviewed target", async () => {
+  setLocale("en");
+  const site: Site = { root: "C:/fixture", framework: "astro", paths: [], homepagePicks: false, changedPaths: [], pendingPush: false };
+  const blog = { host: "fixture.invalid", username: "editor", remoteDir: "/posts" };
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify(init?.method === "POST"
+    ? { uploaded: 3 }
+    : { wechat: { appId: "", author: "", siteUrl: "", openComment: false }, blog: { ...blog, passwordSet: true } })));
+  vi.stubGlobal("fetch", fetcher);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    const view = render(<Blog invoke={vi.fn(async () => site) as Invoke} sceneId="writing" />);
+    fireEvent.click(await view.findByRole("button", { name: "Publishing settings" }));
+    await view.findByDisplayValue("fixture.invalid");
+    const upload = view.getByRole("button", { name: "Upload Articles library to this server" }) as HTMLButtonElement;
+    fireEvent.click(upload);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("editor@fixture.invalid"));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    confirm.mockReturnValue(true);
+    fireEvent.click(upload);
+    await view.findByText("Published 3 files to blog");
+    const [url, options] = fetcher.mock.calls[1];
+    expect(new URL(url).pathname).toBe("/v2/articles/blog/publish");
+    expect(JSON.parse(String(options?.body))).toEqual({ sceneId: "writing", siteRoot: site.root, confirmedTarget: blog });
+    fireEvent.change(view.getByDisplayValue("fixture.invalid"), { target: { value: "changed.invalid" } });
+    expect(upload.disabled).toBe(true);
+  } finally {
+    confirm.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
