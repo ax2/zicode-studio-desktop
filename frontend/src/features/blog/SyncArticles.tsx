@@ -49,7 +49,8 @@ export function SyncArticles({
     setReview(await invoke<Review>({ action: "preview", site: root, paths: owners }));
   }
   async function push() {
-    if (!approved || (!site.pendingPush && !review?.reviewId)) return;
+    const confirmationId = site.pendingPush ? site.pendingReview?.reviewId : review?.reviewId;
+    if (!approved || !confirmationId) return;
     setApproved(false);
     try {
       await refresh(
@@ -59,7 +60,7 @@ export function SyncArticles({
           owners: site.pendingPush ? [] : owners,
           paths: site.pendingPush ? [] : (review?.paths ?? []),
           deletions: site.pendingPush ? [] : deletions,
-          ...(site.pendingPush ? {} : { confirmationId: review?.reviewId }),
+          confirmationId,
         }),
       );
       onPushed();
@@ -85,15 +86,23 @@ export function SyncArticles({
     </label>
   );
   if (site.pendingPush) {
+    const retry = site.pendingReview;
     return (
       <section className="ui-panel blog-sync-recovery" aria-label={t("Sync articles to GitHub")}>
         <strong>{t("Local commit saved · waiting to push")}</strong>
         <p>{t("Retry sends the existing commit.")}</p>
-        {authorization}
+        {retry?.reviewId && retry.repository ? (
+          <>
+            <p translate="no"><bdi>{retry.repository}</bdi> · <bdi>{retry.branch}</bdi> · {retry.commit.slice(0, 12)}</p>
+            {authorization}
+          </>
+        ) : (
+          <p>{t("Refresh the blog directory and select changes again.")}</p>
+        )}
         <button
           type="button"
           className="ui-button ui-button--secondary"
-          disabled={disabled || !approved}
+          disabled={disabled || !approved || !retry?.reviewId || !retry.repository}
           onClick={() => void run(push)}
         >
           {t("Retry push")}

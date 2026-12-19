@@ -964,12 +964,50 @@ it.each([
   }
 });
 
+const pendingReview = {
+  reviewId: "retry-review", repository: "example/fixture", branch: "main", commit: "0123456789abcdef",
+};
+
+it("keeps retry unavailable when a pending commit has no review", async () => {
+  setLocale("en");
+  const site: Site = { root: "C:/fixture/first", paths: ["a.md"], framework: "astro", homepagePicks: false,
+    changedPaths: [], pendingPush: true, gitAvailable: true };
+  const invoke = vi.fn(async () => site) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  const retry = await view.findByRole("button", { name: "Retry push" });
+  expect(retry.hasAttribute("disabled")).toBe(true);
+  expect(view.queryByRole("checkbox", { name: "I approve this push and any deployment it triggers." })).toBeNull();
+  expect(view.getByText("Refresh the blog directory and select changes again.")).toBeTruthy();
+});
+
+it("requires new approval after the retry destination changes", async () => {
+  setLocale("en");
+  let site: Site = { root: "C:/fixture/first", paths: ["a.md"], framework: "astro", homepagePicks: false,
+    changedPaths: [], pendingPush: true, pendingReview, gitAvailable: true };
+  const invoke = vi.fn(async request => {
+    if (request.action === "list") return site;
+    if (request.action === "push") {
+      expect(request.confirmationId).toBe("retry-review");
+      site = { ...site, pendingReview: { ...pendingReview, repository: "example/other", reviewId: "changed" } };
+      throw new Error("blog_git_refresh");
+    }
+    throw new Error(`Unexpected action ${request.action}`);
+  }) as Invoke;
+  const view = render(<Blog invoke={invoke} />);
+  const approval = { name: "I approve this push and any deployment it triggers." };
+  fireEvent.click(await view.findByRole("checkbox", approval));
+  fireEvent.click(view.getByRole("button", { name: "Retry push" }));
+  expect(await view.findByText("example/other")).toBeTruthy();
+  expect((view.getByRole("checkbox", approval) as HTMLInputElement).checked).toBe(false);
+  expect(view.getByRole("button", { name: "Retry push" }).hasAttribute("disabled")).toBe(true);
+});
+
 it("shows a pending push outside the disclosure on failure, reopening, and returning to the same site", async () => {
   setLocale("en");
   const first: Site = { root: "C:/fixture/first", paths: ["a.md"], framework: "astro", homepagePicks: false,
     changedPaths: ["a.md"], pendingPush: false, gitAvailable: true };
   const other: Site = { ...first, root: "C:/fixture/other", paths: ["b.md"], changedPaths: [] };
-  const pending = { ...first, changedPaths: [], pendingPush: true };
+  const pending = { ...first, changedPaths: [], pendingPush: true, pendingReview };
   let current = first;
   let pushes = 0;
   const invoke = vi.fn(async request => {
@@ -999,6 +1037,7 @@ it("shows a pending push outside the disclosure on failure, reopening, and retur
   expect(await firstView.findByText("GitHub did not confirm the push. Check the connection and retry.")).toBeTruthy();
   expect(firstView.getByRole("region", { name: "Sync articles to GitHub" }).closest("details")).toBeNull();
   expect(firstView.getByText("Local commit saved · waiting to push")).toBeTruthy();
+  expect(firstView.getByText("example/fixture").parentElement?.textContent).toBe("example/fixture · main · 0123456789ab");
   firstView.unmount();
 
   const reopened = render(<Blog invoke={invoke} />);
@@ -1013,7 +1052,7 @@ it("shows a pending push outside the disclosure on failure, reopening, and retur
   expect(reopened.queryByText("Local commit saved · waiting to push")).toBeNull();
   expect(vi.mocked(invoke).mock.calls.map(([request]) => request).filter(request => request.action === "push")).toEqual([
     { action: "push", site: first.root, confirmationId: "sync-review", owners: ["a.md"], paths: ["a.md"], deletions: [] },
-    { action: "push", site: first.root, owners: [], paths: [], deletions: [] },
+    { action: "push", site: first.root, confirmationId: "retry-review", owners: [], paths: [], deletions: [] },
   ]);
   expect(vi.mocked(invoke).mock.calls.every(([{ action }]) => !/publish|deploy/i.test(action))).toBe(true);
 });
@@ -1025,7 +1064,7 @@ it.each([
 ])("keeps local editing available after %s", async (code, description) => {
   setLocale("en");
   const site: Site = { root: "C:/fixture/first", paths: ["a.md"], framework: "astro", homepagePicks: false,
-    changedPaths: [], pendingPush: true, gitAvailable: true };
+    changedPaths: [], pendingPush: true, pendingReview, gitAvailable: true };
   const invoke = vi.fn(async request => {
     if (request.action === "list") return site;
     if (request.action === "push") throw new Error(code);

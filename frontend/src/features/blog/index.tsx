@@ -35,6 +35,7 @@ export type Site = {
   homepagePicks: boolean;
   changedPaths: string[];
   pendingPush: boolean;
+  pendingReview?: { reviewId: string; repository: string | null; branch: string; commit: string } | null;
   gitAvailable?: boolean;
 };
 type ArticleSummary = {
@@ -604,7 +605,7 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
                   />
                 )}
                 <SyncArticles
-                  key={JSON.stringify([root, revision, edit?.path])}
+                  key={JSON.stringify([root, revision, edit?.path, site.pendingReview?.reviewId])}
                   site={site}
                   activeArticle={edit?.original != null ? edit.path : null}
                   disabled={busy || dirty}
