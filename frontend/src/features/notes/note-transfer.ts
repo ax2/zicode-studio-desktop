@@ -36,16 +36,16 @@ export function createNoteTransfers({
   chooseFolder(): Promise<File[]>;
   downloadFile(name: string, content: string, type: string): void;
 }) {
-  async function run(action: (scope: NotesOperationScope) => Promise<void>) {
+  async function run(action: (scope: NotesOperationScope) => Promise<void>, target: "error" | "restoreError" = "error") {
     const scope = capture();
     if (!scope.isCurrent() || (get().transferBusy || get().editorLocked)) return;
-    set({ transferBusy: true, error: null });
+    set({ transferBusy: true, [target]: null });
     try {
       await action(scope);
     } catch (error) {
       if (scope.isCurrent())
         set({
-          error:
+          [target]:
             error instanceof SyntaxError
               ? new Error(t("Notes backup is not valid JSON"))
               : localize(error),
@@ -200,8 +200,8 @@ export function createNoteTransfers({
     selectFolderImport: () => run(selectFolder),
     commitExternalImport: (targetNotebookId?: string, strategy?: "skip") => run((scope) => commitExternal(scope, targetNotebookId, strategy)),
     cancelExternalImport: () => set({ externalImport: null }),
-    importBackup: () => run((scope) => importBackup(false, scope)),
-    importAllBackup: () => run((scope) => importBackup(true, scope)),
+    importBackup: () => run((scope) => importBackup(false, scope), "restoreError"),
+    importAllBackup: () => run((scope) => importBackup(true, scope), "restoreError"),
     exportBackup: () => run((scope) => exportBackup(false, scope)),
     exportAllBackup: () => run((scope) => exportBackup(true, scope)),
     importMarkdown: () =>

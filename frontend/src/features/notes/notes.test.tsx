@@ -2381,7 +2381,8 @@ describe("notes store", () => {
     expect(confirmRestore).not.toHaveBeenCalled();
     expect(gateway.importBackup).not.toHaveBeenCalled();
     expect(gateway.importAllBackup).not.toHaveBeenCalled();
-    expect(store.getState().error?.message).toBe(t("Select a supported ZiCode Notes backup with at least one notebook."));
+    expect(store.getState().error).toBeNull();
+    expect(store.getState().restoreError?.message).toBe(t("Select a supported ZiCode Notes backup with at least one notebook."));
     expect(store.getState().transferBusy).toBe(false);
   });
 
@@ -2454,7 +2455,14 @@ describe("notes store", () => {
     await store.getState().load();
     await store.getState().importBackup();
     expect(importBackup).not.toHaveBeenCalled();
-    expect(store.getState().error?.message).toContain("JSON");
+    expect(store.getState().restoreError?.message).toContain("JSON");
+    const view = render(<NotesNav store={store} />);
+    fireEvent.click(view.getByText(t("Data management")));
+    const summary = view.getByText(t("Backup and restore"));
+    fireEvent.click(summary);
+    const group = within(summary.closest("details")!);
+    expect(group.getByRole("alert").textContent).toContain("JSON");
+    expect(store.getState().error).toBeNull();
   });
 
   it("imports the selected JEX only after confirmation and clears a cancelled preview", async () => {
