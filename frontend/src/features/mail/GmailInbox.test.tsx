@@ -241,6 +241,50 @@ it.each([false, true])("rechecks Gmail read access after attachment permission d
   expect(calls.mock.calls.filter(([request]) => request.kind === "downloadAttachment")).toHaveLength(1);
   expect(calls.mock.calls.filter(([request]) => request.kind === "status")).toHaveLength(2);
 });
+it.each(["account", "message"] as const)("isolates the next attachment preview after changing %s", async change => {
+  const next = { ...entry, id: "other", subject: "Neighbor fixture" };
+  let rejectOld!: (reason: Error) => void;
+  const pending = new Promise((_resolve, reject) => { rejectOld = reject; });
+  const { calls } = fixture(async request => {
+    if (request.kind === "status") return { connected: true, read: true };
+    if (request.kind === "cachedLabels") return [];
+    if (request.kind === "cachedPage") return { items: [entry, next], nextCursor: null };
+    if (request.kind === "cachedBody") return {
+      ...(request.id === entry.id ? entry : next), plainText: "Body",
+      attachments: [{ id: 0, name: "report.txt", size: 10, selection: String(request.accountId) + request.id }],
+    };
+    if (request.kind === "cancelAttachmentPreview") return {};
+    if (request.kind === "downloadAttachment" && request.preview) {
+      return request.accountId === "one" && request.id === entry.id ? pending : { kind: "text", text: "Current content" };
+    }
+    throw Error("Unexpected Gmail request");
+  }, [account("one"), account("two")]);
+  const preview = () => screen.findByRole("button", { name: "Preview attachment report.txt" });
+  fireEvent.click(await screen.findByRole("button", { name: /Inbox fixture/ }));
+  fireEvent.click(await preview());
+  await screen.findByText("Loading attachment preview…");
+  const old = calls.mock.calls.find(([r]) => r.kind === "downloadAttachment")?.[0];
+  if (change === "account") {
+    fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: "two" } });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Mail account" })).toHaveProperty("value", "two"));
+    await screen.findByText("Gmail is connected for reading.");
+    fireEvent.click(await screen.findByRole("button", { name: /Inbox fixture/ }));
+  } else {
+    fireEvent.click(screen.getByRole("button", { name: /Neighbor fixture/ }));
+  }
+  expect(calls).toHaveBeenCalledWith({ kind: "cancelAttachmentPreview", accountId: "one", requestId: old?.requestId });
+  const origin = await preview();
+  fireEvent.click(origin);
+  await screen.findByText("Current content");
+  const close = screen.getByRole("button", { name: "Close preview" });
+  calls.mockClear();
+  await act(async () => rejectOld(Error("gmail_permission_denied")));
+  expect(screen.getByText("Current content")).toBeTruthy();
+  expect(document.activeElement).toBe(close);
+  fireEvent.keyDown(close, { key: "Escape" });
+  expect(document.activeElement).toBe(origin);
+  expect(calls).not.toHaveBeenCalledWith({ kind: "status", accountId: "one" });
+});
 it("ignores a late attachment permission read after switching Gmail accounts", async () => {
   let ownerChecks = 0;
   let finish!: (value: unknown) => void;
