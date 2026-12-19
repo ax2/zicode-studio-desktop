@@ -267,7 +267,10 @@ function New-Fixture([string[]]$Row) {
   $base = [IO.Path]::GetFileNameWithoutExtension($name)
   $data = @{ name=$name; mark=$token; importTitle="$base (Imported)" }
   switch ($phase) {
-    'html' { [IO.File]::WriteAllText($path, "<script>document.documentElement.dataset.shellProof='$token'</script>") }
+    'html' {
+      $data.source = "<h1>本地预览</h1><p><strong>$token</strong></p><a href='#local'>链接</a><script>document.documentElement.dataset.shellProof='$token'</script>"
+      [IO.File]::WriteAllText($path, $data.source)
+    }
     'browser-address' {
       $data.url = "https://studio-association.example/$token"
       [IO.File]::WriteAllLines($path, @('[InternetShortcut]', "URL=$($data.url)"))

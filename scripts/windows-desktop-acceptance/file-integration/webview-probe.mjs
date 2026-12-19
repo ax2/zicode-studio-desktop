@@ -82,11 +82,26 @@ const result = await inspect(debuggerUrl, hostUrl, matches, async (phase, input,
     if (phase === "html") {
       const dialog = await until(() => Array.from(document.querySelectorAll("dialog.browser-associated-html-dialog[open]"))
         .find(el => el.getAttribute("aria-label")?.includes(input.name)), "Missing associated HTML dialog");
-      if (!dialog.querySelector("pre")?.textContent.includes(input.mark) || dialog.querySelector("script")
-        || document.documentElement.dataset.shellProof === input.mark) return { error: "HTML did not remain inert source" };
+      const preview = dialog.querySelector("article");
+      const details = dialog.querySelector("details.browser-html-source");
+      const source = details?.querySelector("pre");
+      const summary = details?.querySelector("summary");
+      if (!preview?.checkVisibility() || preview.querySelector("h1")?.textContent !== "本地预览"
+        || preview.querySelector("p strong")?.textContent !== input.mark
+        || preview.querySelector(".markdown-output-link")?.textContent !== "链接"
+        || dialog.querySelector("script, a, [href], [src]") || document.documentElement.dataset.shellProof === input.mark) {
+        return { error: "Expected a visible inert HTML preview" };
+      }
+      if (!summary?.checkVisibility() || details.open || !source || source.textContent !== input.source) {
+        return { error: "Expected exact HTML source in a closed disclosure" };
+      }
+      summary.click();
+      if (!details.open || !source.checkVisibility()) return { error: "HTML source did not expand" };
+      summary.click();
+      if (details.open || !preview.checkVisibility()) return { error: "HTML preview did not survive collapsing source" };
       buttons(dialog)[0]?.click();
       await until(() => !dialog.isConnected || !dialog.open, "HTML preview did not close");
-      return { file: input.name, exactFixtureMarker: true, inert: true, dismissed: true };
+      return { file: input.name, exactFixtureMarker: true, renderedPreview: true, sourceToggled: true, inert: true, dismissed: true };
     }
     if (phase === "pdf") {
       await until(() => Array.from(document.querySelectorAll("button.browser-tab-title")).some(button =>
