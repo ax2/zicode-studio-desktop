@@ -51,6 +51,14 @@ it.each([["gmail", false], ["alibaba", false], ["gmail", true], ["alibaba", true
     expect(await within(reader).findByText("离线正文")).toBeTruthy();
     expect(within(reader).getByRole("img", { name: "示例图片" }).getAttribute("src")).toBe(gif);
     expect(within(reader).queryByRole("img", { name: "Blocked tracker" })).toBeNull();
+    expect(within(reader).getByRole("button", { name: "Show for this account" })).toBeTruthy();
+    expect(within(reader).getByRole("button", { name: "Block for this account" })).toBeTruthy();
+    expect(local.mock.calls.some(([r]) => r.kind === "fetchRemoteImagesOnce")).toBe(false);
+    fireEvent.click(within(reader).getByRole("button", { name: "Only this message" }));
+    await waitFor(() => expect(local).toHaveBeenCalledWith({
+      kind: "fetchRemoteImagesOnce", account: "fixture", urls: ["https://tracker.invalid/blocked"],
+    }));
+    expect(local.mock.calls.some(([r]) => r.kind === "setRemoteImages")).toBe(false);
     expect(transport.mock.calls.filter(([r]) => r.kind === "read")).toHaveLength(1);
     expect(local.mock.calls.some(([r]) => r.kind === "fetchRemoteImages")).toBe(false);
     first.unmount();
@@ -60,6 +68,7 @@ it.each([["gmail", false], ["alibaba", false], ["gmail", true], ["alibaba", true
     fireEvent.click(await next.findByRole("button", { name: /Fixture mail/ }));
     expect(await next.findByText("离线正文")).toBeTruthy();
     expect(next.getByRole("img", { name: "示例图片" })).toBeTruthy();
+    expect(next.getByRole("button", { name: "Only this message" })).toBeTruthy();
     expect(transport.mock.calls.filter(([r]) => r.kind === "read")).toHaveLength(1);
     next.unmount();
   } finally {
@@ -68,7 +77,7 @@ it.each([["gmail", false], ["alibaba", false], ["gmail", true], ["alibaba", true
   }
 });
 
-it("saves the image preference only for the chosen account and keeps it disabled by default", async () => {
+it("saves the image preference only for the chosen account and respects existing explicit blocks", async () => {
   setLocale("en");
   const accounts = [
     { id: "gmail", address: "first@example.test", provider: "gmail", remoteImages: false },

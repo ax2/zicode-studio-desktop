@@ -393,6 +393,23 @@ dialog.mail-attachment-batch, dialog.mail-link-review {
   max-inline-size: 100%;
   cursor: pointer;
 }
+.mail-image-choice {
+  min-inline-size: 0;
+  margin: var(--space-2) 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--bg-glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.mail-image-choice p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.mail-local .mail-image-choice button { margin: 0; }
+@media (max-width: 480px) {
+  .mail-local .mail-image-choice button { flex: 1 1 auto; }
+  .mail-local .mail-image-choice .ui-button--primary { flex-basis: 100%; }
+}
 .mail-read-body img { display: block; max-inline-size: 100%; block-size: auto; }
 
 .mail-account-workspace[data-has-accounts][data-resizable] {

@@ -135,6 +135,54 @@ it("only requests the opted-in account's bounded external images and discards re
   expect(screen.queryByRole("img")).toBeNull();
 });
 
+it.each([true, false])("requires an account decision and never treats a failed save as permission (%s)", async enabled => {
+  const url = "https://images.invalid/demo";
+  const invoke = vi.fn(async () => [{ url, src: gif }]);
+  const choose = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const view = (remoteImages?: boolean) => <MailImageContext.Provider
+    value={{ accounts: [{ id: "one", remoteImages }], choose, invoke: invoke as Invoke }}>
+    <MailBody account="one" text="Message" html={'<img src="' + url + '" alt="Delivery"/>'}/>
+  </MailImageContext.Provider>;
+  const reader = render(view());
+  const button = screen.getByRole("button", { name: t(enabled ? "Show for this account" : "Block for this account") });
+  fireEvent.click(button);
+  await screen.findByRole("alert");
+  expect(invoke).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(button); });
+  expect(choose).toHaveBeenLastCalledWith("one", enabled);
+  expect(invoke).not.toHaveBeenCalled();
+  reader.rerender(view(enabled));
+  expect(screen.queryByRole("group")).toBeNull();
+  if (enabled) await screen.findByRole("img", { name: "Delivery" });
+  expect(invoke).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  reader.rerender(view(false));
+  expect(screen.queryByRole("img")).toBeNull();
+});
+
+it("does not carry one-message permission to another message or a hidden pane", async () => {
+  const invoke = vi.fn(async () => []);
+  const choose = vi.fn();
+  const view = (id: string, active = true) => <MailPreviewActive.Provider value={active}>
+    <MailImageContext.Provider value={{ accounts: [{ id: "one" }], choose, invoke: invoke as Invoke }}>
+      <MailBody key={id} account="one" text="Message" html='<img src="https://images.invalid/same" alt="Logo"/>'/>
+    </MailImageContext.Provider>
+  </MailPreviewActive.Provider>;
+  const reader = render(view("first"));
+  const once = () => screen.getByRole("button", { name: t("Only this message") });
+  await act(async () => { fireEvent.click(once()); });
+  expect(invoke).toHaveBeenCalledTimes(1);
+  reader.rerender(view("second"));
+  expect(once()).toBeTruthy();
+  expect(invoke).toHaveBeenCalledTimes(1);
+  await act(async () => { fireEvent.click(once()); });
+  reader.rerender(view("second", false));
+  reader.rerender(view("second"));
+  window.dispatchEvent(new Event("online"));
+  expect(once()).toBeTruthy();
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(choose).not.toHaveBeenCalled();
+});
+
 it("keeps background readers quiet and resumes missing images only while visible", async () => {
   const url = "https://media.invalid/visible";
   const invoke = vi.fn(async () => [{ url, src: gif }]);
