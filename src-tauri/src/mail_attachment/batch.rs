@@ -108,16 +108,21 @@ pub(crate) async fn mail_attachment_batch(
             Ok(None)
         }
         Request::Cancel { batch_id } => {
-            let mut plans = PLANS.lock().map_err(|_| INVALID)?;
-            if let Some(plan) = plans.get(&batch_id) {
-                if !plan.belongs_to(window.label(), &workspace_id) {
-                    return Err(INVALID.into());
-                }
-                plans.remove(&batch_id);
-            }
+            cancel(batch_id, window.label(), &workspace_id)?;
             Ok(None)
         }
     }
+}
+
+fn cancel(batch_id: Uuid, window: &str, workspace: &str) -> Result<(), &'static str> {
+    let mut plans = PLANS.lock().map_err(|_| INVALID)?;
+    if let Some(plan) = plans.get(&batch_id) {
+        if !plan.belongs_to(window, workspace) {
+            return Err(INVALID);
+        }
+        plans.remove(&batch_id);
+    }
+    Ok(())
 }
 
 fn validate_sources(items: &[Source]) -> Result<(), &'static str> {
@@ -339,6 +344,9 @@ impl Drop for Claim {
         }
     }
 }
+
+#[cfg(test)]
+mod loopback_tests;
 
 #[cfg(test)]
 mod tests {

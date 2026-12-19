@@ -1,5 +1,9 @@
 mod api;
 mod attachment;
+#[cfg(test)]
+pub(crate) use api::{attachment as fetch_test_attachment, read as read_test_message};
+#[cfg(test)]
+pub(crate) use attachment::consume_confirmed;
 mod management;
 #[cfg(test)]
 mod authorization_tests;
