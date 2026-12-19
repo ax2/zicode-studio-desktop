@@ -9,6 +9,23 @@ import type { Invoke } from "./index";
 
 afterEach(cleanup);
 
+it("keeps Chinese wrappers and following prose out of plain text destinations", () => {
+  const open = vi.fn(async (_url: string) => {});
+  const text = "请查看（https://photo.example.test/春游（上午））和【https://library.example.test/list】。";
+  const { container } = render(<MailLinkContext.Provider value={open}><MailBody text={text} /></MailLinkContext.Provider>);
+  expect(container.querySelector(".mail-read-body")?.textContent).toBe(text);
+  const links = screen.getAllByRole("button");
+  expect(links.map(link => link.textContent)).toEqual(["https://photo.example.test/春游（上午）", "https://library.example.test/list"]);
+  fireEvent.click(links[0]);
+  expect(screen.getByText(new URL("https://photo.example.test/春游（上午）").href)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: t("Cancel") }));
+  expect(open).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(links[0]);
+  fireEvent.click(links[1]);
+  fireEvent.click(screen.getByRole("button", { name: t("Open in Studio browser") }));
+  expect(open).toHaveBeenCalledExactlyOnceWith("https://library.example.test/list");
+});
+
 it("reviews the displayed fallback text of a blocked linked image without hidden sender markup", () => {
   const open = vi.fn(async (_url: string) => {});
   const html = '<a href="https://actual.test/"><style>ignored</style><strong><img src="https://pixel.test/" alt="other.test"></strong></a>';
