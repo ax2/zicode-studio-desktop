@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Studio isolated extension fixture",
+  "version": "1.0",
+  "permissions": ["storage"],
+  "action": { "default_title": "Studio fixture", "default_popup": "popup.html" },
+  "content_scripts": [
+    { "matches": ["https://fixture.test/sample.html"], "js": ["sample.js"], "run_at": "document_end" }
+  ]
+}
