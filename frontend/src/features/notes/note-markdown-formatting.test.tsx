@@ -122,8 +122,11 @@ it("inserts a selected color and a local image while preserving notes and existi
   expect(textarea.scrollTop).toBe(50);
   fireEvent.click(view.getByRole("button", { name: "Strikethrough" }));
   expect(textarea.value).toContain("~~笔记~~");
-  fireEvent.click(view.getByRole("button", { name: "Insert image" }));
+  const insert = view.getByRole("button", { name: "Insert image" });
+  insert.focus();
+  fireEvent.click(insert);
   await waitFor(() => expect(store.getState().attachmentTarget).toBeNull());
+  expect(document.activeElement).toBe(textarea);
   expect(f.chooseFile).toHaveBeenCalledWith(".png,.jpg,.jpeg,.gif,.webp");
   expect(f.uploadAttachment).toHaveBeenCalledWith(
     "programming", "format-fixture", expect.objectContaining({ id: "note-1" }),
@@ -146,10 +149,12 @@ it("inserts the image when Windows restores focus before delivering the file sel
   const insertImage = view.getByRole("button", { name: "Insert image" });
   const picker = () => document.querySelector<HTMLInputElement>('input[type="file"][accept=".png,.jpg,.jpeg,.gif,.webp"]')!;
   expect(picker()).toBeNull();
+  insertImage.focus();
   fireEvent.click(insertImage);
   const cancelledPicker = picker();
   fireEvent(cancelledPicker, new Event("cancel", { bubbles: true }));
   await waitFor(() => expect(store.getState().attachmentTarget).toBeNull());
+  expect(document.activeElement).toBe(editor());
   expect(cancelledPicker.isConnected).toBe(false);
   expect(f.uploadAttachment).not.toHaveBeenCalled();
 
@@ -159,8 +164,11 @@ it("inserts the image when Windows restores focus before delivering the file sel
     window.dispatchEvent(new Event("focus"));
     await new Promise(resolve => setTimeout(resolve, 0));
   });
+  const heading = view.getByRole("button", { name: "Heading" });
+  heading.focus();
   fireEvent.change(selectedPicker, { target: { files: [new File(["local"], "local.png", { type: "image/png" })] } });
   await waitFor(() => expect(editor().value).toContain("![local.png]"));
+  expect(document.activeElement).toBe(heading);
   expect(selectedPicker.isConnected).toBe(false);
   expect(f.uploadAttachment).toHaveBeenCalledTimes(1);
 });
