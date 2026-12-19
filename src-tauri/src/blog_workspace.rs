@@ -26,8 +26,21 @@ use tauri_plugin_dialog::DialogExt;
 
 static OPERATIONS: Mutex<()> = Mutex::new(());
 
-pub(crate) fn selected_publishing_site() -> Result<Option<PathBuf>, String> {
-    selection(&crate::app_paths::data_root()?.join("blog-workspace.json"))
+pub(crate) fn selected_publishing_site(requested: &str) -> Result<PathBuf, String> {
+    publishing_site(
+        &crate::app_paths::data_root()?.join("blog-workspace.json"),
+        requested,
+    )
+}
+
+fn publishing_site(file: &Path, requested: &str) -> Result<PathBuf, String> {
+    let root = selection(file)?.ok_or("blog_site_changed")?;
+    if crate::process_command::working_directory(&root) != Path::new(requested)
+        || site::detect(&root)? != root
+    {
+        return Err("blog_site_changed".into());
+    }
+    Ok(root)
 }
 
 fn selection(file: &Path) -> Result<Option<PathBuf>, String> {
@@ -452,4 +465,39 @@ pub(crate) fn detach(window: &str) {
     site_preview::detach(window);
     hugo_build::detach(window);
     local_publish::detach(window);
+}
+
+#[cfg(test)]
+mod publishing_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_stale_replaced_or_missing_sites_before_loading_credentials() {
+        let sandbox =
+            std::env::temp_dir().join(format!("publishing-site-{}", uuid::Uuid::new_v4()));
+        let file = sandbox.join("blog-workspace.json");
+        let first = sandbox.join("first");
+        let second = sandbox.join("second");
+        for root in [&first, &second] {
+            fs::create_dir_all(root.join("content/posts")).unwrap();
+            fs::write(root.join("hugo.toml"), "").unwrap();
+        }
+        let first = first.canonicalize().unwrap();
+        let second = second.canonicalize().unwrap();
+        let display = crate::process_command::working_directory(&first);
+        let requested = display.to_str().unwrap();
+        assert!(publishing_site(&file, requested).is_err());
+        fs::write(&file, serde_json::to_vec(&first).unwrap()).unwrap();
+        assert_eq!(publishing_site(&file, requested).unwrap(), first);
+        fs::write(&file, serde_json::to_vec(&second).unwrap()).unwrap();
+        assert!(publishing_site(&file, requested).is_err());
+        fs::write(&file, serde_json::to_vec(&first).unwrap()).unwrap();
+        fs::remove_file(first.join("hugo.toml")).unwrap();
+        assert!(publishing_site(&file, requested).is_err());
+        let nested = first.join("astro-site");
+        fs::create_dir_all(nested.join("src/content/blog")).unwrap();
+        fs::write(nested.join("astro.config.mjs"), "").unwrap();
+        assert!(publishing_site(&file, requested).is_err());
+        fs::remove_dir_all(sandbox).unwrap();
+    }
 }

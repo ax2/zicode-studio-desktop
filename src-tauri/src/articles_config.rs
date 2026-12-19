@@ -97,11 +97,7 @@ impl PublishingProfile {
                 legacy: None,
             });
         };
-        let selected =
-            crate::blog_workspace::selected_publishing_site()?.ok_or("blog_site_changed")?;
-        if crate::process_command::working_directory(&selected) != Path::new(requested) {
-            return Err("blog_site_changed".into());
-        }
+        let selected = crate::blog_workspace::selected_publishing_site(requested)?;
         Ok(Self::for_site(system_root, &selected))
     }
 
@@ -288,6 +284,22 @@ mod tests {
             remote_dir: custom.blog.remote_dir.clone(),
         };
         assert!(first.confirms(&custom.blog, Some(&target)));
+        for changed in [
+            BlogServerConfig {
+                host: "changed.invalid".into(),
+                ..custom.blog.clone()
+            },
+            BlogServerConfig {
+                username: "changed".into(),
+                ..custom.blog.clone()
+            },
+            BlogServerConfig {
+                remote_dir: "/changed".into(),
+                ..custom.blog.clone()
+            },
+        ] {
+            assert!(!first.confirms(&changed, Some(&target)));
+        }
         assert!(!first.confirms(&custom.blog, None));
         assert!(!second.confirms(&second.load().unwrap().blog, Some(&target)));
         let library = PublishingProfile::resolve(&root, None).unwrap();
