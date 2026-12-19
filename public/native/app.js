@@ -4,7 +4,7 @@ import { setupVisualAssetsApp } from "./visual-assets/visual-assets-loader.js";
 import { setupWindowChrome } from "./workspace/window-chrome.js";
 import { setupFileResultPanel } from "./workspace/file-result-panel.js";
 import { setupBrowserWindowClose } from "./browser/browser-window-close.js";
-import { setupCompactHeader } from "./workspace/compact-header.js";
+import { setupCompactHeader, updateConnectionIndicator } from "./workspace/compact-header.js";
 import { setupBrowserApp } from "./browser/browser-app.js";
 import { setupSystemInformationShortcut } from "./features/system-information-shortcuts.js";
 import { setupTranslationShortcuts } from "./features/translation-shortcuts.js";
@@ -3114,14 +3114,12 @@ function setStatus(text) {
   // right after a session switch) — otherwise the only way to unblock a
   // wedged tool call becomes unreachable.
   const showAbort = isWorking || extensionUi.hasPending(target.sessionId);
-  statusIndicator?.classList.toggle("streaming", isWorking);
+  updateConnectionIndicator(statusIndicator, text);
   composerCard?.classList.toggle("streaming", isWorking);
   const composerWorking = document.getElementById("composer-working-status");
   if (composerWorking) composerWorking.hidden = !isWorking;
   abortButton?.classList.toggle("hidden", !showAbort);
   sendButton?.classList.toggle("hidden", showAbort);
-  statusIndicator?.classList.toggle("disconnected", text === "Disconnected");
-  statusIndicator?.classList.toggle("connected", !isWorking && text !== "Disconnected");
 }
 
 function abortCurrentRun() {

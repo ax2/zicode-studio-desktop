@@ -6,6 +6,14 @@ const paths = {
   waiting: '<path d="M12 4a8 8 0 1 1-8 8"/><path d="M12 8v4l3 2"/>',
 };
 
+// Only an explicit connection acknowledgement should display the green link.
+export function updateConnectionIndicator(indicator, text) {
+  if (!indicator) return;
+  indicator.classList.toggle("streaming", text === "Working…");
+  indicator.classList.toggle("disconnected", text === "Disconnected");
+  indicator.classList.toggle("connected", text === "Connected");
+}
+
 export function setupCompactHeader(doc = document) {
   const slot = doc.getElementById("page-header-actions");
   const text = doc.getElementById("status-text");
