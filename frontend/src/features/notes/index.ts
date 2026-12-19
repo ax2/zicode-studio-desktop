@@ -76,7 +76,9 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
   const stopSyncRefresh = watchNotesSyncLocalChanges(getWorkspaceId, refreshSyncedNotes);
   // Only pulse the native scheduler. It owns consent, deadlines and deduplication.
   let ticking = false;
-  const timer = invoke && setInterval(async () => {
+  let destroyed = false;
+  const pulse = async () => {
+    if (destroyed || !invoke) return;
     const workspaceId = getWorkspaceId(), sceneId = store.getState().getSceneId();
     if (!workspaceId || !sceneId || ticking) return;
     ticking = true;
@@ -88,8 +90,15 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     } catch {
       // A closing workspace or a locked configuration can be retried next pulse.
     } finally { ticking = false; }
-  }, 30_000);
-  let destroyed = false;
+  };
+  const timer = invoke && setInterval(pulse, 30_000);
+  // WebView timers may be throttled in the tray. Ask the host once on return;
+  // it still enforces the full interval, backoff, and current authorization.
+  const resume = () => { if (document.visibilityState === "visible") void pulse(); };
+  if (invoke) {
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", pulse);
+  }
   let unlistenSyncChanges: (() => void) | undefined;
   void options.listenToSyncChanges?.((workspaceId) => {
     if (!destroyed && typeof workspaceId === "string" && workspaceId && workspaceId === getWorkspaceId()) {
@@ -261,6 +270,8 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     destroy() {
       destroyed = true;
       if (timer !== undefined) clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", pulse);
       stopSyncRefresh();
       stopTray?.();
       tray?.dispose();

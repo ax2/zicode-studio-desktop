@@ -10,6 +10,16 @@ const SCENE: &str = "programming";
 #[tokio::test]
 #[ignore = "explicit Windows acceptance with temporary scoped credentials and loopback WebDAV"]
 async fn periodic_windows_host_resumes_and_transfers_after_restart() {
+    verify_restart(false).await;
+}
+
+#[tokio::test]
+#[ignore = "15 real minutes, temporary Windows credentials and loopback WebDAV"]
+async fn periodic_windows_host_waits_a_full_natural_interval() {
+    verify_restart(true).await;
+}
+
+async fn verify_restart(real_time: bool) {
     let server = Server::start().await;
     let (root, host, workspace) = fixture().await;
     let config = ScheduledFixture::new(&root, &workspace, &server);
@@ -56,6 +66,7 @@ async fn periodic_windows_host_resumes_and_transfers_after_restart() {
 
     let host = open_host(&root, &workspace).await;
     let before = server.request_count();
+    let start = std::time::Instant::now();
     assert!(!invoke(&host, &root, tick(), PROFILE).await.unwrap().running);
     assert_eq!(server.request_count(), before);
     reqwest::Client::builder()
@@ -69,9 +80,25 @@ async fn periodic_windows_host_resumes_and_transfers_after_restart() {
         .unwrap()
         .error_for_status()
         .unwrap();
-    host.state
-        .notes_sync_timers
-        .expire_for_test(&grant.generation);
+    if real_time {
+        // Use the desktop pulse cadence and the actual monotonic clock. After a
+        // suspended machine wakes, skip missed pulses rather than replaying them.
+        let registered = std::time::Instant::now();
+        let interval = Duration::from_secs(15 * 60);
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            if start.elapsed() >= interval {
+                tokio::time::sleep(interval.saturating_sub(registered.elapsed())).await;
+                break;
+            }
+            assert!(!invoke(&host, &root, tick(), PROFILE).await.unwrap().running);
+            assert_eq!(server.request_count(), before);
+        }
+    } else {
+        host.state
+            .notes_sync_timers
+            .expire_for_test(&grant.generation);
+    }
     assert!(
         !invoke(&host, &root, tick(), "other-profile")
             .await
@@ -103,9 +130,11 @@ async fn periodic_windows_host_resumes_and_transfers_after_restart() {
     assert!(!server.object_put_paths().is_empty());
     let count = server.request_count();
     let paused = policy(&host, Mode::Paused, Some(grant.generation.clone())).unwrap();
-    host.state
-        .notes_sync_timers
-        .expire_for_test(&grant.generation);
+    if !real_time {
+        host.state
+            .notes_sync_timers
+            .expire_for_test(&grant.generation);
+    }
     assert!(!invoke(&host, &root, tick(), PROFILE).await.unwrap().running);
     policy(&host, Mode::Off, Some(paused.generation)).unwrap();
     assert!(!invoke(&host, &root, tick(), PROFILE).await.unwrap().running);
