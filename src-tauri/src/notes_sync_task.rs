@@ -77,6 +77,17 @@ pub(crate) async fn notes_sync_task(
     request: Request,
 ) -> Result<Status, String> {
     require_scope(&window, request.scope().0)?;
+    // Measure WebView timer throttling without a connected library or credentials.
+    #[cfg(debug_assertions)]
+    if matches!(&request, Request::Tick { .. })
+        && crate::desktop_profile::is_isolated()
+        && !crate::desktop_profile::system_credentials_enabled()
+        && std::env::var_os("ZICODE_NOTES_TICK_TRACE").as_deref() == Some(std::ffi::OsStr::new("1"))
+    {
+        if let Ok(visible) = window.is_visible() {
+            log::info!("[notes-sync] tick visible={visible}");
+        }
+    }
     let host = window
         .try_state::<crate::host_server::HostServer>()
         .ok_or("notes_sync_workspace_unavailable")?;

@@ -22,9 +22,10 @@ async fn periodic_windows_host_waits_a_full_natural_interval() {
 #[tokio::test]
 #[ignore = "explicit Windows acceptance with temporary scoped credentials and loopback WebDAV"]
 async fn periodic_windows_host_recovers_then_obeys_rate_limit() {
-    let server = Server::start().await;
+    let mut server = Server::start().await;
     let (root, host, workspace) = fixture().await;
     let config = ScheduledFixture::new(&root, &workspace, &server);
+    create_notebook(&host, &workspace).await;
     let manual = Request::Start {
         workspace_id: workspace.clone(),
         scene_id: SCENE.into(),
@@ -61,7 +62,23 @@ async fn periodic_windows_host_recovers_then_obeys_rate_limit() {
         )
     };
     assert!(!tick().await.unwrap().running);
+    // Unlike a gateway timeout, refusal reaches no HTTP handler. The next
+    // attempt must wait for its deadline even if connectivity returns at once.
+    let before = server.request_count();
+    let index = server.index().expect("initial sync uploaded the notebook");
+    server.disconnect().await;
+    host.state
+        .notes_sync_timers
+        .expire_for_test(&grant.generation);
+    assert!(tick().await.unwrap().running);
+    assert_eq!(completed(&host, &workspace).await.state, "network");
+    let server = server.reconnect().await;
+    assert!(!tick().await.unwrap().running);
+    assert_eq!(server.request_count(), before);
+    assert_eq!(server.index().unwrap(), index);
+
     for (code, state) in [
+        (None, "synced"),
         (Some(504), "network"),
         (None, "synced"),
         (Some(429), "rateLimited"),
@@ -144,17 +161,7 @@ async fn verify_restart(real_time: bool) {
     let start = std::time::Instant::now();
     assert!(!invoke(&host, &root, tick(), PROFILE).await.unwrap().running);
     assert_eq!(server.request_count(), before);
-    reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .unwrap()
-        .post(format!("{}/v2/notes/notebooks", host.origin()))
-        .json(&json!({"workspaceId":workspace,"sceneId":SCENE,"title":"After restart"}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
+    create_notebook(&host, &workspace).await;
     if real_time {
         // Use the desktop pulse cadence and the actual monotonic clock. After a
         // suspended machine wakes, skip missed pulses rather than replaying them.
@@ -216,6 +223,20 @@ async fn verify_restart(real_time: bool) {
     assert_eq!(server.request_count(), count);
     drop(config);
     dispose(root, host).await;
+}
+
+async fn create_notebook(host: &HostServer, workspace: &str) {
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("{}/v2/notes/notebooks", host.origin()))
+        .json(&json!({"workspaceId":workspace,"sceneId":SCENE,"title":"After restart"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
 }
 
 async fn invoke(
