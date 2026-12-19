@@ -19,6 +19,81 @@ async fn periodic_windows_host_waits_a_full_natural_interval() {
     verify_restart(true).await;
 }
 
+#[tokio::test]
+#[ignore = "explicit Windows acceptance with temporary scoped credentials and loopback WebDAV"]
+async fn periodic_windows_host_recovers_then_obeys_rate_limit() {
+    let server = Server::start().await;
+    let (root, host, workspace) = fixture().await;
+    let config = ScheduledFixture::new(&root, &workspace, &server);
+    let manual = Request::Start {
+        workspace_id: workspace.clone(),
+        scene_id: SCENE.into(),
+        confirmed: true,
+        revision: config.revision.clone(),
+    };
+    assert!(invoke(&host, &root, manual, PROFILE).await.unwrap().running);
+    assert_eq!(completed(&host, &workspace).await.state, "synced");
+    let grant = change(
+        &root,
+        Some(PROFILE),
+        &workspace,
+        SCENE,
+        Change {
+            revision: config.revision.clone(),
+            expected_generation: None,
+            mode: Mode::Enabled,
+            interval_minutes: 15,
+            confirmed: true,
+        },
+        host.can_enable_notes_schedule(&workspace, SCENE, &config.revision)
+            .unwrap(),
+    )
+    .unwrap();
+    let tick = || {
+        invoke(
+            &host,
+            &root,
+            Request::Tick {
+                workspace_id: workspace.clone(),
+                scene_id: SCENE.into(),
+            },
+            PROFILE,
+        )
+    };
+    assert!(!tick().await.unwrap().running);
+    for (code, state) in [
+        (Some(504), "network"),
+        (None, "synced"),
+        (Some(429), "rateLimited"),
+    ] {
+        server.set_status(code);
+        host.state
+            .notes_sync_timers
+            .expire_for_test(&grant.generation);
+        let before = server.request_count();
+        assert!(tick().await.unwrap().running);
+        let result = completed(&host, &workspace).await;
+        assert_eq!(result.state, state);
+        assert!(server.request_count() > before);
+        server.set_status(None);
+        if code == Some(429) {
+            // Even a due timer cannot bypass server backoff.
+            assert!(result.retry_at_unix_seconds.is_some());
+            host.state
+                .notes_sync_timers
+                .expire_for_test(&grant.generation);
+        }
+        let count = server.request_count();
+        let next = tick().await.unwrap();
+        assert!(!next.running);
+        assert_eq!(next.state, state);
+        assert_eq!(next.retry_at_unix_seconds, result.retry_at_unix_seconds);
+        assert_eq!(server.request_count(), count);
+    }
+    drop(config);
+    dispose(root, host).await;
+}
+
 async fn verify_restart(real_time: bool) {
     let server = Server::start().await;
     let (root, host, workspace) = fixture().await;
