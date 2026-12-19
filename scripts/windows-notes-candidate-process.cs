@@ -49,6 +49,14 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateProcess(string app, StringBuilder args, IntPtr processAttributes, IntPtr threadAttributes,
         bool inherit, uint flags, IntPtr environment, string directory, ref Issue64Gui.SI startup, out Issue64Gui.PI process);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CreateRestrictedToken(
+        IntPtr original, uint flags, uint disabledCount, IntPtr disabled, uint deletedCount, IntPtr deleted,
+        uint restrictedCount, IntPtr restricted, out Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcessAsUser(Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited,
+        string app, StringBuilder args, IntPtr pa, IntPtr ta, bool inherit, uint flags,
+        IntPtr environment, string directory, ref Issue64Gui.SI startup, out Issue64Gui.PI process);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 
@@ -74,7 +82,27 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
         return StartOwned(executable, fromLogin ? "--zicode-studio-login" : "", directory, desktop, environment);
     }
 
-    private static StudioNotesCandidateProcess StartOwned(string executable, string arguments, string directory, string desktop, string[] environment) {
+    public static StudioNotesCandidateProcess StartNotes(string executable, string profile, string directory, string desktop, string[] environment) {
+        // WebView2 may delegate browser startup outside the Job when the runner is elevated.
+        // Only reduce the verifier's own rights. Never inherit handles or fall back to elevation.
+        using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent()) {
+            if (!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+                return Start(executable, profile, directory, desktop, environment);
+            Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited;
+            const uint flags = 0x1 | 0x4; // DISABLE_MAX_PRIVILEGE | LUA_TOKEN
+            if (!CreateRestrictedToken(identity.Token, flags, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out limited))
+                throw new Win32Exception();
+            using (limited)
+            using (var reduced = new System.Security.Principal.WindowsIdentity(limited.DangerousGetHandle())) {
+                if (new System.Security.Principal.WindowsPrincipal(reduced).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+                    throw new InvalidOperationException("Expected a non-administrator Notes verifier");
+                return StartOwned(executable, "--isolated-profile \"" + profile + "\"", directory, desktop, environment, limited);
+            }
+        }
+    }
+
+    private static StudioNotesCandidateProcess StartOwned(string executable, string arguments, string directory, string desktop, string[] environment,
+        Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited = null) {
         var run = new StudioNotesCandidateProcess();
         var nativeEnvironment = Marshal.StringToHGlobalUni(String.Join("\0", environment) + "\0\0");
         try {
@@ -89,8 +117,12 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
             const uint flags = 0x4 | 0x400 | 0x08000000; // Suspended, Unicode environment, no console.
             var command = new StringBuilder("\"" + executable + "\"");
             if (arguments.Length != 0) command.Append(" ").Append(arguments);
-            if (!CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, flags, nativeEnvironment,
-                directory, ref startup, out run.child)) throw new Win32Exception();
+            bool created = limited == null
+                ? CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, flags, nativeEnvironment,
+                    directory, ref startup, out run.child)
+                : CreateProcessAsUser(limited, executable, command, IntPtr.Zero, IntPtr.Zero, false, flags, nativeEnvironment,
+                    directory, ref startup, out run.child);
+            if (!created) throw new Win32Exception();
             if (!AssignProcessToJobObject(run.job, run.child.process)) {
                 var failure = new Win32Exception();
                 // This original handle still identifies our suspended child before job assignment.
