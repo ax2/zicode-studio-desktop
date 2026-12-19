@@ -176,7 +176,7 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
         return handle + ":" + error + ";job-list:" + ReadJobListMembership(pid);
     }
 
-    private string ReadJobListMembership(uint pid) {
+    private string ReadJobListMembership(uint pid, Action<uint> visit = null) {
         if (job == IntPtr.Zero) return "no-job";
         const int headerSize = 8; // Two DWORDs precede a variable-length ULONG_PTR list.
         for (var capacity = 32; capacity <= 4096; capacity *= 2) {
@@ -194,12 +194,65 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
                 if (assigned > count) continue;
                 for (var i = 0; i < count; i++) {
                     var item = Marshal.ReadIntPtr(buffer, headerSize + i * IntPtr.Size);
+                    if (visit != null) visit(unchecked((uint)item.ToInt64()));
                     if (unchecked((ulong)item.ToInt64()) == pid) return "member";
                 }
                 return "not-member";
             } finally { Marshal.FreeHGlobal(buffer); }
         }
         return "capacity-exceeded";
+    }
+
+    // Diagnostic only. Short-lived children may exit between samples.
+    private System.Threading.Thread observer;
+    private volatile bool finish;
+    private readonly List<string> outcomes = new List<string>();
+
+    public void ObserveChildren() {
+        if (observer != null || job == IntPtr.Zero) throw new InvalidOperationException();
+        observer = new System.Threading.Thread(SampleChildren) { IsBackground = true };
+        observer.Start();
+    }
+
+    private void SampleChildren() {
+        var handles = new Dictionary<uint, IntPtr>();
+        var kinds = new Dictionary<uint, string>();
+        try {
+            for (int i = 0; i < 4500 && !finish; i++) {
+                ReadJobListMembership(0, pid => {
+                    if (pid == child.pid || handles.ContainsKey(pid) || handles.Count >= 64) return;
+                    var process = OpenProcess(0x101000, false, pid);
+                    if (process == IntPtr.Zero) return;
+                    try {
+                        bool owned;
+                        if (!IsProcessInJob(process, job, out owned) || !owned) return;
+                        string kind = "unknown";
+                        try {
+                            var image = System.IO.Path.GetFileName(Issue64Gui.Image(process));
+                            kind = String.Equals(image, "msedgewebview2.exe", StringComparison.OrdinalIgnoreCase) ? "webview" : "other";
+                        } catch (Win32Exception) { }
+                        kinds.Add(pid, kind);
+                        handles.Add(pid, process);
+                        process = IntPtr.Zero;
+                    } finally { if (process != IntPtr.Zero) Issue64Gui.CloseHandle(process); }
+                });
+                System.Threading.Thread.Sleep(10);
+            }
+            foreach (var pair in handles) {
+                uint code;
+                var wait = Issue64Gui.WaitForSingleObject(pair.Value, 0);
+                var result = wait == WaitTimeout ? "running" :
+                    wait == 0 && Issue64Gui.GetExitCodeProcess(pair.Value, out code) ? "0x" + code.ToString("X8") : "unknown";
+                outcomes.Add(kinds[pair.Key] + ":" + result);
+            }
+        } catch (Exception) { outcomes.Add("sampling-failed"); }
+        finally { foreach (var handle in handles.Values) Issue64Gui.CloseHandle(handle); }
+    }
+
+    public string[] FinishObservation() {
+        finish = true;
+        if (observer != null) observer.Join();
+        return outcomes.ToArray();
     }
 
     public uint Stop(IntPtr desktop) {
@@ -220,6 +273,7 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
     }
 
     public void Dispose() {
+        FinishObservation();
         if (job != IntPtr.Zero) { Issue64Gui.CloseHandle(job); job = IntPtr.Zero; }
         if (child.thread != IntPtr.Zero) { Issue64Gui.CloseHandle(child.thread); child.thread = IntPtr.Zero; }
         if (child.process != IntPtr.Zero) { Issue64Gui.CloseHandle(child.process); child.process = IntPtr.Zero; }

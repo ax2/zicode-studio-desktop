@@ -124,11 +124,14 @@ static class SyntheticNotesWindow {
   $normalDirectory = [IO.Directory]::CreateDirectory((Join-Path $root 'graceful')).FullName
   $lingerDirectory = [IO.Directory]::CreateDirectory((Join-Path $root 'timeout')).FullName
   $normal = [StudioNotesCandidateProcess]::StartNotes($exe,$normalDirectory,$root,$desktopName,$environment)
+  $normal.ObserveChildren()
   $lingerEnvironment = [string[]](($environment + 'STUDIO_NOTES_FIXTURE_LINGER=1') | Sort-Object)
   $linger = [StudioNotesCandidateProcess]::StartNotes($exe,$lingerDirectory,$root,$desktopName,$lingerEnvironment)
   $first = Assert-FixtureIdentity $normal $normalDirectory $desktopName $desktop $exe
   $second = Assert-FixtureIdentity $linger $lingerDirectory $desktopName $desktop $exe
   Assert (!$normal.OwnsProcess($second.pid) -and !$linger.OwnsProcess($first.pid)) 'Synthetic Jobs must remain independent'
+  $sampled = $normal.FinishObservation()
+  Assert ($sampled.Count -eq 1 -and $sampled[0] -ceq "other:running") "Expected only the synthetic Job descendant"
   Assert ($normal.Stop($desktop) -eq 0) 'The graceful fixture or its descendant remained in the Job'
   Assert ($normal.TotalProcesses() -eq 2 -and $normal.ActiveProcesses() -eq 0) 'The Job must count exited children'
   [uint32]$normalCode = 99

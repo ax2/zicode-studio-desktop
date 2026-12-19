@@ -45,6 +45,7 @@ try {
   }
   $run = [StudioNotesCandidateProcess]::StartNotes($package.executable, $profile,
     (Split-Path $package.executable), $name, $environment)
+  $run.ObserveChildren()
   $record.runnerAdministrator = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
   $null = Wait-NotesCandidateEndpoints $run $package $desktop $profile $client $record
   $record.status = 'verified'
@@ -52,6 +53,7 @@ try {
   if ($client) { $client.Dispose() }
   try {
     if ($run) {
+      $record.sampledChildren = $run.FinishObservation()
       $record.totalJobProcesses = $run.TotalProcesses()
       $record.jobProcessesBeforeClose = $run.ActiveProcesses()
       $record.ownedProcessesRemaining = $run.Stop($desktop)
