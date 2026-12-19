@@ -27,14 +27,15 @@ function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], re
   let images = 0;
   let remaining = 20000;
   let readable = false;
-  function children(parent: ParentNode, depth: number, inAnchor = false): ReactNode[] {
+  function children(parent: ParentNode, depth: number, anchorText?: string[]): ReactNode[] {
     const result: ReactNode[] = [];
     for (let node = parent.firstChild; node; node = node.nextSibling) {
       if (--remaining < 0 || depth > 64) throw new RangeError("mail_body_too_complex");
       if (node.nodeType === Node.TEXT_NODE) {
         const text = node.textContent ?? "";
         if (text.trim()) readable = true;
-        result.push(linkText(text, inAnchor ? undefined : link));
+        anchorText?.push(text);
+        result.push(linkText(text, anchorText ? undefined : link));
         continue;
       }
       if (node.nodeType !== Node.ELEMENT_NODE) continue;
@@ -43,6 +44,7 @@ function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], re
       if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" || skip.has(tag)) continue;
       if (tag === "img") {
         const alt = element.getAttribute("alt") ?? "";
+        anchorText?.push(alt);
         const source = element.getAttribute("src")?.trim() ?? "";
         const cid = inlineImageId(source);
         const url = remoteImageUrl(source);
@@ -59,10 +61,11 @@ function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], re
         result.push(createElement(tag, { key: result.length }));
       } else {
         const anchor = tag === "a";
-        const content = children(element, depth + 1, inAnchor || anchor);
-        const url = link && anchor && !inAnchor ? mailLinkUrl(element.getAttribute("href") ?? "") : undefined;
+        const labelParts = anchor && !anchorText ? [] : anchorText;
+        const content = children(element, depth + 1, labelParts);
+        const url = link && anchor && !anchorText ? mailLinkUrl(element.getAttribute("href") ?? "") : undefined;
         if (url && link) {
-          const label = element.textContent?.trim() || url.href;
+          const label = labelParts?.join("").trim() || url.href;
           readable = true;
           result.push(link(url, label, content.length ? content : label, result.length));
         } else if (formatting.has(tag)) result.push(createElement(tag, { key: result.length }, content));

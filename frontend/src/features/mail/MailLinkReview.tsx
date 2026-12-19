@@ -22,10 +22,10 @@ export function MailLinkReview({ url, label, trigger, onCancel, onConfirm }: {
     };
   }, [trigger]);
 
-  return <dialog ref={dialog} className="ui-card mail-link-review" aria-labelledby={heading} aria-describedby={details}
+  return <dialog ref={dialog} className="ui-card mail-link-review" style={{ margin: "auto" }} aria-labelledby={heading} aria-describedby={details}
     onCancel={event => { event.preventDefault(); onCancel(); }}>
     <h2 id={heading}>{t("Open email link?")}</h2>
-    <div id={details}>
+    <div id={details} style={{ marginBlock: "var(--space-3)" }}>
       <p>{t("Destination domain")} <strong><bdi dir="ltr" translate="no">{url.host}</bdi></strong></p>
       <p>{t("Destination address")} <bdi dir="ltr" translate="no">{url.href}</bdi></p>
       {mailLinkLabelDiffers(label, url) && <p>{t("The link text differs from the destination.")}</p>}

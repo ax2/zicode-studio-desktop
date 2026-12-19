@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MailBody } from "./MailBody";
@@ -7,6 +8,16 @@ import { useMailBodyPrefetch } from "./mail-body-prefetch";
 import type { Invoke } from "./index";
 
 afterEach(cleanup);
+
+it("reviews the displayed fallback text of a blocked linked image without hidden sender markup", () => {
+  const open = vi.fn(async (_url: string) => {});
+  const html = '<a href="https://actual.test/"><style>ignored</style><strong><img src="https://pixel.test/" alt="other.test"></strong></a>';
+  render(<MailLinkContext.Provider value={open}><MailBody text={null} html={html} /></MailLinkContext.Provider>);
+  expect(screen.queryByRole("img")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "other.test" }));
+  expect(screen.getByText(t("The link text differs from the destination."))).toBeTruthy();
+  expect(open).not.toHaveBeenCalled();
+});
 
 it("leaves unsafe sender hyperlinks inert and retires a review on a message change", () => {
   const open = vi.fn(async (_url: string) => {});
