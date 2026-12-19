@@ -82,7 +82,9 @@ export function setupNotesApp(options: NotesAppOptions): NotesAppHandle | null {
     ticking = true;
     try {
       const result = await invoke("notes_sync_task", { request: { kind: "tick", workspaceId, sceneId } }) as { running?: boolean };
-      if (result?.running && !destroyed) window.dispatchEvent(new CustomEvent("notes-sync-running", { detail: workspaceId }));
+      if (result?.running && !destroyed && workspaceId === getWorkspaceId() && sceneId === store.getState().getSceneId()) {
+        window.dispatchEvent(new CustomEvent("notes-sync-running", { detail: { workspaceId, sceneId } }));
+      }
     } catch {
       // A closing workspace or a locked configuration can be retried next pulse.
     } finally { ticking = false; }

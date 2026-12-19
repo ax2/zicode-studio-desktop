@@ -69,11 +69,12 @@ export function NotesSyncRunControl({ workspaceId, revision, connection, ready, 
   }, [readStatus]);
   useEffect(() => {
     const refresh = (event: Event) => {
-      if ((event as CustomEvent).detail === workspaceId && current() && !busy) void readStatus();
+      const detail = (event as CustomEvent).detail;
+      if (detail?.workspaceId === workspaceId && detail.sceneId === sceneId && current() && !busy) void readStatus();
     };
     window.addEventListener("notes-sync-running", refresh);
     return () => window.removeEventListener("notes-sync-running", refresh);
-  }, [workspaceId, current, busy, readStatus]);
+  }, [workspaceId, sceneId, current, busy, readStatus]);
   useEffect(() => watchNotesSyncLocalChanges(
     () => current() && busy !== "start" && busy !== "cancel" ? workspaceId : undefined,
     readStatus,

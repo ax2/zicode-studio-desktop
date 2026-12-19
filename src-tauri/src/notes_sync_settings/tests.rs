@@ -493,3 +493,10 @@ fn windows_system_credentials_roundtrip_in_fresh_named_scope() {
         "credentialStorageDisabled"
     );
 }
+
+pub(crate) fn save_fixture(root: &Path, workspace: &str, previous: Option<String>) -> String {
+    let secrets = MemorySecrets::default();
+    save(root, Some("fixture"), workspace, true, &secrets,
+        request(connection(), previous, Some("synthetic"), Some(&SyncKey::generate().1)))
+        .unwrap().revision.unwrap()
+}

@@ -154,7 +154,9 @@ impl Run {
                         SyncError::ConfigurationChanged => "settingsChanged",
                         SyncError::LocalChanged => "localChanged",
                         SyncError::Authentication => "authentication",
-                        SyncError::Network => "network",
+                        // Retry transient gateway failures on the next regular interval.
+                        // WebDAV 429 and 503 keep their separate persisted Retry-After.
+                        SyncError::Network | SyncError::Http(408 | 500 | 502 | 504) => "network",
                         SyncError::Busy => "busy",
                         SyncError::RemoteChanged => "remoteChanged",
                         SyncError::RemoteReset => "remoteReset",

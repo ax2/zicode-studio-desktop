@@ -7,6 +7,8 @@ mod secrets;
 mod storage;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::save_fixture;
 
 use crate::notes_sync::SyncKey;
 pub(crate) use command::notes_sync_settings;
