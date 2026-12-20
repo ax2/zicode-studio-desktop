@@ -78,13 +78,21 @@ async function open({ privateWindow = false, fail = false } = {}) {
 }
 
 it("uses one revision-checked save from the browser menu, in current tab order", async () => {
-  const { preview, writes } = await open();
+  const { owner, preview, writes } = await open();
   const dialog = await preview();
   expect(writes).toEqual([]);
   const confirm = button(dialog, submit);
   confirm.click();
   confirm.click();
   await waitFor(() => expect(dialog.open).toBe(false));
+  await waitFor(() => expect(button(owner, "Move bookmarks").matches(":disabled")).toBe(false));
+  button(owner, "Move bookmarks").click();
+  getByRole(owner, "checkbox", { name: /first/ }).click();
+  button(owner, "Review move").click();
+  expect(button(owner, "Confirm move")).toBeTruthy();
+  expect(owner.textContent).not.toContain(t("Bookmarks saved"));
+  button(owner, "Cancel").click();
+  await waitFor(() => expect(button(owner, label).matches(":disabled")).toBe(false));
   expect(writes).toHaveLength(1);
   const [write] = writes;
   expect(write).toMatchObject({ kind: "save", expectedRevision: 9 });

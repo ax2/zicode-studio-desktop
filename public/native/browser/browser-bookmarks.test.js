@@ -206,3 +206,57 @@ it("sorts a folder and its search results temporarily, keeping ties and original
   expect(ids()).toEqual(["child", "a", "b", "c"]);
   expect(calls.map(call => call.kind)).toEqual(["list"]);
 });
+
+it("reviews a batch in saved order and writes only once after confirmation", async () => {
+  const data = library();
+  data.bookmarks[0].position = 8;
+  data.bookmarks.push(
+    { id: "first", title: "First", folderId: "child", position: 1, url: "https://example.org/first" },
+    { id: "root", title: "Root", folderId: null, position: 4, url: "https://example.org/root" },
+    { id: "keep", title: "Keep", folderId: "parent", position: 7, url: "https://example.org/keep" },
+  );
+  const h = await open({ library: data });
+  const click = name => getByRole(h.dialog, "button", { name: t(name) }).click();
+  click("Move bookmarks");
+  fireEvent.change(getByLabelText(h.dialog, t("Destination folder")), { target: { value: "parent" } });
+  const checks = h.dialog.querySelectorAll("input[type=checkbox]");
+  expect(checks[3].disabled).toBe(true);
+  checks[2].click();
+  checks[1].click();
+  checks[0].click();
+  fireEvent.input(getByLabelText(h.dialog, t("Search bookmarks")), { target: { value: "First" } });
+  click("Review move");
+  expect(h.calls).toHaveLength(1);
+  expect(h.dialog.textContent).toContain("Docs / Rust");
+  expect(h.dialog.textContent).toContain(t("Bookmarks root"));
+  expect(h.dialog.querySelectorAll(".browser-bookmark-row")).toHaveLength(3);
+  click("Confirm move");
+  await waitFor(() => expect(h.saved().revision).toBe(4));
+  expect(h.calls).toHaveLength(2);
+  expect(h.saved().bookmarks.map(b => [b.folderId, b.position])).toEqual([
+    ["parent", 9], ["parent", 8], ["parent", 10], ["parent", 7],
+  ]);
+  expect(data.bookmarks[0].folderId).toBe("child");
+});
+
+it("invalidates same-folder choices, supports cancel and retains originals on a rejected revision", async () => {
+  const h = await open({ fail: () => true });
+  const click = name => getByRole(h.dialog, "button", { name: t(name) }).click();
+  click("Move bookmarks");
+  getByRole(h.dialog, "checkbox").click();
+  fireEvent.change(getByLabelText(h.dialog, t("Destination folder")), { target: { value: "child" } });
+  expect(getByRole(h.dialog, "button", { name: t("Review move") }).disabled).toBe(true);
+  fireEvent.change(getByLabelText(h.dialog, t("Destination folder")), { target: { value: "" } });
+  getByRole(h.dialog, "checkbox").click();
+  click("Review move");
+  click("Cancel");
+  await waitFor(() => expect(h.dialog.querySelector("fieldset").disabled).toBe(false));
+  expect(h.calls).toHaveLength(1);
+  click("Move bookmarks");
+  getByRole(h.dialog, "checkbox").click();
+  click("Review move");
+  click("Confirm move");
+  await waitFor(() => expect(h.dialog.textContent).toContain(t("Save failed")));
+  expect(h.calls[1].expectedRevision).toBe(3);
+  expect(h.saved()).toEqual(library());
+});
