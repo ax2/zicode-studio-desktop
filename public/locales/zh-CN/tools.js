@@ -44,6 +44,7 @@ export default {
   "Outside allowed text length": "超出允许的文本长度",
   "Result text view": "结果文本视图",
   "Text field: {name}": "文本字段：{name}",
+  "Find in displayed text": "在当前文本中查找",
   "Copy displayed text": "复制当前文本",
   "Select result text": "选中结果文本",
   "Displayed text copied.": "已复制当前文本。",
