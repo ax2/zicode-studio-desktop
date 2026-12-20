@@ -1,4 +1,12 @@
 export default {
+  "Local image references": "本地图片引用",
+  "Checking images…": "正在核查图片…",
+  "Check image references": "核查图片引用",
+  "Could not scan images. Check the site folder and scan limits.": "无法完成核查，请检查站点目录和扫描范围。",
+  "Saved sources only. Dynamic paths and custom folders may hide references. Check before removing images.": "仅检查已保存的源文件。动态路径和自定义目录可能遗漏引用，请勿直接据此删除图片。",
+  "No static reference found": "未找到静态引用",
+  "Dynamic or skipped sources": "动态路径及跳过的文件",
+  "Referenced images": "已引用图片",
   "Article links": "站内文章链接",
   "Check article links": "检查站内链接",
   "Close link report": "关闭检查结果",
