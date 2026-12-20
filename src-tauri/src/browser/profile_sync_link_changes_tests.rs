@@ -191,3 +191,68 @@ fn divergent_edits_need_a_decision_for_every_conflicting_field() {
     let repeated = review(&mut b, &send_bookmarks(&mut a, &[id]));
     assert_eq!(repeated["preview"]["linkChanges"], json!({}));
 }
+
+#[test]
+fn local_move_keeps_destination_during_remote_edit_without_recreating_deleted_parent() {
+    let (mut a, mut b) = (Device::new(), Device::new());
+    let [id, from, to] = std::array::from_fn(|_| Uuid::new_v4());
+    let source = folder(from, "共享", None, 0);
+    let destination = folder(to, "本机", None, 1);
+    let mut remote = link(id, "初始", "https://example.test/a", Some(from), 1);
+    save(&mut a, vec![source.clone()], vec![remote.clone()]);
+    pair(&mut a, &mut b);
+    let first = review(&mut b, &send_bookmarks(&mut a, &[id]));
+    approve_bookmarks(&mut b, &first, &[id], true).unwrap();
+    remote.title = "对方改名".into();
+    save(&mut a, vec![source.clone()], vec![remote]);
+    let transfer = send_bookmarks(&mut a, &[id]);
+    let moved = link(id, "初始", "https://example.test/a", Some(to), 2);
+    let before = save(&mut b, vec![destination.clone()], vec![moved.clone()]);
+    let blocked = review(&mut b, &transfer);
+    assert_eq!(blocked["preview"]["linkChanges"], json!({}));
+    assert!(confirm(&mut b, &blocked, id).is_err());
+    assert_eq!(library(&mut b), before);
+    save(&mut b, vec![source, destination], vec![moved]);
+    let pending = review(&mut b, &transfer);
+    assert_eq!(
+        pending["preview"]["linkChanges"][id.to_string()]["title"],
+        "对方改名"
+    );
+    confirm(&mut b, &pending, id).unwrap();
+    b.open();
+    let after = library(&mut b);
+    assert_eq!(after.folders.len(), 2);
+    assert_eq!(after.bookmarks[0].folder_id, Some(to.to_string()));
+    assert_eq!(after.bookmarks[0].title, "对方改名");
+    assert_eq!(after.bookmarks[0].position, Some(2));
+}
+
+#[test]
+fn destination_change_requires_convergence_before_content_merge() {
+    let (mut a, mut b) = (Device::new(), Device::new());
+    let [id, to] = std::array::from_fn(|_| Uuid::new_v4());
+    let destination = folder(to, "资料", None, 0);
+    let mut initial = link(id, "初始", "https://example.test/a", None, 0);
+    save(&mut a, vec![], vec![initial.clone()]);
+    pair(&mut a, &mut b);
+    let first = review(&mut b, &send_bookmarks(&mut a, &[id]));
+    approve_bookmarks(&mut b, &first, &[id], true).unwrap();
+    initial.folder_id = Some(to.to_string());
+    initial.position = Some(1);
+    let mut remote = initial.clone();
+    remote.title = "已整理".into();
+    save(&mut a, vec![destination.clone()], vec![remote]);
+    let transfer = send_bookmarks(&mut a, &[id]);
+    let before = library(&mut b);
+    let pending = review(&mut b, &transfer);
+    assert_eq!(pending["preview"]["linkChanges"], json!({}));
+    assert!(confirm(&mut b, &pending, id).is_err());
+    assert_eq!(library(&mut b), before);
+    save(&mut b, vec![destination], vec![initial]);
+    let aligned = review(&mut b, &transfer);
+    confirm(&mut b, &aligned, id).unwrap();
+    let after = library(&mut b);
+    assert_eq!(after.folders.len(), 1);
+    assert_eq!(after.bookmarks[0].title, "已整理");
+    assert_eq!(after.bookmarks[0].folder_id, Some(to.to_string()));
+}

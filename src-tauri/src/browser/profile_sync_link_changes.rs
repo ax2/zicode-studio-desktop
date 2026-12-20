@@ -168,7 +168,15 @@ impl Store {
             let Some(stored) = local.get(&incoming.id) else {
                 continue;
             };
-            if stored.folder_id != parent || incoming.folder_id != parent {
+            // A move made only here is independent of remote content edits.
+            // The selected tree also carries its ancestors. Never recreate a
+            // deleted parent merely to update a link that has moved away.
+            if incoming.folder_id != stored.folder_id
+                && (incoming.folder_id != parent
+                    || parent
+                        .as_ref()
+                        .is_some_and(|id| !current.folders.iter().any(|folder| folder.id == *id)))
+            {
                 exclusion.reason = ExclusionReason::IncompatibleFolder;
                 continue;
             }
