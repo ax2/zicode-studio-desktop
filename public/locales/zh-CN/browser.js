@@ -454,7 +454,6 @@ export default {
   "Select entries to add or restore. Review the arrows and choose a version for each conflict.": "勾选要接收的条目，核对箭头标出的修改。遇到冲突时，逐项选择要保留的版本。",
   "Keep local value": "保留本机",
   "Use incoming value": "采用对方",
-  "Use saved value": "采用已保存值",
   "Saved version": "已保存版本",
   "Select entries to restore and review any changes to your current bookmarks.": "勾选要恢复的条目，核对当前书签将发生的变化。",
   "Restore selected bookmarks": "恢复所选书签",
