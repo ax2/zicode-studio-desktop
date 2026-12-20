@@ -89,4 +89,44 @@ mod tests {
         fs::remove_file(root.join("catalog.sqlite")).unwrap();
         fs::remove_dir(root).unwrap();
     }
+
+    #[test]
+    fn checks_linked_copy_even_when_the_library_blob_still_exists() -> super::super::Result<()> {
+        use super::super::{reference_grants::Grants, reference_source::Root};
+        let profile = tempfile::tempdir()?;
+        let library = profile.path().join("visual-assets");
+        let external = profile.path().join("external");
+        fs::create_dir(&library)?;
+        fs::create_dir(&external)?;
+        let name = "异名副本.png";
+        let file = external.join(name);
+        image::RgbImage::from_pixel(2, 2, image::Rgb([40, 100, 150])).save(&file)?;
+        let source = Root::approve(&external)?;
+        let (bytes, fp) = source.read(Path::new(name), None)?;
+        let db = super::super::catalog::open(&library)?;
+        let id: String = db.query_row("SELECT id FROM library", [], |row| row.get(0))?;
+        let grant = Grants::open(profile.path())?.register(&id, &source)?;
+        fs::write(library.join(format!("{}.blob", fp.sha256)), &bytes)?;
+        db.execute(
+            "INSERT INTO blob VALUES (?1,?2)",
+            params![fp.sha256, bytes.len()],
+        )?;
+        db.execute("INSERT INTO asset VALUES (1,'original.png'),(2,?1)", [name])?;
+        db.execute(
+            "INSERT INTO revision VALUES (1,1,?1),(2,1,?1)",
+            [&fp.sha256],
+        )?;
+        db.execute(
+            "INSERT INTO asset_reference VALUES(2,1,?1,?2,?3)",
+            params![grant, name, serde_json::to_string(&fp)?],
+        )?;
+        let review = || check(&db, &library, 2, &fp.sha256).unwrap();
+        assert_eq!(review(), json!({"relative":name,"problem":null}));
+        assert_eq!(fs::read(&file)?, bytes);
+        fs::rename(&file, external.join("moved.png"))?;
+        assert_eq!(review()["problem"], "reference_source_missing");
+        assert!(!file.exists());
+        assert!(check(&db, &library, 1, &fp.sha256)?["problem"].is_null());
+        Ok(())
+    }
 }
