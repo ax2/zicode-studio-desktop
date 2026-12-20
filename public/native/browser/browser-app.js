@@ -30,6 +30,7 @@ import { showStartupBackup } from "./browser-startup-backup.js";
 import { showBrowserDownloads } from "./browser-downloads.js";
 import { showBrowserHistory } from "./browser-history.js";
 import { browserPermissionKind, blockedPermissionText, showSiteSettings, SITE_SETTINGS_CHANGED } from "./browser-site-settings.js";
+import { bookmarkCandidates, showWindowBookmarks } from "./browser-bookmark-window.js";
 import { showBrowserBookmarks } from "./browser-bookmarks.js";
 import { createBrowserSurface } from "./browser-surface.js";
 import { createBrowserOptions } from "./browser-options.js";
@@ -54,7 +55,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   let root, viewport, assistant, read, tabsHost, address, addressEditor, status, startup, strip, reloadButton, bookmarkButton;
   let tabs = [], closedTabs = [], active = null, revision = 0, visible = false;
   let initialized = false, initPromise, lastSurface = "", surfaceError = "", saveTail = Promise.resolve();
-  let reopeningWindow = false, reopenConfirmation;
+  let reopeningWindow = false, reopenConfirmation, bookmarkProfile;
   let savedStartupMode, startupWrites = Promise.resolve(), startupChoice = 0, startupModeError = "";
   let shortcutSurface, openingLocalPdf = false;
   let developerToolsPending = false, developerToolsError = "", refreshDeveloperTools;
@@ -838,6 +839,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     }
     revision = stored.session.revision; surface.seed(live.surfaceRevision);
     reopeningWindow = stored.reopeningWindow === true;
+    bookmarkProfile = stored.private === false ? stored.profileId : null;
     tabs = groupBrowserTabs(stored.session.tabs.map(tab => ({ zoom: 1, muted: false, ...tab }))); active = stored.session.activeTab; closedTabs = stored.session.closedTabs ?? [];
     restoredTabs.clear();
     for (const tab of tabs) restoredTabs.set(tab.id, tab.url);
@@ -1551,7 +1553,16 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     };
     const current = needsCurrent && canReadCurrent ? await readCurrent() : null;
     const currentSource = !needsCurrent && canReadCurrent ? { read: readCurrent, isCurrent: ownsPage } : null;
-    await openLibrary(ownsPage, onClose => showBrowserBookmarks({ invoke, current, currentSource, editCurrent, editShortcut: shortcut, onClose: confirmed => {
+    const profile = bookmarkProfile;
+    const available = () => ownsPage() && profile && profile === bookmarkProfile && !root.hasAttribute("data-private-browser");
+    const readWindow = async () => {
+      if (!available()) return null;
+      const state = await invoke("browser_get_state");
+      if (!available() || state.private !== false || state.profileId !== profile) return null;
+      return bookmarkCandidates(tabs);
+    };
+    const bookmarkWindow = available() ? options => showWindowBookmarks({ ...options, readWindow }) : null;
+    await openLibrary(ownsPage, onClose => showBrowserBookmarks({ invoke, current, currentSource, bookmarkWindow, editCurrent, editShortcut: shortcut, onClose: confirmed => {
       if (ownsPage()) {
         newTabShortcuts.refresh(confirmed);
         if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
