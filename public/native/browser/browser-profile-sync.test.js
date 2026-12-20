@@ -511,6 +511,7 @@ it("requires every selected conflict to be resolved and clears choices on desele
         tree: { folders: [], bookmarks: [bookmark("item", "Incoming title", 0)] },
         linkChanges: { item: {
           kind: "update", titleConflict: true, urlConflict: true,
+          destination: { previous: ["Personal", "Guides"], incoming: [] },
           previousTitle: "Earlier title", title: "Incoming title",
           previousUrl: "https://local.test/", url: "https://example.test/",
         } },
@@ -522,6 +523,9 @@ it("requires every selected conflict to be resolved and clears choices on desele
   fireEvent.input(await screen.findByRole("textbox", { name: "Received encrypted transfer code" }), { target: { value: "conflict" } });
   fireEvent.click(screen.getByRole("button", { name: "Review received settings" }));
   const tree = within(await screen.findByRole("group", { name: "Select bookmarks and folders" }));
+  const place = tree.getByRole("combobox", { name: /Incoming title · Bookmark location/ });
+  expect(tree.getByText(/Personal › Guides/)).toBeTruthy();
+  expect(tree.getByText(/Bookmarks root/)).toBeTruthy();
   const title = tree.getByRole("combobox", { name: /Incoming title · Title/ });
   const url = tree.getByRole("combobox", { name: /Incoming title · URL/ });
   const check = tree.getByRole("checkbox", { name: /Incoming title/ });
@@ -538,11 +542,13 @@ it("requires every selected conflict to be resolved and clears choices on desele
   fireEvent.change(url, { target: { value: "incoming" } });
   expect(approve.disabled).toBe(true);
   fireEvent.change(title, { target: { value: "local" } });
+  expect(approve.disabled).toBe(true);
+  fireEvent.change(place, { target: { value: "incoming" } });
   expect(approve.disabled).toBe(false);
   approve.click();
   expect(await screen.findByText("Selected bookmark changes applied")).toBeTruthy();
   expect(requests).toContainEqual({
     kind: "approve", profileId: source, reviewId: "conflicts", fingerprint, confirmed: true,
-    bookmarkIds: ["item"], reviewedChanges: ["item"], conflictChoices: { item: { title: "local", url: "incoming" } },
+    bookmarkIds: ["item"], reviewedChanges: ["item"], conflictChoices: { item: { title: "local", url: "incoming", destination: "incoming" } },
   });
 });

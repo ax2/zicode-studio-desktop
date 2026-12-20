@@ -20,6 +20,30 @@ enum Choice {
 pub(crate) struct LinkChoices {
     title: Option<Choice>,
     url: Option<Choice>,
+    destination: Option<Choice>,
+}
+
+#[derive(Serialize)]
+pub(in super::super) struct Destination {
+    previous: Vec<String>,
+    incoming: Vec<String>,
+    #[serde(skip)]
+    target: Option<String>,
+}
+
+// Only paths from the validated receiving library may become move targets.
+fn path<'a>(
+    folders: &HashMap<&str, &'a super::Folder>,
+    mut id: Option<&'a str>,
+) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    while let Some(key) = id {
+        let folder = folders.get(key).ok_or(INVALID)?;
+        names.push(folder.title.clone());
+        id = folder.parent_id.as_deref();
+    }
+    names.reverse();
+    Ok(names)
 }
 
 #[derive(Serialize)]
@@ -27,6 +51,8 @@ pub(crate) struct LinkChoices {
 pub(in super::super) enum LinkChange {
     Restore,
     Update {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        destination: Option<Box<Destination>>,
         #[serde(rename = "titleConflict")]
         title_conflict: bool,
         #[serde(rename = "urlConflict")]
@@ -43,6 +69,7 @@ pub(in super::super) enum LinkChange {
 impl LinkChange {
     pub(in super::super) fn resolve(&mut self, choices: Option<LinkChoices>) -> bool {
         let Self::Update {
+            destination,
             title_conflict,
             url_conflict,
             title,
@@ -53,13 +80,17 @@ impl LinkChange {
             return choices.is_none();
         };
         let Some(choices) = choices else {
-            return !*title_conflict && !*url_conflict;
+            return destination.is_none() && !*title_conflict && !*url_conflict;
         };
-        if !*title_conflict && !*url_conflict
+        if destination.is_none() && !*title_conflict && !*url_conflict
+            || destination.is_some() != choices.destination.is_some()
             || *title_conflict != choices.title.is_some()
             || *url_conflict != choices.url.is_some()
         {
             return false;
+        }
+        if matches!(choices.destination, Some(Choice::Local)) {
+            *destination = None;
         }
         if matches!(choices.title, Some(Choice::Local)) {
             *title = None;
@@ -75,9 +106,18 @@ impl LinkChange {
     }
 
     pub(super) fn apply(&self, local: &mut Bookmark) -> Result<(), String> {
-        let Self::Update { title, url, .. } = self else {
+        let Self::Update {
+            title,
+            url,
+            destination,
+            ..
+        } = self
+        else {
             return Err(INVALID.into());
         };
+        if let Some(change) = destination {
+            local.folder_id.clone_from(&change.target);
+        }
         if let Some(value) = title {
             local.title.clone_from(value);
         }
@@ -143,6 +183,7 @@ impl Store {
             )
             .map_err(|_| INVALID)?;
         let local: HashMap<_, _> = current.bookmarks.iter().map(|b| (&b.id, b)).collect();
+        let folders: HashMap<_, _> = current.folders.iter().map(|f| (f.id.as_str(), f)).collect();
         let mut changes = LinkChanges::new();
         for incoming in &tree.bookmarks {
             let Some((parent, title_base, url_base)) = read
@@ -168,18 +209,26 @@ impl Store {
             let Some(stored) = local.get(&incoming.id) else {
                 continue;
             };
-            // A move made only here is independent of remote content edits.
-            // The selected tree also carries its ancestors. Never recreate a
-            // deleted parent merely to update a link that has moved away.
-            if incoming.folder_id != stored.folder_id
-                && (incoming.folder_id != parent
-                    || parent
-                        .as_ref()
-                        .is_some_and(|id| !current.folders.iter().any(|folder| folder.id == *id)))
+            // Selecting a link includes its ancestors. Avoid adding a folder
+            // when the user only wanted to keep the current destination.
+            if incoming
+                .folder_id
+                .as_deref()
+                .is_some_and(|id| !folders.contains_key(id))
             {
                 exclusion.reason = ExclusionReason::IncompatibleFolder;
                 continue;
             }
+            let destination =
+                if incoming.folder_id != stored.folder_id && incoming.folder_id != parent {
+                    Some(Box::new(Destination {
+                        previous: path(&folders, stored.folder_id.as_deref())?,
+                        incoming: path(&folders, incoming.folder_id.as_deref())?,
+                        target: incoming.folder_id.clone(),
+                    }))
+                } else {
+                    None
+                };
             let (title, title_conflict) = change(&title_base, &stored.title, &incoming.title);
             let (url, url_conflict) = change(&url_base, &stored.url, &incoming.url);
             // Query and fragment data must stay out of the review and cannot
@@ -188,10 +237,11 @@ impl Store {
                 exclusion.reason = ExclusionReason::ChangedOnBothDevices;
                 continue;
             }
-            if title.is_some() || url.is_some() {
+            if title.is_some() || url.is_some() || destination.is_some() {
                 changes.insert(
                     incoming.id.clone(),
                     LinkChange::Update {
+                        destination,
                         title_conflict,
                         url_conflict,
                         previous_title: title.as_ref().map(|_| stored.title.clone()),
