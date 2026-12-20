@@ -3,7 +3,7 @@ import { t } from "../../i18n.js";
 import { decorateBrowserCommands } from "./browser-menu-icons.js";
 import { setupRecentBrowserWindows } from "./browser-recent-windows.js";
 
-export function createBrowserOptions(startup, selectAll, { reopen = () => {}, canReopen = () => false, windows, bookmarks, downloads, history, siteSettings, searchTabs, pageControls, find, fullscreen, searchSettings, pin, reader, openLocalPdf, translateSelection, screenshot, savePdf, print, developerTools, userAgentSettings, proxySettings, profileBackup, sessionTransfer, profileSync, startupBackup, websiteShortcuts } = {}) {
+export function createBrowserOptions(startup, selectAll, { reopen = () => {}, canReopen = () => false, searchClosedTabs, windows, bookmarks, downloads, history, siteSettings, searchTabs, pageControls, find, fullscreen, searchSettings, pin, reader, openLocalPdf, translateSelection, screenshot, savePdf, print, developerTools, userAgentSettings, proxySettings, profileBackup, sessionTransfer, profileSync, startupBackup, websiteShortcuts } = {}) {
   const menu = document.createElement("details"); menu.className = "browser-options";
   const trigger = document.createElement("summary"); trigger.className = "ui-icon-button ui-icon-button--sm ui-icon-button--ghost";
   trigger.title = t("Browser options"); trigger.setAttribute("aria-label", t("Browser options"));
@@ -124,6 +124,25 @@ export function createBrowserOptions(startup, selectAll, { reopen = () => {}, ca
   }
   if (fullscreen) { page.append(fullscreen.element); menu.addEventListener("toggle", () => { if (menu.open) void fullscreen.refresh(); }); }
   page.append(select); tabs.append(restore);
+  if (searchClosedTabs) {
+    const search = document.createElement("button");
+    search.type = "button";
+    search.className = "ui-button ui-button--secondary browser-regular-option";
+    search.dataset.i18nText = "Search closed tabs";
+    search.textContent = t("Search closed tabs");
+    const refresh = () => {
+      search.hidden = !!menu.closest("[data-private-browser]");
+      search.disabled = !canReopen();
+    };
+    search.addEventListener("click", () => {
+      if (!menu.open || search.hidden || search.disabled) return;
+      menu.open = false;
+      searchClosedTabs();
+    });
+    menu.addEventListener("toggle", refresh);
+    refresh();
+    tabs.append(search);
+  }
   if (pin) {
     const button = document.createElement("button");
     button.type = "button"; button.className = "ui-button ui-button--secondary browser-pin-tab";

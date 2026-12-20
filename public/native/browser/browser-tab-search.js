@@ -1,7 +1,7 @@
 import { t } from "../../i18n.js";
 import { createBrowserTabIcon } from "./browser-tab-icon.js";
 
-export function showBrowserTabSearch({ getTabs, getActive, getIcon, onSelect, onClose }) {
+export function showBrowserTabSearch({ getTabs, getActive, getIcon, onSelect, onClose, closed = false }) {
   const element = (tag, className = "", text = "") => {
     const node = document.createElement(tag);
     node.className = className;
@@ -9,7 +9,8 @@ export function showBrowserTabSearch({ getTabs, getActive, getIcon, onSelect, on
     return node;
   };
   const dialog = element("dialog", "browser-tab-search-dialog ui-panel");
-  dialog.setAttribute("aria-label", t("Search tabs"));
+  const heading = closed ? t("Search closed tabs") : t("Search tabs");
+  dialog.setAttribute("aria-label", heading);
   const input = element("input", "ui-input");
   input.type = "search";
   input.placeholder = t("Search tab titles or addresses");
@@ -23,7 +24,7 @@ export function showBrowserTabSearch({ getTabs, getActive, getIcon, onSelect, on
   let matches = [], chosen, busy = false;
 
   async function choose(id) {
-    if (busy || !id) return;
+    if (busy || !id || !dialog.open) return;
     busy = true;
     message.textContent = "";
     try {
@@ -88,7 +89,7 @@ export function showBrowserTabSearch({ getTabs, getActive, getIcon, onSelect, on
     dialog.remove();
     onClose(chosen);
   }, { once: true });
-  dialog.append(element("h2", "", t("Search tabs")), input, results, message, close);
+  dialog.append(element("h2", "", heading), input, results, message, close);
   document.body.append(dialog);
   render();
   dialog.showModal();
