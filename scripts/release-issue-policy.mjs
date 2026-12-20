@@ -1,4 +1,4 @@
-export const ISSUE_MINIMUM = 11;
+export const ISSUE_MINIMUM = 10;
 
 export function deliveryExclusion(issue, alreadyPublished) {
   const labels = (issue.labels ?? []).map(label => label.name.trim().toLowerCase());
