@@ -254,11 +254,16 @@ links, newlines and attachment references for comparison. Its test checks
 that repeated references read an attachment once and that an unreadable
 attachment prevents a content match. The existing Markdown and JEX tests
 moved to `import_review/tests.rs` (152 lines). Markdown review now reopens
-the vault before checking duplicates and remapped links. The 713-line
-`notes_vault.rs` still holds shared types, Markdown import, Astro publishing,
-atomic writes and integration tests. This step adds no dead code exemptions.
-The vault now has 3 of 69 Rust files over 500 lines, down from 4 of 67.
-The other two large files cover sync conflicts and transfers in tests.
+the vault before checking duplicates and remapped links.
+
+The vault integration tests moved to `notes_vault/tests.rs` (462 lines).
+All 12 test names still use the `notes_vault::tests::` prefix. The
+Astro publication test retains its explicit dependency download opt-in.
+This reduces `notes_vault.rs` from 713 to 259 lines without changing
+production code. It retains shared types, Markdown import, Astro publishing
+and atomic writes. Only 2 of 70 vault files exceed 500 lines, both testing
+sync behavior (`conflicts.rs` and `transfer.rs`). No dead code exemptions
+were added.
 
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
 The loopback model gateway and its streaming response handling live in
