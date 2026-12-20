@@ -84,6 +84,10 @@ pub(crate) enum Request {
         expected_revision: i64,
         bookmark_ids: Vec<String>,
     },
+    PreviewSettingHistory {
+        profile_id: Uuid,
+        snapshot: Uuid,
+    },
     PreviewBookmarkHistory {
         profile_id: Uuid,
         snapshot: Uuid,
@@ -143,6 +147,8 @@ enum Operation {
         changes: Vec<Change>,
     },
     Receive {
+        snapshot: Option<Uuid>,
+        keep_version: bool,
         peer: Endpoint,
         sequence: i64,
         fields: Vec<Field>,
@@ -177,15 +183,25 @@ impl Operation {
         }
     }
 
-    fn apply_bookmark_selection(
-        self,
+    fn apply_selection(
+        mut self,
         selected: Option<Vec<String>>,
         reviewed: Option<Vec<String>>,
         mut choices: HashMap<String, LinkChoices>,
         keep_version: bool,
     ) -> Result<Self, String> {
         let mut reviewed = reviewed.unwrap_or_default();
-        if (keep_version || !reviewed.is_empty() || !choices.is_empty())
+        if let Self::Receive {
+            keep_version: keep,
+            snapshot,
+            ..
+        } = &mut self
+        {
+            *keep = keep_version || snapshot.is_some();
+        } else if keep_version && !matches!(self, Self::BookmarkReceive { .. }) {
+            return Err(APPROVAL.into());
+        }
+        if (!reviewed.is_empty() || !choices.is_empty())
             && !matches!(self, Self::BookmarkReceive { .. })
         {
             return Err(APPROVAL.into());
@@ -325,6 +341,7 @@ impl Store {
             | Request::PreviewSend { profile_id, .. }
             | Request::BookmarkCatalog { profile_id }
             | Request::PreviewBookmarkSend { profile_id, .. }
+            | Request::PreviewSettingHistory { profile_id, .. }
             | Request::PreviewBookmarkHistory { profile_id, .. }
             | Request::PreviewReceive { profile_id, .. }
             | Request::PreviewRevoke { profile_id }
@@ -365,6 +382,7 @@ impl Store {
                     "deviceFingerprint": local.fingerprint(),
                     "card": crypto::card(&keys, local)?,
                     "peerFingerprint": pair.as_ref().map(|pair| pair.peer.fingerprint()),
+                    "settingHistory": if pair.is_some() { self.setting_history(profile)? } else { Vec::new() },
                     "peerProfileId": pair.map(|pair| pair.peer.profile),
                     "bookmarkScope": bookmark_scope,
                     "bookmarkReady": bookmark_ready,
@@ -439,6 +457,19 @@ impl Store {
                     preview,
                 )
             }
+            Request::PreviewSettingHistory { snapshot, .. } => {
+                let Pair { peer, received, .. } = pair.ok_or(NO_PEER)?;
+                let changes = self.open_setting_version(&local, snapshot)?;
+                let (operation, preview) = self.review_settings(
+                    profile,
+                    &values,
+                    peer,
+                    received,
+                    changes,
+                    Some(snapshot),
+                )?;
+                reviews.add(owner, local, operation, preview)
+            }
             Request::PreviewBookmarkHistory { snapshot, .. } => {
                 self.require_bookmark_scope(owner, profile, pair.as_ref())?;
                 let Pair { peer, received, .. } = pair.ok_or(NO_PEER)?;
@@ -471,28 +502,9 @@ impl Store {
                     Content::Settings => {
                         let changes: Vec<Change> = serde_json::from_slice(&incoming.payload)
                             .map_err(|_| "Invalid browser settings transfer")?;
-                        check_fields(changes.iter().map(|change| change.field))?;
-                        let preview = self.preview_sync_patch(
-                            &profile.to_string(),
-                            changes
-                                .iter()
-                                .map(|change| (change.field.key(), change.value.clone())),
-                        )?;
-                        let fields = changes.iter().map(|change| change.field).collect();
-                        let rows: Vec<_> = changes.into_iter().map(|change| json!({
-                    "field": change.field, "current": &values[change.field.key()], "value": change.value,
-                })).collect();
-                        reviews.add(
-                            owner,
-                            local,
-                            Operation::Receive {
-                                peer,
-                                sequence,
-                                fields,
-                                preview,
-                            },
-                            json!({ "kind": "receive", "changes": rows }),
-                        )
+                        let (operation, preview) =
+                            self.review_settings(profile, &values, peer, sequence, changes, None)?;
+                        reviews.add(owner, local, operation, preview)
                     }
                 }
             }
@@ -517,7 +529,7 @@ impl Store {
             } => {
                 let operation = reviews
                     .take(owner, &local, review_id, &fingerprint, confirmed)?
-                    .apply_bookmark_selection(
+                    .apply_selection(
                         bookmark_ids,
                         reviewed_changes,
                         conflict_choices,

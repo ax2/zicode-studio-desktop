@@ -12,6 +12,7 @@ import {
   type Article,
   type Framework,
 } from "./article";
+import { BlogLinkCheck } from "./BlogLinkCheck";
 import { revealSource } from "./reveal-source";
 import { BlogDraftPreview } from "./BlogDraftPreview";
 import { BlogMarkdownEditor } from "./BlogMarkdownEditor";
@@ -640,6 +641,15 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
                 if (!preview) void run(save);
               }}
             >
+              {preview && site && (
+                <BlogLinkCheck
+                  site={site}
+                  source={edit.path || `${article.slug || "untitled"}.md`}
+                  article={article}
+                  invoke={invoke}
+                  onLocate={onLocate}
+                />
+              )}
               {preview && <BlogDraftPreview title={article.title} body={article.body} onLocate={onLocate} />}
               {recovery && !dirty && !preview && (
                 <div className="blog-recovery">

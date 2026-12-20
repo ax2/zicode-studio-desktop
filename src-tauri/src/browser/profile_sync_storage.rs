@@ -22,6 +22,18 @@ impl Store {
              CREATE TABLE IF NOT EXISTS browser_sync_bookmark_scopes (
                 profile TEXT PRIMARY KEY, owner TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS browser_sync_setting_history (
+                profile TEXT NOT NULL, id TEXT PRIMARY KEY, created INTEGER NOT NULL,
+                item_count INTEGER NOT NULL, payload BLOB NOT NULL
+             );
+             CREATE TRIGGER IF NOT EXISTS browser_sync_drop_settings
+             AFTER DELETE ON browser_sync_bindings BEGIN
+                DELETE FROM browser_sync_setting_history WHERE profile = OLD.profile;
+             END;
+             CREATE TRIGGER IF NOT EXISTS browser_sync_revoke_settings
+             AFTER UPDATE OF generation ON browser_sync_bindings WHEN OLD.generation <> NEW.generation BEGIN
+                DELETE FROM browser_sync_setting_history WHERE profile = OLD.profile;
+             END;
              CREATE TABLE IF NOT EXISTS browser_sync_history (
                 profile TEXT NOT NULL, id TEXT PRIMARY KEY, created INTEGER NOT NULL,
                 item_count INTEGER NOT NULL, payload BLOB NOT NULL
@@ -122,17 +134,29 @@ impl Store {
                 self.create_sync_transfer(keys, local, pair, Content::Settings, &changes)
             }
             Operation::Receive {
+                snapshot,
+                keep_version,
                 peer,
                 sequence,
                 fields,
                 preview,
             } => {
                 let pair = current_pair(pair, &peer)?;
-                if sequence <= pair.received {
+                if let Some(id) = snapshot {
+                    if pair.received != sequence {
+                        return Err(STALE.into());
+                    }
+                    self.open_setting_version(&local, id)?;
+                } else if sequence <= pair.received {
                     return Err(STALE.into());
                 }
                 let changed = self.apply_sync_patch_in_transaction(&profile, preview, &fields)?;
-                self.finish_sync_receive(&profile, sequence)?;
+                if keep_version {
+                    self.save_setting_version(&local, &fields)?;
+                }
+                if snapshot.is_none() {
+                    self.finish_sync_receive(&profile, sequence)?;
+                }
                 Ok(json!({ "kind": "receive", "changed": changed }))
             }
             Operation::BookmarkSend {
