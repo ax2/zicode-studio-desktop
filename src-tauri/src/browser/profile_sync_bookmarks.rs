@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 #[path = "profile_sync_link_changes.rs"]
 mod link_changes;
-pub(super) use link_changes::LinkChanges;
+pub(super) use link_changes::{LinkChanges, LinkChoices};
 
 pub(super) const MAX_ITEMS: usize = 128;
 const COLLISION: &str = "A selected bookmark already exists; review a different selection";

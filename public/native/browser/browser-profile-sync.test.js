@@ -500,3 +500,49 @@ it("reviews only checked updates and restorations, leaving conflicting links dis
     bookmarkIds: ["edited", "fresh"], reviewedChanges: ["edited"],
   });
 });
+
+it("requires every selected conflict to be resolved and clears choices on deselection", async () => {
+  const { screen, requests } = await openSync(({ kind }) => {
+    if (kind === "state") return senderState();
+    if (kind === "previewReceive") return {
+      reviewId: "conflicts", profileId: source, peerFingerprint: fingerprint, peerProfileId: peer,
+      preview: {
+        kind: "receiveBookmarks",
+        tree: { folders: [], bookmarks: [bookmark("item", "Incoming title", 0)] },
+        linkChanges: { item: {
+          kind: "update", titleConflict: true, urlConflict: true,
+          previousTitle: "Earlier title", title: "Incoming title",
+          previousUrl: "https://local.test/", url: "https://example.test/",
+        } },
+      },
+    };
+    if (kind === "approve") return { kind: "receiveBookmarks" };
+    return null;
+  });
+  fireEvent.input(await screen.findByRole("textbox", { name: "Received encrypted transfer code" }), { target: { value: "conflict" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review received settings" }));
+  const tree = within(await screen.findByRole("group", { name: "Select bookmarks and folders" }));
+  const title = tree.getByRole("combobox", { name: /Incoming title · Title/ });
+  const url = tree.getByRole("combobox", { name: /Incoming title · URL/ });
+  const check = tree.getByRole("checkbox", { name: /Incoming title/ });
+  const approve = screen.getByRole("button", { name: "Approve selected bookmark changes" });
+  screen.getByRole("checkbox", { name: "I verified this complete fingerprint with the other device." }).click();
+  expect(title.disabled).toBe(true);
+  check.click();
+  expect(title.disabled).toBe(false);
+  fireEvent.change(title, { target: { value: "incoming" } });
+  expect(approve.disabled).toBe(true);
+  check.click();
+  check.click();
+  expect(title.value).toBe("");
+  fireEvent.change(url, { target: { value: "incoming" } });
+  expect(approve.disabled).toBe(true);
+  fireEvent.change(title, { target: { value: "local" } });
+  expect(approve.disabled).toBe(false);
+  approve.click();
+  expect(await screen.findByText("Selected bookmark changes applied")).toBeTruthy();
+  expect(requests).toContainEqual({
+    kind: "approve", profileId: source, reviewId: "conflicts", fingerprint, confirmed: true,
+    bookmarkIds: ["item"], reviewedChanges: ["item"], conflictChoices: { item: { title: "local", url: "incoming" } },
+  });
+});
