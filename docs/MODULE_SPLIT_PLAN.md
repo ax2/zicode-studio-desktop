@@ -246,6 +246,20 @@ and cleanup. The existing `transaction::recover` entry is shared by sync
 and workspace open. Tests cover external edits on both sides of commit,
 including another attempt to open a workspace after rollback stops.
 
+Starting from `917f0581`, #778 separated duplicate comparison from import review.
+`notes_vault/import_review.rs` (552 to 299 lines) keeps the bounded vault
+scan, conflict matching, confirmation digest and skip decisions. Its private
+`import_review/comparison.rs` (144 lines) normalizes notebook paths, note
+links, newlines and attachment references for comparison. Its test checks
+that repeated references read an attachment once and that an unreadable
+attachment prevents a content match. The existing Markdown and JEX tests
+moved to `import_review/tests.rs` (152 lines). Markdown review now reopens
+the vault before checking duplicates and remapped links. The 713-line
+`notes_vault.rs` still holds shared types, Markdown import, Astro publishing,
+atomic writes and integration tests. This step adds no dead code exemptions.
+The vault now has 3 of 69 Rust files over 500 lines, down from 4 of 67.
+The other two large files cover sync conflicts and transfers in tests.
+
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
 The loopback model gateway and its streaming response handling live in
 `host_server/model_gateway_http.rs`.
