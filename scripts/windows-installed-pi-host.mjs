@@ -1,4 +1,4 @@
-import { inspectInstalledShell } from "./verify-windows-installed-shell.mjs";
+import { inspectInstalledShell, inspectStartingInstalledShell } from "./verify-windows-installed-shell.mjs";
 
 async function inspectPiRuntime() {
   let stage = "trusted workspace route";
@@ -116,6 +116,14 @@ if (!debuggerOrigin || !hostOrigin || extra.length) {
   process.exitCode = 2;
 } else {
   try {
+    // Only retry read-only page discovery across the initial WebView navigation.
+    // Never repeat the runtime connection or either RPC.
+    await inspectStartingInstalledShell(debuggerOrigin, hostOrigin, () => true, () => {
+      if (window.top !== window) return { error: "Unexpected child frame" };
+      if (document.readyState !== "complete" || typeof window.__zicodeHostFetch !== "function")
+        return { startupPending: "native-api" };
+      return { ready: true };
+    });
     const result = await inspectInstalledShell(debuggerOrigin, hostOrigin, inspectPiRuntime);
     console.log(JSON.stringify(result));
   } catch (error) {
