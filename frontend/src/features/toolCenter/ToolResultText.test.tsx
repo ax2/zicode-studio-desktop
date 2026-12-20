@@ -77,3 +77,44 @@ it("treats markup as inert text and bounds optional field discovery", async () =
   }
   expect(resultTextFields(JSON.stringify(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i, "value"]))))).toHaveLength(16);
 });
+
+it("finds literal matches across CRLF lines, wraps both ways and copies the original field", async () => {
+  const copy = mockCopy();
+  const value = "中.*\r\n中.*\r\n";
+  await show(JSON.stringify({ text: value }));
+  await act(async () => fireEvent.change(screen.getByRole("combobox"), { target: { value: "0" } }));
+  await act(async () => fireEvent.click(screen.getByText("Find in displayed text")));
+  const query = screen.getByRole("searchbox");
+  const output = screen.getByLabelText("Tool result") as HTMLTextAreaElement;
+  await act(async () => fireEvent.change(query, { target: { value: "中.*" } }));
+  await act(async () => fireEvent.keyDown(query, { key: "Enter", shiftKey: true }));
+  expect([output.selectionStart, output.selectionEnd]).toEqual([4, 7]);
+  expect(screen.getByText("2 / 2")).toBeTruthy();
+  await act(async () => fireEvent.keyDown(output, { key: "F3" }));
+  expect([output.selectionStart, output.selectionEnd]).toEqual([0, 3]);
+  await act(async () => fireEvent.click(screen.getByText("Previous match")));
+  expect(output.selectionStart).toBe(4);
+  await act(async () => fireEvent.click(screen.getByText("Next match")));
+  expect(output.selectionStart).toBe(0);
+  await act(async () => fireEvent.click(screen.getByText("Copy displayed text")));
+  expect(copy).toHaveBeenCalledWith(value);
+  await act(async () => fireEvent.change(screen.getByRole("combobox"), { target: { value: "" } }));
+  expect((query as HTMLInputElement).value).toBe("");
+  expect(output.selectionStart).toBe(output.selectionEnd);
+});
+
+it("disables navigation on no match and discards search on close or new output", async () => {
+  await show("example");
+  const toggle = screen.getByText("Find in displayed text");
+  await act(async () => fireEvent.click(toggle));
+  const query = screen.getByRole("searchbox");
+  await act(async () => fireEvent.change(query, { target: { value: "absent" } }));
+  expect(screen.getByText("No matches")).toBeTruthy();
+  expect(screen.getByText("Next match").hasAttribute("disabled")).toBe(true);
+  await act(async () => fireEvent.keyDown(query, { key: "Escape" }));
+  expect(document.activeElement).toBe(toggle);
+  await act(async () => fireEvent.click(toggle));
+  expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+  await show("new output");
+  expect(screen.queryByRole("searchbox")).toBeNull();
+});

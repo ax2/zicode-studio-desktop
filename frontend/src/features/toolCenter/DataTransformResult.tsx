@@ -97,7 +97,7 @@ export function DataTransformResult({
       )}
       <details>
         <summary>{t("View and copy result text")}</summary>
-        <ToolResultText text={text} />
+        <ToolResultText key={text} text={text} />
       </details>
     </div>
   );
