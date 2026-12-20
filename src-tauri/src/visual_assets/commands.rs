@@ -24,14 +24,6 @@ pub(crate) enum Request {
         scene_id: String,
         action: super::creation_commands::Action,
     },
-    #[cfg(windows)]
-    CheckDuplicate {
-        #[serde(rename = "libraryId")]
-        library_id: String,
-        #[serde(rename = "assetId")]
-        asset_id: i64,
-        digest: String,
-    },
     List {
         after: Option<i64>,
         query: Option<String>,
@@ -40,6 +32,14 @@ pub(crate) enum Request {
         collection_id: Option<String>,
         #[serde(default, rename = "duplicatesOnly")]
         duplicates_only: bool,
+    },
+    #[cfg(windows)]
+    CheckDuplicate {
+        #[serde(rename = "libraryId")]
+        library_id: String,
+        #[serde(rename = "assetId")]
+        asset_id: i64,
+        digest: String,
     },
     ChangeCollections {
         #[serde(rename = "libraryId")]
@@ -109,6 +109,12 @@ pub(crate) enum Request {
     Import,
     ImportBatch,
     ImportReferences,
+    #[cfg(windows)]
+    RelinkReferences {
+        #[serde(rename = "libraryId")]
+        library_id: String,
+        action: super::reference_relink::Action,
+    },
     ReauthorizeReference {
         #[serde(rename = "libraryId")]
         library_id: String,
@@ -271,7 +277,11 @@ pub(crate) async fn visual_assets_control(
     }
     // The native picker is the source authorization. IPC accepts no local path.
     #[cfg(windows)]
-    let reference = if matches!(
+    let repair = matches!(&request, Request::RelinkReferences {
+        action: super::reference_relink::Action::Preview { .. }, ..
+    });
+    #[cfg(windows)]
+    let reference = if repair || matches!(
         request,
         Request::ImportReferences | Request::ReauthorizeReference { .. }
     ) {
@@ -283,7 +293,7 @@ pub(crate) async fn visual_assets_control(
         }
         let picked = super::reference_commands::pick(
             app.clone(),
-            matches!(request, Request::ImportReferences),
+            repair || matches!(request, Request::ImportReferences),
             move || {
                 crate::resource_export_picker::context(&picker_window, &picker_workspace)
                     .is_ok_and(|current| current == expected)
@@ -463,6 +473,16 @@ pub(crate) async fn visual_assets_control(
                     .read(&tx, &root, &owner, &handle)?;
                 json!({"mimeType": "image/png", "base64": bytes})
             }
+            #[cfg(windows)]
+            Request::RelinkReferences { library_id: expected, action } => {
+                if expected != library_id {
+                    return Err("visual_assets_library_changed".into());
+                }
+                super::reference_relink::handle(&tx, &profile, owner, library_id, action, reference, || {
+                    crate::resource_export_picker::context(&window, &workspace_id)
+                        .is_ok_and(|current| current == context)
+                }).map_err(super::reference_import::public_error)?
+            }
             Request::ReauthorizeReference {
                 library_id: expected,
                 asset_id,
@@ -533,8 +553,9 @@ pub(crate) async fn visual_assets_control(
                     .map_err(|_| "visual_assets_query_failed")?;
                 #[cfg(not(windows))]
                 let has_characters = false;
-                json!({"libraryId": library_id, "page": page, "collections": collections,
-                    "duplicateReviewAvailable": cfg!(windows), "charactersAvailable": cfg!(windows), "hasCharacters": has_characters})
+                json!({"duplicateReviewAvailable": cfg!(windows),
+                    "libraryId": library_id, "page": page, "collections": collections,
+                    "charactersAvailable": cfg!(windows), "hasCharacters": has_characters})
             }
             Request::ChangeCollections {
                 library_id: expected_library,

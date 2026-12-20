@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
-import { DuplicateReview } from "./DuplicateReview";
 import { SemanticSearch } from "./SemanticSearch";
 import { VisionLabels, type VisionRecord } from "./VisionLabels";
 import { PreviewLabels } from "./PreviewLabels";
 import { AssetTags } from "./AssetTags";
 import type { SavedAtlasSource } from "./AnimationPanel";
+import { DuplicateReview } from "./DuplicateReview";
 import { BackupPanel } from "./BackupPanel";
 import { CharacterPanel } from "./CharacterPanel";
 import { CreationSource } from "./CreationSource";
@@ -18,6 +18,7 @@ import {
   CollectionToolbar,
 } from "./Collections";
 import { type ImportItem, ImportResults } from "./ImportResults";
+import { ReferenceRelink } from "./ReferenceRelink";
 import { ReferenceSource, referenceMessage } from "./ReferenceSource";
 
 export type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -63,6 +64,7 @@ export function AssetLibrary({
   const library = loadedLibrary?.workspaceId === workspaceId ? loadedLibrary : null;
   const [cursors, setCursors] = useState([0]);
   const [refresh, setRefresh] = useState(0);
+  const [repair, setRepair] = useState<{ workspace: string; refresh: number; count: number }>();
   const [busy, setBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [error, setError] = useState("");
@@ -303,6 +305,12 @@ export function AssetLibrary({
         </button>
       </div></header>
       <p>{t("Managed originals remain in your local visual library.")}</p>
+      {repair && repair.workspace === workspaceId && repair.refresh === refresh && (
+        <p role="status">{t("References updated") + " · " + repair.count}</p>
+      )}
+      {listing && <ReferenceRelink key={JSON.stringify([workspaceId, listing.libraryId])}
+        invoke={invoke} workspaceId={workspaceId} libraryId={listing.libraryId} assets={listing.page.assets}
+        disabled={busy || backupBusy} onUpdated={count => { setRepair({ workspace: workspaceId, refresh: refresh + 1, count }); setRefresh(value => value + 1); }} />}
       {openedArchive && (
         <GenerationArchiveDetail
           key={JSON.stringify([openedArchive.workspaceId, openedArchive.libraryId, openedArchive.attemptId, openedArchive.archived.filename, openedArchive.archived.sha256])}
