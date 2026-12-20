@@ -1,3 +1,4 @@
+import { showBookmarkMove } from "./browser-bookmark-move.js";
 import { createBookmarkDraftGuard } from "./browser-bookmark-draft.js";
 import { createBookmarkTransfer } from "./browser-bookmark-transfer.js";
 import { t } from "../../i18n.js";
@@ -125,7 +126,13 @@ export function showBrowserBookmarks({ invoke, current, currentSource, editCurre
     toolbar.append(addCurrent, button("New bookmark", () => beginEdit(newBookmark())),
       button("New folder", () => beginEdit({ kind: "folder", id: null, title: "", parentId: filter === "*" ? null : filter || null })));
     if (!editing) {
-      toolbar.append(button("Reload bookmarks", async () => { library = await request({ kind: "list" }); render(); }), ...transfer.buttons);
+      const move = el("button", "ui-button ui-button--secondary", t("Move bookmarks"));
+      move.type = "button";
+      move.disabled = !library.bookmarks.length || !library.folders.length;
+      move.addEventListener("click", () => showBookmarkMove({
+        content, library, button, el, folderSelect, save, cancel: render,
+      }));
+      toolbar.append(move, button("Reload bookmarks", async () => { library = await request({ kind: "list" }); render(); }), ...transfer.buttons);
     }
     const search = el("input", "ui-input"); search.type = "search"; search.value = query; search.placeholder = t("Search bookmarks"); search.setAttribute("aria-label", t("Search bookmarks"));
     closeOnSearchEscape(dialog, search, requestClose);
