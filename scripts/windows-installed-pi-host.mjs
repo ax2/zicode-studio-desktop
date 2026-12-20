@@ -5,13 +5,24 @@ async function inspectPiRuntime() {
   let adapter;
   let timer;
   try {
-    if (location.protocol !== "http:" || location.hostname !== "127.0.0.1" ||
-        !location.port || typeof window.__zicodeHostFetch !== "function" ||
-        typeof window.__TAURI_INTERNALS__?.invoke !== "function" ||
-        typeof window.__zicodeDesktopToken !== "string" || !window.__zicodeDesktopToken) {
-      return { error: "Trusted isolated Studio shell is unavailable" };
-    }
+    const origin = location.origin;
+    const trusted = () => location.protocol === "http:" && location.hostname === "127.0.0.1" &&
+      Boolean(location.port) && location.origin === origin && window.top === window;
+    if (!trusted()) return { error: "Expected the isolated top-level Studio origin" };
 
+    // Discovery can precede app.js registering the workspace fetch adapter.
+    // Use one startup deadline for both shell readiness and route activation.
+    const deadline = performance.now() + 20_000;
+    for (;;) {
+      if (!trusted()) return { error: "Studio origin changed during startup" };
+      const missing = typeof window.__TAURI_INTERNALS__?.invoke !== "function" ? "native bridge"
+        : typeof window.__zicodeDesktopToken !== "string" || !window.__zicodeDesktopToken ? "desktop identity"
+        : typeof window.__zicodeHostFetch !== "function" ? "Host adapter" : null;
+      if (!missing) break;
+      if (performance.now() >= deadline) return { error: "Studio startup missing " + missing };
+      await new Promise((resolve) => setTimeout(resolve, 125));
+    }
+    stage = "workspace module loading";
     const [{ parseAppRoute }, { requestBootstrapTarget }, { HostRuntimeAdapter }, { RuntimeGateway }] =
       await Promise.all([
         import("/native/utils/router.js"),
@@ -19,7 +30,6 @@ async function inspectPiRuntime() {
         import("/native/transport/runtime-adapter.js"),
         import("/native/transport/runtime-gateway.js"),
       ]);
-    const deadline = performance.now() + 20_000;
     let route;
     do {
       route = parseAppRoute(location.pathname);
