@@ -527,3 +527,70 @@ mod identity_recovery;
 
 #[path = "profile_sync_link_changes_tests.rs"]
 mod link_changes;
+
+#[test]
+fn settings_versions_are_scoped_and_restore_only_reviewed_fields() {
+    let (mut a, mut b) = (Device::new(), Device::new());
+    pair(&mut a, &mut b);
+    for (name, keep) in [("Synthetic/One", false), ("Synthetic/Two", true)] {
+        a.store
+            .set_user_agent(&a.profile.to_string(), Some(name))
+            .unwrap();
+        let send = a
+            .request(json!({"kind":"previewSend","fields":["userAgent"]}))
+            .unwrap();
+        let transfer = a.approve(&send, true).unwrap();
+        let pending = b
+            .request(json!({"kind":"previewReceive","transfer":transfer["transfer"]}))
+            .unwrap();
+        b.request(json!({"kind":"approve","reviewId":pending["reviewId"],"fingerprint":pending["peerFingerprint"],
+            "confirmed":true,"keepVersion":keep})).unwrap();
+        assert_eq!(
+            b.state()["settingHistory"].as_array().unwrap().len(),
+            usize::from(keep)
+        );
+    }
+    b.open();
+    let state = b.state();
+    let id = &state["settingHistory"][0]["id"];
+    assert!(b
+        .request(json!({"kind":"previewBookmarkHistory","snapshot":id}))
+        .is_err());
+    let restore = json!({"kind":"previewSettingHistory","snapshot":id});
+    assert!(a.request(restore.clone()).is_err());
+    let stale = b.request(restore.clone()).unwrap();
+    b.store
+        .set_user_agent(&b.profile.to_string(), Some("Synthetic/Three"))
+        .unwrap();
+    assert!(b.approve(&stale, true).is_err());
+    let pending = b.request(restore.clone()).unwrap();
+    assert_eq!(
+        pending["preview"]["changes"],
+        json!([{"field":"userAgent","current":"Synthetic/Three","value":"Synthetic/Two"}])
+    );
+    b.store
+        .set_profile_overrides(
+            &b.profile.to_string(),
+            &super::super::profile_preferences::Overrides {
+                search_engine: Some(super::super::SearchEngine::Google),
+                vertical_tabs: Some(true),
+            },
+        )
+        .unwrap();
+    b.approve(&pending, true).unwrap();
+    b.open();
+    assert_eq!(b.settings()["userAgent"], "Synthetic/Two");
+    assert_eq!(b.settings()["verticalTabs"], true);
+    assert_eq!(b.state()["settingHistory"].as_array().unwrap().len(), 2);
+    assert_eq!(b.state()["peerFingerprint"], state["peerFingerprint"]);
+    let pending = b.request(restore.clone()).unwrap();
+    b.store
+        .0
+        .execute("UPDATE browser_sync_setting_history SET payload=x'00'", [])
+        .unwrap();
+    assert!(b.approve(&pending, true).is_err());
+    assert!(b.request(restore).is_err());
+    let revoke = b.request(json!({"kind":"previewRevoke"})).unwrap();
+    b.approve(&revoke, true).unwrap();
+    assert!(b.store.setting_history(b.profile).unwrap().is_empty());
+}
