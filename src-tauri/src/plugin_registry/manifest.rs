@@ -50,6 +50,29 @@ pub(crate) fn validate_manifest(
     if !valid_semver(&manifest.version) {
         return Err(format!("Invalid plugin version {}", manifest.version));
     }
+    if !manifest.contributes.is_null() && !manifest.contributes.is_object() {
+        return Err("contributes must be an object".into());
+    }
+    for group in ["capabilities", "viewOperations"] {
+        if manifest
+            .contributes
+            .get(group)
+            .is_some_and(|v| !v.is_array())
+        {
+            return Err(format!("{group} must be an array"));
+        }
+    }
+    let mut permissions = HashSet::new();
+    for permission in manifest
+        .permissions
+        .required
+        .iter()
+        .chain(&manifest.permissions.optional)
+    {
+        if permission.name.trim().is_empty() || !permissions.insert(&permission.name) {
+            return Err("Empty or duplicate permission declaration".into());
+        }
+    }
     let mut contribution_ids = HashSet::new();
     for (group, id_field) in [
         ("activities", "id"),
@@ -70,6 +93,14 @@ pub(crate) fn validate_manifest(
                 .get(id_field)
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("{group} contribution is missing {id_field}"))?;
+            if group == "capabilities"
+                && (id.trim().is_empty()
+                    || contribution
+                        .get("title")
+                        .is_some_and(|title| !title.is_string()))
+            {
+                return Err("Invalid capability ID or title".into());
+            }
             let unique = format!("{group}:{id}");
             if !contribution_ids.insert(unique) {
                 return Err(format!("Duplicate {group} contribution {id}"));

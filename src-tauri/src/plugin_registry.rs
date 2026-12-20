@@ -3,7 +3,9 @@ use crate::plugin_package::{
     publisher_trust_status, revoke_publisher, trust_publisher, VerifiedPackage,
 };
 #[cfg(test)]
-use crate::plugin_package::{preview_package, verify_package, SignedPluginPreview};
+use crate::plugin_package::{
+    preview_package, preview_tools, verify_package, PluginToolPreview, SignedPluginPreview,
+};
 mod authorization_source;
 mod scene_authorization;
 mod builtin_catalog;
@@ -177,6 +179,9 @@ pub struct DeveloperPluginPreview {
     pub publisher: String,
     pub permissions: Vec<String>,
     pub capability_count: usize,
+    pub capabilities: Vec<PluginToolPreview>,
+    pub view_operations: Vec<PluginToolPreview>,
+    pub permission_details: ManifestPermissions,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -520,6 +525,12 @@ impl PluginRegistry {
         let source = Self::canonical_developer_source_for(managed_root, source)?;
         let manifest = load_manifest(&source)?;
         let digest = package_content::digest(&source)?;
+        // Bind the displayed declarations to the content reviewed for installation.
+        if load_manifest(&source)? != manifest {
+            return Err("Plugin manifest changed during preview".into());
+        }
+        let capabilities = preview_tools(&manifest, "capabilities");
+        let view_operations = preview_tools(&manifest, "viewOperations");
         Ok(DeveloperPluginPreview {
             source_path: source.to_string_lossy().into_owned(),
             content_sha256: digest_hex(&digest),
@@ -534,11 +545,10 @@ impl PluginRegistry {
                 .chain(manifest.permissions.optional.iter())
                 .map(|permission| permission.name.clone())
                 .collect(),
-            capability_count: manifest
-                .contributes
-                .get("capabilities")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len),
+            capability_count: capabilities.len(),
+            capabilities,
+            view_operations,
+            permission_details: manifest.permissions,
         })
     }
 
@@ -1882,6 +1892,68 @@ mod tests {
         assert!(staging.is_dir());
         let _ = fs::remove_dir_all(source);
         let _ = fs::remove_dir_all(staging);
+    }
+
+    #[test]
+    fn upgrade_review_keeps_active_version_until_valid_confirmation() {
+        let root = temp_root("upgrade-review");
+        let source = temp_root("upgrade-review-source");
+        let id = "com.example.review";
+        let mut manifest = developer_manifest(id);
+        manifest["contributes"]["capabilities"] = json!([{
+            "id":"text.inspect", "title":"Inspect", "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
+        }]);
+        write_manifest(&source, manifest.clone());
+        let mut registry = PluginRegistry::open(root.clone()).unwrap();
+        registry.install_developer(&source).unwrap();
+        registry
+            .set_permission("programming", id, "storage.plugin", true)
+            .unwrap();
+        registry.set_enabled("programming", id, true).unwrap();
+
+        manifest["version"] = json!("2.0.0");
+        manifest["contributes"]["capabilities"][0]["title"] = json!("Check");
+        manifest["permissions"]["required"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"resource.read"}));
+        write_manifest(&source, manifest.clone());
+        let preview = PluginRegistry::preview_developer_package(&root, &source).unwrap();
+        assert_eq!(preview.capabilities[0].title, "Check");
+        assert_eq!(preview.permission_details.required[1].name, "resource.read");
+
+        for invalid in [json!({}), json!([{"id":""}])] {
+            let mut bad = manifest.clone();
+            bad["contributes"]["capabilities"] = invalid;
+            write_manifest(&source, bad);
+            assert!(PluginRegistry::preview_developer_package(&root, &source).is_err());
+            assert!(registry.install_developer(&source).is_err());
+        }
+        let current = |registry: &PluginRegistry| {
+            registry
+                .list("programming")
+                .into_iter()
+                .find(|plugin| plugin.manifest.id == id)
+                .unwrap()
+        };
+        drop(registry);
+        let mut registry = PluginRegistry::open(root.clone()).unwrap();
+        let old = current(&registry);
+        assert!(old.enabled && old.permission_grants["storage.plugin"]);
+        assert_eq!(old.manifest.version, "1.2.3");
+        assert_eq!(
+            old.manifest.contributes["capabilities"][0]["title"],
+            "Inspect"
+        );
+        write_manifest(&source, manifest);
+        registry
+            .install_previewed_developer(&source, &preview.content_sha256)
+            .unwrap();
+        let upgraded = current(&registry);
+        assert_eq!(upgraded.manifest.version, "2.0.0");
+        assert!(!upgraded.enabled && !upgraded.permission_grants["resource.read"]);
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(source).unwrap();
     }
 
     #[test]

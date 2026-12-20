@@ -23,6 +23,7 @@ export interface ManagedPlugin {
   publisher?: string;
   version?: string;
   capabilities?: Array<{ id?: string; title?: string; description?: string }>;
+  viewOperations?: Array<{ id?: string; title?: string }>;
   publisherKeyId?: string;
   retainedVersions?: string[];
   permissions?: Record<string, boolean>;

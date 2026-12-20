@@ -4,6 +4,7 @@ import type { DirectoryItem, ToolPage } from "../toolCenter/manual-tools";
 import type { ManagedPlugin } from "./pluginManagerLogic";
 
 export interface InstalledToolActions {
+  favorites?(): Promise<Array<DirectoryItem & { quick: boolean }>>;
   list(pluginId: string, packageRevision: string): Promise<ToolPage>;
   open(pluginId: string, packageRevision: string, tool: DirectoryItem, revision: string): Promise<boolean>;
   openDirectory(): Promise<boolean>;

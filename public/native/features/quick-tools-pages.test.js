@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { loadUpgradeFavorites } from "./quick-tool-favorites.js";
 import { setupQuickTools } from "./quick-tools.js";
 
 const handles = [];
@@ -84,4 +85,15 @@ it("abandons old opening metadata if favorites change while a later page is pend
   c.api.searchTools.mockResolvedValue(page([]));
   window.dispatchEvent(new Event("zicode:tool-access-changed")); await settle();
   finish(page([tool(40)])); await settle(); expect(c.openTool).not.toHaveBeenCalled();
+});
+
+it("reads past eight quick tools for upgrade review and rejects mixed workspace revisions", async () => {
+  const first = [tool(0, false), ...Array.from({ length: 8 }, (_, index) => tool(index + 1))];
+  const owner = { sceneId: "s", workspaceId: "w" };
+  const searchTools = vi.fn(async (_, { offset }) => offset ? page([tool(9)]) : page(first, 9));
+  const items = await loadUpgradeFavorites({ searchTools }, owner, () => true);
+  expect(items.map(item => item.quick)).toEqual([false, ...Array(8).fill(true), false]);
+  searchTools.mockImplementation(async (_, { offset }) =>
+    offset ? page([tool(9)], null, { accessRevision: 13 }) : page(first, 9));
+  await expect(loadUpgradeFavorites({ searchTools }, owner, () => true)).rejects.toThrow("quick_tools_snapshot_changed");
 });
