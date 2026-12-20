@@ -225,6 +225,22 @@ fn cancelling_active_transfer_removes_only_its_partial_file() {
 #[test]
 #[ignore = "Windows WebView2 interrupted download, loopback text only"]
 fn interrupted_transfer_keeps_retry_separate() {
+    interrupted_transfer(RetryResponse::Unavailable);
+}
+
+#[test]
+#[ignore = "Windows WebView2 partial-content retry, loopback text only"]
+fn interrupted_transfer_approves_206_separately() {
+    interrupted_transfer(RetryResponse::Partial);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RetryResponse {
+    Unavailable,
+    Partial,
+}
+
+fn interrupted_transfer(mode: RetryResponse) {
     use axum::{
         body::Body,
         http::{HeaderMap, StatusCode},
@@ -238,6 +254,8 @@ fn interrupted_transfer_keeps_retry_separate() {
     let retry = root.path().join("retry.txt");
     let healthy = Arc::new(AtomicBool::new(false));
     let ranges = Arc::new(AtomicUsize::new(0));
+    let starts = Arc::new(AtomicUsize::new(0));
+    let initial = starts.clone();
     let ready = healthy.clone();
     let seen = ranges.clone();
     let site = site_with_routes(
@@ -260,7 +278,29 @@ fn interrupted_transfer_keeps_retry_separate() {
                     if ready.load(Ordering::SeqCst) {
                         return (response, vec![b'x'; 2097152]).into_response();
                     }
-                    if headers.contains_key("range") {
+                    if let Some(range) = headers.get("range") {
+                        if mode == RetryResponse::Partial {
+                            if range != "bytes=262144-"
+                                || headers.get("if-range").and_then(|v| v.to_str().ok())
+                                    != Some("\"local-text-v1\"")
+                            {
+                                return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+                            }
+                            seen.fetch_add(1, Ordering::SeqCst);
+                            eprintln!("206 bytes=262144- If-Range matched");
+                            // Different prefix and suffix catch truncation, replay and wrong joins.
+                            let mut partial =
+                                (response, vec![b'y'; 2097152 - 262144]).into_response();
+                            *partial.status_mut() = StatusCode::PARTIAL_CONTENT;
+                            partial
+                                .headers_mut()
+                                .insert("content-length", "1835008".parse().unwrap());
+                            partial.headers_mut().insert(
+                                "content-range",
+                                "bytes 262144-2097151/2097152".parse().unwrap(),
+                            );
+                            return partial;
+                        }
                         seen.fetch_add(1, Ordering::SeqCst);
                         return (
                             StatusCode::SERVICE_UNAVAILABLE,
@@ -269,6 +309,7 @@ fn interrupted_transfer_keeps_retry_separate() {
                         )
                             .into_response();
                     }
+                    initial.fetch_add(1, Ordering::SeqCst);
                     let first = Ok::<_, std::io::Error>(vec![b'x'; 262144]);
                     let interrupted = stream::once(async {
                         tokio::time::sleep(Duration::from_millis(1200)).await;
@@ -320,8 +361,34 @@ fn interrupted_transfer_keeps_retry_separate() {
     assert_eq!(extra.url, original.url);
     assert_eq!(extra.state, "waiting");
     assert!(extra.path.is_none() && extra.partial_path.is_none());
-    engine.downloads.cancel(&extra.id).unwrap();
-    assert!(engine.downloads.save(&extra.id, &retry).is_err());
+    if mode == RetryResponse::Partial {
+        let existing = root.path().join("existing.txt");
+        fs::write(&existing, b"keep").unwrap();
+        assert!(engine.downloads.save(&extra.id, &existing).is_err());
+        assert_eq!(fs::read(&existing).unwrap(), b"keep");
+        assert!(!target.exists() && !retry.exists());
+        // Only approve the new ID. The original path and staging reservation are not reused.
+        engine.downloads.save(&extra.id, &retry).unwrap();
+        let finished = wait(|| {
+            engine
+                .downloads
+                .list()
+                .into_iter()
+                .find(|entry| entry.id == extra.id && entry.state == "completed")
+        });
+        assert!(finished.partial_path.is_none());
+        let bytes = fs::read(&retry).unwrap();
+        assert_eq!(bytes.len(), 2097152);
+        assert!(bytes[..262144].iter().all(|&b| b == b'x'));
+        assert!(bytes[262144..].iter().all(|&b| b == b'y'));
+        assert_eq!(fs::read(&existing).unwrap(), b"keep");
+        eprintln!(
+            "206 completed: independent approval, existing file preserved, 2097152 bytes verified"
+        );
+    } else {
+        engine.downloads.cancel(&extra.id).unwrap();
+        assert!(engine.downloads.save(&extra.id, &retry).is_err());
+    }
     let current = || {
         engine
             .downloads
@@ -342,9 +409,13 @@ fn interrupted_transfer_keeps_retry_separate() {
         "after cancel={} stalled={} received={} error={:?}",
         after.state, after.stalled, after.received, after.error
     );
-    assert!(!target.exists() && !retry.exists());
+    assert!(!target.exists());
+    assert_eq!(retry.exists(), mode == RetryResponse::Partial);
     if after.state == "downloading" {
         assert!(after.stalled && after.error.is_some());
+        let retained = after.partial_path.as_deref().unwrap();
+        assert!(Path::new(retained).try_exists().unwrap());
+        eprintln!("source staging retained while cancellation is unconfirmed");
     }
     // Keep a second controller alive while the owner closes. Never infer an
     // interrupted operation's terminal state from another download's URL.
@@ -367,6 +438,14 @@ fn interrupted_transfer_keeps_retry_separate() {
     ));
     assert!(!closed.can_resume);
     eprintln!("after source close={}", closed.state);
+    if mode == RetryResponse::Partial {
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        assert_eq!(ranges.load(Ordering::SeqCst), 1);
+        assert!(!target.exists());
+        close_profile(engine, &next);
+        assert!(retry.exists() && !target.exists());
+        return;
+    }
     healthy.store(true, Ordering::SeqCst);
     engine
         .view(&next)
