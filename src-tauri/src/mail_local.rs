@@ -13,6 +13,7 @@ mod preferences;
 mod pane_preferences;
 mod remote_images;
 mod search_views;
+mod signatures;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -30,6 +31,13 @@ pub(crate) enum Request {
         account: String,
         #[serde(rename = "confirmDrafts")]
         confirm_drafts: bool,
+    },
+    WriteSignatures {
+        account: String,
+        revision: i64,
+        #[serde(rename = "newMessage")]
+        new_message: String,
+        reply: String,
     },
     ReadPreferences,
     ReadFolderRefresh {
@@ -154,6 +162,7 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
     db.execute_batch("PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS accounts(scope TEXT NOT NULL,id TEXT NOT NULL,provider TEXT NOT NULL,address TEXT NOT NULL,PRIMARY KEY(scope,id),UNIQUE(scope,provider,address));
       CREATE TABLE IF NOT EXISTS drafts(scope TEXT NOT NULL,account TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,recipient TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(scope,account,id),FOREIGN KEY(scope,account) REFERENCES accounts(scope,id));").map_err(|_|"mail_storage")?;
+    db.execute_batch(signatures::SCHEMA).map_err(|_| "mail_storage")?;
     db.execute_batch(remote_images::SCHEMA).map_err(|_| "mail_storage")?;
     db.execute_batch(directory_preferences::SCHEMA)
         .map_err(|_| "mail_storage")?;
@@ -217,7 +226,9 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
             filtered_search(&mut db, scope, Some(&account), label, &query, offset, Some(&filters))
         }
         Request::Search { account, label, query, offset } => search_cache(&mut db, scope, account.as_deref(), label.as_deref(), &query, offset),
-        Request::Accounts => remote_images::annotate_accounts(&db, scope),
+        Request::Accounts => signatures::annotate(&db, scope, remote_images::annotate_accounts(&db, scope)?),
+        Request::WriteSignatures { account, revision, new_message, reply } =>
+            signatures::save(&db, scope, &account, revision, &new_message, &reply),
         Request::UpdateAccount { account, display_name } => accounts::update(&db, scope, &account, &display_name),
         Request::SetDefaultAccount { account } => accounts::set_default(&mut db, scope, &account),
         Request::RemoveAccount { account, confirm_drafts } => accounts::remove(&mut db, scope, &account, confirm_drafts),

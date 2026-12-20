@@ -1,3 +1,4 @@
+import { initialSignature, MailSignatureEditor, type MailSignatures } from "./MailSignatureEditor";
 import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
@@ -29,6 +30,7 @@ type AlibabaAuthorization = { configured?: boolean; revision: number; readReject
 type MailPane = "inbox" | "search" | "drafts";
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
+  mail_signature_conflict: "Signatures changed in another window. Reopen Mail before saving.",
   mail_attachment_read: "Could not read the selected file. Check its location and permissions.",
   mail_attachment_too_large: "Attachments in one draft can total up to 16 MiB.",
   mail_attachment_missing: "This attachment is no longer in the draft. Reload the draft.",
@@ -134,7 +136,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   function applyAccount(id:string, rows:Draft[] | null, draftId?: string){
     if(id!==account){setPasswordOwner("");setMailActivity(null)}
     const refreshedDraft = draftId ? rows?.find(draft => draft.id === draftId) : undefined;
-    setAccount(id);setDrafts(rows ?? []);setDraftsUnavailable(rows === null);setEdit(refreshedDraft ?? blank());
+    setAccount(id);setDrafts(rows ?? []);setDraftsUnavailable(rows === null);setEdit(refreshedDraft ?? { ...blank(), body: initialSignature(accounts.find(row => row.id === id), "newMessage") });
     setDirty(false);setAttachmentRefresh(null);
   }
   async function load(id:string, isCurrent:()=>boolean, draftId?: string, directoryChange?: MailDirectoryChange){
@@ -149,9 +151,11 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if (directoryChange) changeDirectory(directoryChange, undefined, id);
     applyAccount(id,rows,id === account ? draftId : undefined);
   }
-  function openReply(draft:Draft){
+  function openReply(draft:Draft, sender = account){
     setDrafts(old=>[draft,...old.filter(item=>item.id!==draft.id)]);
-    setEdit(draft);setDirty(false);
+    const signature = draft.body === "" ? initialSignature(accounts.find(row => row.id === sender), "reply") : "";
+    setEdit(signature ? { ...draft, body: signature } : draft);
+    setDirty(Boolean(signature));
     setPane("drafts");
     focusReply.current=draft.id;
   }
@@ -165,7 +169,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       if(!isCurrent())return;
       if(!draft?.id || !Number.isSafeInteger(draft.revision) || draft.revision<1)throw Error("mail_storage");
       if(rows)applyAccount(id,rows);
-      openReply(draft);
+      openReply(draft, id);
     }, reason=>{throw reason});
   }
   useLayoutEffect(() => {
@@ -204,6 +208,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         }
         setAccounts(rows);
         setAccount(id);
+        setEdit({ ...blank(), body: initialSignature(rows.find(row => row.id === id), "newMessage") });
         setDrafts(drafts ?? []);
         setDraftsUnavailable(drafts === null);
         setSearchVersion(version => version + 1);
@@ -243,6 +248,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       const body=composeBody.current;
       if(!body || body.matches(":disabled"))return;
       body.focus();
+      body.setSelectionRange(0, 0);
       if(document.activeElement===body)focusReply.current=undefined;
     });
     return()=>clearTimeout(timer);
@@ -273,7 +279,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if (busy || view !== "mail" || focusPane.current !== pane) return;
     focusPane.current = null;
     if (pane === "search") (searchTargets?.list ?? searchPane.current)?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
-    if (pane === "drafts") composeBody.current?.focus();
+    if (pane === "drafts") {
+      composeBody.current?.focus();
+      if (!edit.id && !dirty) composeBody.current?.setSelectionRange(0, 0);
+    }
   });
 
   function toggleSearch() {
@@ -289,11 +298,20 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
 
   const openInbox = useCallback(() => setPane("inbox"), []);
   const discard=async()=>!dirty||await window.confirm(t("Discard unsaved draft changes?"));
+  function saveSignatures(value: MailSignatures) {
+    void run(async isCurrent => {
+      const result = await invoke<{ revision: number }>({ kind: "writeSignatures", account, ...value });
+      if (!isCurrent()) return;
+      if (result?.revision !== value.revision + 1) throw Error("mail_storage");
+      setAccounts(rows => rows.map(row => row.id === account
+        ? { ...row, signatures: { ...value, revision: result.revision } } : row));
+    });
+  }
   function startNewDraft() {
     if (draftBlocked || mailBusy) return;
     void run(async isCurrent => {
       if (!await discard() || !isCurrent()) return;
-      setEdit(blank());
+      setEdit({ ...blank(), body: initialSignature(owner, "newMessage") });
       setDirty(false);
       focusPane.current = "drafts";
       setPane("drafts");
@@ -579,6 +597,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <button className="ui-button" type="button" onClick={()=>void run(isCurrent=>load(account,isCurrent))}>{t("Reload drafts")}</button>
     </fieldset>}
     {account&&!draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
+    {owner && <MailSignatureEditor key={account} owner={owner} onSave={saveSignatures} />}
     {edit.gmailReply&&<p>{t("Changing the recipient or subject sends this as a new message.")}</p>}
     <div className="mail-list">{!inWorkspace && <button className="ui-button" type="button" disabled={recoveringAttachments} onClick={startNewDraft}>{t("New draft")}</button>}
     <button className="ui-button" type="button" ref={reloadDraftButton} onClick={()=>void run(async isCurrent=>{
