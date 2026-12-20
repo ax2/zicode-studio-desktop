@@ -1,10 +1,10 @@
 use crate::plugin_package::{
-    extract_verified_package, forget_new_publisher_trust, publisher_is_trusted,
-    publisher_trust_status, revoke_publisher, trust_publisher, VerifiedPackage,
+    extract_verified_package, forget_new_publisher_trust, preview_tools, publisher_is_trusted,
+    publisher_trust_status, revoke_publisher, trust_publisher, PluginToolPreview, VerifiedPackage,
 };
 #[cfg(test)]
 use crate::plugin_package::{
-    preview_package, preview_tools, verify_package, PluginToolPreview, SignedPluginPreview,
+    preview_package, verify_package, SignedPluginPreview,
 };
 mod authorization_source;
 mod scene_authorization;
