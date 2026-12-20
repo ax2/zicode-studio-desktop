@@ -15,6 +15,8 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "profile_sync_history.rs"]
+mod history;
 #[path = "profile_sync_identity.rs"]
 mod identity;
 #[path = "profile_sync_storage.rs"]
@@ -82,6 +84,10 @@ pub(crate) enum Request {
         expected_revision: i64,
         bookmark_ids: Vec<String>,
     },
+    PreviewBookmarkHistory {
+        profile_id: Uuid,
+        snapshot: Uuid,
+    },
     PreviewReceive {
         profile_id: Uuid,
         transfer: String,
@@ -106,6 +112,8 @@ pub(crate) enum Request {
         reviewed_changes: Option<Vec<String>>,
         #[serde(default)]
         conflict_choices: HashMap<String, LinkChoices>,
+        #[serde(default)]
+        keep_version: bool,
     },
     Cancel {
         review_id: Uuid,
@@ -146,6 +154,8 @@ enum Operation {
         tree: Tree,
     },
     BookmarkReceive {
+        snapshot: Option<Uuid>,
+        keep_version: bool,
         peer: Endpoint,
         sequence: i64,
         revision: i64,
@@ -172,9 +182,10 @@ impl Operation {
         selected: Option<Vec<String>>,
         reviewed: Option<Vec<String>>,
         mut choices: HashMap<String, LinkChoices>,
+        keep_version: bool,
     ) -> Result<Self, String> {
         let mut reviewed = reviewed.unwrap_or_default();
-        if (!reviewed.is_empty() || !choices.is_empty())
+        if (keep_version || !reviewed.is_empty() || !choices.is_empty())
             && !matches!(self, Self::BookmarkReceive { .. })
         {
             return Err(APPROVAL.into());
@@ -182,6 +193,8 @@ impl Operation {
         match (self, selected) {
             (
                 Self::BookmarkReceive {
+                    snapshot,
+                    keep_version: _,
                     peer,
                     sequence,
                     revision,
@@ -202,6 +215,8 @@ impl Operation {
                     return Err(APPROVAL.into());
                 }
                 Ok(Self::BookmarkReceive {
+                    snapshot,
+                    keep_version: keep_version || snapshot.is_some(),
                     changes,
                     peer,
                     sequence,
@@ -310,6 +325,7 @@ impl Store {
             | Request::PreviewSend { profile_id, .. }
             | Request::BookmarkCatalog { profile_id }
             | Request::PreviewBookmarkSend { profile_id, .. }
+            | Request::PreviewBookmarkHistory { profile_id, .. }
             | Request::PreviewReceive { profile_id, .. }
             | Request::PreviewRevoke { profile_id }
             | Request::PreviewRecovery { profile_id }
@@ -352,6 +368,7 @@ impl Store {
                     "peerProfileId": pair.map(|pair| pair.peer.profile),
                     "bookmarkScope": bookmark_scope,
                     "bookmarkReady": bookmark_ready,
+                    "bookmarkHistory": if bookmark_ready { self.bookmark_history(profile)? } else { Vec::new() },
                 })
             }
             Request::PreviewPeer { card, .. } => {
@@ -422,6 +439,20 @@ impl Store {
                     preview,
                 )
             }
+            Request::PreviewBookmarkHistory { snapshot, .. } => {
+                self.require_bookmark_scope(owner, profile, pair.as_ref())?;
+                let Pair { peer, received, .. } = pair.ok_or(NO_PEER)?;
+                let tree = self.open_bookmark_version(&local, snapshot)?;
+                let operation = self.review_bookmark_tree(
+                    owner,
+                    peer,
+                    received,
+                    tree,
+                    Some(snapshot),
+                    profile,
+                )?;
+                reviews.add(owner, local, operation.0, operation.1)
+            }
             Request::PreviewReceive { transfer, .. } => {
                 let Pair { peer, received, .. } = pair.as_ref().ok_or(NO_PEER)?;
                 let incoming = crypto::open(&keys, &local, peer, *received, &transfer)?;
@@ -433,30 +464,9 @@ impl Store {
                         let tree: Tree = serde_json::from_slice(&incoming.payload)
                             .map_err(|_| "Invalid bookmark transfer")?;
                         tree.validate()?;
-                        let current = self.read_sync_bookmarks(owner)?;
-                        let revision = current.revision;
-                        let mut selection_exclusions = tree.selection_exclusions(&current)?;
-                        let changes = self.review_received_links(
-                            &profile.to_string(),
-                            &tree,
-                            &current,
-                            &mut selection_exclusions,
-                        )?;
-                        let preview = json!({
-                            "kind": "receiveBookmarks", "tree": &tree, "selectionExclusions": selection_exclusions, "linkChanges": &changes,
-                        });
-                        reviews.add(
-                            owner,
-                            local,
-                            Operation::BookmarkReceive {
-                                changes,
-                                peer,
-                                sequence,
-                                revision,
-                                tree,
-                            },
-                            preview,
-                        )
+                        let (operation, preview) =
+                            self.review_bookmark_tree(owner, peer, sequence, tree, None, profile)?;
+                        reviews.add(owner, local, operation, preview)
                     }
                     Content::Settings => {
                         let changes: Vec<Change> = serde_json::from_slice(&incoming.payload)
@@ -502,11 +512,17 @@ impl Store {
                 bookmark_ids,
                 reviewed_changes,
                 conflict_choices,
+                keep_version,
                 ..
             } => {
                 let operation = reviews
                     .take(owner, &local, review_id, &fingerprint, confirmed)?
-                    .apply_bookmark_selection(bookmark_ids, reviewed_changes, conflict_choices)?;
+                    .apply_bookmark_selection(
+                        bookmark_ids,
+                        reviewed_changes,
+                        conflict_choices,
+                        keep_version,
+                    )?;
                 self.approve_sync(owner, &keys, local, pair, operation, &values)?
             }
             Request::Profiles

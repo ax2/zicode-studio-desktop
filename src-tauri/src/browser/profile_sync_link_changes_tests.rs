@@ -303,3 +303,85 @@ fn review_moves_between_known_folders_and_root_without_taking_an_arbitrary_targe
         assert_eq!(library(&mut b).folders, folders);
     }
 }
+
+#[test]
+fn bookmark_history_is_opt_in_bounded_and_restores_without_replaying_the_peer() {
+    let (mut a, mut b) = (Device::new(), Device::new());
+    let [id, other] = std::array::from_fn(|_| Uuid::new_v4());
+    pair(&mut a, &mut b);
+    let decide = |b: &mut Device, p: &Value, first: bool, keep: bool, restore: bool| {
+        b.request(json!({"kind":"approve","reviewId":p["reviewId"],"fingerprint":p["peerFingerprint"],
+            "confirmed":true,"bookmarkIds":[id],"keepVersion":keep,
+            "reviewedChanges":if first {json!([])}else{json!([id])},
+            "conflictChoices":if restore {json!({(id.to_string()):{"title":"incoming"}})}else{json!({})}
+        }))
+    };
+    for i in 0..=11 {
+        save(
+            &mut a,
+            vec![],
+            vec![
+                link(
+                    id,
+                    &format!("版本{i}"),
+                    "https://example.test/a?private=1",
+                    None,
+                    0,
+                ),
+                link(other, "不选", "https://example.test/other", None, 1),
+            ],
+        );
+        let pending = review(&mut b, &send_bookmarks(&mut a, &[id, other]));
+        decide(&mut b, &pending, i == 0, i != 0, false).unwrap();
+        if i == 0 {
+            assert_eq!(b.state()["bookmarkHistory"], json!([]));
+        }
+    }
+    b.open();
+    let state = b.state();
+    let history = state["bookmarkHistory"].as_array().unwrap();
+    assert_eq!(history.len(), 10);
+    let snapshot = &history[9]["id"];
+    let restore = json!({"kind":"previewBookmarkHistory","snapshot":snapshot});
+    let pending = b.request(restore.clone()).unwrap();
+    assert_eq!(
+        pending["preview"]["tree"]["bookmarks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        pending["preview"]["linkChanges"][id.to_string()]["title"],
+        "版本2"
+    );
+    assert!(!pending.to_string().contains("private=1"));
+    let before = save(
+        &mut b,
+        vec![],
+        vec![link(id, "手改", "https://example.test/a", None, 0)],
+    );
+    assert!(decide(&mut b, &pending, false, false, true).is_err());
+    assert_eq!(library(&mut b), before);
+    let pending = b.request(restore).unwrap();
+    decide(&mut b, &pending, false, false, true).unwrap();
+    b.open();
+    assert_eq!(library(&mut b).bookmarks[0].title, "版本2");
+    let after = b.state();
+    assert_eq!(after["peerFingerprint"], state["peerFingerprint"]);
+    assert_ne!(after["bookmarkHistory"][0]["id"], history[0]["id"]);
+    let next = review(&mut b, &send_bookmarks(&mut a, &[id]));
+    assert_eq!(next["preview"]["linkChanges"], json!({}));
+    let bad = json!({"kind":"previewBookmarkHistory","snapshot":history[0]["id"]});
+    let pending = b.request(bad.clone()).unwrap();
+    b.store
+        .0
+        .execute("UPDATE browser_sync_history SET payload=x'0001'", [])
+        .unwrap();
+    assert!(decide(&mut b, &pending, false, false, true).is_err());
+    assert!(b.request(bad).is_err());
+    assert_eq!(library(&mut b).bookmarks[0].title, "版本2");
+    let revoke = b.request(json!({"kind":"previewRevoke"})).unwrap();
+    b.approve(&revoke, true).unwrap();
+    assert!(b.store.bookmark_history(b.profile).unwrap().is_empty());
+}

@@ -22,7 +22,7 @@ function folderPath(names) {
 // The Host validates parent relationships and resolves the selected destination.
 export function createBookmarkSyncTree(
   { folders, bookmarks },
-  { selectable = false, selectionExclusions = [], linkChanges = {}, onSelection = () => {} } = {},
+  { selectable = false, restoring = false, selectionExclusions = [], linkChanges = {}, onSelection = () => {} } = {},
 ) {
   const group = element("fieldset");
   group.className = "browser-bookmark-sync-tree";
@@ -88,12 +88,12 @@ export function createBookmarkSyncTree(
             choice.setAttribute("aria-label", `${entry.title} · ${t(field)}`);
             choice.add(new Option(t("Choose a version"), ""));
             choice.add(new Option(t("Keep local value"), "local"));
-            choice.add(new Option(t("Use incoming value"), "incoming"));
+            choice.add(new Option(t(restoring ? "Use saved value" : "Use incoming value"), "incoming"));
             choice.onchange = () => onSelection(selection());
             if (!decisions.has(entry.id)) decisions.set(entry.id, {});
             decisions.get(entry.id)[key] = choice;
             block.append(name, choice);
-            for (const [source, value] of [["Local value", previous], ["Other device", next]]) {
+            for (const [source, value] of [["Local value", previous], [restoring ? "Saved version" : "Other device", next]]) {
               const line = element("small");
               line.textContent = `${t(source)} · ${value}`;
               block.append(line);

@@ -155,6 +155,8 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     const { peerFingerprint, peerProfileId, preview: details, reviewId } = result;
     const peer = checkDevice(peerFingerprint, details.kind);
     let bookmarkSelection;
+    const keepVersion = document.createElement("input");
+    keepVersion.type = "checkbox";
     const information = node("p", "Other device's browser profile");
     const profile = node("code");
     profile.textContent = peerProfileId;
@@ -162,7 +164,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     const selected = node("p", "Selected profile");
     selected.append(document.createTextNode(` · ${target.selectedOptions[0].textContent}`));
     const hasChanges = Object.keys(details.linkChanges ?? {}).length > 0;
-    const actionTitle = hasChanges ? "Approve selected bookmark changes" : approvals[details.kind];
+    const actionTitle = details.restoring ? "Restore selected bookmarks" : hasChanges ? "Approve selected bookmark changes" : approvals[details.kind];
     const approve = button(actionTitle, () => {
       if (!current() || review !== result || approve.disabled) return;
       void run(async () => {
@@ -173,6 +175,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
           approved = await call("approve", {
             reviewId, fingerprint: peerFingerprint, confirmed: peer.input.checked,
             ...bookmarkSelection?.approval(),
+            ...(keepVersion.checked ? { keepVersion: true } : {}),
           });
         } catch (cause) {
           if (current()) {
@@ -193,7 +196,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
             await onRestore(result.profileId);
             status.textContent = t("Browser sync settings applied");
           } else if (approved.kind === "receiveBookmarks") {
-            status.textContent = hasChanges ? t("Selected bookmark changes applied") : t("Browser bookmarks added");
+            status.textContent = details.restoring ? t("Bookmark version restored") : hasChanges ? t("Selected bookmark changes applied") : t("Browser bookmarks added");
           } else {
             status.textContent = t(approved.kind === "pair" ? "Browser sync device paired" : "Browser sync device revoked");
           }
@@ -211,16 +214,26 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     if (details.kind === "sendBookmarks") preview.append(createBookmarkSyncTree(details.tree).element);
     if (details.kind === "receiveBookmarks") {
       bookmarkSelection = createBookmarkSyncTree(details.tree, {
-        selectable: true, selectionExclusions: details.selectionExclusions, linkChanges: details.linkChanges, onSelection: updateApproval,
+        selectable: true, restoring: details.restoring, selectionExclusions: details.selectionExclusions, linkChanges: details.linkChanges, onSelection: updateApproval,
       });
-      preview.append(node("p", hasChanges
+      preview.append(node("p", details.restoring
+        ? "Select entries to restore and review any changes to your current bookmarks."
+        : hasChanges
         ? "Select entries to add or restore. Review the arrows and choose a version for each conflict."
         : "Selected entries will be added to this window's bookmarks."), bookmarkSelection.element);
+      if (details.restoring) {
+        preview.append(node("p", "Restoring saves a new local version. Other bookmarks and pairing stay unchanged."));
+      } else {
+        const keep = node("label", "Save a local version of the selected bookmarks after applying");
+        keep.prepend(keepVersion);
+        preview.append(keep, node("small", "Keep up to 10 versions with parent folders, without URL queries or fragments. Revoking removes this history."));
+      }
     }
     if (details.kind === "pair" && details.bookmarkScope) {
       preview.append(node("p", "This pairing can transfer bookmarks in this window."));
     }
     if (details.kind === "revoke") {
+      preview.append(node("p", "Revoking also removes local bookmark versions for this pairing."));
       preview.append(node("p", "This revokes the local pairing. If you still have the other device, revoke its pairing there too."));
     }
     const actions = node("div");
@@ -331,6 +344,17 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     if (state.bookmarkReady) {
       const chooseBookmarks = button("Choose bookmarks to send", () => void run(() => showBookmarkCatalog(chooseBookmarks)));
       content.append(chooseBookmarks);
+      if (state.bookmarkHistory?.length) {
+        const history = node("label", "Local bookmark versions");
+        const versions = node("select");
+        versions.className = "ui-select";
+        for (const { id, created, count } of state.bookmarkHistory) {
+          versions.add(new Option(`${new Date(created * 1000).toLocaleString()} · ${count} ${t("entries")}`, id));
+        }
+        history.append(versions);
+        content.append(history, button("Preview bookmark version", () => void run(
+          () => reviewOperation("previewBookmarkHistory", { snapshot: versions.value }))));
+      }
     } else if (state.bookmarkScope) {
       content.append(node("p", "Pair this browser profile in the window whose bookmarks you want to transfer"));
     }

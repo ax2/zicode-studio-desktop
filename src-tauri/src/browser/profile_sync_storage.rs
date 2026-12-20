@@ -22,6 +22,15 @@ impl Store {
              CREATE TABLE IF NOT EXISTS browser_sync_bookmark_scopes (
                 profile TEXT PRIMARY KEY, owner TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS browser_sync_history (
+                profile TEXT NOT NULL, id TEXT PRIMARY KEY, created INTEGER NOT NULL,
+                item_count INTEGER NOT NULL, payload BLOB NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS browser_sync_history_profile ON browser_sync_history(profile);
+             CREATE TRIGGER IF NOT EXISTS browser_sync_forget_history
+             AFTER DELETE ON browser_sync_bookmark_scopes BEGIN
+                DELETE FROM browser_sync_history WHERE profile = OLD.profile;
+             END;
              CREATE TABLE IF NOT EXISTS browser_sync_received_links (
                 profile TEXT NOT NULL, entry TEXT NOT NULL, parent TEXT,
                 title_digest BLOB NOT NULL, url_digest BLOB NOT NULL,
@@ -139,6 +148,8 @@ impl Store {
                 self.create_sync_transfer(keys, local, pair, Content::Bookmarks, &tree)
             }
             Operation::BookmarkReceive {
+                snapshot,
+                keep_version,
                 peer,
                 sequence,
                 revision,
@@ -148,11 +159,27 @@ impl Store {
                 self.require_bookmark_scope(owner, local.profile, pair.as_ref())?;
                 let pair = current_pair(pair, &peer)?;
                 let current = self.read_sync_bookmarks(owner)?;
-                if sequence <= pair.received || current.revision != revision {
+                if current.revision != revision {
                     return Err(STALE.into());
                 }
-                // Store only explicitly accepted remote values, never the merged local fields.
-                self.remember_received_links(&profile, &tree)?;
+                if let Some(id) = snapshot {
+                    if pair.received != sequence {
+                        return Err(STALE.into());
+                    }
+                    self.open_bookmark_version(&local, id)?;
+                } else {
+                    if sequence <= pair.received {
+                        return Err(STALE.into());
+                    }
+                    self.remember_received_links(&profile, &tree)?;
+                }
+                let selected = keep_version.then(|| {
+                    tree.bookmarks
+                        .iter()
+                        .map(|b| b.id.clone())
+                        .chain(tree.folders.iter().map(|f| f.id.clone()))
+                        .collect::<Vec<_>>()
+                });
                 let next = tree.append(current, changes)?;
                 Self::bookmarks_in_transaction(
                     &self.0,
@@ -163,7 +190,12 @@ impl Store {
                         bookmarks: next.bookmarks,
                     },
                 )?;
-                self.finish_sync_receive(&profile, sequence)?;
+                if let Some(ids) = selected {
+                    self.save_bookmark_version(&local, owner, &ids)?;
+                }
+                if snapshot.is_none() {
+                    self.finish_sync_receive(&profile, sequence)?;
+                }
                 Ok(json!({ "kind": "receiveBookmarks" }))
             }
             Operation::Revoke(peer) => {
