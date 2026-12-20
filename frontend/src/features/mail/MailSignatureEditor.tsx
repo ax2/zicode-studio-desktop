@@ -22,7 +22,7 @@ export function MailSignatureEditor({ owner, onSave }: {
   const [reply, setReply] = useState(saved.reply);
   const changed = newMessage !== saved.newMessage || reply !== saved.reply;
   return <details className="mail-signature-editor">
-    <summary>{t("Email signatures")} · <span translate="no">{owner.address}</span></summary>
+    <summary>{t("Email signatures")} <span translate="no">· {owner.address}</span></summary>
     <p>{t("Save for future drafts on this account. Existing text stays unchanged. Leave a signature blank to turn it off.")}</p>
     {editing ? <>
     <div className="mail-signature-fields">
@@ -43,12 +43,12 @@ export function MailSignatureEditor({ owner, onSave }: {
       setEditingRevision(saved.revision ? null : 0);
     }}>{t("Cancel")}</button>}
     </> : <>
-      <div className="mail-signature-fields" role="group" aria-label={t("Signature preview")}>
+      <section className="mail-signature-fields" aria-label={t("Signature preview")}>
         {(["newMessage", "reply"] as const).map(kind => <div key={kind}>
           <strong>{t(kind === "newMessage" ? "New message signature" : "Reply signature")}</strong>
           <pre translate="no">{initialSignature(owner, kind).trimStart() || t("No signature")}</pre>
         </div>)}
-      </div>
+      </section>
       <button type="button" className="ui-button ui-button--secondary" onClick={() => {
         setNewMessage(saved.newMessage);
         setReply(saved.reply);

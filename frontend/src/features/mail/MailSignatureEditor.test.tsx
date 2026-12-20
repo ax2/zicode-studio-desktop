@@ -61,7 +61,7 @@ it("previews the selected account only and honors a disabled reply or new signat
   await act(async () => fireEvent.change(select, {target:{value:"beta"}}));
   expect(body().value).toBe("\n\n-- \nbeta new");
   fireEvent.click(screen.getByText("Email signatures", {exact:false,selector:"summary"}));
-  const preview=screen.getByRole("group",{name:"Signature preview"});
+  const preview=screen.getByRole("region",{name:"Signature preview"});
   expect(preview.textContent).toContain("beta reply");
   expect(preview.textContent).not.toContain("alpha");
   await click("Edit signatures");
