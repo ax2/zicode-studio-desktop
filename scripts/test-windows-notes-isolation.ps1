@@ -75,7 +75,9 @@ static class SyntheticNotesWindow {
         uint required;
         if (!IsProcessInJob(GetCurrentProcess(), IntPtr.Zero, out inJob) || !inJob ||
             !GetUserObjectInformation(GetThreadDesktop(GetCurrentThreadId()), 2, desktop, 512, out required)) return 4;
-        if (args.Length != 2 || (args[0] != "--worker" && args[0] != "--isolated-profile")) return 5;
+        bool workspace = Environment.GetEnvironmentVariable("STUDIO_NOTES_FIXTURE_LINGER") == "1" && args.Length > 0 && args[0] == "--isolated-profile";
+        if (workspace && (args.Length != 4 || args[2] != "--open-folder" || args[3] != Path.Combine(args[1], "workspace with spaces"))) return 7;
+        if ((!workspace && args.Length != 2) || (args[0] != "--worker" && args[0] != "--isolated-profile")) return 5;
         string directory = args[1];
         int pid = Process.GetCurrentProcess().Id;
         string identity = "\"pid\":" + pid + ",\"inJob\":true,\"desktop\":\"" + desktop + "\"";
@@ -125,7 +127,8 @@ static class SyntheticNotesWindow {
   $lingerDirectory = [IO.Directory]::CreateDirectory((Join-Path $root 'timeout')).FullName
   $normal = [StudioNotesCandidateProcess]::StartNotes($exe,$normalDirectory,$root,$desktopName,$environment)
   $lingerEnvironment = [string[]](($environment + 'STUDIO_NOTES_FIXTURE_LINGER=1') | Sort-Object)
-  $linger = [StudioNotesCandidateProcess]::StartNotes($exe,$lingerDirectory,$root,$desktopName,$lingerEnvironment)
+  $workspace = [IO.Directory]::CreateDirectory((Join-Path $lingerDirectory 'workspace with spaces')).FullName
+  $linger = [StudioNotesCandidateProcess]::StartIsolatedWorkspace($exe,$lingerDirectory,$workspace,$root,$desktopName,$lingerEnvironment)
   $first = Assert-FixtureIdentity $normal $normalDirectory $desktopName $desktop $exe
   $second = Assert-FixtureIdentity $linger $lingerDirectory $desktopName $desktop $exe
   Assert (!$normal.OwnsProcess($second.pid) -and !$linger.OwnsProcess($first.pid)) 'Synthetic Jobs must remain independent'

@@ -1,17 +1,28 @@
-import { inspectInstalledShell } from "./verify-windows-installed-shell.mjs";
+import { inspectInstalledShell, inspectStartingInstalledShell } from "./verify-windows-installed-shell.mjs";
 
 async function inspectPiRuntime() {
   let stage = "trusted workspace route";
   let adapter;
   let timer;
   try {
-    if (location.protocol !== "http:" || location.hostname !== "127.0.0.1" ||
-        !location.port || typeof window.__zicodeHostFetch !== "function" ||
-        typeof window.__TAURI_INTERNALS__?.invoke !== "function" ||
-        typeof window.__zicodeDesktopToken !== "string" || !window.__zicodeDesktopToken) {
-      return { error: "Trusted isolated Studio shell is unavailable" };
-    }
+    const origin = location.origin;
+    const trusted = () => location.protocol === "http:" && location.hostname === "127.0.0.1" &&
+      Boolean(location.port) && location.origin === origin && window.top === window;
+    if (!trusted()) return { error: "Expected the isolated top-level Studio origin" };
 
+    // Discovery can precede app.js registering the workspace fetch adapter.
+    // Use one startup deadline for both shell readiness and route activation.
+    const deadline = performance.now() + 20_000;
+    for (;;) {
+      if (!trusted()) return { error: "Studio origin changed during startup" };
+      const missing = typeof window.__TAURI_INTERNALS__?.invoke !== "function" ? "native bridge"
+        : typeof window.__zicodeDesktopToken !== "string" || !window.__zicodeDesktopToken ? "desktop identity"
+        : typeof window.__zicodeHostFetch !== "function" ? "Host adapter" : null;
+      if (!missing) break;
+      if (performance.now() >= deadline) return { error: "Studio startup missing " + missing };
+      await new Promise((resolve) => setTimeout(resolve, 125));
+    }
+    stage = "workspace module loading";
     const [{ parseAppRoute }, { requestBootstrapTarget }, { HostRuntimeAdapter }, { RuntimeGateway }] =
       await Promise.all([
         import("/native/utils/router.js"),
@@ -19,7 +30,6 @@ async function inspectPiRuntime() {
         import("/native/transport/runtime-adapter.js"),
         import("/native/transport/runtime-gateway.js"),
       ]);
-    const deadline = performance.now() + 20_000;
     let route;
     do {
       route = parseAppRoute(location.pathname);
@@ -106,6 +116,14 @@ if (!debuggerOrigin || !hostOrigin || extra.length) {
   process.exitCode = 2;
 } else {
   try {
+    // Only retry read-only page discovery across the initial WebView navigation.
+    // Never repeat the runtime connection or either RPC.
+    await inspectStartingInstalledShell(debuggerOrigin, hostOrigin, () => true, () => {
+      if (window.top !== window) return { error: "Unexpected child frame" };
+      if (document.readyState !== "complete" || typeof window.__zicodeHostFetch !== "function")
+        return { startupPending: "native-api" };
+      return { ready: true };
+    });
     const result = await inspectInstalledShell(debuggerOrigin, hostOrigin, inspectPiRuntime);
     console.log(JSON.stringify(result));
   } catch (error) {
