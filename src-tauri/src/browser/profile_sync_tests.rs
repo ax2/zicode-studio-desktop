@@ -524,3 +524,6 @@ mod receive_selection;
 
 #[path = "profile_sync_identity_tests.rs"]
 mod identity_recovery;
+
+#[path = "profile_sync_link_changes_tests.rs"]
+mod link_changes;

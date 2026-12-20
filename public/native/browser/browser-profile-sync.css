@@ -7,5 +7,22 @@
 .browser-profile-sync > p:empty, .browser-profile-sync > section:empty { display: none; }
 .browser-bookmark-sync-tree ul { margin-block: var(--space-1); padding-inline-start: var(--space-4); list-style: none; }
 .browser-bookmark-sync-tree label { margin-block: var(--space-1); overflow-wrap: anywhere; }
+.browser-bookmark-sync-tree { min-inline-size: 0; padding: 0; border: 0; }
+.browser-bookmark-sync-tree legend { padding: 0; font-weight: 600; }
+.browser-bookmark-sync-tree > p { color: var(--text-secondary); font-size: var(--font-size-sm); }
+.browser-bookmark-sync-tree > ul { padding-inline-start: 0; }
+.browser-bookmark-sync-tree li + li { border-block-start: 1px solid var(--border); }
+.browser-bookmark-sync-tree li > label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding-block: var(--space-1);
+}
+.browser-bookmark-sync-tree label > :not(input) { grid-column: 2; }
+.browser-bookmark-sync-tree input { grid-column: 1; grid-row: 1; }
+.browser-bookmark-sync-tree strong { color: var(--accent); margin-inline-end: var(--space-2); font-size: var(--font-size-sm); }
+.browser-profile-sync label > input[type="checkbox"] { vertical-align: middle; margin-inline-end: var(--space-1); }
+.browser-profile-sync .ui-toolbar { flex-wrap: wrap; }
 .browser-bookmark-sync-tree code,
 .browser-bookmark-sync-tree small { display: block; font-size: var(--font-size-sm); color: var(--text-secondary); }

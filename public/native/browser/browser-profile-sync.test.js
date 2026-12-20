@@ -459,3 +459,44 @@ it("revokes a local pairing when the peer is unavailable, after explicit local f
     }),
   );
 });
+
+it("reviews only checked updates and restorations, leaving conflicting links disabled", async () => {
+  const { screen, requests } = await openSync(({ kind }) => {
+    if (kind === "state") return senderState();
+    if (kind === "previewReceive") return {
+      reviewId: "changes", profileId: source, peerFingerprint: fingerprint, peerProfileId: peer,
+      preview: {
+        kind: "receiveBookmarks",
+        tree: { folders: [], bookmarks: [
+          bookmark("edited", "Updated", 0), bookmark("deleted", "Deleted", 1),
+          bookmark("conflict", "Diverged", 2), bookmark("fresh", "New entry", 3),
+        ] },
+        selectionExclusions: [{ id: "conflict", reason: "changedOnBothDevices" }],
+        linkChanges: {
+          edited: { kind: "update", previousTitle: "Earlier", title: "Updated" },
+          deleted: { kind: "restore" },
+        },
+      },
+    };
+    if (kind === "approve") return { kind: "receiveBookmarks" };
+    return null;
+  });
+  const transfer = await screen.findByRole("textbox", { name: "Received encrypted transfer code" });
+  fireEvent.input(transfer, { target: { value: "encrypted-bookmarks" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review received settings" }));
+  const tree = within(await screen.findByRole("group", { name: "Select bookmarks and folders" }));
+  expect(tree.getByText(/Earlier → Updated/)).toBeTruthy();
+  expect(tree.getByRole("checkbox", { name: /Diverged/ }).disabled).toBe(true);
+  expect(tree.getByRole("checkbox", { name: /Restore a locally deleted bookmark/ }).checked).toBe(false);
+  const approve = screen.getByRole("button", { name: "Approve selected bookmark changes" });
+  tree.getByRole("checkbox", { name: /Updated/ }).click();
+  tree.getByRole("checkbox", { name: /New entry/ }).click();
+  expect(approve.disabled).toBe(true);
+  screen.getByRole("checkbox", { name: "I verified this complete fingerprint with the other device." }).click();
+  approve.click();
+  expect(await screen.findByText("Selected bookmark changes applied")).toBeTruthy();
+  expect(requests).toContainEqual({
+    kind: "approve", profileId: source, reviewId: "changes", fingerprint, confirmed: true,
+    bookmarkIds: ["edited", "fresh"], reviewedChanges: ["edited"],
+  });
+});

@@ -2,6 +2,7 @@ import { t } from "../../i18n.js";
 import { orderBookmarkRows } from "./browser-bookmarks-data.js";
 
 const exclusionLabels = {
+  changedOnBothDevices: "Both devices changed the same field. This bookmark will stay unchanged.",
   existingBookmark: "An entry with this ID already exists in this window.",
   existingParent: "This existing folder stays in place. You can select new entries inside it.",
   incompatibleFolder: "A folder conflict with an existing entry prevents adding this item.",
@@ -16,7 +17,7 @@ function element(tag, label) {
 // The Host validates parent relationships. Render static text and checkbox controls only.
 export function createBookmarkSyncTree(
   { folders, bookmarks },
-  { selectable = false, selectionExclusions = [], onSelection = () => {} } = {},
+  { selectable = false, selectionExclusions = [], linkChanges = {}, onSelection = () => {} } = {},
 ) {
   const group = element("fieldset");
   group.className = "browser-bookmark-sync-tree";
@@ -43,13 +44,30 @@ export function createBookmarkSyncTree(
         inputs.set(entry.id, check);
         label.append(check);
       }
+      const change = linkChanges[entry.id];
       const title = element("span");
-      title.textContent = entry.title;
+      if (change?.kind === "restore") {
+        title.append(element("strong", "Restore a locally deleted bookmark"));
+      } else if (change?.kind === "update") {
+        title.append(element("strong", "Update this bookmark"));
+      }
+      title.append(document.createTextNode(entry.title));
       label.append(title);
-      if (entry.url) {
+      if (entry.url && !change?.url) {
         const url = element("code");
         url.textContent = entry.url;
         label.append(url);
+      }
+      if (change?.kind === "update") {
+        for (const [field, previous, next] of [
+          ["Title", change.previousTitle, change.title],
+          ["URL", change.previousUrl, change.url],
+        ]) {
+          if (next == null) continue;
+          const diff = element("small");
+          diff.textContent = `${t(field)} · ${previous} → ${next}`;
+          label.append(diff);
+        }
       }
       const exclusion = exclusionLabels[exclusions.get(entry.id)];
       if (selectable && exclusion) label.append(element("small", exclusion));
@@ -65,5 +83,10 @@ export function createBookmarkSyncTree(
   } else {
     group.append(element("p", "This browser window has no bookmarks."));
   }
-  return { element: group, selection };
+  function approval() {
+    const bookmarkIds = selection();
+    const reviewedChanges = bookmarkIds.filter(id => Object.hasOwn(linkChanges, id));
+    return reviewedChanges.length ? { bookmarkIds, reviewedChanges } : { bookmarkIds };
+  }
+  return { element: group, selection, approval };
 }
