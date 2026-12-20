@@ -59,20 +59,44 @@ pub enum Request {
     },
 }
 
-fn portable_url(input: &str) -> Option<String> {
-    let mut url = reqwest::Url::parse(input).ok()?;
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Skipped {
+    unsupported: usize,
+    credentials: usize,
+    too_long: usize,
+}
+
+impl Skipped {
+    fn total(&self) -> usize {
+        self.unsupported + self.credentials + self.too_long
+    }
+}
+
+enum SkipReason {
+    Unsupported,
+    Credentials,
+    TooLong,
+}
+
+fn portable_url(input: &str) -> Result<String, SkipReason> {
+    let mut url = reqwest::Url::parse(input).map_err(|_| SkipReason::Unsupported)?;
     if !matches!(url.scheme(), "https" | "http")
         || url.host_str().is_none()
         || url.host_str() == Some("studio-local-pdf.invalid")
-        || !url.username().is_empty()
-        || url.password().is_some()
     {
-        return None;
+        return Err(SkipReason::Unsupported);
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(SkipReason::Credentials);
     }
     url.set_query(None);
     url.set_fragment(None);
     // Check the canonical address that will actually be saved, after stripping query and fragment.
-    (url.as_str().len() <= MAX_SAVED_URL_BYTES).then(|| url.to_string())
+    if url.as_str().len() > MAX_SAVED_URL_BYTES {
+        return Err(SkipReason::TooLong);
+    }
+    Ok(url.to_string())
 }
 fn save_new(path: &Path, data: &[u8]) -> Result<(), String> {
     if !path
@@ -167,7 +191,7 @@ fn dispatch(
                 .iter()
                 .filter_map(|t| {
                     Some(Entry {
-                        url: portable_url(&t.url)?,
+                        url: portable_url(&t.url).ok()?,
                         group: t.group.as_ref().map(|g| g.name.clone()),
                         group_id: t.group.as_ref().map(|g| g.id.clone()),
                     })
@@ -198,7 +222,7 @@ fn dispatch(
             let raw = super::profile_backup_files::read_file_limited(&file, MAX_BYTES)?;
             let (tabs, skipped) = decode(&raw)?;
             let id = Uuid::new_v4().to_string();
-            let response = json!({"reviewId":id,"profile":state.profile_name.as_deref().unwrap_or(&state.profile_id),"tabs":tabs,"skipped":skipped});
+            let response = json!({"reviewId":id,"profile":state.profile_name.as_deref().unwrap_or(&state.profile_id),"tabs":tabs,"skipped":skipped.total(),"skipReasons":skipped});
             let mut reviews = REVIEWS.lock().map_err(|_| STALE)?;
             reviews.retain(|_, r| r.when.elapsed() < Duration::from_secs(300));
             reviews.insert(
@@ -248,18 +272,25 @@ fn dispatch(
     }
 }
 
-fn decode(raw: &str) -> Result<(Vec<SavedTab>, usize), String> {
+fn decode(raw: &str) -> Result<(Vec<SavedTab>, Skipped), String> {
     let archive: Archive = serde_json::from_str(raw).map_err(|_| "Invalid session file")?;
     if archive.version != 1 || archive.tabs.len() > MAX_TABS {
         return Err("Invalid session file".into());
     }
     let mut groups = HashMap::new();
     let mut tabs = vec![];
-    let mut skipped = 0;
+    let mut skipped = Skipped::default();
     for entry in archive.tabs {
-        let Some(url) = portable_url(&entry.url) else {
-            skipped += 1;
-            continue;
+        let url = match portable_url(&entry.url) {
+            Ok(url) => url,
+            Err(reason) => {
+                match reason {
+                    SkipReason::Unsupported => skipped.unsupported += 1,
+                    SkipReason::Credentials => skipped.credentials += 1,
+                    SkipReason::TooLong => skipped.too_long += 1,
+                }
+                continue;
+            }
         };
         let group = match (entry.group, entry.group_id) {
             (None, None) => None,
