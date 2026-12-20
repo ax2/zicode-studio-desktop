@@ -865,6 +865,9 @@ it("opens a mixed Explorer drop in order and keeps local documents out of the sa
     items: [
       { kind: "file", getAsFile: () => file("页面.htm", "<script>never runs</script>") },
       { kind: "file", getAsFile: () => file("未知.zip", "skip") },
+      { kind: "file", getAsFile: () => null },
+      { kind: "file", getAsFile: () => { throw new Error("private path"); } },
+      { kind: "file", webkitGetAsEntry: () => { throw new Error("private path"); } },
       { kind: "file", getAsFile: () => file("说明.pdf", "%PDF-1.7") },
       { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) },
       { kind: "file", getAsFile: () => file("笔记.md", "# Read only") },
@@ -882,6 +885,8 @@ it("opens a mixed Explorer drop in order and keeps local documents out of the sa
   expect(h.saved().activeTab).toBe("a");
   await waitFor(() => expect(h.status()).toContain("未知.zip"));
   expect(h.status()).toContain(t("Folders cannot be opened as documents."));
+  expect(h.status()).toContain(t("Unreadable files: {count}.").replace("{count}", "3"));
+  expect(h.status()).not.toContain("private path");
   const payload = h.requests.find(request => request.kind === "openDroppedPdf").payload;
   const nameLength = new DataView(payload.buffer).getUint16(0, true);
   expect(new TextDecoder().decode(payload.subarray(2, 2 + nameLength))).toBe("说明.pdf");

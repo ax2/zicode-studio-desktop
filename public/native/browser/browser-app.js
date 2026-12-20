@@ -1389,7 +1389,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     dropTarget.setAttribute("aria-label", t("Drop documents here"));
     dropTarget.setAttribute("data-i18n-aria-label", "Drop documents here");
     footer.prepend(dropTarget);
-    bindBrowserDocumentDrop(root, (files, hadDirectory) => {
+    bindBrowserDocumentDrop(root, (files, hadDirectory, unreadable = 0) => {
       const generation = panelGeneration;
       const scope = questionScope();
       const current = () => initialized && !blocked() && panelGeneration === generation && questionScope() === scope;
@@ -1420,9 +1420,10 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
             id: crypto.randomUUID(), url: "about:blank", title, localDocument: content, localDocumentOpener: opener,
           }, { current }),
         });
-        if (current() && (failed.length || hadDirectory)) {
+        if (current() && (failed.length || hadDirectory || unreadable)) {
           const files = failed.join(", ");
           setStatus([hadDirectory ? t("Folders cannot be opened as documents.") : "",
+            unreadable ? t("Unreadable files: {count}.").replace("{count}", String(unreadable)) : "",
             files ? `${t("Could not open these documents")} ${files}` : ""].filter(Boolean).join(" "));
         }
       });

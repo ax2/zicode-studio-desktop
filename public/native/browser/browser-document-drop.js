@@ -24,15 +24,23 @@ export function bindBrowserDocumentDrop(root, receive) {
     if (event.dataTransfer.items?.length) {
       const files = [];
       let hadDirectory = false;
+      let unreadable = 0;
       for (const item of event.dataTransfer.items) {
         if (item.kind !== "file") continue;
-        if (item.webkitGetAsEntry?.()?.isDirectory) hadDirectory = true;
-        else {
+        try {
+          if (item.webkitGetAsEntry?.()?.isDirectory) {
+            hadDirectory = true;
+            continue;
+          }
           const file = item.getAsFile();
           if (file) files.push(file);
+          else unreadable++;
+        } catch {
+          // Explorer entries can become unavailable before the drop completes.
+          unreadable++;
         }
       }
-      receive(files, hadDirectory);
+      receive(files, hadDirectory, unreadable);
     } else receive(Array.from(event.dataTransfer.files), false);
   });
 }
