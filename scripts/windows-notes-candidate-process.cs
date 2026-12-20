@@ -78,7 +78,7 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
     }
 
     public static StudioNotesCandidateProcess StartIsolatedWorkspace(string executable, string profile, string workspace, string directory, string desktop, string[] environment) {
-        return StartOwned(executable, "--isolated-profile \"" + profile + "\" --open-folder \"" + workspace + "\"", directory, desktop, environment);
+        return StartStandard(executable, "--isolated-profile \"" + profile + "\" --open-folder \"" + workspace + "\"", directory, desktop, environment);
     }
 
     public static StudioNotesCandidateProcess StartInstalled(string executable, bool fromLogin, string directory, string desktop, string[] environment) {
@@ -117,11 +117,15 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
     }
 
     public static StudioNotesCandidateProcess StartNotes(string executable, string profile, string directory, string desktop, string[] environment) {
+        return StartStandard(executable, "--isolated-profile \"" + profile + "\"", directory, desktop, environment);
+    }
+
+    private static StudioNotesCandidateProcess StartStandard(string executable, string arguments, string directory, string desktop, string[] environment) {
         // WebView2 may delegate browser startup outside the Job when the runner is elevated.
         // Only reduce the verifier's own rights. Never inherit handles or fall back to elevation.
         using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent()) {
             if (!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
-                return Start(executable, profile, directory, desktop, environment);
+                return StartOwned(executable, arguments, directory, desktop, environment);
             Microsoft.Win32.SafeHandles.SafeAccessTokenHandle limited;
             // SAFER_SCOPEID_USER, SAFER_LEVELID_NORMALUSER, SAFER_LEVEL_OPEN.
             if (!SaferCreateLevel(2, 0x20000, 1, out var level, IntPtr.Zero)) throw new Win32Exception();
@@ -132,11 +136,11 @@ public sealed class StudioNotesCandidateProcess : IDisposable {
             using (limited)
             using (var reduced = new System.Security.Principal.WindowsIdentity(limited.DangerousGetHandle())) {
                 if (new System.Security.Principal.WindowsPrincipal(reduced).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
-                    throw new InvalidOperationException("Expected a non-administrator Notes verifier");
+                    throw new InvalidOperationException("Expected a non-administrator verifier");
                 var handle = limited.DangerousGetHandle();
                 if (Integrity(handle) > 8192) LowerToMedium(handle);
                 if (Integrity(handle) > 8192) throw new InvalidOperationException("Expected medium or lower integrity");
-                return StartOwned(executable, "--isolated-profile \"" + profile + "\"", directory, desktop, environment, limited);
+                return StartOwned(executable, arguments, directory, desktop, environment, limited);
             }
         }
     }
