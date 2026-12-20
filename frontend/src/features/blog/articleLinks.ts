@@ -7,7 +7,7 @@ type Problem = "missing" | "anchor" | "draft" | "unreadable" | "ambiguous";
 export type Finding = Link & { line: number; problem: Problem };
 
 // The editor selection API uses LF and UTF-16 offsets, including on Windows.
-function inspect(body: string, framework: Framework) {
+export function inspect(body: string, framework: Framework) {
   const links: Link[] = [];
   const anchors = new Set<string>();
   const occurrences = new Map<string, number>();
@@ -45,7 +45,7 @@ function inspect(body: string, framework: Framework) {
   return { links, anchors };
 }
 
-function destination(href: string, source: string) {
+export function destination(href: string, source: string) {
   if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return null;
   const hash = href.indexOf("#");
   const rawPath = (hash < 0 ? href : href.slice(0, hash)).split("?")[0];
@@ -64,18 +64,18 @@ function destination(href: string, source: string) {
   return { page: parts.join("/").replace(/\.html?$/i, ""), fragment };
 }
 
-export async function checkArticleLinks(site: Site, source: string, article: Article, invoke: Invoke, signal: AbortSignal) {
+export function articlePages(site: Site, source?: string, article?: Article) {
   const framework = site.framework ?? "astro";
   const collection = site.collection?.split("/").at(-1) || (framework === "astro" ? "blog" : "posts");
-  const body = article.body.replace(/\r\n?/g, "\n");
-  const { links, anchors } = inspect(body, framework);
-  const pages = new Map<string, string | null>();
+  const pages = new Map<string, Set<string>>();
   function register(alias: string, path: string) {
     const name = alias.replace(/^\/+|\/+$/g, "");
-    pages.set(name, pages.has(name) && pages.get(name) !== path ? null : path);
+    const entries = pages.get(name) ?? new Set<string>();
+    entries.add(path);
+    pages.set(name, entries);
   }
-  for (const path of new Set([...site.paths, source])) {
-    const slug = site.catalog?.[path]?.urlSlug || (path === source && article.slug);
+  for (const path of new Set(source ? [...site.paths, source] : site.paths)) {
+    const slug = site.catalog?.[path]?.urlSlug || (path === source && article?.slug);
     const stem = path.replace(/\.mdx?$/i, "");
     const names = [path, stem, stem.replace(/(^|\/)_?index$/, "")];
     if (slug) names.push(slug, stem.replace(/[^/]+$/, () => slug));
@@ -84,6 +84,14 @@ export async function checkArticleLinks(site: Site, source: string, article: Art
       register(`${collection}/${name}`, path);
     }
   }
+  return { pages, register, collection };
+}
+
+export async function checkArticleLinks(site: Site, source: string, article: Article, invoke: Invoke, signal: AbortSignal) {
+  const framework = site.framework ?? "astro";
+  const body = article.body.replace(/\r\n?/g, "\n");
+  const { links, anchors } = inspect(body, framework);
+  const { pages } = articlePages(site, source, article);
   const loaded = new Map<string, { draft: boolean; anchors: Set<string> } | null>();
   loaded.set(source, { draft: false, anchors });
   const findings: Finding[] = [];
@@ -105,11 +113,12 @@ export async function checkArticleLinks(site: Site, source: string, article: Art
     }
     if (!target?.page) continue;
     checked++;
-    const path = pages.get(target.page);
-    if (!path) {
-      report(path === null ? "ambiguous" : "missing");
+    const entries = pages.get(target.page);
+    if (!entries || entries.size > 1) {
+      report(entries ? "ambiguous" : "missing");
       continue;
     }
+    const [path] = entries;
     // Never pass paths from Markdown to the host. Read each catalog entry at most once.
     if (!loaded.has(path)) {
       try {

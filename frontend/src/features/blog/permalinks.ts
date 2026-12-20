@@ -28,7 +28,7 @@ function normalize(path: string) {
 }
 
 // Infer article paths without evaluating user templates, scripts or generator config.
-function target(path: string, text: string, framework: Framework, collection: string): Target | undefined {
+export function articleTarget(path: string, text: string, framework: Framework, collection: string): Target | undefined {
   const meta = articleMetadata(text);
   if (meta.draft === true || meta.offline === true || meta.status === "offline" || meta.status === "unpublished") return;
   let stem = path.replace(/\.mdx?$/i, "");
@@ -58,7 +58,7 @@ export async function checkPermalinks(root: string, framework: Framework, invoke
     try {
       const text = await invoke<string>({ action: "read", site: root, path });
       signal.throwIfAborted();
-      const page = target(path, text, framework, collection);
+      const page = articleTarget(path, text, framework, collection);
       if (!page) continue;
       const key = JSON.stringify([page.language, page.url]);
       const group = groups.get(key) ?? { ...page, paths: [] };

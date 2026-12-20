@@ -18,6 +18,7 @@ import { BlogDraftPreview } from "./BlogDraftPreview";
 import { BlogMarkdownEditor } from "./BlogMarkdownEditor";
 import { BlogSitePreview } from "./BlogSitePreview";
 import { type BlogEdit as Edit, readBlogDraft, writeBlogDraft } from "./blogDraftRecovery";
+import { IncomingLinks } from "./IncomingLinks";
 import { LocalSiteBuild } from "./LocalSiteBuild";
 import { LocalSitePublish } from "./LocalSitePublish";
 import { messageForError, type PullDivergence, readPullDivergence } from "./messages";
@@ -732,6 +733,10 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
                     />
                   </label>
                 </div>
+                {site && edit.original !== null && !dirty && !preview && (
+                  <IncomingLinks key={edit.path} site={site} path={edit.path} original={edit.original}
+                    invoke={invoke} run={run} refresh={loadSite} />
+                )}
                 <BlogMarkdownEditor textarea={markdown} value={article.body} onChange={(value) => field("body", value)} />
                 <footer>
                   {dirty && <span>{t("Unsaved changes")}</span>}
