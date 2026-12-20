@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Invoke } from "./index";
 
@@ -25,6 +25,10 @@ export function MailSearchViews({ account, invoke, filters, folders, onEdit, onA
   const [error, setError] = useState("");
   const [name, setName] = useState("");
   const toggle = useRef<HTMLButtonElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (mode === "save" || mode === "rename") nameField.current?.focus();
+  }, [mode]);
   const view = views.find(item => item.id === selected);
   const { sender, start, end, folder } = filters;
   const active = Boolean(sender.trim() || start || end);
@@ -100,7 +104,7 @@ export function MailSearchViews({ account, invoke, filters, folders, onEdit, onA
       {folderMissing && <small role="status">{t("This folder is not in the local directory. Refresh the directory to use this view.")}</small>}
       {mode && <div className="mail-view-actions mail-view-confirm">
         {mode === "delete" ? <small>{t("Delete only the view? Messages will be kept.")}</small> :
-          <label>{t("View name")}<input className="ui-input" autoFocus value={name} maxLength={64} disabled={busy}
+          <label>{t("View name")}<input className="ui-input" ref={nameField} value={name} maxLength={64} disabled={busy}
             onChange={event => setName(event.target.value)}
             onKeyDown={event => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {

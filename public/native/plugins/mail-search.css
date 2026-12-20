@@ -70,6 +70,7 @@
   flex: 1 1 9rem;
 }
 
+.mail-view-confirm input,
 .mail-view-editor .mail-search-filters input {
   inline-size: 100%;
 }
@@ -81,8 +82,4 @@
 
 .mail-view-actions.mail-view-confirm label {
   flex-basis: 6rem;
-}
-
-.mail-view-confirm input {
-  inline-size: 100%;
 }

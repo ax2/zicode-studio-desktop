@@ -33,6 +33,7 @@ it("saves only structured filters, reopens, renames, runs and deletes a local vi
   change("From date", filters.start);
   change("Through date", filters.end);
   click("Save as view");
+  expect(document.activeElement).toBe(screen.getByLabelText("View name"));
   change("View name", view.name);
   click("Save");
   await screen.findByText(view.name);
@@ -45,6 +46,7 @@ it("saves only structured filters, reopens, renames, runs and deletes a local vi
   await screen.findByText(view.name);
   change("Saved searches", view.id);
   click("Rename view");
+  expect(document.activeElement).toBe(screen.getByLabelText("View name"));
   change("View name", "Receipts");
   click("Save");
   await screen.findByText("Receipts");
