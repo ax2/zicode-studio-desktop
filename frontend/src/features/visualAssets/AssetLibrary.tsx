@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
+import { DuplicateReview } from "./DuplicateReview";
 import { SemanticSearch } from "./SemanticSearch";
 import { VisionLabels, type VisionRecord } from "./VisionLabels";
 import { PreviewLabels } from "./PreviewLabels";
@@ -20,7 +21,7 @@ import { type ImportItem, ImportResults } from "./ImportResults";
 import { ReferenceSource, referenceMessage } from "./ReferenceSource";
 
 export type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
-interface Asset {
+export interface Asset {
   id: number;
   name: string;
   digest: string;
@@ -34,6 +35,7 @@ interface Asset {
   creationJobId?:string;
 }
 interface Listing {
+  duplicateReviewAvailable?: boolean;
   libraryId: string;
   collections?: Collection[];
   page: { assets: Asset[]; next: number | null };
@@ -369,6 +371,10 @@ export function AssetLibrary({
         </button>
       </form>
       <div className="visual-assets-toolstrip">
+        {library && listing?.duplicateReviewAvailable && !backupBusy && (
+          <DuplicateReview key={JSON.stringify([workspaceId, library.id, refresh])}
+            invoke={invoke} workspaceId={workspaceId} libraryId={library.id} />
+        )}
       {sceneId && library && (
         <SemanticSearch
           key={JSON.stringify([workspaceId, sceneId, library.id])}
