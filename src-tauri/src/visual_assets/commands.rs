@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 pub(super) static LIBRARY: Mutex<()> = Mutex::new(());
-static PREVIEWS: LazyLock<Mutex<Previews>> = LazyLock::new(|| Mutex::new(Previews::default()));
+pub(super) static PREVIEWS: LazyLock<Mutex<Previews>> = LazyLock::new(|| Mutex::new(Previews::default()));
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -23,6 +23,14 @@ pub(crate) enum Request {
         #[serde(rename = "sceneId")]
         scene_id: String,
         action: super::creation_commands::Action,
+    },
+    #[cfg(windows)]
+    ContactSheet {
+        #[serde(rename = "libraryId")]
+        library_id: String,
+        ids: Vec<i64>,
+        #[serde(rename = "confirmedDigest")]
+        confirmed_digest: Option<String>,
     },
     List {
         after: Option<i64>,
@@ -290,6 +298,20 @@ pub(crate) async fn visual_assets_control(
         None
     };
     #[cfg(windows)]
+    let sheet_target = if let Request::ContactSheet { confirmed_digest: Some(_), .. } = &request {
+        let picker = app.clone();
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            picker.dialog().file().set_file_name("contact-sheet.png")
+                .add_filter("PNG", &["png"]).blocking_save_file()
+        }).await.map_err(|_| "visual_assets_picker_unavailable")?;
+        match picked {
+            Some(file) => Some(file.into_path().map_err(|_| "contact_sheet_failed")?),
+            None => return Ok(json!({"cancelled": true})),
+        }
+    } else {
+        None
+    };
+    #[cfg(windows)]
     let sources = if matches!(request, Request::Import | Request::ImportBatch) {
         let batch = matches!(request, Request::ImportBatch);
         let selected = tauri::async_runtime::spawn_blocking(move || {
@@ -426,6 +448,18 @@ pub(crate) async fn visual_assets_control(
             | Request::CancelBackup { .. } => {
                 unreachable!()
             }
+            #[cfg(windows)]
+            Request::ContactSheet { library_id: expected, ids, confirmed_digest } => {
+                if library_id != expected {
+                    return Err("visual_assets_library_changed".into());
+                }
+                tx.commit().map_err(|_| "visual_assets_commit_failed")?;
+                return super::contact_sheet::run(
+                    &db, &root, &owner, &library_id, &ids,
+                    sheet_target.as_deref().zip(confirmed_digest.as_deref()),
+                    || crate::resource_export_picker::context(&window, &workspace_id).as_ref() == Ok(&context),
+                );
+            }
             Request::Preview {
                 library_id,
                 asset_id,
@@ -519,7 +553,7 @@ pub(crate) async fn visual_assets_control(
                 #[cfg(not(windows))]
                 let has_characters = false;
                 json!({"libraryId": library_id, "page": page, "collections": collections,
-                    "charactersAvailable": cfg!(windows), "hasCharacters": has_characters})
+                    "contactSheetAvailable": cfg!(windows), "charactersAvailable": cfg!(windows), "hasCharacters": has_characters})
             }
             Request::ChangeCollections {
                 library_id: expected_library,

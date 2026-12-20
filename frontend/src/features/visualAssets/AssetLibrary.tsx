@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
+import { ContactSheet, SheetChoice } from "./ContactSheet";
 import { SemanticSearch } from "./SemanticSearch";
 import { VisionLabels, type VisionRecord } from "./VisionLabels";
 import { PreviewLabels } from "./PreviewLabels";
@@ -37,6 +38,7 @@ interface Listing {
   libraryId: string;
   collections?: Collection[];
   page: { assets: Asset[]; next: number | null };
+  contactSheetAvailable?: boolean;
   charactersAvailable?: boolean;
   hasCharacters?: boolean;
 }
@@ -56,6 +58,7 @@ export function AssetLibrary({
   const [loadedLibrary, setLoadedLibrary] = useState<{
     workspaceId: string;
     id: string;
+    contactSheetAvailable: boolean;
     charactersAvailable: boolean;
   } | null>(null);
   const library = loadedLibrary?.workspaceId === workspaceId ? loadedLibrary : null;
@@ -137,6 +140,7 @@ export function AssetLibrary({
         setLoadedLibrary({
           workspaceId,
           id: result.libraryId,
+          contactSheetAvailable: Boolean(result.contactSheetAvailable),
           charactersAvailable: Boolean(result.charactersAvailable),
         });
         setBusy(false);
@@ -449,6 +453,8 @@ export function AssetLibrary({
           )}
         </p>
       )}
+      <ContactSheet key={JSON.stringify([workspaceId, library?.id])} invoke={invoke} workspaceId={workspaceId}
+        libraryId={library?.contactSheetAvailable ? library.id : undefined} disabled={busy || backupBusy || !listing}>
       <div className="visual-assets-grid" ref={grid}>
         {listing?.page.assets.map((asset) => (
           <figure className="ui-card visual-assets-tile" key={asset.id}>
@@ -472,6 +478,7 @@ export function AssetLibrary({
             </div>
             <figcaption title={asset.name}>{asset.name}</figcaption>
             <div className="visual-assets-tile-controls">
+            <SheetChoice asset={asset} />
             {asset.referenced && (
               <ReferenceSource
                 name={asset.name}
@@ -546,6 +553,7 @@ export function AssetLibrary({
           </figure>
         ))}
       </div>
+      </ContactSheet>
       <nav className="ui-toolbar" aria-label={t("Pagination")}>
         <button
           type="button"
