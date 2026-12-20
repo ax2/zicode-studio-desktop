@@ -1,5 +1,6 @@
 import { isWorkspaceApplicationVisible, MULTI_PROJECT_UI_ENABLED } from "../workspace/workspace-mode.js";
 import { t } from "../../i18n.js";
+import { loadUpgradeFavorites } from "../features/quick-tool-favorites.js";
 import { createPluginSidebarAvailability } from "./plugin-sidebar-availability.js";
 import { mountToolCenter } from "../react/tool-center.js";
 import { createRetainedToolCenter } from "./retained-tool-center.js";
@@ -686,6 +687,14 @@ export function setupPluginShell({
   }
 
   const installedTools = capabilityGateway && {
+    async favorites() {
+      const { sceneId, workspaceId } = getTarget();
+      if (!sceneId || !workspaceId) throw new Error("missing_workspace");
+      return loadUpgradeFavorites(capabilityGateway, { sceneId, workspaceId }, () => {
+        const current = getTarget();
+        return current?.sceneId === sceneId && current.workspaceId === workspaceId;
+      });
+    },
     async list(pluginId, packageRevision) {
       const scope = installedToolScope(pluginId, packageRevision);
       const page = await capabilityGateway.searchTools(scope.sceneId, { pluginId, includeViewOperations: true });

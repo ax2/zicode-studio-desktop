@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { matchesSearchTerms, prepareSearchQuery } from "../../shared/catalog-search";
 import { t } from "../../shared/i18n";
+import { PluginUpgradeReview, useUpgradeFavorites, type UpgradeCandidate } from "./PluginUpgradeReview";
 import { PluginCatalog } from "./PluginCatalog";
 import { LocalPluginActivationCard, type InstalledToolActions } from "./LocalPluginActivationCard";
 import { SignedPluginPreviewCard, type SignedPluginPreview } from "./SignedPluginPreviewCard";
@@ -38,15 +39,11 @@ type ActivationSetup = {
   activationError?: { sceneRevision: string; message: string };
 };
 
-export interface DeveloperPluginPreview {
+export interface DeveloperPluginPreview extends UpgradeCandidate {
   sourcePath: string;
   contentSha256: string;
-  pluginId: string;
   name: string;
-  version: string;
   publisher: string;
-  permissions: string[];
-  capabilityCount: number;
 }
 
 function ActionButton({
@@ -205,7 +202,12 @@ export function PluginManagerViewApp({
     setDeferred(false);
     await readInstalledSetup({ receipt, scope, phase: "loading", focusOnMount: false });
   };
-  const categoryPlugins = registry.list().filter((plugin) => matchesFilter(plugin, activeFilter));
+  const installedPlugins = registry.list();
+  const candidate = developerPreview ?? signedPreview;
+  const existing = candidate ? installedPlugins.find(plugin => plugin.id === candidate.pluginId) : undefined;
+  const entries = useUpgradeFavorites(existing && candidate ? candidate : undefined, installedTools?.favorites);
+  const checkingFavorites = entries === undefined;
+  const categoryPlugins = installedPlugins.filter((plugin) => matchesFilter(plugin, activeFilter));
   const searchTerms = prepareSearchQuery(query);
   const plugins = categoryPlugins.filter((plugin) =>
     matchesSearchTerms(searchTerms, [
@@ -577,6 +579,7 @@ export function PluginManagerViewApp({
           <p><code>{developerPreview.pluginId}</code></p>
           <p>{`${t("Declared tools")}: ${developerPreview.capabilityCount}`}</p>
           <p>{`${t("Permissions")}: ${developerPreview.permissions.length ? developerPreview.permissions.join(", ") : t("No permissions requested")}`}</p>
+          <PluginUpgradeReview preview={developerPreview} installed={existing} entries={entries} />
           <p>{t("Unsigned development package. Review its permissions after installing.")}</p>
           {stalePreview === developerPreview ? <p role="alert">{t("The plugin package changed after preview. Select it again.")}</p>
             : localInstallError ? <p role="alert"><strong>{t("Install failed")}</strong> <span>{localInstallError}</span></p> : null}
@@ -584,10 +587,10 @@ export function PluginManagerViewApp({
             <ActionButton
               label={t(stalePreview === developerPreview ? "Select plugin package again" : localInstallError ? "Try again" : "Install reviewed plugin")}
               variant="ui-button--primary"
-              aria-disabled={installBusy || undefined}
-              aria-busy={installBusy || undefined}
+              aria-disabled={installBusy || checkingFavorites || undefined}
+              aria-busy={installBusy || checkingFavorites || undefined}
               onClick={() => {
-                if (installBusy) return;
+                if (installBusy || checkingFavorites) return;
                 if (stalePreview === developerPreview) return selectPackage("local");
                 void runAction("install-local", () => installReviewedPackage(developerPreview, scopeKey(),
                   async () => installDeveloperPlugin?.(developerPreview.sourcePath, developerPreview.contentSha256),
@@ -602,6 +605,8 @@ export function PluginManagerViewApp({
         <SignedPluginPreviewCard
           cardRef={packageReview}
           preview={signedPreview}
+          installed={existing}
+          entries={entries}
           busy={installBusy}
           installError={signedInstallError}
           onCancel={() => cancelPackageReview(() => setSignedPreview(null))}

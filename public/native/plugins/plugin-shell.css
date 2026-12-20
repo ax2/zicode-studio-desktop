@@ -745,6 +745,38 @@ body[data-active-plugin="core.help"] .help-center-navigation {
   padding: 0;
 }
 
+.plugin-upgrade {
+  margin-block: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.plugin-upgrade ul {
+  padding: 0;
+  margin: var(--space-2) 0;
+  max-height: 28vh;
+  overflow: auto;
+  list-style: none;
+}
+
+.plugin-upgrade li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  padding-block: var(--space-1);
+}
+
+.plugin-upgrade li + li {
+  border-top: 1px solid var(--border);
+}
+
+.plugin-upgrade code {
+  color: var(--text-secondary);
+  white-space: normal;
+}
+
 .plugin-manager-preview-tools {
   margin-top: var(--space-3);
 }

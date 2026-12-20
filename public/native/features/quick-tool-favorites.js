@@ -1,6 +1,21 @@
 // Host favorites contain at most 512 identities. Disabled entries still occupy
 // directory pages, so read only as far as the menu (or requested identity) needs.
-export async function loadQuickToolFavorites(api, owner, isCurrent, selectedId) {
+const QUICK_TOOL_LIMIT = 8;
+
+export function loadQuickToolFavorites(api, owner, isCurrent, selectedId) {
+  return readFavorites(api, owner, isCurrent, selectedId, false);
+}
+
+// Review all current favorites, even disabled ones. Only the first enabled
+// entries across every plugin have a shortcut in the launcher and tray.
+export async function loadUpgradeFavorites(api, owner, isCurrent) {
+  const page = await readFavorites(api, owner, isCurrent, null, true);
+  if (!page) throw new Error("quick_tools_snapshot_changed");
+  let enabled = 0;
+  return page.items.map(tool => ({ ...tool, quick: tool.enabled && ++enabled <= QUICK_TOOL_LIMIT }));
+}
+
+async function readFavorites(api, owner, isCurrent, selectedId, reviewAll) {
   let offset = 0, revision = null, accessRevision = null;
   const items = [], seen = new Set();
   while (isCurrent()) {
@@ -14,13 +29,13 @@ export async function loadQuickToolFavorites(api, owner, isCurrent, selectedId) 
     }
     revision = page.revision; accessRevision = page.accessRevision;
     for (const tool of page.items) {
-      if (!tool.enabled || seen.has(tool.accessId)) continue;
+      if ((!tool.enabled && !reviewAll) || seen.has(tool.accessId)) continue;
       seen.add(tool.accessId);
       if (selectedId) {
         if (tool.accessId === selectedId) return { items: [tool], revision };
       } else {
         items.push(tool);
-        if (items.length === 8) return { items, revision };
+        if (!reviewAll && items.length === QUICK_TOOL_LIMIT) return { items, revision };
       }
     }
     const next = page.nextOffset;

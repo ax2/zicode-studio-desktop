@@ -1,4 +1,4 @@
-use crate::plugin_registry::PluginManifest;
+use crate::plugin_registry::{ManifestPermissions, PluginManifest};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -66,12 +66,14 @@ pub struct SignedPluginPreview {
     pub trusted: bool,
     pub permissions: Vec<String>,
     pub capability_count: usize,
-    pub capabilities: Vec<SignedPluginCapabilityPreview>,
+    pub capabilities: Vec<PluginToolPreview>,
+    pub view_operations: Vec<PluginToolPreview>,
+    pub permission_details: ManifestPermissions,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SignedPluginCapabilityPreview {
+pub struct PluginToolPreview {
     pub id: String,
     pub title: String,
 }
@@ -207,6 +209,27 @@ pub fn verify_package(package_path: &Path, plugin_root: &Path) -> Result<Verifie
     })
 }
 
+pub(crate) fn preview_tools(manifest: &PluginManifest, group: &str) -> Vec<PluginToolPreview> {
+    manifest
+        .contributes
+        .get(group)
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|capability| {
+            let id = capability.get("id")?.as_str()?;
+            let title = capability
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(id);
+            Some(PluginToolPreview {
+                id: id.to_owned(),
+                title: title.to_owned(),
+            })
+        })
+        .collect()
+}
+
 pub fn preview_package(
     package_path: &Path,
     plugin_root: &Path,
@@ -220,25 +243,8 @@ pub fn preview_package(
         .chain(&verified.manifest.permissions.optional)
         .map(|permission| permission.name.clone())
         .collect();
-    let capabilities: Vec<SignedPluginCapabilityPreview> = verified
-        .manifest
-        .contributes
-        .get("capabilities")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|capability| {
-            let id = capability.get("id")?.as_str()?;
-            let title = capability
-                .get("title")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(id);
-            Some(SignedPluginCapabilityPreview {
-                id: id.to_owned(),
-                title: title.to_owned(),
-            })
-        })
-        .collect();
+    let capabilities = preview_tools(&verified.manifest, "capabilities");
+    let view_operations = preview_tools(&verified.manifest, "viewOperations");
     let capability_count = capabilities.len();
     Ok(SignedPluginPreview {
         package_path: verified.package_path.to_string_lossy().into_owned(),
@@ -252,6 +258,8 @@ pub fn preview_package(
         permissions,
         capability_count,
         capabilities,
+        view_operations,
+        permission_details: verified.manifest.permissions,
     })
 }
 
@@ -745,6 +753,7 @@ mod tests {
         let mut files = valid_files();
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&files["plugin.json"]).unwrap();
+        manifest["permissions"]["optional"] = serde_json::json!([{"name":"resource.read"}]);
         manifest["contributes"]["capabilities"] = serde_json::json!([
             {"id":"text.normalize", "title":"Normalize text", "inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
             {"id":"text.inspect", "title":"Inspect text", "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
@@ -752,6 +761,7 @@ mod tests {
         files.insert("plugin.json".into(), serde_json::to_vec(&manifest).unwrap());
         let (package, _) = build_package(&root, files);
         let preview = preview_package(&package, &plugin_root).unwrap();
+        assert_eq!(preview.permission_details.optional[0].name, "resource.read");
         assert_eq!(preview.capability_count, 2);
         assert_eq!(preview.capabilities[0].id, "text.normalize");
         assert_eq!(preview.capabilities[0].title, "Normalize text");
