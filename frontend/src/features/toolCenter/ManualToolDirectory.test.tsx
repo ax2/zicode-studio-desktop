@@ -805,7 +805,7 @@ it("removes only an unavailable favorite with the presented catalog and access r
   expect(container.textContent).not.toContain("Unavailable favorite tools");
   await click(container, "Favorite tools");
   await act(async () => { await vi.advanceTimersByTimeAsync(201); });
-  const details = container.querySelector<HTMLDetailsElement>("details");
+  const details = Array.from(container.querySelectorAll("details")).find(section => section.querySelector("summary")?.textContent === "Unavailable favorite tools");
   expect(details?.textContent).toContain("Demo Tools");
   expect(details?.textContent).not.toContain("Stale position");
   if (!details) throw new Error("Unavailable favorite section missing");

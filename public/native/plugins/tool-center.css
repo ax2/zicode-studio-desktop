@@ -194,3 +194,11 @@ body[data-active-plugin="core.tools"] #sidebar-overlay { display: none; }
 .workbench-draft-field dt { color: var(--text-secondary); font-size: var(--font-size-sm); }
 .workbench-draft-field dd { margin: 0; }
 .workbench-draft-field pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 12rem; margin: 0; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+
+.favorite-transfer { padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.favorite-transfer summary { cursor: pointer; }
+.favorite-transfer[open] > * + * { margin-block-start: var(--space-2); }
+.favorite-transfer .ui-toolbar { flex-wrap: wrap; }
+.favorite-transfer ul { padding: 0; max-height: 35vh; overflow: auto; }
+.favorite-transfer li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); padding-block: var(--space-2); border-bottom: 1px solid var(--border); }
+.favorite-transfer li > div { min-width: 0; flex: 1 1 50%; }
