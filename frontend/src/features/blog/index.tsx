@@ -21,6 +21,7 @@ import { type BlogEdit as Edit, readBlogDraft, writeBlogDraft } from "./blogDraf
 import { LocalSiteBuild } from "./LocalSiteBuild";
 import { LocalSitePublish } from "./LocalSitePublish";
 import { messageForError, type PullDivergence, readPullDivergence } from "./messages";
+import { ImageUsage } from "./ImageUsage";
 import { type DefaultHomepage, SiteDetails } from "./SiteDetails";
 import { SyncArticles } from "./SyncArticles";
 
@@ -575,6 +576,7 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
                     ) : undefined}
                   </SiteDetails>
                 )}
+                {root && <ImageUsage key={`images:${root}`} site={root} invoke={invoke} disabled={busy || dirty} />}
                 {root && site?.gitAvailable && (
                   <button
                     className="ui-button"

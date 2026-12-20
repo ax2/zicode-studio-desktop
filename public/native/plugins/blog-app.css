@@ -44,6 +44,26 @@
   font-size: inherit;
 }
 
+.blog-image-usage {
+  margin-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.blog-image-usage p,
+.blog-image-usage small {
+  display: block;
+  margin-block: var(--space-1);
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.blog-image-usage ul {
+  max-height: 12rem;
+  overflow: auto;
+  padding-inline-start: var(--space-4);
+  margin-block: var(--space-1);
+}
+
 .blog-site-details {
   margin-bottom: 0.5rem;
   overflow-wrap: anywhere;

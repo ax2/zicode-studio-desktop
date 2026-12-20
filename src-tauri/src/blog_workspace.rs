@@ -5,6 +5,7 @@ mod astro_build;
 mod catalog;
 mod git;
 mod homepage;
+mod image_usage;
 #[cfg(windows)]
 mod hugo_build;
 #[cfg(windows)]
@@ -237,6 +238,7 @@ pub(crate) async fn blog_workspace(
             return Err("blog_site_changed".into());
         }
         match action.as_str() {
+            "imageUsage" => image_usage::scan(&root),
             #[cfg(windows)]
             "prepareHugoBuild" => {
                 let engine = picked
