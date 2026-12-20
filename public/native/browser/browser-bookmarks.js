@@ -1,3 +1,4 @@
+import { showBookmarkOrder } from "./browser-bookmark-order.js";
 import { showBookmarkMove } from "./browser-bookmark-move.js";
 import { createBookmarkDraftGuard } from "./browser-bookmark-draft.js";
 import { createBookmarkTransfer } from "./browser-bookmark-transfer.js";
@@ -149,6 +150,12 @@ export function showBrowserBookmarks({ invoke, current, currentSource, editCurre
     views.value = view;
     const filters = el("div", "browser-bookmark-filters"); filters.append(search, folders, views);
     const list = el("div", "browser-bookmark-list"); list.setAttribute("role", "list");
+    const reorder = el("button", "ui-button ui-button--secondary ui-button--sm", t("Arrange folder"));
+    reorder.type = "button";
+    reorder.addEventListener("click", () => {
+      if (filter === "*" || query.trim() || view !== "original" || editing) return;
+      showBookmarkOrder({ library, parent: filter || null, content, save, el, button, cancel: render });
+    });
     const location = el("nav", "ui-toolbar browser-bookmark-location");
     location.setAttribute("aria-label", t("Bookmark location"));
     const index = createBookmarkFolderIndex(library.folders);
@@ -244,6 +251,8 @@ export function showBrowserBookmarks({ invoke, current, currentSource, editCurre
         const collator = new Intl.Collator(document.documentElement.lang || undefined, { numeric: true });
         rows.sort((a, b) => collator.compare(a[view], b[view]));
       }
+      if (!showLocation && view === "original" && !editing && rows.length > 1) location.append(reorder);
+      else reorder.remove();
       list.append(...rows.map(entry => entry.row));
       if (!list.childElementCount) list.append(el("p", "", duplicateView ? t("No duplicate URLs in this view") : t("No bookmarks in this view")));
     }

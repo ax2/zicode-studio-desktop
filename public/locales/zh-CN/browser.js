@@ -198,6 +198,8 @@ export default {
   "New bookmark": "新建书签",
   "New folder": "新建文件夹",
   "Reload bookmarks": "重新载入书签",
+  "Arrange folder": "调整顺序",
+  "Move entries with the arrows or Alt + Shift + ↑ / ↓, then save.": "点击箭头或按 Alt + Shift + ↑ / ↓ 移动，完成后保存。",
   "Move bookmarks": "批量移动",
   "Review move": "预览移动",
   "Confirm move": "确认移动",
