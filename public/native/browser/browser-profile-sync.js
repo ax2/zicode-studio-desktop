@@ -202,7 +202,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     }, true);
     const cancel = button("Cancel", () => void run(discard));
     const updateApproval = () => {
-      approve.disabled = !peer.input.checked || Boolean(bookmarkSelection && !bookmarkSelection.selection().length);
+      approve.disabled = !peer.input.checked || Boolean(bookmarkSelection && !bookmarkSelection.approval()?.bookmarkIds.length);
     };
     updateApproval();
     peer.input.onchange = updateApproval;
@@ -214,7 +214,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
         selectable: true, selectionExclusions: details.selectionExclusions, linkChanges: details.linkChanges, onSelection: updateApproval,
       });
       preview.append(node("p", hasChanges
-        ? "Select entries to add or restore. Updates only change the fields shown with arrows."
+        ? "Select entries to add or restore. Review the arrows and choose a version for each conflict."
         : "Selected entries will be added to this window's bookmarks."), bookmarkSelection.element);
     }
     if (details.kind === "pair" && details.bookmarkScope) {

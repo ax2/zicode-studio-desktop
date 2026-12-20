@@ -26,3 +26,14 @@
 .browser-profile-sync .ui-toolbar { flex-wrap: wrap; }
 .browser-bookmark-sync-tree code,
 .browser-bookmark-sync-tree small { display: block; font-size: var(--font-size-sm); color: var(--text-secondary); }
+.browser-bookmark-conflict {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--border);
+  margin-block: var(--space-2);
+}
+.browser-bookmark-conflict small { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.browser-bookmark-conflict .ui-select { width: auto; }

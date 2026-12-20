@@ -2,17 +2,35 @@
 use super::super::Store;
 use super::{Bookmark, ExclusionReason, Library, SelectionExclusion, Tree, INVALID};
 use rusqlite::{params, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 
 pub(in super::super) type LinkChanges = BTreeMap<String, LinkChange>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Choice {
+    Local,
+    Incoming,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LinkChoices {
+    title: Option<Choice>,
+    url: Option<Choice>,
+}
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(in super::super) enum LinkChange {
     Restore,
     Update {
+        #[serde(rename = "titleConflict")]
+        title_conflict: bool,
+        #[serde(rename = "urlConflict")]
+        url_conflict: bool,
         title: Option<String>,
         url: Option<String>,
         #[serde(rename = "previousTitle")]
@@ -23,6 +41,35 @@ pub(in super::super) enum LinkChange {
 }
 
 impl LinkChange {
+    pub(in super::super) fn resolve(&mut self, choices: Option<LinkChoices>) -> bool {
+        let Self::Update {
+            title_conflict,
+            url_conflict,
+            title,
+            url,
+            ..
+        } = self
+        else {
+            return choices.is_none();
+        };
+        let Some(choices) = choices else {
+            return !*title_conflict && !*url_conflict;
+        };
+        if !*title_conflict && !*url_conflict
+            || *title_conflict != choices.title.is_some()
+            || *url_conflict != choices.url.is_some()
+        {
+            return false;
+        }
+        if matches!(choices.title, Some(Choice::Local)) {
+            *title = None;
+        }
+        if matches!(choices.url, Some(Choice::Local)) {
+            *url = None;
+        }
+        true
+    }
+
     pub(super) fn is_update(&self) -> bool {
         matches!(self, Self::Update { .. })
     }
@@ -45,14 +92,12 @@ fn digest(value: &str) -> [u8; 32] {
     Sha256::digest(value.as_bytes()).into()
 }
 
-// A local edit survives an unchanged remote value. Never replace two divergent edits.
-fn change(base: &[u8; 32], local: &str, remote: &str) -> Result<Option<String>, ()> {
+// Return the proposed remote edit and whether it needs an explicit decision.
+fn change(base: &[u8; 32], local: &str, remote: &str) -> (Option<String>, bool) {
     if local == remote || digest(remote) == *base {
-        Ok(None)
-    } else if digest(local) == *base {
-        Ok(Some(remote.to_owned()))
+        (None, false)
     } else {
-        Err(())
+        (Some(remote.to_owned()), digest(local) != *base)
     }
 }
 
@@ -127,17 +172,20 @@ impl Store {
                 exclusion.reason = ExclusionReason::IncompatibleFolder;
                 continue;
             }
-            let (Ok(title), Ok(url)) = (
-                change(&title_base, &stored.title, &incoming.title),
-                change(&url_base, &stored.url, &incoming.url),
-            ) else {
+            let (title, title_conflict) = change(&title_base, &stored.title, &incoming.title);
+            let (url, url_conflict) = change(&url_base, &stored.url, &incoming.url);
+            // Query and fragment data must stay out of the review and cannot
+            // be replaced as a side effect of merging another field.
+            if url.is_some() && stored.url.contains(['?', '#']) {
                 exclusion.reason = ExclusionReason::ChangedOnBothDevices;
                 continue;
-            };
+            }
             if title.is_some() || url.is_some() {
                 changes.insert(
                     incoming.id.clone(),
                     LinkChange::Update {
+                        title_conflict,
+                        url_conflict,
                         previous_title: title.as_ref().map(|_| stored.title.clone()),
                         previous_url: url.as_ref().map(|_| stored.url.clone()),
                         title,

@@ -2,7 +2,7 @@
 use super::{
     bookmarks,
     profile_settings::Preview,
-    profile_sync_bookmarks::{LinkChanges, Tree},
+    profile_sync_bookmarks::{LinkChanges, LinkChoices, Tree},
     profile_sync_crypto::{self as crypto, Content, Endpoint, Keys},
     Store,
 };
@@ -104,6 +104,8 @@ pub(crate) enum Request {
         confirmed: bool,
         bookmark_ids: Option<Vec<String>>,
         reviewed_changes: Option<Vec<String>>,
+        #[serde(default)]
+        conflict_choices: HashMap<String, LinkChoices>,
     },
     Cancel {
         review_id: Uuid,
@@ -169,9 +171,12 @@ impl Operation {
         self,
         selected: Option<Vec<String>>,
         reviewed: Option<Vec<String>>,
+        mut choices: HashMap<String, LinkChoices>,
     ) -> Result<Self, String> {
         let mut reviewed = reviewed.unwrap_or_default();
-        if !reviewed.is_empty() && !matches!(self, Self::BookmarkReceive { .. }) {
+        if (!reviewed.is_empty() || !choices.is_empty())
+            && !matches!(self, Self::BookmarkReceive { .. })
+        {
             return Err(APPROVAL.into());
         }
         match (self, selected) {
@@ -188,7 +193,12 @@ impl Operation {
                 let tree = Tree::select(tree.into_library(), &ids)?;
                 changes.retain(|id, _| ids.contains(id));
                 reviewed.sort();
-                if !changes.keys().eq(reviewed.iter()) {
+                if !changes.keys().eq(reviewed.iter())
+                    || !changes
+                        .iter_mut()
+                        .all(|(id, change)| change.resolve(choices.remove(id)))
+                    || !choices.is_empty()
+                {
                     return Err(APPROVAL.into());
                 }
                 Ok(Self::BookmarkReceive {
@@ -491,11 +501,12 @@ impl Store {
                 confirmed,
                 bookmark_ids,
                 reviewed_changes,
+                conflict_choices,
                 ..
             } => {
                 let operation = reviews
                     .take(owner, &local, review_id, &fingerprint, confirmed)?
-                    .apply_bookmark_selection(bookmark_ids, reviewed_changes)?;
+                    .apply_bookmark_selection(bookmark_ids, reviewed_changes, conflict_choices)?;
                 self.approve_sync(owner, &keys, local, pair, operation, &values)?
             }
             Request::Profiles

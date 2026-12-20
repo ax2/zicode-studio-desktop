@@ -148,3 +148,46 @@ fn url_update_keeps_local_title_and_rechecks_revision_and_selection() {
     assert_eq!(after.bookmarks[0].url, "https://example.test/new");
     assert_eq!(after.bookmarks[1], same);
 }
+
+#[test]
+fn divergent_edits_need_a_decision_for_every_conflicting_field() {
+    let (mut a, mut b) = (Device::new(), Device::new());
+    let id = Uuid::new_v4();
+    let store =
+        |device: &mut Device, title, url| save(device, vec![], vec![link(id, title, url, None, 0)]);
+    store(&mut a, "原名", "https://example.test/base");
+    pair(&mut a, &mut b);
+    let first = review(&mut b, &send_bookmarks(&mut a, &[id]));
+    approve_bookmarks(&mut b, &first, &[id], true).unwrap();
+    let original = store(&mut b, "本机", "https://example.test/local");
+    store(&mut a, "对端", "https://example.test/remote");
+    let transfer = send_bookmarks(&mut a, &[id]);
+    let decide = |b: &mut Device, choices: Value| {
+        let pending = review(b, &transfer);
+        let diff = &pending["preview"]["linkChanges"][id.to_string()];
+        assert_eq!(diff["titleConflict"], true);
+        assert_eq!(diff["urlConflict"], true);
+        assert_eq!(diff["previousTitle"], "本机");
+        assert_eq!(diff["previousUrl"], "https://example.test/local");
+        b.request(json!({
+           "kind":"approve","reviewId":pending["reviewId"],"fingerprint":pending["peerFingerprint"],
+           "confirmed":true,"bookmarkIds":[id],"reviewedChanges":[id],"conflictChoices":choices
+        }))
+    };
+    let selected = json!({"title":"local","url":"incoming"});
+    for choices in [
+        json!({}),
+        json!({(id.to_string()):{"title":"incoming"}}),
+        json!({(id.to_string()):selected,"other":{"title":"local"}}),
+    ] {
+        assert!(decide(&mut b, choices).is_err());
+        assert_eq!(library(&mut b), original);
+    }
+    decide(&mut b, json!({(id.to_string()):selected})).unwrap();
+    b.open();
+    let merged = library(&mut b);
+    assert_eq!(merged.bookmarks[0].title, "本机");
+    assert_eq!(merged.bookmarks[0].url, "https://example.test/remote");
+    let repeated = review(&mut b, &send_bookmarks(&mut a, &[id]));
+    assert_eq!(repeated["preview"]["linkChanges"], json!({}));
+}

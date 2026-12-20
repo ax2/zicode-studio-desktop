@@ -23,6 +23,7 @@ export function createBookmarkSyncTree(
   group.className = "browser-bookmark-sync-tree";
   group.append(element("legend", selectable ? "Select bookmarks and folders" : "Bookmarks in this transfer"));
   const entries = new Map(), inputs = new Map();
+  const decisions = new Map();
   const exclusions = new Map(selectionExclusions.map(({ id, reason }) => [id, reason]));
   function add(entry, parent) {
     if (!entries.has(parent)) entries.set(parent, []);
@@ -40,7 +41,13 @@ export function createBookmarkSyncTree(
         const check = document.createElement("input");
         check.type = "checkbox";
         check.disabled = exclusions.has(entry.id);
-        check.onchange = () => onSelection(selection());
+        check.onchange = () => {
+          for (const choice of Object.values(decisions.get(entry.id) ?? {})) {
+            choice.disabled = !check.checked;
+            if (!check.checked) choice.value = "";
+          }
+          onSelection(selection());
+        };
         inputs.set(entry.id, check);
         label.append(check);
       }
@@ -58,12 +65,36 @@ export function createBookmarkSyncTree(
         url.textContent = entry.url;
         label.append(url);
       }
+      row.append(label);
       if (change?.kind === "update") {
-        for (const [field, previous, next] of [
-          ["Title", change.previousTitle, change.title],
-          ["URL", change.previousUrl, change.url],
+        for (const [field, key, previous, next] of [
+          ["Title", "title", change.previousTitle, change.title],
+          ["URL", "url", change.previousUrl, change.url],
         ]) {
           if (next == null) continue;
+          if (change[`${key}Conflict`]) {
+            const block = element("div");
+            block.className = "browser-bookmark-conflict";
+            const name = element("strong", field);
+            const choice = element("select");
+            choice.className = "ui-select";
+            choice.disabled = true;
+            choice.setAttribute("aria-label", `${entry.title} · ${t(field)}`);
+            choice.add(new Option(t("Choose a version"), ""));
+            choice.add(new Option(t("Keep local value"), "local"));
+            choice.add(new Option(t("Use incoming value"), "incoming"));
+            choice.onchange = () => onSelection(selection());
+            if (!decisions.has(entry.id)) decisions.set(entry.id, {});
+            decisions.get(entry.id)[key] = choice;
+            block.append(name, choice);
+            for (const [source, value] of [["Local value", previous], ["Other device", next]]) {
+              const line = element("small");
+              line.textContent = `${t(source)} · ${value}`;
+              block.append(line);
+            }
+            row.append(block);
+            continue;
+          }
           const diff = element("small");
           diff.textContent = `${t(field)} · ${previous} → ${next}`;
           label.append(diff);
@@ -71,7 +102,6 @@ export function createBookmarkSyncTree(
       }
       const exclusion = exclusionLabels[exclusions.get(entry.id)];
       if (selectable && exclusion) label.append(element("small", exclusion));
-      row.append(label);
       if (entries.has(entry.id)) row.append(children(entry.id));
       list.append(row);
     }
@@ -86,7 +116,15 @@ export function createBookmarkSyncTree(
   function approval() {
     const bookmarkIds = selection();
     const reviewedChanges = bookmarkIds.filter(id => Object.hasOwn(linkChanges, id));
-    return reviewedChanges.length ? { bookmarkIds, reviewedChanges } : { bookmarkIds };
+    const result = reviewedChanges.length ? { bookmarkIds, reviewedChanges } : { bookmarkIds };
+    for (const id of reviewedChanges) {
+      if (!decisions.has(id)) continue;
+      const fields = Object.entries(decisions.get(id));
+      if (fields.some(([, choice]) => !choice.value)) return null;
+      result.conflictChoices ??= {};
+      result.conflictChoices[id] = Object.fromEntries(fields.map(([key, choice]) => [key, choice.value]));
+    }
+    return result;
   }
   return { element: group, selection, approval };
 }
