@@ -139,7 +139,6 @@ mod model_proxy;
 use model_proxy::{desktop_model_proxy_get, desktop_model_proxy_set};
 mod model_tools;
 mod native_pi_manager;
-#[cfg_attr(not(test), allow(dead_code))] // Some conflict-resolution APIs remain staged for a later UI.
 mod notes_sync;
 mod note_draft_storage;
 use note_draft_storage::note_draft_storage;
