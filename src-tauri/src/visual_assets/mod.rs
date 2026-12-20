@@ -80,6 +80,8 @@ mod reference_grants;
 #[cfg(windows)]
 mod reference_import;
 #[cfg(windows)]
+mod reference_relink;
+#[cfg(windows)]
 mod reference_source;
 #[cfg(windows)]
 mod restore_library;
