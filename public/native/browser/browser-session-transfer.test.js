@@ -69,3 +69,20 @@ it("requires a separate confirmation in the destination and discards a cancelled
     }
   }
 });
+it("explains skipped tabs in Chinese and disables an empty restore", async () => {
+  setLocale("zh-CN");
+  const request = vi.fn(async () => ({
+    reviewId: "mixed",
+    profile: "B",
+    tabs: [],
+    skipped: 6,
+    skipReasons: { unsupported: 2, credentials: 1, tooLong: 3 },
+  }));
+  const screen = within(showSessionTransfer({ state, request, restored: vi.fn(), onClose: vi.fn() }));
+  fireEvent.click(screen.getByText("选择并预览会话文件"));
+  await screen.findByText("可添加 · 0");
+  for (const label of ["已跳过 · 6", "不支持的网址 2", "含登录信息 1", "网址过长 3"]) {
+    expect(screen.getByText(label)).toBeTruthy();
+  }
+  expect(screen.getByText("确认追加到此配置").disabled).toBe(true);
+});

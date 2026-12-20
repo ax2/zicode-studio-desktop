@@ -7,7 +7,7 @@ export function showSessionTransfer({ state, request, restored, onClose }) {
     return el;
   };
   const dialog = make("dialog");
-  dialog.className = "browser-tab-search-dialog browser-profile-backup ui-panel";
+  dialog.className = "browser-tab-search-dialog browser-profile-backup browser-session-transfer ui-panel";
   dialog.setAttribute("aria-label", t("Exchange saved tabs"));
   const heading = make("h2", "Exchange saved tabs");
   const list = make("fieldset");
@@ -51,6 +51,9 @@ export function showSessionTransfer({ state, request, restored, onClose }) {
   const status = make("p");
   status.setAttribute("role", "status");
   const preview = make("section");
+  const actions = make("footer");
+  const close = btn("Close", () => dialog.close());
+  actions.append(close);
   let review = null,
     busy = false;
   const profile = make("p");
@@ -74,6 +77,7 @@ export function showSessionTransfer({ state, request, restored, onClose }) {
     const old = review;
     review = null;
     preview.replaceChildren();
+    actions.replaceChildren(close);
     if (old) await request({ kind: "cancel", reviewId: old.reviewId });
   }
   const save = btn("Save selected tabs", () =>
@@ -107,7 +111,21 @@ export function showSessionTransfer({ state, request, restored, onClose }) {
         urls.append(li);
       }
       const hint = make("p");
-      hint.textContent = `${t("Skipped unsupported or credential-bearing links")} · ${review.skipped}`;
+      const counts = [`${t("Tabs to add")} · ${review.tabs.length}`];
+      if (review.skipped) {
+        const reasons = review.skipReasons;
+        const details = [];
+        if (reasons?.unsupported) details.push(`${t("Unsupported address")} ${reasons.unsupported}`);
+        if (reasons?.credentials) details.push(`${t("Contains credentials")} ${reasons.credentials}`);
+        if (reasons?.tooLong) details.push(`${t("Address too long")} ${reasons.tooLong}`);
+        counts.push(`${t("Skipped tabs")} · ${review.skipped}`, ...details);
+      }
+      hint.className = "browser-session-counts";
+      for (const count of counts) {
+        const item = make("span");
+        item.textContent = count;
+        hint.append(item);
+      }
       const apply = btn("Add tabs to this profile", () =>
         run(async () => {
           const added = review.tabs;
@@ -121,8 +139,10 @@ export function showSessionTransfer({ state, request, restored, onClose }) {
           dialog.close();
         }),
       );
+      apply.classList.add("ui-button--primary");
       apply.disabled = !review.tabs.length;
-      preview.append(profile, urls, hint, apply);
+      preview.append(profile, urls, hint);
+      actions.append(apply);
     }),
   );
   fieldset.append(
@@ -131,7 +151,7 @@ export function showSessionTransfer({ state, request, restored, onClose }) {
     save,
     choose,
     preview,
-    btn("Close", () => dialog.close()),
+    actions,
   );
   dialog.append(
     heading,

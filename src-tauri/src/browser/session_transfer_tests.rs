@@ -15,7 +15,7 @@ fn selected_session_roundtrip_preserves_order_groups_and_existing_target() {
     let group = Uuid::new_v4().to_string();
     let text=json!({"version":1,"tabs":[{"url":"https://example.test/a?q=hidden#piece","group":"组","group_id":group},{"url":"file:///ignored","group":null,"group_id":null},{"url":"https://example.test/b","group":"组","group_id":group}]}).to_string();
     let (added, skipped) = decode(&text).unwrap();
-    assert_eq!(skipped, 1);
+    assert_eq!(skipped.unsupported, 1);
     assert_eq!(added[0].url, "https://example.test/a");
     assert_eq!(added[1].url, "https://example.test/b");
     assert_ne!(added[0].group.as_ref().unwrap().id, group);
@@ -37,8 +37,8 @@ fn save_never_overwrites_and_invalid_file_or_credentials_are_rejected() {
     assert!(save_new(&path, b"second").is_err());
     assert_eq!(std::fs::read(path).unwrap(), b"first");
     assert!(decode(r#"{"version":1,"tabs":[],"cookies":"invalid"}"#).is_err());
-    assert!(portable_url("https://user:password@example.test/").is_none());
-    assert!(portable_url("https://studio-local-pdf.invalid/path").is_none());
+    assert!(portable_url("https://user:password@example.test/").is_err());
+    assert!(portable_url("https://studio-local-pdf.invalid/path").is_err());
 }
 
 fn tab(url: &str) -> SavedTab {
@@ -200,7 +200,7 @@ fn preview_omits_web_addresses_too_long_for_the_saved_session() {
     ]})
     .to_string();
     let (tabs, skipped) = decode(&text).unwrap();
-    assert_eq!(skipped, 2);
+    assert_eq!(skipped.too_long, 2);
     assert_eq!(tabs.len(), 2);
     assert_eq!(tabs[0].url, limit);
     assert_eq!(tabs[1].url, "https://example.test/b");
@@ -209,4 +209,39 @@ fn preview_omits_web_addresses_too_long_for_the_saved_session() {
         .unwrap()
         .save("main", 0, tabs, Some(active))
         .unwrap();
+}
+
+#[test]
+fn preview_explains_skips_without_returning_rejected_addresses() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("input.json");
+    let archive = json!({"version":1,"tabs":[
+        {"url":"https://example.test/good"},
+        {"url":"https://private@example.test/hidden"},
+        {"url":"file:///hidden"},
+        {"url":format!("https://example.test/hidden{}", "x".repeat(MAX_SAVED_URL_BYTES))}
+    ]});
+    std::fs::write(&file, archive.to_string()).unwrap();
+    let owner = Uuid::new_v4().to_string();
+    let result = dispatch(Request::Preview, dir.path(), owner.clone(), |_| {
+        Ok(Some(file))
+    })
+    .unwrap();
+    assert_eq!(result["skipped"], 3);
+    assert_eq!(
+        result["skipReasons"],
+        json!({"unsupported":1,"credentials":1,"tooLong":1})
+    );
+    assert_eq!(result["tabs"].as_array().unwrap().len(), 1);
+    assert!(!result.to_string().contains("hidden"));
+    assert!(!result.to_string().contains("private@"));
+    dispatch(
+        Request::Cancel {
+            review_id: result["reviewId"].as_str().unwrap().into(),
+        },
+        dir.path(),
+        owner,
+        |_| panic!(),
+    )
+    .unwrap();
 }
