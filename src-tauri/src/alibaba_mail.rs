@@ -30,6 +30,13 @@ pub(crate) enum Request {
         uid_validity: u32,
         uid: u32,
     },
+    SetStar {
+        account_id: String,
+        folder: Option<String>,
+        uid_validity: u32,
+        uid: u32,
+        starred: bool,
+    },
     SetRead {
         account_id: String,
         folder: Option<String>,
@@ -127,6 +134,7 @@ impl Request {
             Self::ReplyDraft { account_id, .. }
             | Self::ForwardDraft { account_id, .. }
             | Self::SetRead { account_id, .. }
+            | Self::SetStar { account_id, .. }
             | Self::MoveMessages { account_id, .. }
             | Self::TrashMessages { account_id, .. }
             | Self::CredentialStatus { account_id }
@@ -212,7 +220,7 @@ pub(crate) async fn mail_alibaba(
         db.busy_timeout(std::time::Duration::from_secs(3)).map_err(|_|"mail_storage")?;
         let id=request.account().to_owned();
         uuid::Uuid::parse_str(&id).map_err(|_|"mail_account_not_found")?;
-        let _mutation = if matches!(request, Request::SetRead { .. } | Request::MoveMessages { .. } | Request::TrashMessages { .. }) {
+        let _mutation = if matches!(request, Request::SetStar { .. } | Request::SetRead { .. } | Request::MoveMessages { .. } | Request::TrashMessages { .. }) {
             let mut hash = DefaultHasher::new();
             (&workspace_id, &id).hash(&mut hash);
             Some(MESSAGE_MUTATIONS[hash.finish() as usize % MESSAGE_MUTATIONS.len()].lock().map_err(|_| "mail_storage")?)
@@ -223,7 +231,7 @@ pub(crate) async fn mail_alibaba(
         match &request {
             Request::CatchUp{folder,..} | Request::Sync{folder,..} | Request::CachedPage{folder,..} | Request::Read{folder,..}
             | Request::CachedBody{folder,..} | Request::ReplyDraft{folder,..} | Request::DownloadAttachment{folder,..}
-            | Request::ForwardDraft{folder,..} | Request::SetRead{folder,..} | Request::MoveMessages{folder,..}
+            | Request::ForwardDraft{folder,..} | Request::SetStar{folder,..} | Request::SetRead{folder,..} | Request::MoveMessages{folder,..}
             | Request::TrashMessages{folder,..}
                 => mailbox.select_folder(folder.as_deref().unwrap_or("INBOX"))?,
             _ => {}
@@ -242,6 +250,7 @@ pub(crate) async fn mail_alibaba(
         match request {
           Request::ReplyDraft{uid_validity,uid,..}=>Ok(mailbox.reply_draft(&uuid::Uuid::new_v4().to_string(),uid_validity,uid)?),
           Request::ForwardDraft{uid_validity,uid,..}=>Ok(mailbox.forward_draft(&uuid::Uuid::new_v4().to_string(),uid_validity,uid)?),
+          Request::SetStar{uid_validity,uid,starred,..}=>Ok(json!(mailbox.set_star(&adapter,pwd()?.as_str(),uid_validity,uid,starred)?)),
           Request::SetRead{uid_validity,uids,read,..}=>Ok(json!(mailbox.set_read(&adapter,pwd()?.as_str(),uid_validity,&uids,read)?)),
           Request::MoveMessages{uid_validity,uids,target_folder,..}=>Ok(json!(mailbox.move_messages(&adapter,pwd()?.as_str(),uid_validity,&uids,&target_folder)?)),
           Request::TrashMessages{uid_validity,uids,..}=>Ok(json!(mailbox.trash_messages(&adapter,pwd()?.as_str(),uid_validity,&uids)?)),

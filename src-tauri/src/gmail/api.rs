@@ -177,6 +177,7 @@ fn summary(m: &Value) -> Result<Value> {
         id.as_str().is_some_and(valid_id)
     })) {
         summary["unread"] = json!(labels.iter().any(|label| label == "UNREAD"));
+        summary["starred"] = json!(labels.iter().any(|label| label == "STARRED"));
     }
     summary["reply"] = json!(super::reply::metadata(m, header));
     Ok(summary)
@@ -424,9 +425,9 @@ pub async fn changes(
                                 let labels =
                                     v["labelIds"].as_array().ok_or("gmail_invalid_response")?;
                                 let changes_membership = labels.iter().any(|value| value == label);
-                                let changes_known_unread = id.is_some_and(|id| cached.contains(id))
-                                    && labels.iter().any(|value| value == "UNREAD");
-                                if !changes_membership && !changes_known_unread {
+                                let changes_known_flags = id.is_some_and(|id| cached.contains(id))
+                                    && labels.iter().any(|value| value == "UNREAD" || value == "STARRED");
+                                if !changes_membership && !changes_known_flags {
                                     continue;
                                 }
                             }

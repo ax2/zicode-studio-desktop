@@ -4,6 +4,7 @@ use std::collections::HashSet;
 #[derive(Clone, Copy)]
 pub(crate) enum Action<'a> {
     SetRead(bool),
+    SetStar(bool),
     Move { target: &'a str, trash: bool },
 }
 
@@ -27,7 +28,7 @@ pub(crate) fn valid_folder(folder: &str) -> bool {
     !folder.is_empty() && folder.len() <= 1024 && !folder.chars().any(char::is_control)
 }
 
-// A missing UID is confirmed absent; Some(unread) is its current server flag.
+// A missing UID is confirmed absent; Some(value) is the observed FLAGGED state for SetStar or UNSEEN otherwise.
 pub(crate) type States = Vec<(u32, Option<bool>)>;
 pub(crate) struct Outcome {
     pub result: Result<()>,
@@ -87,7 +88,24 @@ impl Alibaba {
                 write_confirmed: false,
             });
         }
+        let flag = if matches!(action, Action::SetStar(_)) { "FLAGGED" } else { "UNSEEN" };
+        if let Action::SetStar(wanted) = action {
+            let flagged = session.uid_search(format!("{search} FLAGGED")).map_err(|_| "mail_list_failed")?;
+            if uids.iter().all(|uid| flagged.contains(uid) == wanted) {
+                let _ = session.logout();
+                return Ok(Outcome {
+                    result: Ok(()),
+                    states: uids.iter().map(|uid| (*uid, Some(wanted))).collect(),
+                    attempted: false,
+                    write_confirmed: false,
+                });
+            }
+        }
         let result = match action {
+            Action::SetStar(starred) => session
+                .uid_store(&ids, if starred { "+FLAGS.SILENT (\\Flagged)" } else { "-FLAGS.SILENT (\\Flagged)" })
+                .map(|_| ())
+                .map_err(|_| "mail_management_failed"),
             Action::SetRead(read) => session
                 .uid_store(
                     &ids,
@@ -107,7 +125,7 @@ impl Alibaba {
         // run any compensating writes or retry commands after uncertain results.
         let observed = session.uid_search(&search).and_then(|present| {
             session
-                .uid_search(format!("{search} UNSEEN"))
+                .uid_search(format!("{search} {flag}"))
                 .map(|unread| (present, unread))
         });
         let _ = session.logout();
@@ -118,6 +136,7 @@ impl Alibaba {
                     .map(|uid| (*uid, present.contains(uid).then(|| unread.contains(uid))))
                     .collect::<Vec<_>>();
                 let consistent = states.iter().all(|(_, unread)| match action {
+                    Action::SetStar(starred) => *unread == Some(starred),
                     Action::SetRead(read) => *unread == Some(!read),
                     Action::Move { .. } => unread.is_none(),
                 });

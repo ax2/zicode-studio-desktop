@@ -1,3 +1,4 @@
+import { MailStar } from "./MailStars";
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
 import { useAutoRead } from "./mail-auto-read";
@@ -30,7 +31,7 @@ export function gmailReplyNeedsRefresh(reason: unknown): boolean {
 }
 
 type Grant = { connected: boolean; read?: boolean; send?: boolean; modify?: boolean; needsReconnect?: boolean };
-type Message = MailHeaderFields & { id: string; from: string; subject: string; date: string; internalDate?: number; snippet: string; unread?: boolean; hasAttachments?: boolean };
+type Message = MailHeaderFields & { id: string; from: string; subject: string; date: string; internalDate?: number; snippet: string; unread?: boolean; starred?: boolean; hasAttachments?: boolean };
 
 function gmailHeader(message: Message, body?: Message | null) {
   const current = body?.id === message.id ? body : undefined;
@@ -708,6 +709,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
                 <MailMessageListHeading details={gmailHeader(m)} unread={m.unread} snippet={showMessageSnippet ? m.snippet : undefined}
                   hasAttachments={m.hasAttachments || Boolean(body?.id === m.id && body.attachments?.length)} />
               </button>
+              <MailStar message={{ accountId: id, id: m.id }} starred={m.starred} subject={m.subject} />
             </li>)}</ul>
             {page.nextCursor && <button className="ui-button" type="button" onClick={event => {
               if (recoverPage === "refresh") load(true, null, label, false, event.currentTarget);
@@ -717,6 +719,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
           </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
         </>}
         reader={message && <article aria-label={t("Selected message")}><MailMessageHeader unread={page?.items.find(item => item.id === message.id)?.unread} details={gmailHeader(message, body)} />
+             <MailStar message={{ accountId: id, id: message.id }} starred={page?.items.find(item => item.id === message.id)?.starred} subject={message.subject} />
              <MailMessageActions ids={[message.id]} onAction={manage} {...manageOptions} />
             {body?<>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}} messageTitle={message.subject}

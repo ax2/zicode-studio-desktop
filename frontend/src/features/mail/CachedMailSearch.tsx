@@ -1,3 +1,4 @@
+import { MailStar } from "./MailStars";
 import { emptyFilters, MailSearchViews, type SearchFilters } from "./MailSearchViews";
 import { MailReadStatus } from "./MailMessageHeader";
 import { SearchReadAction } from "./SearchReadAction";
@@ -27,7 +28,7 @@ function subscribeConnectionChange(update: () => void) {
 
 type Account = { id: string; address: string; provider: string };
 type Folder = { id: string; name: string };
-type Hit = { folder?: string | null; account: string; address: string; provider: string; id: string; epoch: number | null; subject: string; sender: string; hasAttachment?: boolean; unread?: boolean };
+type Hit = { starred?: boolean; folder?: string | null; account: string; address: string; provider: string; id: string; epoch: number | null; subject: string; sender: string; hasAttachment?: boolean; unread?: boolean };
 type Page = { items: Hit[]; more: boolean };
 type Reading = { hit: Hit; refreshing?: boolean } & (
   { status: "loading" } | { status: "missing"; error?: string } |
@@ -77,6 +78,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const markRead = useRef<((signal: AbortSignal) => void) | null>(null);
   const autoRead = useAutoRead(active && autoMarkRead, current, signal => markRead.current?.(signal));
   automaticRead.current = { enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess };
+  const [stars, setStars] = useState<"starred" | "pending" | null>(null);
   const [scope, setScope] = useState(current);
   const [folder, setFolder] = useState("");
   const [query, setQuery] = useState("");
@@ -214,6 +216,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     setReplyError(null);
   }, [onReadingChange]);
   const clear=useCallback(()=>{
+    setStars(null);
     requestedOffset.current = null;
     displayedOffset.current = null;
     pendingPageControl.current = null;
@@ -281,9 +284,9 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       clear();
     }
   }, [folder, folders, clear]);
-  const search = useCallback(async (start: number, background = false, button?: HTMLButtonElement, view?: SearchFilters) => {
+  const search = useCallback(async (start: number, background = false, button?: HTMLButtonElement, view?: SearchFilters, starMode = stars) => {
     const criteria = view ?? (filtered || (!query.trim() && folder) ? { ...filters, folder } : null);
-    if (criteria && !scope) return;
+    if ((criteria || starMode) && !scope) return;
     requestedOffset.current = start;
     const version = ++searchGeneration.current;
     refreshRetryInFlight.current = background && Boolean(button);
@@ -299,6 +302,9 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       // A new request (including a fallback to page one) reads a fresh snapshot.
       const readPage = (position: number) => {
         receipts.current = [];
+        if (starMode) {
+          return invoke<Page>({ kind: "starredSearch", account: scope, pending: starMode === "pending", offset: position });
+        }
         if (criteria) {
           return invoke<Page>({ kind: "filteredSearch", account: scope, filters: criteria,
             query: view ? "" : query.trim(), offset: position });
@@ -348,7 +354,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         setBusy(false);
       }
     }
-  }, [invoke, scope, query, folder, filtered, filters, closeReading]);
+  }, [invoke, scope, query, folder, filtered, filters, stars, closeReading]);
   useEffect(() => {
     const resumed = active && !wasActive.current;
     wasActive.current = active;
@@ -376,13 +382,15 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       }
       void search(pageOffset, true);
     }
+    if (stars) window.addEventListener("studio-mail-stars-updated",cacheChanged);
     window.addEventListener("studio-mail-cache-cleared",cacheChanged);
     window.addEventListener("studio-mail-cache-updated",cacheChanged);
     return ()=>{
+      window.removeEventListener("studio-mail-stars-updated",cacheChanged);
       window.removeEventListener("studio-mail-cache-cleared",cacheChanged);
       window.removeEventListener("studio-mail-cache-updated",cacheChanged);
     };
-  },[scope,search,closeReading]);
+  },[scope,search,closeReading,stars]);
   async function open(
     hit: Hit,
     action: "cache" | "download" | "reply-refresh" | "attachment-refresh" = "cache",
@@ -526,6 +534,19 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         </select>
       </label>}
       </div>
+      {scope && provider && <div className="mail-star-filters">
+        {(["starred", "pending"] as const).map(mode => <button key={mode} type="button"
+          className="ui-button ui-button--sm" aria-pressed={stars === mode} disabled={searchBlocked}
+          onClick={() => {
+            clear();
+            if (stars === mode) return;
+            setStars(mode);
+            setFolder("");
+            setQuery("");
+            setFilters(emptyFilters);
+            void search(0, false, undefined, undefined, mode);
+          }}>{t(mode === "starred" ? "Starred across folders" : "Unsynced stars")}</button>)}
+      </div>}
       {scope && provider && <MailSearchViews key={scope} account={scope} invoke={invoke}
         filters={{ ...filters, folder }} folders={folders} blocked={searchBlocked}
         onEdit={next => { clear(); setFilters(next); }}
@@ -534,7 +555,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
           setQuery("");
           setFilters({ sender: view.sender, start: view.start, end: view.end });
           setFolder(view.folder);
-          void search(0, false, undefined, view);
+          void search(0, false, undefined, view, null);
         }} />}
       {directoryFailed && <>
         <p role="status">{t("Could not read saved labels or folders.")}</p>
@@ -558,7 +579,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       }}>{t("Retry cached search")}</button>}
     {page && <>
       {!page.items.length && <p role="status">{t("No matching cached messages.")}</p>}
-      <ul className="mail-inbox-list">{page.items.map((hit, index)=><li key={JSON.stringify([hit.account,hit.provider,hit.folder,hit.epoch,hit.id])}>
+      <ul className="mail-inbox-list">{page.items.map((hit, index)=><li className="mail-search-star-row" key={JSON.stringify([hit.account,hit.provider,hit.folder,hit.epoch,hit.id])}>
         <button ref={index === 0 ? firstResult : undefined} className="ui-button" type="button" aria-pressed={Boolean(reading && isSameMessage(reading.hit, hit))}
           onClick={event => void open(hit, "cache", event.currentTarget)}><strong translate="no">{hit.subject || t("No subject")}</strong>
           <small className="mail-message-list-meta">
@@ -566,7 +587,10 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
             <MailReadStatus unread={hit.unread} />
             {hit.hasAttachment === true && <> · {t("Attachments")}</>}
           </small>
-        </button></li>)}</ul>
+        </button>
+        {hit.provider === "gmail" ? <MailStar message={{ accountId: hit.account, id: hit.id }} starred={hit.starred} subject={hit.subject} />
+          : hit.epoch && hit.folder ? <MailStar message={{ accountId: hit.account, folder: hit.folder, uidValidity: hit.epoch, uid: Number(hit.id) }} starred={hit.starred} subject={hit.subject} /> : null}
+      </li>)}</ul>
       {offset>0 && <button className="ui-button" type="button" aria-disabled={searchBlocked || undefined} onClick={event => navigatePage(offset - 40, event.currentTarget)}>{t("Previous")}</button>}
       {page.more && <button className="ui-button" type="button" aria-disabled={searchBlocked || undefined} onClick={event => navigatePage(offset + 40, event.currentTarget)}>{t("Next")}</button>}
     </>}
@@ -577,6 +601,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       <h3 ref={readingHeading} tabIndex={-1} translate="no">{reading.hit.subject||t("No subject")}</h3>
       <div className="ui-toolbar mail-message-actions">
         <button className="ui-button ui-button--sm" type="button" onClick={returnToResults}>{t("Back to search results")}</button>
+        {readingAccess && selectedHit && <MailStar message={readingAccess.message} starred={selectedHit.starred} subject={selectedHit.subject} />}
         {readingAccess && selectedHit && typeof selectedHit.unread === "boolean" && reading.status === "ready" &&
           <SearchReadAction key={readKey} message={readingAccess.message} invoke={readingAccess.invoke}
             writing={pendingWrites.has(readKey)}

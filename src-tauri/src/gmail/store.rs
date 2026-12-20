@@ -160,6 +160,7 @@ pub(super) fn apply_membership(
     }
     let has = |label: &str| labels.is_some_and(|labels| labels.iter().any(|l| l == label));
     let unread = Value::Bool(has("UNREAD"));
+    let starred = Value::Bool(has("STARRED"));
     let pages = {
         let mut statement = tx.prepare("SELECT cache_key,value FROM gmail_cache
             WHERE workspace=?1 AND account=?2 AND kind='page' AND EXISTS
@@ -178,6 +179,7 @@ pub(super) fn apply_membership(
         items.retain_mut(|item| {
             if item["id"] != id { return true; }
             item["unread"] = unread.clone();
+            item["starred"] = starred.clone();
             keep
         });
         if items.is_empty() && (key.starts_with("member:") || key.contains(":member:")) {
@@ -189,9 +191,9 @@ pub(super) fn apply_membership(
         }
     }
     if labels.is_some() {
-        tx.execute("UPDATE gmail_cache SET value=json_set(value,'$.unread',json(?1))
+        tx.execute("UPDATE gmail_cache SET value=json_set(value,'$.unread',json(?1),'$.starred',json(?5))
             WHERE workspace=?2 AND account=?3 AND kind='body' AND cache_key=?4",
-            params![unread.to_string(), scope, account, id]).map_err(|_| "gmail_storage")?;
+            params![unread.to_string(), scope, account, id, starred.to_string()]).map_err(|_| "gmail_storage")?;
     } else {
         tx.execute("DELETE FROM gmail_cache WHERE workspace=? AND account=? AND kind='body' AND cache_key=?",
             params![scope, account, id]).map_err(|_| "gmail_storage")?;

@@ -192,6 +192,7 @@ fn serve_imap(
     };
     let mut archive = false;
     let mut seen = std::collections::HashSet::new();
+    let mut flagged = std::collections::HashSet::from([20u32]);
     let mut moved = std::collections::HashSet::new();
     emit(s, "* OK local synthetic IMAP\r\n");
     loop {
@@ -230,6 +231,8 @@ fn serve_imap(
                 match flags {
                     "+FLAGS.SILENT (\\SEEN)" => { seen.insert(uid); }
                     "-FLAGS.SILENT (\\SEEN)" => { seen.remove(&uid); }
+                    "+FLAGS.SILENT (\\FLAGGED)" => { flagged.insert(uid); }
+                    "-FLAGS.SILENT (\\FLAGGED)" => { flagged.remove(&uid); }
                     _ => panic!("unexpected flag write {flags}"),
                 }
             }
@@ -267,10 +270,11 @@ fn serve_imap(
                 continue;
             }
             let mut response = String::from("* SEARCH");
+            let (probe, flagged_only) = probe.strip_suffix(" FLAGGED").map_or((probe, false), |ids| (ids, true));
             let (ids, unseen_only) = probe.strip_suffix(" UNSEEN").map_or((probe, false), |ids| (ids, true));
             for uid in ids.split(',').map(|v| v.parse::<u32>().unwrap()) {
                 if uid > 0 && uid.is_multiple_of(stride) && uid / stride <= count
-                    && !moved.contains(&uid) && (!unseen_only || !seen.contains(&uid)) {
+                    && !moved.contains(&uid) && (!flagged_only || flagged.contains(&uid)) && (!unseen_only || !seen.contains(&uid)) {
                     response.push_str(&format!(" {uid}"));
                 }
             }
@@ -1361,6 +1365,16 @@ fn management_keeps_uid_validity_scope_and_reports_partial_uid_move() {
     assert!(!forward["body"].as_str().unwrap().contains("proof.bin"));
     assert_eq!(mail.delivery("forward-only", 1).unwrap(), None);
 
+    for (uid, wanted, count) in [(30, true, 1), (20, true, 0), (20, false, 1)] {
+        let server = start(9);
+        let receipt = mail.set_star(&server.adapter, "synthetic", 9, uid, wanted).unwrap();
+        server.thread.join().unwrap();
+        assert_eq!(receipt.completed, [uid]);
+        assert!(receipt.error.is_none());
+        assert_eq!(server.rx.try_iter().filter(|cmd| cmd.starts_with("UID STORE ")).count(), count);
+        let page = mail.cached_page(None, 3).unwrap();
+        assert_eq!(page.messages.iter().find(|row| row.uid == uid).unwrap().starred, Some(wanted));
+    }
     let mismatch = start(7);
     assert!(matches!(mail.set_read(&mismatch.adapter, "synthetic", 9, &[30], true), Err("mail_inbox_changed")));
     mismatch.thread.join().unwrap();

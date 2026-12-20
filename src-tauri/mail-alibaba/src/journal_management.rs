@@ -2,6 +2,17 @@ use super::*;
 use crate::inbox::management::{uid_set, valid_folder, Action, States};
 
 impl Mailbox<'_> {
+    pub fn set_star(
+        &mut self,
+        adapter: &Alibaba,
+        password: &str,
+        epoch: u32,
+        uid: u32,
+        starred: bool,
+    ) -> Result<ManagementReceipt<u32>> {
+        self.manage(adapter, password, epoch, &[uid], Action::SetStar(starred))
+    }
+
     pub fn set_read(
         &mut self,
         adapter: &Alibaba,
@@ -109,6 +120,9 @@ impl Mailbox<'_> {
                 .find(|(id, _)| id == uid)
                 .map(|(_, unread)| *unread);
             match (outcome.attempted, action, state) {
+                (_, Action::SetStar(starred), Some(Some(value))) if starred == value => {
+                    receipt.completed.push(*uid)
+                }
                 (false, _, _) => receipt.incomplete.push(*uid),
                 (_, Action::SetRead(read), Some(Some(unread))) if read != unread => {
                     receipt.completed.push(*uid)
@@ -120,13 +134,13 @@ impl Mailbox<'_> {
                 _ => receipt.incomplete.push(*uid),
             }
         }
-        if let Err(error) = self.apply_management(epoch, outcome.states) {
+        if let Err(error) = self.apply_management(epoch, outcome.states, matches!(action, Action::SetStar(_))) {
             receipt.error = Some(error);
         }
         Ok(receipt)
     }
 
-    fn apply_management(&mut self, epoch: u32, states: States) -> Result<()> {
+    fn apply_management(&mut self, epoch: u32, states: States, star: bool) -> Result<()> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -149,7 +163,7 @@ impl Mailbox<'_> {
         for (uid, unread) in states {
             if let Some(unread) = unread {
                 tx.execute(
-                    "UPDATE alibaba_inbox SET meta=json_set(meta,'$.unread',json(?6))
+                    "UPDATE alibaba_inbox SET meta=json_set(meta,?7,json(?6))
                     WHERE scope=?1 AND account=?2 AND folder=?3 AND epoch=?4 AND uid=?5",
                     params![
                         self.scope,
@@ -157,7 +171,8 @@ impl Mailbox<'_> {
                         self.folder,
                         epoch,
                         uid,
-                        unread.to_string()
+                        unread.to_string(),
+                        if star { "$.starred" } else { "$.unread" }
                     ],
                 )
                 .map_err(db_err)?;
