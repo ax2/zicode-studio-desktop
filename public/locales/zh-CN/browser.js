@@ -178,6 +178,13 @@ export default {
   "Browser tab is no longer available": "浏览器标签已不可用",
   "Drag to reorder. When focused, Alt+Shift+Left or Right moves this tab.":
     "拖动可调整顺序。聚焦标签后，按 Alt+Shift+左/右方向键移动。",
+  "Visited from": "起始日期",
+  "Visited through": "结束日期",
+  "Reset filters": "重置筛选",
+  "Same site": "同站历史",
+  "Remove site filter": "移除站点筛选",
+  "Showing previous filters.": "当前仍显示上次筛选结果。",
+  "Start date must not follow end date.": "起始日期不能晚于结束日期。",
   "Browsing history": "浏览历史",
   "Search browsing history": "搜索浏览历史",
   "Showing earlier results for “{query}”.": "当前显示上次搜索「{query}」的结果。",

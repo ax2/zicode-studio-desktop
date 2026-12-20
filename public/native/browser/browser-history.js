@@ -3,7 +3,7 @@ import { closeOnSearchEscape } from "./browser-manager-keyboard.js";
 import { createBackgroundOpenButton } from "./browser-background-open.js";
 
 export function showBrowserHistory({ invoke, onOpen, onClose }) {
-  let page = { entries: [], nextBefore: null, latestId: 0, query: null }, submittedQuery = "", busy = false;
+  let page = { entries: [], nextBefore: null, latestId: 0, query: null }, submittedQuery = { query: "" }, busy = false;
   const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
   const dialog = el("dialog", "browser-history-dialog ui-panel"); dialog.setAttribute("aria-label", t("Browsing history"));
   const content = el("fieldset", "browser-history-content");
@@ -42,23 +42,48 @@ export function showBrowserHistory({ invoke, onOpen, onClose }) {
   const search = el("input", "ui-input"); search.type = "search"; search.maxLength = 256; search.setAttribute("aria-label", t("Search browsing history")); search.placeholder = t("Search browsing history");
   closeOnSearchEscape(dialog, search, () => { if (!discardClear()) dialog.close(); });
   const submit = el("button", "ui-button ui-button--secondary", t("Search")); submit.type = "submit"; form.append(search, submit);
+  const dates = el("div", "browser-history-dates");
+  const dateInput = label => {
+    const field = el("label", "", t(label));
+    const input = el("input", "ui-input");
+    input.type = "date";
+    field.append(input);
+    dates.append(field);
+    return input;
+  };
+  const from = dateInput("Visited from");
+  const to = dateInput("Visited through");
+  const reset = button("Reset filters", () => {
+    search.value = from.value = to.value = "";
+    return submitFilters();
+  }, "secondary", () => search);
+  dates.append(reset);
+  form.append(dates);
+  const site = button("Remove site filter", () => submitFilters(), "secondary", () => search);
+  site.hidden = true;
   const toolbar = el("div", "ui-toolbar browser-history-toolbar");
   const confirm = el("div", "browser-history-confirm"); confirm.hidden = true;
   const list = el("div", "browser-history-list"); list.setAttribute("role", "list");
   function renderFilter() {
+    const host = submittedQuery.filters?.host;
+    site.hidden = !host;
+    site.textContent = host ? host + " ×" : "";
+    site.setAttribute("aria-label", t("Remove site filter") + (host ? ": " + host : ""));
     filter.hidden = page.query === null || page.query === submittedQuery;
     if (!filter.hidden) {
-      filter.textContent = page.query ? t("Showing earlier results for “{query}”.").replace("{query}", () => page.query)
-        : t("Showing unfiltered history.");
+      filter.textContent = page.query.query ? t("Showing earlier results for “{query}”.").replace("{query}", () => page.query.query)
+        : page.query.filters ? t("Showing previous filters.") : t("Showing unfiltered history.");
+      if (page.query.filters) filter.textContent += " " + Object.values(page.query.filters).join(" · ");
     }
   }
   function applyPage(result, query, before = null) {
     page = { ...result, query, entries: before ? [...page.entries, ...result.entries] : result.entries };
     hideClear();
     render();
+    if (!before) list.scrollTop = 0;
   }
   async function load(query, before = null) {
-    const result = await request({ kind: "list", query, before });
+    const result = await request({ kind: "list", ...query, before });
     if (dialog.open) applyPage(result, query, before);
   }
   async function mutateHistory(change) {
@@ -68,7 +93,7 @@ export function showBrowserHistory({ invoke, onOpen, onClose }) {
     const cleared = change.kind === "clear";
     message.textContent = t(cleared ? "Browsing history cleared" : "History visit removed");
     // The host returns the updated unfiltered page with the write receipt.
-    if (!query) {
+    if (!query.query && !query.filters) {
       applyPage(result, query);
       return;
     }
@@ -78,9 +103,19 @@ export function showBrowserHistory({ invoke, onOpen, onClose }) {
     applyPage(filtered, query);
     await load(query);
   }
-  const submitSearch = () => run(async () => { submittedQuery = search.value.trim(); await load(submittedQuery); }, () => search);
+  function submitFilters(host) {
+    if (from.value && to.value && from.value > to.value) throw Error("Start date must not follow end date.");
+    const filters = {};
+    if (from.value) filters.from = from.value;
+    if (to.value) filters.to = to.value;
+    if (host) filters.host = host;
+    submittedQuery = { query: search.value.trim() };
+    if (Object.keys(filters).length) submittedQuery.filters = filters;
+    return load(submittedQuery);
+  }
+  const submitSearch = () => run(() => submitFilters(submittedQuery.filters?.host), () => search);
   form.addEventListener("submit", event => { event.preventDefault(); void submitSearch(); });
-  search.addEventListener("search", () => { if (!search.value && (submittedQuery || page.query)) void submitSearch(); });
+  search.addEventListener("search", () => { if (!search.value && (submittedQuery.query || page.query?.query)) void submitSearch(); });
   const more = button("Show older visits", () => load(page.query, page.nextBefore));
   more.hidden = true;
   function hideClear() {
@@ -108,7 +143,7 @@ export function showBrowserHistory({ invoke, onOpen, onClose }) {
     confirm.hidden = false;
   }, "secondary", () => cancelClear);
   clear.disabled = true;
-  toolbar.append(button("Refresh history", () => load(submittedQuery)), clear);
+  toolbar.append(site, button("Refresh history", () => load(submittedQuery)), clear);
   function render() {
     list.replaceChildren(); clear.disabled = !page.latestId; more.hidden = !page.nextBefore;
     if (!page.entries.length) list.append(el("p", "", t("No browsing history found")));
@@ -123,6 +158,12 @@ export function showBrowserHistory({ invoke, onOpen, onClose }) {
       const remove = button("Remove visit", () => mutateHistory({ kind: "remove", id: visit.id }));
       remove.setAttribute("aria-label", `${t("Remove visit")}: ${visit.title || visit.url}`);
       const actions = el("div", "ui-toolbar");
+      const host = URL.canParse(visit.url) && new URL(visit.url).hostname;
+      if (host && host !== page.query.filters?.host) {
+        const same = button("Same site", () => submitFilters(host), "secondary", () => site);
+        same.setAttribute("aria-label", t("Same site") + ": " + host);
+        actions.append(same);
+      }
       actions.append(createBackgroundOpenButton(visit, { onOpen, run, message }), remove);
       row.append(details, actions); list.append(row);
     }
