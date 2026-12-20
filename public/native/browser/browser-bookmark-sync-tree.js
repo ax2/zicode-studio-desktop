@@ -14,7 +14,12 @@ function element(tag, label) {
   return node;
 }
 
-// The Host validates parent relationships. Render static text and checkbox controls only.
+function folderPath(names) {
+  if (!names) return null;
+  return names.length ? names.join(" › ") : t("Bookmarks root");
+}
+
+// The Host validates parent relationships and resolves the selected destination.
 export function createBookmarkSyncTree(
   { folders, bookmarks },
   { selectable = false, selectionExclusions = [], linkChanges = {}, onSelection = () => {} } = {},
@@ -70,9 +75,10 @@ export function createBookmarkSyncTree(
         for (const [field, key, previous, next] of [
           ["Title", "title", change.previousTitle, change.title],
           ["URL", "url", change.previousUrl, change.url],
+          ["Bookmark location", "destination", folderPath(change.destination?.previous), folderPath(change.destination?.incoming)],
         ]) {
           if (next == null) continue;
-          if (change[`${key}Conflict`]) {
+          if (key === "destination" || change[`${key}Conflict`]) {
             const block = element("div");
             block.className = "browser-bookmark-conflict";
             const name = element("strong", field);

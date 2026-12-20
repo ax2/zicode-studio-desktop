@@ -256,3 +256,50 @@ fn destination_change_requires_convergence_before_content_merge() {
     assert_eq!(after.bookmarks[0].title, "已整理");
     assert_eq!(after.bookmarks[0].folder_id, Some(to.to_string()));
 }
+
+#[test]
+fn review_moves_between_known_folders_and_root_without_taking_an_arbitrary_target() {
+    let (mut a, mut b) = (Device::new(), Device::new());
+    let [id, base, left, right] = std::array::from_fn(|_| Uuid::new_v4());
+    let folders = vec![
+        folder(base, "共享", None, 0),
+        folder(left, "本机", Some(base), 1),
+        folder(right, "对方", Some(base), 2),
+    ];
+    let entry = |parent| link(id, "条目", "https://example.test/a", parent, 3);
+    save(&mut a, folders.clone(), vec![entry(Some(base))]);
+    pair(&mut a, &mut b);
+    let first = review(&mut b, &send_bookmarks(&mut a, &[id]));
+    approve_bookmarks(&mut b, &first, &[id], true).unwrap();
+    let before = save(&mut b, folders.clone(), vec![entry(Some(left))]);
+    save(&mut a, folders.clone(), vec![entry(Some(right))]);
+    let transfer = send_bookmarks(&mut a, &[id]);
+    let pending = review(&mut b, &transfer);
+    assert_eq!(
+        pending["preview"]["linkChanges"][id.to_string()]["destination"],
+        json!({"previous":["共享","本机"],"incoming":["共享","对方"]})
+    );
+    let decide = |b: &mut Device, pending: &Value, choice: &str| {
+        b.request(json!({
+            "kind":"approve","reviewId":pending["reviewId"],"fingerprint":pending["peerFingerprint"],
+            "confirmed":true,"bookmarkIds":[id],"reviewedChanges":[id],
+            "conflictChoices":{(id.to_string()):{"destination":choice}}
+        }))
+    };
+    assert!(confirm(&mut b, &pending, id).is_err());
+    assert_eq!(library(&mut b), before);
+    assert!(decide(&mut b, &pending, "local").is_err());
+    let pending = review(&mut b, &transfer);
+    decide(&mut b, &pending, "local").unwrap();
+    assert_eq!(library(&mut b).bookmarks[0], entry(Some(left)));
+    let again = review(&mut b, &send_bookmarks(&mut a, &[id]));
+    assert_eq!(again["preview"]["linkChanges"], json!({}));
+    for target in [None, Some(base)] {
+        save(&mut a, folders.clone(), vec![entry(target)]);
+        let pending = review(&mut b, &send_bookmarks(&mut a, &[id]));
+        decide(&mut b, &pending, "incoming").unwrap();
+        b.open();
+        assert_eq!(library(&mut b).bookmarks[0], entry(target));
+        assert_eq!(library(&mut b).folders, folders);
+    }
+}
