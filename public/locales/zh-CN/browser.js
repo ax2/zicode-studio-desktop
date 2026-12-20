@@ -71,6 +71,8 @@ export default {
   "Enter a folder name": "请输入文件夹名称。",
   "HTML imports allow up to 32 MiB, 50,000 links and 999 folders per file. The profile has a 4 MiB bookmark storage limit.":
     "每个 HTML 文件最多 32 MiB、50,000 个链接和 999 个文件夹。当前浏览器资料的书签存储上限为 4 MiB。",
+  "Skip duplicate URLs": "跳过重复网址",
+  "Skipping {count} links ({saved} already bookmarked, {file} repeated in this file).": "将跳过 {count} 个链接（已收藏 {saved} 个，文件内重复 {file} 个）。",
   "Duplicate links to keep: {count}.": "将保留 {count} 个重复链接。",
   "Bookmarks changed. Review the updated counts before importing.": "书签已变化，请检查更新后的数量再导入。",
   "Review bookmark import": "确认书签导入",
