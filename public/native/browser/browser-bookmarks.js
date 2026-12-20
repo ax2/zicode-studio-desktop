@@ -5,7 +5,7 @@ import { closeOnSearchEscape } from "./browser-manager-keyboard.js";
 import { createBackgroundOpenButton } from "./browser-background-open.js";
 import { createBookmarkFolderIndex, folderOptions, nextBookmarkPosition, orderBookmarkRows, removeBookmarkFolder } from "./browser-bookmarks-data.js";
 
-export function showBrowserBookmarks({ invoke, current, currentSource, editCurrent = false, editShortcut = false, onOpen, onClose }) {
+export function showBrowserBookmarks({ invoke, current, currentSource, bookmarkWindow, editCurrent = false, editShortcut = false, onOpen, onClose }) {
   let library = { revision: 0, folders: [], bookmarks: [] }, editing = null, filter = "*", query = "", busy = false;
   let view = "original";
   let currentPage = current, addCurrent, hasConfirmedWrite = false;
@@ -125,6 +125,7 @@ export function showBrowserBookmarks({ invoke, current, currentSource, editCurre
     toolbar.append(addCurrent, button("New bookmark", () => beginEdit(newBookmark())),
       button("New folder", () => beginEdit({ kind: "folder", id: null, title: "", parentId: filter === "*" ? null : filter || null })));
     if (!editing) {
+      if (bookmarkWindow) toolbar.append(button("Bookmark window tabs", () => bookmarkWindow({ owner: dialog, library, save, run })));
       toolbar.append(button("Reload bookmarks", async () => { library = await request({ kind: "list" }); render(); }), ...transfer.buttons);
     }
     const search = el("input", "ui-input"); search.type = "search"; search.value = query; search.placeholder = t("Search bookmarks"); search.setAttribute("aria-label", t("Search bookmarks"));
