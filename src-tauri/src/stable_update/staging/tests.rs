@@ -175,6 +175,14 @@ async fn failed_and_cancelled_streams_remove_only_the_owned_pending_package() {
     assert_eq!(failure, "Installer download interrupted");
     assert!(!path.exists());
 
+    // Retry immediately, without yielding to give an outstanding write time to finish.
+    let retries = AtomicUsize::new(0);
+    let retried = stage(&dir, &release, bytes, &retries).await.unwrap();
+    assert_eq!(retries.load(Ordering::SeqCst), 1);
+    assert_eq!(fs::read(&retried.path).unwrap(), bytes);
+    retried.discard().unwrap();
+    drop(retried);
+
     let other = dir.join("other.exe");
     fs::write(&other, b"unchanged").unwrap();
     let written = Notify::new();
