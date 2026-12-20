@@ -6,13 +6,15 @@ import { t } from "../../shared/i18n";
 import type { ToolAccessScope, ToolAccessStore } from "../commandPalette/tool-access";
 import { useToolAccess } from "../commandPalette/use-tool-access";
 import { ManualToolSession } from "./ManualToolSession";
+import { ToolFilterPresets } from "./ToolFilterPresets";
+import { type DirectoryFilters, emptyFilters } from "./tool-filter-presets";
 import { ToolCloseConfirmation } from "./ToolCloseConfirmation";
 import type { ResourceTargetProvider, ReceiveNoteDraft } from "./ResourceToolRunner";
 import { toolCategoryTitle } from "./tool-categories";
 import { captureToolDirectoryPosition, restoreToolDirectoryPosition } from "./tool-directory-position";
 import { useDirectoryToolFilter } from "./use-directory-tool-filter";
 import { useFileToolFilter, validEntryName } from "./use-file-tool-filter";
-import { type ManualTool, type ManualToolApi, type ToolAvailability, type ToolPage, type ToolDirectoryView, type ToolOpenRequest, type ToolFileOffer, type ViewOperation, manualToolError, toolDraftContract } from "./manual-tools";
+import { type ManualTool, type ManualToolApi, type ToolPage, type ToolDirectoryView, type ToolOpenRequest, type ToolFileOffer, type ViewOperation, manualToolError, toolDraftContract } from "./manual-tools";
 import { initialTrayToolView, subscribeTrayToolView } from "./tray-tool-view";
 import { resolveWorkbenchDraftReceiver, type ReviewWorkbenchDraft, workbenchDraftReceivers } from "./workbench-draft-handoff";
 import { findWorkbenchDraft, isWorkbenchDraftTool, snapshotWorkbenchDraft, type KeptWorkbenchDrafts, type WorkbenchDraftReader } from "./workbench-session-draft";
@@ -65,9 +67,14 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
   useEffect(() => subscribeTrayToolView(next => {
     setView(next); setRecentClear(null); setCursor({ offset: 0, revision: null });
   }), []);
-  const [source, setSource] = useState("");
-  const [availability, setAvailability] = useState<ToolAvailability | "">("");
-  const [category, setCategory] = useState("");
+  const filterScope = JSON.stringify([scope.sceneId, scope.workspaceId]);
+  const [selection, setSelection] = useState({ key: filterScope, filters: emptyFilters });
+  const filters = selection.key === filterScope ? selection.filters : emptyFilters;
+  const { source, availability, category } = filters;
+  function setFilters(next: DirectoryFilters) {
+    setSelection({ key: filterScope, filters: next });
+    setCursor({ offset: 0, revision: null });
+  }
   const [entryRevision, setEntryRevision] = useState(0);
   const fileFilter = useFileToolFilter(api, scope, entryRevision);
   const directoryFilter = useDirectoryToolFilter(api, scope, entryRevision);
@@ -406,8 +413,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       return;
     }
     setPage(null);
-    setComposition(null); setQuery(""); setSource(""); setAvailability(""); setCategory(""); setView("all");
-    setCursor({ offset: 0, revision: null });
+    setComposition(null); setQuery(""); setFilters(emptyFilters); setView("all");
   }
   function dropFiles(event: DragEvent<HTMLElement>, receiver?: ToolOpenRequest) {
     if (!event.dataTransfer.types.includes("Files")) return;
@@ -540,7 +546,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     </label>
     {page?.sources && <label className="tool-input-field tool-filter-wide">{t("Tool source")}
       <select className="ui-select" aria-label={t("Tool source")} value={source} disabled={loading} onChange={event => {
-        setSource(event.target.value); setCursor({ offset: 0, revision: null });
+        setFilters({ ...filters, source: event.target.value });
       }}>
         <option value="">{t("All tool sources")}</option>
         <option value="@builtin">{t("Built-in tools")}</option>
@@ -558,8 +564,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       <select className="ui-select" aria-label={t("Tool availability")} value={availability} disabled={loading} onChange={event => {
         const selected = event.target.value;
         if (selected === "" || selected === "available" || selected === "needsPermission" || selected === "disabled") {
-          setAvailability(selected);
-          setCursor({ offset: 0, revision: null });
+          setFilters({ ...filters, availability: selected });
         }
       }}>
         <option value="">{t("All availability states")}</option>
@@ -570,7 +575,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
     </label>
     {page?.categories && <label className="tool-input-field">{t("Tool category")}
       <select className="ui-select" aria-label={t("Tool category")} value={category} disabled={loading} onChange={event => {
-        setCategory(event.target.value); setCursor({ offset: 0, revision: null });
+        setFilters({ ...filters, category: event.target.value });
       }}>
         <option value="">{t("All tool categories")}</option>
         {category && !page.categories.some(item => item.id === category) && <option value={category}>{t("Category unavailable in this list")}</option>}
@@ -578,6 +583,9 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       </select>
     </label>}
     </div>
+    <ToolFilterPresets key={filterScope} scope={scope} current={filters} apply={setFilters}
+      page={!loading && !error && fileFilter.ready && directoryFilter.ready && pageScope.current === draftScope &&
+        loadedPage.current?.searchOptions === searchOptions && loadedPage.current.catalogRevision === catalogRevision ? page : null} />
     <div className="ui-toolbar tool-resource-filters">
       <input ref={filePicker} type="file" multiple hidden aria-label={t("Choose or drop up to four files")} onChange={event => {
         pickFiles(event.currentTarget.files);
@@ -598,8 +606,8 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       </label>}
       {(query || source || availability || category || fileFilter.enabled || directoryFilter.enabled || effectiveView !== "all") &&
         <button type="button" className="ui-button ui-button--ghost" disabled={!fileFilter.ready || !directoryFilter.ready}
-          onClick={() => { setComposition(null); setQuery(""); setSource(""); setAvailability(""); setCategory(""); setView("all");
-            fileFilter.setEnabled(false); directoryFilter.setEnabled(false); setCursor({ offset: 0, revision: null });
+          onClick={() => { setComposition(null); setQuery(""); setFilters(emptyFilters); setView("all");
+            fileFilter.setEnabled(false); directoryFilter.setEnabled(false);
             searchInput.current?.focus();
           }}>{t("Clear filters and show all tools")}</button>}
     </div>
