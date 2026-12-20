@@ -33,3 +33,32 @@
 .browser-bookmark-move-filters, .browser-bookmark-move-filters label { display: grid; gap: var(--space-2); min-width: 0; }
 .browser-bookmark-move-filters select { min-width: 0; }
 .browser-bookmark-move-title { overflow-wrap: anywhere; }
+
+.browser-bookmark-window[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  width: min(92vw, 34rem);
+}
+.browser-bookmark-window > label { display: grid; gap: var(--space-1); }
+.browser-bookmark-window h2, .browser-bookmark-window p { margin: 0; }
+.browser-bookmark-window .ui-toolbar { justify-content: flex-end; flex-wrap: wrap; }
+.browser-bookmark-window .ui-toolbar button { height: auto; white-space: normal; }
+.browser-bookmark-window-list {
+  overflow: auto;
+  max-block-size: 45vh;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.browser-bookmark-window-list label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+.browser-bookmark-window-list label:hover { background: var(--bg-glass-hover); }
+.browser-bookmark-window-list input { flex-shrink: 0; }
+.browser-bookmark-window-list strong { overflow-wrap: anywhere; }
+.browser-bookmark-window-list .browser-bookmark-url { overflow-wrap: anywhere; white-space: normal; }
