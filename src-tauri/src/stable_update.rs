@@ -303,6 +303,19 @@ async fn write_verified<E>(
     mut file: tokio::fs::File,
     stream: impl futures_util::Stream<Item = Result<bytes::Bytes, E>>,
     c: &Candidate,
+    notify: impl FnMut(&'static str, u64),
+) -> Result<(), String> {
+    let result = stream_installer(&mut file, stream, c, notify).await;
+    // A failed stream can leave the last Tokio write running on a blocking
+    // worker. Release its Windows handle before Pending marks the file deleted.
+    drop(file.into_std().await);
+    result
+}
+
+async fn stream_installer<E>(
+    file: &mut tokio::fs::File,
+    stream: impl futures_util::Stream<Item = Result<bytes::Bytes, E>>,
+    c: &Candidate,
     mut notify: impl FnMut(&'static str, u64),
 ) -> Result<(), String> {
     futures_util::pin_mut!(stream);
