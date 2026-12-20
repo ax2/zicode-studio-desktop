@@ -162,3 +162,47 @@ it("keeps imported sibling order, appends a new link, and moves an empty folder 
   expect(rows()).toEqual(["Read me", "空文件夹"]);
   expect(h.saved().folders.find(entry => entry.id === "empty")).toMatchObject({ parentId: "child", position: 0 });
 });
+
+it("groups exact URLs across folders and locates the original without opening or saving", async () => {
+  const data = library();
+  const item = data.bookmarks[0];
+  data.bookmarks.push(
+    { ...item, id: "query", url: `${item.url}?q=1` },
+    { ...item, id: "hash", url: `${item.url}#intro` },
+    { ...item, id: "second", title: "资料", folderId: null },
+  );
+  const { dialog, calls, onOpen } = await open({ library: data });
+  const view = getByLabelText(dialog, t("Bookmark view"));
+  fireEvent.change(view, { target: { value: "duplicates" } });
+  fireEvent.input(getByLabelText(dialog, t("Search bookmarks")), { target: { value: "资料" } });
+  expect([...dialog.querySelectorAll("[data-bookmark-id]")].map(row => row.dataset.bookmarkId)).toEqual(["saved", "second"]);
+  getByRole(dialog, "button", { name: `${t("Show folder")}: Docs / Rust` }).click();
+  expect(view.value).toBe("original");
+  expect(getByLabelText(dialog, t("Show folder")).value).toBe("child");
+  expect(dialog.querySelectorAll("[data-bookmark-id]")).toHaveLength(3);
+  expect(calls.map(call => call.kind)).toEqual(["list"]);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+it("sorts a folder and its search results temporarily, keeping ties and original positions", async () => {
+  const data = library();
+  data.bookmarks = [
+    { id: "a", title: "资料10", url: "https://b.example/", folderId: "parent", position: 1 },
+    { id: "b", title: "资料2", url: "https://c.example/", folderId: "parent", position: 2 },
+    { id: "c", title: "资料2", url: "https://a.example/", folderId: "parent", position: 3 },
+  ];
+  data.folders[1].position = 0;
+  const { dialog, calls } = await open({ library: data });
+  const ids = () => [...dialog.querySelectorAll("[role=listitem]")].map(row => row.dataset.bookmarkId ?? row.dataset.folderId);
+  fireEvent.change(getByLabelText(dialog, t("Show folder")), { target: { value: "parent" } });
+  const select = value => fireEvent.change(getByLabelText(dialog, t("Bookmark view")), { target: { value } });
+  select("url");
+  expect(ids()).toEqual(["child", "c", "a", "b"]);
+  select("title");
+  fireEvent.input(getByLabelText(dialog, t("Search bookmarks")), { target: { value: "资料" } });
+  expect(ids()).toEqual(["b", "c", "a"]);
+  fireEvent.input(getByLabelText(dialog, t("Search bookmarks")), { target: { value: "" } });
+  select("original");
+  expect(ids()).toEqual(["child", "a", "b", "c"]);
+  expect(calls.map(call => call.kind)).toEqual(["list"]);
+});

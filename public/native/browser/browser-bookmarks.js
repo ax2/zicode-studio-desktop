@@ -7,6 +7,7 @@ import { createBookmarkFolderIndex, folderOptions, nextBookmarkPosition, orderBo
 
 export function showBrowserBookmarks({ invoke, current, currentSource, editCurrent = false, editShortcut = false, onOpen, onClose }) {
   let library = { revision: 0, folders: [], bookmarks: [] }, editing = null, filter = "*", query = "", busy = false;
+  let view = "original";
   let currentPage = current, addCurrent, hasConfirmedWrite = false;
   const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
   const dialog = el("dialog", "browser-bookmarks-dialog ui-panel"); dialog.setAttribute("aria-label", t("Bookmarks"));
@@ -130,7 +131,16 @@ export function showBrowserBookmarks({ invoke, current, currentSource, editCurre
     closeOnSearchEscape(dialog, search, requestClose);
     if (filter !== "*" && filter && !library.folders.some(f => f.id === filter)) filter = "";
     const folders = folderSelect("Show folder", filter, null, true);
-    const filters = el("div", "browser-bookmark-filters"); filters.append(search, folders);
+    const views = el("select", "ui-select");
+    views.setAttribute("aria-label", t("Bookmark view"));
+    for (const [id, title] of [["original", t("Original order")], ["title", t("Sort by title")],
+      ["url", t("Sort by URL")], ["duplicates", t("Duplicate URLs")]]) {
+      const option = el("option", "", title);
+      option.value = id;
+      views.append(option);
+    }
+    views.value = view;
+    const filters = el("div", "browser-bookmark-filters"); filters.append(search, folders, views);
     const list = el("div", "browser-bookmark-list"); list.setAttribute("role", "list");
     const location = el("nav", "ui-toolbar browser-bookmark-location");
     location.setAttribute("aria-label", t("Bookmark location"));
@@ -142,6 +152,7 @@ export function showBrowserBookmarks({ invoke, current, currentSource, editCurre
       return label;
     };
     const openFolder = id => {
+      if (view === "duplicates") view = views.value = "original";
       filter = id;
       query = "";
       search.value = "";
@@ -176,35 +187,60 @@ export function showBrowserBookmarks({ invoke, current, currentSource, editCurre
     function renderList() {
       list.replaceChildren();
       const term = query.trim().toLocaleLowerCase();
-      const showLocation = filter === "*" || term.length > 0;
+      const duplicateView = view === "duplicates";
+      const showLocation = duplicateView || filter === "*" || term.length > 0;
       const inView = parent => filter === "*" || (parent ?? "") === filter ||
         Boolean(term && (filter === "" || index.path(parent).some(folder => folder.id === filter)));
       const rows = [];
-      for (const folder of library.folders.filter(f => inView(f.parentId) && f.title.toLocaleLowerCase().includes(term))) {
+      for (const folder of library.folders.filter(f => !duplicateView && inView(f.parentId) && f.title.toLocaleLowerCase().includes(term))) {
         const row = el("div", "browser-bookmark-row"); row.setAttribute("role", "listitem"); row.dataset.folderId = folder.id;
         const name = folderButton(folder.id, folder.title, "ui-button ui-button--secondary");
         name.setAttribute("aria-label", `${t("Open folder")}: ${folder.title}`);
         const edit = button("Edit", () => beginEdit({ kind: "folder", ...folder })); edit.setAttribute("aria-label", `${t("Edit folder")}: ${folder.title}`);
         const details = el("div", "browser-bookmark-details"); details.append(name);
         if (showLocation) details.append(locationLabel(folder.parentId));
-        row.append(details, edit); rows.push({ row, position: folder.position });
+        row.append(details, edit); rows.push({ row, position: folder.position, title: folder.title, url: "" });
       }
-      for (const bookmark of library.bookmarks.filter(b => inView(b.folderId) && `${b.title} ${b.url}`.toLocaleLowerCase().includes(term))) {
+      const matches = b => inView(b.folderId) && `${b.title} ${b.url}`.toLocaleLowerCase().includes(term);
+      let visible;
+      if (duplicateView) {
+        // A matching entry brings its whole group into view, including other folders.
+        const groups = new Map();
+        for (const bookmark of library.bookmarks) {
+          if (!groups.has(bookmark.url)) groups.set(bookmark.url, []);
+          groups.get(bookmark.url).push(bookmark);
+        }
+        visible = Array.from(groups.values()).filter(group => group.length > 1 && group.some(matches)).flat();
+      } else {
+        visible = library.bookmarks.filter(matches);
+      }
+      for (const bookmark of visible) {
         const row = el("div", "browser-bookmark-row"); row.setAttribute("role", "listitem"); row.dataset.bookmarkId = bookmark.id;
         const details = el("div", "browser-bookmark-details");
         const open = button("", async () => { if (!await guard.confirm()) return; await onOpen(bookmark); dialog.close(); }); open.textContent = bookmark.title; open.setAttribute("aria-label", `${t("Open bookmark")}: ${bookmark.title}`);
         const source = el("span", "browser-bookmark-url", bookmark.url); source.title = bookmark.url; details.append(open, source);
-        if (showLocation) details.append(locationLabel(bookmark.folderId));
+        if (duplicateView) {
+          const path = describeLocation(bookmark.folderId);
+          const link = folderButton(bookmark.folderId ?? "", path, "browser-bookmark-path ui-button ui-button--sm ui-button--ghost");
+          link.setAttribute("aria-label", `${t("Show folder")}: ${path}`);
+          link.title = path;
+          details.append(link);
+        } else if (showLocation) details.append(locationLabel(bookmark.folderId));
         const edit = button("Edit", () => beginEdit({ kind: "bookmark", ...bookmark })); edit.setAttribute("aria-label", `${t("Edit bookmark")}: ${bookmark.title}`);
         const actions = el("div", "ui-toolbar");
         actions.append(createBackgroundOpenButton(bookmark, { onOpen, run, message }), edit);
-        row.append(details, actions); rows.push({ row, position: bookmark.position });
+        row.append(details, actions); rows.push({ row, position: bookmark.position, title: bookmark.title, url: bookmark.url });
       }
       // Positions are relative to a single folder, not a flat search across the library.
       if (!showLocation) rows.sort(orderBookmarkRows);
+      if (view === "url" || view === "title") {
+        const collator = new Intl.Collator(document.documentElement.lang || undefined, { numeric: true });
+        rows.sort((a, b) => collator.compare(a[view], b[view]));
+      }
       list.append(...rows.map(entry => entry.row));
-      if (!list.childElementCount) list.append(el("p", "", t("No bookmarks in this view")));
+      if (!list.childElementCount) list.append(el("p", "", duplicateView ? t("No duplicate URLs in this view") : t("No bookmarks in this view")));
     }
+    views.addEventListener("change", () => { view = views.value; renderList(); });
     search.addEventListener("input", () => { query = search.value; renderList(); });
     folders.addEventListener("change", () => { filter = folders.value; renderLocation(); renderList(); });
     content.replaceChildren(toolbar);
