@@ -149,6 +149,7 @@ mod tests {
                         .history(
                             "a",
                             Request::List {
+                                filters: None,
                                 query: String::new(),
                                 before: None,
                             },

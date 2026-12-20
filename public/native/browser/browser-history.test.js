@@ -259,3 +259,56 @@ it("does not offer paging or clearing before the first successful history read",
   expect(dialog.querySelector(".browser-history-content > button").hidden).toBe(true);
   expect(calls).toEqual([{ kind: "list", query: "", before: null }]);
 });
+it("combines local days, exact hostname and query, pages and resets an empty result without opening tabs", async () => {
+  const { dialog, calls, onOpen } = await open({ handle: request => {
+    if (request.filters?.host && !request.before) return { entries: [visit(9)], nextBefore: 9, latestId: 10 };
+    if (request.before) return { entries: [visit(2)], nextBefore: null, latestId: 10 };
+    if (request.filters) return { entries: [], nextBefore: null, latestId: 10 };
+    return { entries: [{ ...visit(10), url: "https://EXAMPLE.org:8443/?next=https://other.test" }], nextBefore: null, latestId: 10 };
+  } });
+  getByRole(dialog, "searchbox").value = " docs ";
+  getByLabelText(dialog, t("Visited from")).value = "2026-01-01";
+  getByLabelText(dialog, t("Visited through")).value = "2026-01-15";
+  const click = async name => { getByRole(dialog, "button", { name }).click(); await idle(dialog); };
+  await click(t("Same site") + ": example.org");
+  const filters = { from: "2026-01-01", to: "2026-01-15", host: "example.org" };
+  expect(calls.at(-1)).toEqual({ kind: "list", query: "docs", before: null, filters });
+  await click(t("Show older visits"));
+  expect(calls.at(-1)).toEqual({ kind: "list", query: "docs", before: 9, filters });
+  expect(dialog.querySelectorAll("[data-visit-id]")).toHaveLength(2);
+  await click(t("Remove site filter") + ": example.org");
+  expect(calls.at(-1)).toEqual({ kind: "list", query: "docs", before: null, filters: { from: filters.from, to: filters.to } });
+  expect(dialog.querySelectorAll("[data-visit-id]")).toHaveLength(0);
+  await click(t("Reset filters"));
+  expect(calls.at(-1)).toEqual({ kind: "list", query: "", before: null });
+  expect(dialog.querySelector("[data-visit-id='10']")).not.toBeNull();
+  expect(onOpen).not.toHaveBeenCalled();
+});
+it("rejects reversed day ranges without changing the displayed page", async () => {
+  const { dialog, calls } = await open();
+  getByLabelText(dialog, t("Visited from")).value = "2026-02-01";
+  getByLabelText(dialog, t("Visited through")).value = "2026-01-31";
+  fireEvent.submit(dialog.querySelector("form"));
+  await idle(dialog);
+  expect(getByRole(dialog, "status").textContent).toBe(t("Start date must not follow end date."));
+  expect(calls).toHaveLength(1);
+  expect(dialog.querySelectorAll("[data-visit-id]")).toHaveLength(2);
+});
+it("keeps the displayed date and hostname for paging after a failed filter change", async () => {
+  const { dialog, calls } = await open({ handle: request => {
+    if (request.filters?.to) throw Error("Unavailable");
+    return { entries: [visit(request.before ? 1 : 3)], nextBefore: request.before ? null : 3, latestId: 3 };
+  } });
+  getByLabelText(dialog, t("Visited from")).value = "2026-01-01";
+  getByRole(dialog, "button", { name: t("Same site") + ": example.org" }).click();
+  await idle(dialog);
+  getByLabelText(dialog, t("Visited through")).value = "2026-05-01";
+  fireEvent.submit(dialog.querySelector("form"));
+  await idle(dialog);
+  expect(dialog.querySelector(".browser-history-filter").textContent).toContain("example.org");
+  getByRole(dialog, "button", { name: t("Show older visits") }).click();
+  await idle(dialog);
+  expect(calls.at(-1)).toEqual({ kind: "list", query: "", before: 3,
+    filters: { from: "2026-01-01", host: "example.org" } });
+  expect(dialog.querySelectorAll("[data-visit-id]")).toHaveLength(2);
+});
