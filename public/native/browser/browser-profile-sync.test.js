@@ -590,3 +590,37 @@ it("only saves versions by choice and requires reviewed entries to restore a loc
   await screen.findByText("Bookmark version restored");
   expect(requests).toContainEqual(expect.objectContaining({ kind: "approve", reviewId: "previewBookmarkHistory", bookmarkIds: ["item"] }));
 });
+
+it("shows local settings versions and discards the previous review when switching versions", async () => {
+  const { screen, requests } = await openSync(({ kind, snapshot }) => {
+    if (kind === "state") return { ...senderState(), settingHistory: [
+      { id: "first", created: 1700000000, count: 1 }, { id: "second", created: 1690000000, count: 1 },
+    ] };
+    if (kind === "previewSettingHistory" || kind === "previewReceive") return {
+      profileId: source, reviewId: snapshot ?? "inbound", peerFingerprint: fingerprint, peerProfileId: peer,
+      preview: { kind: "receive", restoring: Boolean(snapshot), changes: [{ field: "userAgent", current: "Before", value: "After" }] },
+    };
+    if (kind === "approve") return { kind: "receive", changed: true };
+    return null;
+  });
+  const versions = await screen.findByRole("combobox", { name: "Local settings versions" });
+  screen.getByRole("button", { name: "Review received settings" }).click();
+  const keep = await screen.findByRole("checkbox", { name: "Save the received settings as a local version" });
+  expect(keep.checked).toBe(false);
+  const preview = screen.getByRole("button", { name: "Preview settings version" });
+  preview.click();
+  const approve = await screen.findByRole("button", { name: "Restore reviewed settings" });
+  expect(approve.disabled).toBe(true);
+  expect(screen.queryByRole("checkbox", { name: /Save the received/ })).toBeNull();
+  fireEvent.change(versions, { target: { value: "second" } });
+  await waitFor(() => {
+    expect(approve.isConnected).toBe(false);
+    expect(screen.getByRole("combobox", { name: "Browser profile" }).disabled).toBe(false);
+  });
+  expect(requests).toContainEqual({ kind: "cancel", reviewId: "first" });
+  preview.click();
+  const next = await screen.findByRole("button", { name: "Restore reviewed settings" });
+  screen.getByRole("checkbox", { name: /I verified/ }).click();
+  next.click();
+  await waitFor(() => expect(requests).toContainEqual(expect.objectContaining({ kind: "approve", reviewId: "second" })));
+});

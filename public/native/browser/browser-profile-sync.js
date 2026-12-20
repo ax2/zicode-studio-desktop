@@ -164,7 +164,9 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     const selected = node("p", "Selected profile");
     selected.append(document.createTextNode(` · ${target.selectedOptions[0].textContent}`));
     const hasChanges = Object.keys(details.linkChanges ?? {}).length > 0;
-    const actionTitle = details.restoring ? "Restore selected bookmarks" : hasChanges ? "Approve selected bookmark changes" : approvals[details.kind];
+    const actionTitle = details.restoring
+      ? (details.kind === "receive" ? "Restore reviewed settings" : "Restore selected bookmarks")
+      : hasChanges ? "Approve selected bookmark changes" : approvals[details.kind];
     const approve = button(actionTitle, () => {
       if (!current() || review !== result || approve.disabled) return;
       void run(async () => {
@@ -211,6 +213,15 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     peer.input.onchange = updateApproval;
     preview.append(node("h3", actionTitle), selected, information, peer.code);
     if (details.changes) preview.append(renderChanges(details.changes));
+    if (details.kind === "receive") {
+      if (details.restoring) {
+        preview.append(node("p", "Restore only the settings shown here and save a new local version. Pairing will stay unchanged."));
+      } else {
+        const keep = node("label", "Save the received settings as a local version");
+        keep.prepend(keepVersion);
+        preview.append(keep, node("small", "Keep the last 10 settings versions until this pairing is revoked."));
+      }
+    }
     if (details.kind === "sendBookmarks") preview.append(createBookmarkSyncTree(details.tree).element);
     if (details.kind === "receiveBookmarks") {
       bookmarkSelection = createBookmarkSyncTree(details.tree, {
@@ -233,7 +244,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
       preview.append(node("p", "This pairing can transfer bookmarks in this window."));
     }
     if (details.kind === "revoke") {
-      preview.append(node("p", "Revoking also removes local bookmark versions for this pairing."));
+      preview.append(node("p", "Revoking also removes local settings and bookmark versions for this pairing."));
       preview.append(node("p", "This revokes the local pairing. If you still have the other device, revoke its pairing there too."));
     }
     const actions = node("div");
@@ -340,21 +351,25 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     const receive = button("Review received settings", () => void run(
       () => reviewOperation("previewReceive", { transfer: transfer.value.trim() })));
     const revoke = button("Review revocation", () => void run(() => reviewOperation("previewRevoke")));
+    function appendVersions(items, label, action, kind) {
+      if (!items?.length) return;
+      const history = node("label", label);
+      const versions = node("select");
+      versions.className = "ui-select";
+      for (const { id, created, count } of items) {
+        versions.add(new Option(`${new Date(created * 1000).toLocaleString()} · ${count} ${t("entries")}`, id));
+      }
+      versions.onchange = () => void run(discard);
+      history.append(versions);
+      content.append(history, button(action, () => void run(
+        () => reviewOperation(kind, { snapshot: versions.value }))));
+    }
     content.append(peer, paired, scope, send);
+    appendVersions(state.settingHistory, "Local settings versions", "Preview settings version", "previewSettingHistory");
     if (state.bookmarkReady) {
       const chooseBookmarks = button("Choose bookmarks to send", () => void run(() => showBookmarkCatalog(chooseBookmarks)));
       content.append(chooseBookmarks);
-      if (state.bookmarkHistory?.length) {
-        const history = node("label", "Local bookmark versions");
-        const versions = node("select");
-        versions.className = "ui-select";
-        for (const { id, created, count } of state.bookmarkHistory) {
-          versions.add(new Option(`${new Date(created * 1000).toLocaleString()} · ${count} ${t("entries")}`, id));
-        }
-        history.append(versions);
-        content.append(history, button("Preview bookmark version", () => void run(
-          () => reviewOperation("previewBookmarkHistory", { snapshot: versions.value }))));
-      }
+      appendVersions(state.bookmarkHistory, "Local bookmark versions", "Preview bookmark version", "previewBookmarkHistory");
     } else if (state.bookmarkScope) {
       content.append(node("p", "Pair this browser profile in the window whose bookmarks you want to transfer"));
     }
