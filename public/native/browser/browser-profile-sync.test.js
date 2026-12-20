@@ -624,3 +624,34 @@ it("shows local settings versions and discards the previous review when switchin
   next.click();
   await waitFor(() => expect(requests).toContainEqual(expect.objectContaining({ kind: "approve", reviewId: "second" })));
 });
+
+it("requires a separate folder name decision while keeping blocked descendants out", async () => {
+  const { screen, requests } = await openSync(({ kind, profileId }) => {
+    if (kind === "state") return { deviceFingerprint: "b".repeat(64), card: "public-code", peerFingerprint: fingerprint };
+    if (kind === "previewReceive") return {
+      reviewId: "names", profileId, peerFingerprint: fingerprint, peerProfileId: peer,
+      preview: {
+        kind: "receiveBookmarks",
+        tree: { folders: [{ id: "a", title: "Remote", parentId: null }, { id: "b", title: "Blocked", parentId: "a" }], bookmarks: [] },
+        selectionExclusions: [{ id: "b", reason: "incompatibleFolder" }],
+        linkChanges: { a: { kind: "folderTitle", previousTitle: "Original", title: "Remote" } },
+      },
+    };
+    if (kind === "approve") return { kind: "receiveBookmarks" };
+    return null;
+  });
+  fireEvent.input(await screen.findByRole("textbox", { name: "Received encrypted transfer code" }), { target: { value: "synthetic" } });
+  screen.getByRole("button", { name: "Review received settings" }).click();
+  const tree = within(await screen.findByRole("group", { name: "Select bookmarks and folders" }));
+  expect(tree.getByRole("checkbox", { name: /Blocked/ }).disabled).toBe(true);
+  tree.getByRole("checkbox", { name: /Remote/ }).click();
+  screen.getByRole("checkbox", { name: "I verified this complete fingerprint with the other device." }).click();
+  const approve = screen.getByRole("button", { name: "Approve selected bookmark changes" });
+  expect(approve.disabled).toBe(true);
+  fireEvent.change(tree.getByRole("combobox"), { target: { value: "incoming" } });
+  approve.click();
+  await screen.findByText("Selected bookmark changes applied");
+  expect(requests).toContainEqual(expect.objectContaining({
+    bookmarkIds: ["a"], reviewedChanges: ["a"], conflictChoices: { a: { title: "incoming" } },
+  }));
+});

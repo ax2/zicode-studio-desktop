@@ -58,7 +58,10 @@ export function createBookmarkSyncTree(
       }
       const change = linkChanges[entry.id];
       const title = element("span");
-      if (change?.kind === "restore") {
+      const rename = change?.kind === "folderTitle";
+      if (rename) {
+        title.append(element("strong", "Review folder name"));
+      } else if (change?.kind === "restore") {
         title.append(element("strong", "Restore a locally deleted bookmark"));
       } else if (change?.kind === "update") {
         title.append(element("strong", "Update this bookmark"));
@@ -71,14 +74,17 @@ export function createBookmarkSyncTree(
         label.append(url);
       }
       row.append(label);
-      if (change?.kind === "update") {
+      if (rename || change?.kind === "update") {
+        if (rename) row.append(element("small", restoring
+          ? "Only the folder name is reviewed. Review the saved version again after the names match."
+          : "Only the folder name is reviewed. Transfer blocked children again after the names match."));
         for (const [field, key, previous, next] of [
           ["Title", "title", change.previousTitle, change.title],
           ["URL", "url", change.previousUrl, change.url],
           ["Bookmark location", "destination", folderPath(change.destination?.previous), folderPath(change.destination?.incoming)],
         ]) {
           if (next == null) continue;
-          if (key === "destination" || change[`${key}Conflict`]) {
+          if (rename || key === "destination" || change[`${key}Conflict`]) {
             const block = element("div");
             block.className = "browser-bookmark-conflict";
             const name = element("strong", field);

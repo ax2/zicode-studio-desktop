@@ -50,6 +50,13 @@ fn path<'a>(
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(in super::super) enum LinkChange {
     Restore,
+    FolderTitle {
+        #[serde(rename = "previousTitle")]
+        previous_title: String,
+        title: String,
+        #[serde(skip)]
+        approved: bool,
+    },
     Update {
         #[serde(skip_serializing_if = "Option::is_none")]
         destination: Option<Box<Destination>>,
@@ -68,6 +75,26 @@ pub(in super::super) enum LinkChange {
 
 impl LinkChange {
     pub(in super::super) fn resolve(&mut self, choices: Option<LinkChoices>) -> bool {
+        if let Self::FolderTitle {
+            approved,
+            title,
+            previous_title,
+        } = self
+        {
+            let Some(LinkChoices {
+                title: Some(choice),
+                url: None,
+                destination: None,
+            }) = choices
+            else {
+                return false;
+            };
+            if matches!(choice, Choice::Local) {
+                title.clone_from(previous_title);
+            }
+            *approved = true;
+            return true;
+        }
         let Self::Update {
             destination,
             title_conflict,
@@ -99,6 +126,17 @@ impl LinkChange {
             *url = None;
         }
         true
+    }
+
+    pub(super) fn folder_title(&self) -> Option<&str> {
+        match self {
+            Self::FolderTitle {
+                approved: true,
+                title,
+                ..
+            } => Some(title),
+            _ => None,
+        }
     }
 
     pub(super) fn is_update(&self) -> bool {
@@ -146,7 +184,17 @@ impl Store {
         &self,
         profile: &str,
         tree: &Tree,
+        current: &Library,
     ) -> Result<(), String> {
+        // Matching local ancestors are context, not proof of a previously imported folder.
+        for folder in &tree.folders {
+            if !current.folders.iter().any(|local| local.id == folder.id) {
+                self.0.execute(
+                    "INSERT OR REPLACE INTO browser_sync_received_folders (profile, entry, parent) VALUES (?1, ?2, ?3)",
+                    params![profile, folder.id, folder.parent_id],
+                ).map_err(|_| INVALID)?;
+            }
+        }
         let mut write = self
             .0
             .prepare(
@@ -186,6 +234,35 @@ impl Store {
         let local: HashMap<_, _> = current.bookmarks.iter().map(|b| (&b.id, b)).collect();
         let folders: HashMap<_, _> = current.folders.iter().map(|f| (f.id.as_str(), f)).collect();
         let mut changes = LinkChanges::new();
+        for incoming in &tree.folders {
+            let Some(stored) = folders.get(incoming.id.as_str()) else {
+                continue;
+            };
+            if stored.parent_id != incoming.parent_id || stored.title == incoming.title {
+                continue;
+            }
+            if incoming.parent_id.as_ref().is_some_and(|parent| {
+                !exclusions.iter().any(|item| {
+                    item.id == parent && matches!(item.reason, ExclusionReason::ExistingParent)
+                })
+            }) {
+                continue;
+            }
+            let known: bool = self.0.query_row(
+                "SELECT EXISTS(SELECT 1 FROM browser_sync_received_folders WHERE profile=?1 AND entry=?2 AND parent IS ?3)",
+                params![profile, incoming.id, incoming.parent_id], |row| row.get(0)
+            ).map_err(|_| INVALID)?;
+            if known {
+                changes.insert(
+                    incoming.id.clone(),
+                    LinkChange::FolderTitle {
+                        previous_title: stored.title.clone(),
+                        title: incoming.title.clone(),
+                        approved: false,
+                    },
+                );
+            }
+        }
         for incoming in &tree.bookmarks {
             let Some((parent, title_base, url_base)) = read
                 .query_row(params![profile, incoming.id], |row| {

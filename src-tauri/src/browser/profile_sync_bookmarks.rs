@@ -265,6 +265,22 @@ impl Tree {
         for folder in &self.folders {
             let id = Uuid::parse_str(&folder.id).map_err(|_| INVALID)?;
             if let Some(stored) = existing.get(&id) {
+                if changes
+                    .get(&folder.id)
+                    .and_then(|change| change.folder_title())
+                    .is_some()
+                {
+                    // A rename never grants permission to import a blocked subtree.
+                    if parent_ids.contains(folder.id.as_str())
+                        || !stored.is_some_and(|local| {
+                            local.id == folder.id && local.parent_id == folder.parent_id
+                        })
+                    {
+                        return Err(COLLISION.into());
+                    }
+                    reused.insert(folder.id.clone());
+                    continue;
+                }
                 // An exact ancestor only provides context. Its position stays local.
                 if !parent_ids.contains(folder.id.as_str())
                     || !matches_existing_parent(*stored, folder)
@@ -292,6 +308,14 @@ impl Tree {
                 return Err(COLLISION.into());
             }
             *position = Some(position.ok_or(INVALID)? + offset);
+        }
+        for local in &mut library.folders {
+            if let Some(title) = changes
+                .get(&local.id)
+                .and_then(|change| change.folder_title())
+            {
+                local.title = title.to_owned();
+            }
         }
         for local in &mut library.bookmarks {
             if let Some(change) = changes.get(&local.id) {
