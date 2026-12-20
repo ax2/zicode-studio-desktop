@@ -28,12 +28,27 @@ pub(super) async fn apply(
         None => labels.iter().any(|label| label == "TRASH"),
     };
     let mut receipt = ManagementReceipt::default();
+    let single_star = ids.len() == 1
+        && label_change.as_ref().is_some_and(|(add, remove)| {
+            add.len() + remove.len() == 1 && add.iter().chain(remove).any(|l| l == "STARRED")
+        });
     let mut remaining = ids.into_iter();
     for id in remaining.by_ref() {
         if let Err(error) = current() {
             receipt.error = Some(error);
             receipt.incomplete.push(id);
             break;
+        }
+        // Retrying a star after a lost response must not send a second write
+        // when the provider already has the requested state.
+        if single_star {
+            let labels = api::current_labels(client, base, access, &id).await?;
+            current()?;
+            if matches_change(&labels) {
+                store::apply_membership(path, scope, account, epoch, &id, Some(&labels))?;
+                receipt.completed.push(id);
+                continue;
+            }
         }
         let response = match &label_change {
             Some((add, remove)) => {

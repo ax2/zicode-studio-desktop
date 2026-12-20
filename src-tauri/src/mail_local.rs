@@ -14,6 +14,7 @@ mod pane_preferences;
 mod remote_images;
 mod search_views;
 mod signatures;
+mod stars;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -69,6 +70,8 @@ pub(crate) enum Request {
     },
     PickAttachment { account: String, id: String, revision: i64 },
     RemoveAttachment { account: String, id: String, revision: i64, attachment: String },
+    Stars { account: String, action: stars::Action },
+    StarredSearch { account: String, pending: bool, offset: u32 },
     SearchViews { account: String, action: search_views::Action },
     FilteredSearch { account: String, filters: search_views::Filters, query: String, offset: u32 },
     Search { account: Option<String>, label: Option<String>, query: String, offset: u32 },
@@ -218,12 +221,18 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
             tx.commit().map_err(|_| "mail_storage")?;
             Ok(json!({"changed":true,"revision":revision+1}))
         }
+        Request::Stars { account, action } => stars::operate(&mut db, scope, &account, action),
+        Request::StarredSearch { account, pending, offset } => {
+            accounts::require_account(&db, scope, &account)?;
+            let mode = if pending { MailFilter::PendingStars } else { MailFilter::Starred };
+            filtered_search(&mut db, scope, Some(&account), None, "", offset, mode)
+        }
         Request::SearchViews { account, action } => search_views::operate(&mut db, scope, &account, action),
         Request::FilteredSearch { account, filters, query, offset } => {
             accounts::require_account(&db, scope, &account)?;
             filters.validate()?;
             let label = (!filters.folder.is_empty()).then_some(filters.folder.as_str());
-            filtered_search(&mut db, scope, Some(&account), label, &query, offset, Some(&filters))
+            filtered_search(&mut db, scope, Some(&account), label, &query, offset, MailFilter::Fields(&filters))
         }
         Request::Search { account, label, query, offset } => search_cache(&mut db, scope, account.as_deref(), label.as_deref(), &query, offset),
         Request::Accounts => signatures::annotate(&db, scope, remote_images::annotate_accounts(&db, scope)?),
@@ -319,18 +328,32 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
 }
 
 fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: Option<&str>, query: &str, offset: u32) -> Result<Value, String> {
-    filtered_search(db, scope, account, label, query, offset, None)
+    filtered_search(db, scope, account, label, query, offset, MailFilter::All)
+}
+
+enum MailFilter<'a> {
+    All,
+    Fields(&'a search_views::Filters),
+    Starred,
+    PendingStars,
 }
 
 fn filtered_search(
     db: &mut Connection, scope: &str, account: Option<&str>, label: Option<&str>,
-    query: &str, offset: u32, filters: Option<&search_views::Filters>,
+    query: &str, offset: u32, mode: MailFilter<'_>,
 ) -> Result<Value, String> {
     fn fold_case(text: &str) -> String {
         unicase::UniCase::new(text).to_folded_case()
     }
     let query = query.trim();
-    if (label.is_some() || filters.is_some()) && account.is_none() || (query.is_empty() && filters.is_none()) || query.len() > 512 {
+    let (filters, star_mode) = match mode {
+        MailFilter::All => (None, 0),
+        MailFilter::Fields(fields) => (Some(fields), 0),
+        MailFilter::Starred => (None, 1),
+        MailFilter::PendingStars => (None, 2),
+    };
+    if (label.is_some() || filters.is_some() || star_mode != 0) && account.is_none()
+        || (query.is_empty() && filters.is_none() && star_mode == 0) || query.len() > 512 {
         return Err("mail_invalid".into());
     }
     let mut sources = Vec::new();
@@ -373,6 +396,7 @@ fn filtered_search(
         |context| Ok(context.get_raw(0).as_str().ok().map(fold_case)),
     )
     .map_err(|_| "mail_storage")?;
+    stars::ensure(db)?;
     let query = fold_case(query);
     let sender = filters.map(|f| fold_case(f.sender.trim())).unwrap_or_default();
     let start = filters.map_or("", |f| f.start.as_str());
@@ -383,15 +407,20 @@ fn filtered_search(
     let attachment_lookups = sources.iter().map(|(_, sql)| *sql).collect::<Vec<_>>();
     let sql = format!(
         "WITH hits AS MATERIALIZED (
-            SELECT account, address, provider, id, epoch, subject, sender, folder, unread
-            FROM ({}) ORDER BY address, account, folder, id, epoch LIMIT 41 OFFSET ?4
+            SELECT m.account, m.address, m.provider, m.id, m.epoch, m.subject, m.sender, m.folder, m.unread,
+                   coalesce(p.starred,m.starred) AS starred
+            FROM ({}) m LEFT JOIN mail_pending_stars p
+              ON p.scope=?1 AND p.account=m.account AND p.folder=coalesce(m.folder,'')
+              AND p.epoch=coalesce(m.epoch,0) AND p.id=m.id
+            WHERE ?9=0 OR (?9=1 AND coalesce(p.starred,m.starred)=1) OR (?9=2 AND p.revision IS NOT NULL)
+            ORDER BY m.address, m.account, m.folder, m.id, m.epoch LIMIT 41 OFFSET ?4
         ) SELECT hits.*, CASE hits.provider {} END
           FROM hits ORDER BY address, account, folder, id, epoch",
         result_queries.join(" UNION ALL "),
         attachment_lookups.join(" "),
     );
     let mut statement = db.prepare(&sql).map_err(|_| "mail_storage")?;
-    let mut items = statement.query_map(params![scope, account, query, offset, label, sender, start, end], |r| {
+    let mut items = statement.query_map(params![scope, account, query, offset, label, sender, start, end, star_mode], |r| {
         let mut item = json!({
             "account": r.get::<_, String>(0)?, "address": r.get::<_, String>(1)?,
             "provider": r.get::<_, String>(2)?, "id": r.get::<_, String>(3)?,
@@ -401,7 +430,10 @@ fn filtered_search(
         if let Some(unread) = r.get::<_, Option<bool>>(8)? {
             item["unread"] = json!(unread);
         }
-        let metadata = r.get::<_, Option<String>>(9)?;
+        if let Some(starred) = r.get::<_, Option<bool>>(9)? {
+            item["starred"] = json!(starred);
+        }
+        let metadata = r.get::<_, Option<String>>(10)?;
         if metadata.as_deref().is_some_and(has_attachment_metadata) {
             item["hasAttachment"] = json!(true);
         }

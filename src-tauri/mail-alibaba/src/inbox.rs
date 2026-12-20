@@ -32,6 +32,8 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starred: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_attachments: Option<bool>,
@@ -433,10 +435,10 @@ fn page_summaries(
             _ => None,
         });
         let mut row = summary(header, uid, size)?;
-        row.unread = flags
-            .next()
-            .filter(|_| flags.next().is_none())
-            .map(|flags| !flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Seen")));
+        if let Some(flags) = flags.next().filter(|_| flags.next().is_none()) {
+            row.unread = Some(!flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Seen")));
+            row.starred = Some(flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Flagged")));
+        }
         rows.push(row);
     }
     rows.sort_unstable_by_key(|row| std::cmp::Reverse(row.uid));
@@ -512,6 +514,7 @@ fn summary(bytes: &[u8], uid: u32, size: u32) -> Result<Summary> {
             to: None,
             cc: None,
             unread: None,
+            starred: None,
             snippet: None,
             has_attachments: None,
             reply_to: String::new(),
@@ -565,6 +568,7 @@ fn metadata(m: &mail_parser::Message<'_>, uid: u32, size: u32, header_limited: b
         to: display_recipients(m.to()),
         cc: display_recipients(m.cc()),
         unread: None,
+        starred: None,
         snippet: None,
         has_attachments: None,
         reply_to: reply.into(),
@@ -647,11 +651,12 @@ mod display_header_tests {
             "* {seq} FETCH (UID {uid} RFC822.SIZE 24{flags} BODY[HEADER]<0> {{{}}}\r\n{header})\r\n",
             header.len(),
         );
-        raw.push_str(&make(1, 30, " FLAGS (\\sEeN)"));
+        raw.push_str(&make(1, 30, " FLAGS (\\sEeN \\Flagged)"));
         raw.push_str(&make(2, 31, " FLAGS ()"));
         raw.push_str(&make(3, 32, ""));
         raw.push_str("A1 OK FETCH completed\r\n");
         let rows = page_summaries(raw.as_bytes(), 1, 3, Some(33)).unwrap();
+        assert_eq!(rows.iter().map(|row| row.starred).collect::<Vec<_>>(), [None, Some(false), Some(true)]);
         assert_eq!(
             rows.iter().map(|row| (row.uid, row.unread)).collect::<Vec<_>>(),
             [(32, None), (31, Some(true)), (30, Some(false))],

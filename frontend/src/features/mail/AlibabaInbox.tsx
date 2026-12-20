@@ -1,3 +1,4 @@
+import { MailStar } from "./MailStars";
 import { useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
 import { useAutoRead } from "./mail-auto-read";
@@ -18,7 +19,7 @@ import type {Draft,Invoke} from "./index";
 
 export type MessageRef={folder?:string;uidValidity:number,uid:number};
 type Cursor={folder?:string;uidValidity:number,before:number};
-type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean,unread?:boolean,snippet?:string,hasAttachments?:boolean};
+type Summary=MailHeaderFields & {uid:number,subject:string,sender:string,senderName?:string,replyTo:string,headerLimited?:boolean,unread?:boolean,starred?:boolean,snippet?:string,hasAttachments?:boolean};
 type Page={pending?:boolean;uidValidity:number,messages:Summary[],next:Cursor|null};
 type Body={summary:Summary,text:string,html?:string|null;inlineImages?: InlineMailImage[];bodyLimited?:boolean;attachments?:Attachment[]};
 type Folder = DirectoryEntry & { moveSupported?: boolean };
@@ -529,6 +530,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
                 <MailMessageListHeading details={alibabaHeader(m)} unread={m.unread} snippet={showMessageSnippet ? m.snippet : undefined}
                   hasAttachments={m.hasAttachments || Boolean(body?.summary?.uid === m.uid && body.attachments?.length)} />
               </button>
+              <MailStar message={{ accountId: id, folder, uidValidity: page.uidValidity, uid: m.uid }} starred={m.starred} subject={m.subject} />
             </li>)}</ul>
               : <p role={unreadOnly ? "status" : undefined}>{t(unreadOnly ? "No known unread messages loaded." : "No messages on this page.")}</p>}
             {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
@@ -537,6 +539,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
           </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
         </>}
         reader={selected && chosen && <article aria-label={t("Selected message")}><MailMessageHeader unread={chosen.unread} details={alibabaHeader(chosen, body?.summary)} />
+             <MailStar message={{ accountId: id, ...selected }} starred={chosen.starred} subject={chosen.subject} />
              <MailMessageActions ids={[chosen.uid]} onAction={manage} {...manageOptions} />
             {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
             {activity === "offline-body" && <p role="status">{t("Loading…")}</p>}

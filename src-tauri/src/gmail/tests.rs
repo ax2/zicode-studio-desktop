@@ -77,6 +77,45 @@ async fn management_receipt_does_not_retry_an_uncertain_or_unattempted_gmail_wri
     std::fs::remove_file(file).unwrap();
 }
 
+#[tokio::test]
+async fn star_retry_reconciles_a_lost_response_before_sending_another_write() {
+    use axum::{http::StatusCode, routing::{get, post}, Json, Router};
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    let writes = Arc::new(AtomicUsize::new(0));
+    let observed = writes.clone();
+    let sent = writes.clone();
+    let app = Router::new()
+        .route("/messages/example", get(move || {
+            let marked = observed.load(Ordering::SeqCst) > 0;
+            async move {
+                let labels = if marked { vec!["INBOX","STARRED"] } else { vec!["INBOX"] };
+                Json(json!({"id":"example","labelIds":labels}))
+            }
+        }))
+        .route("/messages/example/modify", post(move |Json(body): Json<serde_json::Value>| {
+            assert_eq!(body, json!({"addLabelIds":["STARRED"],"removeLabelIds":[]}));
+            sent.fetch_add(1, Ordering::SeqCst);
+            async { StatusCode::SERVICE_UNAVAILABLE }
+        }));
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("stars.sqlite");
+    rusqlite::Connection::open(&file).unwrap();
+    for _ in 0..2 {
+        let receipt = super::management::apply(
+            (&file, "scope", "account"), (&client, &base, "synthetic"),
+            super::Request::ModifyMessages { ids: vec!["example".into()], add_labels: vec!["STARRED".into()], remove_labels: vec![] },
+            0, || Ok(()),
+        ).await.unwrap();
+        assert_eq!(receipt.completed, ["example"]);
+    }
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    server.abort();
+}
+
 #[test]
 fn gmail_management_and_forward_are_scoped_to_the_same_cached_message() {
     let file = std::env::temp_dir().join(format!("gmail-manage-{}.sqlite", uuid::Uuid::new_v4()));

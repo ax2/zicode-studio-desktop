@@ -83,3 +83,47 @@
 .mail-view-actions.mail-view-confirm label {
   flex-basis: 6rem;
 }
+
+.mail-star-filters,
+.mail-star-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.mail-local .mail-inbox-list .mail-star {
+  inline-size: var(--control-height-md);
+  block-size: var(--control-height-md);
+  justify-items: center;
+  align-items: center;
+  padding: 0;
+  font-size: var(--font-size-lg);
+}
+
+.mail-star[aria-pressed="true"],
+.mail-star-filters button[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--accent-subtle);
+}
+
+.mail-message-row:has(.mail-star-control) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.mail-search-star-row:has(.mail-star-control) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.mail-inbox-list .mail-star-control {
+  display: contents;
+}
+
+.mail-inbox-list .mail-star-control > :not(.mail-star) {
+  grid-column: 1 / -1;
+  justify-self: end;
+  inline-size: auto;
+}
