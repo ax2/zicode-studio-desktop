@@ -190,6 +190,24 @@ fn apply_order(library: &mut Library, order: &[Placement]) {
 }
 
 impl Store {
+    // Hold the revision stable only for the final local write, never for the picker.
+    pub(crate) fn with_bookmark_revision<T>(
+        &mut self,
+        owner: &str,
+        expected: i64,
+        action: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let current = Self::bookmarks_in_transaction(&tx, owner, Request::List)?;
+        if current.revision != expected {
+            return Err("Bookmarks changed; reload before saving".into());
+        }
+        let result = action()?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(result)
+    }
+
     pub fn bookmarks(&mut self, owner: &str, request: Request) -> Result<Library, String> {
         let tx = self
             .0

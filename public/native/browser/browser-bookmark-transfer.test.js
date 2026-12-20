@@ -33,6 +33,8 @@ it("cancels preview or native selection without saving and ignores selection aft
 });
 it("exports the displayed library revision and reports completion only after native save", async () => {
   const f = fixture(); f.invoke.mockResolvedValueOnce({ name: "bookmarks.html" });f.transfer.buttons[1].click();
+  await waitFor(() => expect(f.transfer.preview.hidden).toBe(false));
+  getByRole(f.transfer.preview, "button", { name: t("Export all bookmarks") }).click();
   await waitFor(() => expect(f.report).toHaveBeenCalledOnce());expect(f.invoke).toHaveBeenCalledWith("browser_bookmark_file", { request: { kind: "export", expectedRevision: 7 } });expect(f.save).not.toHaveBeenCalled();
 });
 
@@ -127,4 +129,46 @@ it("refreshes the skipped set after a library change and blocks an empty import"
   expect(confirm.disabled).toBe(false);
   getByRole(preview, "button", { name: t("Cancel import") }).click();
   expect(f.save).not.toHaveBeenCalled();
+});
+
+it("previews overlapping subtrees once and never falls back to full export on cancellation", async () => {
+  const f = fixture();
+  f.library.folders.push({ id: "empty", title: "Empty", parentId: "existing" });
+  f.library.bookmarks.push({ id: "outside", title: "Outside", url: "https://outside.test/", folderId: null });
+  f.invoke.mockResolvedValueOnce(null);
+  const preview = f.transfer.preview;
+  f.transfer.buttons[1].click();
+  await waitFor(() => expect(preview.hidden).toBe(false));
+  const selected = getByRole(preview, "button", { name: t("Export selected folders") });
+  expect(selected.disabled).toBe(true);
+  getByRole(preview, "checkbox", { name: "Existing / Empty" }).click();
+  expect(preview.textContent).toContain(t("Selection includes {folders} folders and {links} bookmarks.")
+    .replace("{folders}", "1").replace("{links}", "0"));
+  getByRole(preview, "checkbox", { name: "Existing" }).click();
+  expect(getByRole(preview, "button", { name: t("Export all bookmarks") }).disabled).toBe(true);
+  expect(getByRole(preview, "checkbox", { name: "Existing / Empty" }).disabled).toBe(true);
+  expect(preview.textContent).toContain(t("Selection includes {folders} folders and {links} bookmarks.")
+    .replace("{folders}", "2").replace("{links}", "1"));
+  selected.click();
+  await waitFor(() => expect(f.invoke).toHaveBeenCalledOnce());
+  expect(f.invoke).toHaveBeenCalledWith("browser_bookmark_file", { request: {
+    kind: "exportFolders", folderIds: ["empty", "existing"], expectedRevision: 7,
+  } });
+  expect(f.report).not.toHaveBeenCalled();
+  expect(preview.hidden).toBe(false);
+  getByRole(preview, "button", { name: t("Cancel export") }).click();
+  expect(preview.hidden).toBe(true);
+  expect(f.invoke).toHaveBeenCalledOnce();
+});
+
+it("rejects a stale selection before opening the native save dialog", async () => {
+  const f = fixture();
+  f.transfer.buttons[1].click();
+  await waitFor(() => expect(f.transfer.preview.hidden).toBe(false));
+  getByRole(f.transfer.preview, "checkbox").click();
+  f.library.revision++;
+  getByRole(f.transfer.preview, "button", { name: t("Export selected folders") }).click();
+  expect(f.invoke).not.toHaveBeenCalled();
+  expect(f.transfer.preview.hidden).toBe(true);
+  expect(f.report).toHaveBeenCalledWith(t("Bookmarks changed. Open the bookmark chooser again."));
 });
