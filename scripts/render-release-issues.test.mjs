@@ -96,14 +96,14 @@ test("still requires review when proof does not establish a fix in a later versi
 const projectedPlan = { milestones: ["v0.8.19"], extraCompleted: [], known: [], exclude: {} };
 const item = (n, options = {}) => issue(n, { milestone: { title: "v0.8.19" }, ...options });
 
-test("publication requires eleven actual deliveries and shows an incomplete preview", () => {
-  const ten = Array.from({ length: 10 }, (_, index) => item(index + 1));
+test("publication requires ten actual deliveries and shows an incomplete preview", () => {
+  const nine = Array.from({ length: 9 }, (_, index) => item(index + 1));
   const tracker = item(12, { state: "open", labels: [{ name: "type:release" }] });
-  const preview = render("Notes", projectedPlan, [...ten, tracker], "v0.8.19");
-  assert.equal(preview.match(/^- \[#\d+\]/gm).length, 10);
-  assert.throws(() => render("Notes", projectedPlan, [...ten, tracker], "v0.8.19", { publish: true }),
-    /10 of 11 completed deliveries, 1 missing\. Counted: #1, #2, #3, #4, #5, #6, #7, #8, #9, #10\./);
-  const complete = [...ten, item(11), tracker];
+  const preview = render("Notes", projectedPlan, [...nine, tracker], "v0.8.19");
+  assert.equal(preview.match(/^- \[#\d+\]/gm).length, 9);
+  assert.throws(() => render("Notes", projectedPlan, [...nine, tracker], "v0.8.19", { publish: true }),
+    /9 of 10 completed deliveries, 1 missing\. Counted: #1, #2, #3, #4, #5, #6, #7, #8, #9\./);
+  const complete = [...nine, item(10), tracker];
   assert.equal(render("Notes", projectedPlan, complete, "v0.8.19", { publish: true }),
     render("Notes", projectedPlan, complete, "v0.8.19"));
 });
@@ -119,7 +119,7 @@ test("merged scopes and advances count once, excluding shipped and administrativ
   const earlierPlan = { title: "v0.8.20" };
   const plan = { ...projectedPlan, milestones: ["v0.8.19", "v0.8.20"], extraCompleted: [5, 9, 9],
     known: [36], exclude: { 33: "Candidate did not include this change" } };
-  const rows = [...Array.from({ length: 11 }, (_, i) => item(i + 1)),
+  const rows = [...Array.from({ length: 10 }, (_, i) => item(i + 1)),
     item(5), item(9, { milestone: { title: "v0.8.22" } }), item(10, { milestone: earlierPlan }),
     item(30, { labels: [{ name: "type:epic" }] }), item(31, { labels: [{ name: "type:release" }] }),
     item(32), item(33), item(34, { labels: [{ name: "Duplicate" }] }),
@@ -128,10 +128,10 @@ test("merged scopes and advances count once, excluding shipped and administrativ
   const out = render("Notes", plan, rows, "v0.8.19", { publish: true, releases });
   const [done, known] = out.split("## 已知问题");
   assert.deepEqual([...done.matchAll(/^- \[#(\d+)\]/gm)].map(match => Number(match[1])),
-    Array.from({ length: 11 }, (_, index) => index + 1));
+    Array.from({ length: 10 }, (_, index) => index + 1));
   assert.match(known, /\[#36\]/);
-  assert.throws(() => render("Notes", plan, rows.filter(row => row.number !== 11), "v0.8.19", { publish: true, releases }),
-    /10 of 11 completed deliveries/);
+  assert.throws(() => render("Notes", plan, rows.filter(row => row.number !== 10), "v0.8.19", { publish: true, releases }),
+    /9 of 10 completed deliveries/);
 });
 
 test("the v0.8.18 exception preserves history while later numbered releases enforce the minimum", () => {
@@ -139,7 +139,7 @@ test("the v0.8.18 exception preserves history while later numbered releases enfo
   assert.doesNotThrow(() => render("Notes", plan, [], "v0.8.18", { publish: true }));
   for (const tag of ["v0.8.20", "v0.10.0", "v1.0.0"]) {
     assert.throws(() => render("Notes", { ...projectedPlan, milestones: [tag] }, [], tag, { publish: true }),
-      /0 of 11 completed deliveries, 11 missing/);
+      /0 of 10 completed deliveries, 10 missing/);
   }
 });
 
@@ -156,7 +156,7 @@ const frozenReview = {
 };
 const frozenPlan = { ...projectedPlan, known: [1302], knownNotes: { 1302: "Frozen pending acceptance." } };
 const frozenNotes = frozenReview.completeKnown[1302].map(edit => edit.before).join("\n\n");
-const accepted = Array.from({ length: 10 }, (_, index) => item(index + 1));
+const accepted = Array.from({ length: 9 }, (_, index) => item(index + 1));
 const acceptedUpdate = item(1302);
 const retainedNoteReferenceIssue = item(1328, { state: "open", milestone: { title: "v0.8.20" } });
 const releaseTracking = item(1312, { state: "open", labels: [{ name: "type:release" }] });
@@ -199,7 +199,7 @@ test("review cannot bypass open Issue, completion, version or ten-delivery gates
   const updateWith = overrides => frozenRows.map(row => row.number === 1302 ? { ...row, ...overrides } : row);
   const check = rows => render(frozenNotes, frozenPlan, rows, frozenReview.version, frozenContext);
   assert.throws(() => check(updateWith({ state: "open" })), /open milestone issues #1302/);
-  assert.throws(() => check(frozenRows.slice(1)), /10 of 11 completed deliveries/);
+  assert.throws(() => check(frozenRows.slice(1)), /9 of 10 completed deliveries/);
   assert.throws(() => check([...updateWith({ state_reason: "not_planned" }), item(11)]), /Review stale known issue: 1302/);
   const later = check([...updateWith({ milestone: { title: "v0.8.22" } }), item(11)]);
   assert.match(later, /^- \[#1302\].*Frozen pending acceptance\./m);
@@ -209,7 +209,7 @@ test("review cannot bypass open Issue, completion, version or ten-delivery gates
       tag_name: "v0.8.18", published_at: "2026-12-10T00:00:00Z",
       body: "## 已完成 Issue\n\n- [#1302](https://github.com/ax2/zicode-studio-desktop/issues/1302) Already shipped.",
     }],
-  }), /10 of 11 completed deliveries/);
+  }), /9 of 10 completed deliveries/);
 });
 
 test("review must match the exact version and source and each replacement must match once", () => {

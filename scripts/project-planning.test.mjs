@@ -9,15 +9,17 @@ test("planning fields apply to open active project issues, type labels to all re
     repository:{nameWithOwner:"AX2/Studio"}, fields, number:1, url:"/1"};
   const items = [
     active, {...active, number:2, url:"/2", fields:{...fields, 模块:"", 负责会话:"  "}},
-    {...active, archived:true, fields:{}}, {...active, state:"CLOSED", fields:{}},
+    {...active, archived:true, number:5, fields:{}}, {...active, state:"CLOSED", number:6, fields:{}},
     {...active, __typename:"PullRequest", fields:{}}, {...active, repository:{nameWithOwner:"other/repo"}, fields:{}},
   ];
   const issues = [
     {number:1, html_url:"/1", labels:[{name:"type:feature"}]},
     {number:3, html_url:"/3", state:"closed", labels:[{name:"bug"}]},
-    {number:4, html_url:"/4", labels:[{name:"type:"}]},
+    {number:4, html_url:"/4", state:"open", labels:[{name:"type:"},{name:"module:工具"}]},
+    {number:7, html_url:"/7", state:"closed", labels:[{name:"type:release"},{name:"module:发布与基础"}]},
   ];
   assert.deepEqual(summarizePlanningFields(issues, items, "ax2/studio"), {
+    missingModules:[2,5,6,3,4],
     missingFields:[{number:2,url:"/2",fields:["模块","负责会话"]}],
     issuesWithoutType:[{number:3,url:"/3"},{number:4,url:"/4"}],
   });
@@ -80,7 +82,7 @@ test("release capacity counts distinct work and reports reserves, exclusions and
     issue(16, stable, { state: "closed", state_reason: "NOT_PLANNED" }),
     issue(17, stable, { pull_request: {} }),
     issue(18, stable, { state: "closed", state_reason: "DUPLICATE" }),
-    ...Array.from({ length: 10 }, (_, i) => issue(21 + i, small)),
+    ...Array.from({ length: 9 }, (_, i) => issue(21 + i, small)),
     issue(41, transitionVersion),
   ];
   const project = [
@@ -89,11 +91,11 @@ test("release capacity counts distinct work and reports reserves, exclusions and
     { __typename: "PullRequest", number: 3, repository: { nameWithOwner: "Owner/Studio" }, fields: { Status: "开发中" } },
   ];
   const report = summarizeReleaseCapacity(milestones, issues, releases, reserve, project, repo);
-  assert.equal(report.minimumIssues, 11);
+  assert.equal(report.minimumIssues, 10);
   assert.deepEqual(report.transition, { title: transitionVersion, url: "/" + transitionVersion, reason: "already-in-formal-publication" });
   assert.equal(report.reserve.shortfall, 4);
   assert.deepEqual(report.missingThemes, [small]);
-  assert.deepEqual(report.versionsBelowMinimum, [{ title: small, issueCount: 10, shortfall: 1 }]);
+  assert.deepEqual(report.versionsBelowMinimum, [{ title: small, issueCount: 9, shortfall: 1 }]);
   assert.equal(report.versions[0].issueCount, 11);
   assert.deepEqual(report.versions[0].open, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   assert.deepEqual(report.versions[0].closedCompleted, [11]);
@@ -103,4 +105,24 @@ test("release capacity counts distinct work and reports reserves, exclusions and
     releaseTracking: [12], roadmaps: [14], duplicates: [15, 18], shipped: [13], closedWithoutCompletion: [16],
   });
   assert.equal(publicationTransition(milestones, [{ tag_name: transitionVersion, draft: false, published_at: "2026-12-11" }]), null);
+});
+
+test("ten distinct issues suffice only with one leading module and no unmapped items", () => {
+  const title = "v1.0.0";
+  const issues = Array.from({length:10}, (_, index) => ({
+    number:index + 1, state:"open", milestone:{title},
+  }));
+  const report = modules => summarizeReleaseCapacity(
+    [{title, state:"open", description:"笔记｜编辑与导入"}], issues, [],
+    {planned:[{title}], missingViews:[]}, modules.map((name,index) => ({
+      __typename:"Issue", repository:{nameWithOwner:"owner/studio"}, number:index+1, fields:{模块:name},
+    })), "owner/studio");
+  const modules = [...Array(6).fill("笔记"), ...Array(4).fill("工具")];
+  assert.deepEqual(report(modules).versionsBelowMinimum, []);
+  assert.deepEqual(report(modules).unfocused, []);
+  assert.deepEqual(report(modules.slice(0,9)).unfocused, [title]);
+  modules[0] = "工具";
+  assert.deepEqual(report(modules).unfocused, [title]);
+  modules[1] = "工具";
+  assert.deepEqual(report(modules).unfocused, [title]);
 });

@@ -3,6 +3,23 @@ description: 记录实际问题、复现方法和预期行为
 title: "[问题] "
 labels: ["type:bug"]
 body:
+  - type: dropdown
+    id: module
+    attributes:
+      label: 主模块
+      description: 请选择主要交付模块。其他相关模块可写在正文。请独立建单，维护者会同步 Project 模块和版本。
+      options:
+        - 浏览器
+        - 工具
+        - 视觉资产
+        - 邮箱
+        - 博客
+        - 笔记
+        - 系统信息
+        - 翻译
+        - 发布与基础
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
