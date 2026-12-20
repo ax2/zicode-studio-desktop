@@ -260,3 +260,59 @@ it("invalidates same-folder choices, supports cancel and retains originals on a 
   expect(h.calls[1].expectedRevision).toBe(3);
   expect(h.saved()).toEqual(library());
 });
+
+it("reorders same-name siblings and folders by keyboard, then reopens the saved library", async () => {
+  const data = library();
+  data.bookmarks.push(
+    { id: "x", title: "同名", folderId: "parent", url: "https://example.org/x", position: 0 },
+    { id: "y", title: "同名", folderId: "parent", url: "https://example.org/y", position: 2 },
+  );
+  data.folders[1].position = 1;
+  const h = await open({ library: data });
+  const button = key => getByRole(h.dialog, "button", { name: t(key) });
+  const choose = dialog => fireEvent.change(getByLabelText(dialog, t("Show folder")), { target: { value: "parent" } });
+  const location = h.dialog.querySelector(".browser-bookmark-location");
+  expect(location.textContent).not.toContain(t("Arrange folder"));
+  choose(h.dialog);
+  const search = getByLabelText(h.dialog, t("Search bookmarks"));
+  fireEvent.input(search, { target: { value: "同名" } });
+  expect(location.textContent).not.toContain(t("Arrange folder"));
+  fireEvent.input(search, { target: { value: "" } });
+  const view = getByLabelText(h.dialog, t("Bookmark view"));
+  fireEvent.change(view, { target: { value: "title" } });
+  expect(location.textContent).not.toContain(t("Arrange folder"));
+  fireEvent.change(view, { target: { value: "original" } });
+  button("Arrange folder").click();
+  expect(button("Save").disabled).toBe(true);
+  const controls = () => [...h.dialog.querySelectorAll(".browser-bookmark-row button")];
+  expect(controls()[0].disabled).toBe(true);
+  expect(controls().at(-1).disabled).toBe(true);
+  fireEvent.keyDown(controls()[4], { key: "ArrowUp", altKey: true, shiftKey: true });
+  expect(document.activeElement).toBe(controls()[2]);
+  controls()[2].click();
+  expect(h.calls).toHaveLength(1);
+  button("Save").click();
+  await waitFor(() => expect(h.saved().revision).toBe(4));
+  expect(h.saved().bookmarks[0]).toEqual(data.bookmarks[0]);
+  const again = await open({ library: h.saved() });
+  choose(again.dialog);
+  expect([...again.dialog.querySelectorAll(".browser-bookmark-row")].map(row => row.dataset.bookmarkId || row.dataset.folderId))
+    .toEqual(["y", "x", "child"]);
+});
+
+it("keeps the original order on cancellation and a rejected save", async () => {
+  const data = library();
+  data.bookmarks[0].folderId = "parent";
+  const h = await open({ library: data, fail: () => true });
+  const click = key => getByRole(h.dialog, "button", { name: t(key) }).click();
+  fireEvent.change(getByLabelText(h.dialog, t("Show folder")), { target: { value: "parent" } });
+  for (const action of ["Cancel", "Save"]) {
+    click("Arrange folder");
+    h.dialog.querySelector(".browser-bookmark-row button:enabled").click();
+    click(action);
+    await waitFor(() => expect(h.dialog.querySelector("fieldset").disabled).toBe(false));
+  }
+  expect(h.calls.map(call => call.kind)).toEqual(["list", "save"]);
+  expect(h.calls[1].expectedRevision).toBe(3);
+  expect(h.saved()).toEqual(data);
+});
