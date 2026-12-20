@@ -7,6 +7,7 @@ fn list(store: &mut Store, owner: &str, query: &str, before: Option<i64>) -> Pag
         .history(
             owner,
             Request::List {
+                filters: None,
                 query: query.into(),
                 before,
             },
@@ -132,10 +133,79 @@ fn invalid_urls_and_requests_never_mutate_history() {
         .history(
             "a",
             Request::List {
+                filters: None,
                 query: "x".repeat(1025),
                 before: None
             }
         )
         .is_err());
     assert_eq!(list(&mut store, "a", "", None).entries.len(), 1);
+}
+#[test]
+fn history_filters_match_local_days_and_exact_hosts_before_paging() {
+    use chrono::TimeZone;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let midnight = chrono::Local
+        .with_ymd_and_hms(2026, 2, 3, 0, 0, 0)
+        .single()
+        .unwrap();
+    let next = chrono::Local
+        .with_ymd_and_hms(2026, 2, 4, 0, 0, 0)
+        .single()
+        .unwrap();
+    let stamp = |at: chrono::DateTime<chrono::Local>| at.to_utc().to_rfc3339();
+    let url = "https://docs.example:8443/a";
+    let at = stamp(midnight);
+    for _ in 0..50 {
+        store.record_visit("a", url, "Guide", &at).unwrap();
+    }
+    let last = store
+        .record_visit(
+            "a",
+            url,
+            "Guide",
+            &stamp(next - chrono::Duration::milliseconds(1)),
+        )
+        .unwrap();
+    for other in [
+        "https://sub.docs.example/",
+        "https://docs.example.org/",
+        "https://else.example/?to=https://docs.example/",
+    ] {
+        store.record_visit("a", other, "Guide", &at).unwrap();
+    }
+    store.record_visit("b", url, "Guide", &at).unwrap();
+    store.record_visit("a", url, "Other", &at).unwrap();
+    store.record_visit("a", url, "Guide", &stamp(next)).unwrap();
+    store
+        .record_visit(
+            "a",
+            url,
+            "Guide",
+            &stamp(midnight - chrono::Duration::seconds(1)),
+        )
+        .unwrap();
+    let request = |before: Option<i64>| {
+        serde_json::from_value::<Request>(serde_json::json!({
+            "kind":"list","query":"guide","before":before,
+            "filters":{"from":"2026-02-03","to":"2026-02-03","host":"DOCS.example"}
+        }))
+        .unwrap()
+    };
+    let page = store.history("a", request(None)).unwrap();
+    assert_eq!(page.entries.len(), 50);
+    assert_eq!(page.entries[0].id, last);
+    let tail = store.history("a", request(page.next_before)).unwrap();
+    assert_eq!(tail.entries.len(), 1);
+    assert!(tail.next_before.is_none());
+    assert_eq!(store.history("b", request(None)).unwrap().entries.len(), 1);
+    assert_eq!(list(&mut store, "a", "", None).latest_id, page.latest_id);
+    for from in ["2026-02-04", "2026-02-30"] {
+        let bad = serde_json::from_value::<Request>(serde_json::json!({
+            "kind":"list","query":"","filters":{"from":from,"to":"2026-02-03"}
+        }))
+        .unwrap();
+        assert!(store.history("a", bad).is_err());
+    }
 }
