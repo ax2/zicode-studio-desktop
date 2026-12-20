@@ -12,6 +12,8 @@ import {
   type Article,
   type Framework,
 } from "./article";
+import { BlogLinkCheck } from "./BlogLinkCheck";
+import { revealSource } from "./reveal-source";
 import { BlogDraftPreview } from "./BlogDraftPreview";
 import { BlogMarkdownEditor } from "./BlogMarkdownEditor";
 import { BlogSitePreview } from "./BlogSitePreview";
@@ -145,6 +147,7 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
     textLeft: number;
     start: number;
     end: number;
+    locate?: boolean;
     direction: HTMLTextAreaElement["selectionDirection"];
   } | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -226,12 +229,24 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
       panel.scrollTop = 0;
       return;
     }
+    if (saved.locate) {
+      revealSource(text, saved.start, saved.end);
+      editPosition.current = null;
+      return;
+    }
     text.setSelectionRange(saved.start, saved.end, saved.direction);
     text.scrollTop = saved.textTop;
     text.scrollLeft = saved.textLeft;
     panel.scrollTop = saved.panelTop;
     editPosition.current = null;
   }, [preview]);
+
+  function onLocate(start: number, end: number) {
+    const saved = editPosition.current;
+    if (!saved) return;
+    editPosition.current = { ...saved, start, end, direction: "forward", locate: true };
+    setPreview(false);
+  }
 
   function togglePreview() {
     const panel = editorView.current;
@@ -626,6 +641,15 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
                 if (!preview) void run(save);
               }}
             >
+              {preview && site && (
+                <BlogLinkCheck
+                  site={site}
+                  source={edit.path || `${article.slug || "untitled"}.md`}
+                  article={article}
+                  invoke={invoke}
+                  onLocate={onLocate}
+                />
+              )}
               {preview && <BlogDraftPreview title={article.title} body={article.body} />}
               {recovery && !dirty && !preview && (
                 <div className="blog-recovery">
