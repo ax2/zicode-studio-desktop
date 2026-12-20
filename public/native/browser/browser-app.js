@@ -617,12 +617,11 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       if (wasActive) await syncSurface();
     }
   }
-  async function reopen() {
-    const entry = closedTabs.at(-1);
+  async function reopen(entry = closedTabs.at(-1), current) {
     if (!entry) return;
     const tab = { ...entry.tab };
     if (tab.pinned && tabs.filter(item => item.pinned).length >= browserPinLimit) tab.pinned = false;
-    await activation.add(tab, { insert: (items, candidate) => {
+    await activation.add(tab, { current, insert: (items, candidate) => {
       const restored = [...items];
       restored.splice(Math.min(entry.index, items.length), 0, candidate);
       return groupBrowserTabs(restored);
@@ -1206,7 +1205,8 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     const options = createBrowserOptions(startup, () => act(async () => {
       await syncSurface();
       if (active && pageAvailable(active)) await control({ kind: "action", tab: active, action: "selectAll" });
-    }), { reopen: () => act(reopen), canReopen: () => closedTabs.length > 0, openLocalPdf,
+    }), { reopen: () => act(() => reopen()), canReopen: () => closedTabs.length > 0, openLocalPdf,
+      searchClosedTabs: () => act(() => openTabSearch(options, false, true)),
       windows: (action, windowId) => action === "closed" ? invoke("browser_window_command", { action }) :
         action === "reopen" ? enqueue(() => invoke("browser_window_command", { action, windowId })) :
         action==="profiles" ? act(async()=>{
@@ -1469,8 +1469,9 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       return openTabSearch(options, fromPage);
     });
   }
-  async function openTabSearch(options, fromPage) {
-    if (surfaceUnavailable() || tabSearch) return;
+  async function openTabSearch(options, fromPage, closed = false) {
+    const available = () => !closed || !root.hasAttribute("data-private-browser");
+    if (surfaceUnavailable() || tabSearch || !available()) return;
     const source = active;
     const generation = panelGeneration;
     const current = () => !surfaceUnavailable() && panelGeneration === generation && active === source;
@@ -1480,9 +1481,18 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
       await syncSurface();
       return;
     }
-    tabSearch = showBrowserTabSearch({
-      getTabs: () => tabs, getActive: () => active, getIcon: id => favicons.get(id),
+    const dialog = showBrowserTabSearch({
+      closed,
+      getTabs: () => closed ? (available() ? closedTabs.map(entry => entry.tab).reverse() : []) : tabs,
+      getActive: () => closed ? null : active,
+      getIcon: id => closed ? undefined : favicons.get(id),
       onSelect: id => enqueue(async () => {
+        if (closed) {
+          const valid = () => dialog.open && tabSearch === dialog && current() && available();
+          const entry = closedTabs.find(item => item.tab.id === id);
+          if (!valid() || !entry) throw new Error(t("Browser tab is no longer available"));
+          return reopen(entry, valid);
+        }
         if (!tabs.some(tab => tab.id === id)) throw new Error(t("Browser tab is no longer available"));
         if (id !== active) await select(id);
       }),
@@ -1504,6 +1514,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
         void run(syncSurface);
       },
     });
+    tabSearch = dialog;
   }
   function restorePanelPage(tab, current = () => true) {
     void run(async () => {

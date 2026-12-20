@@ -4,7 +4,7 @@ import { setupBrowserApp } from "./browser-app.js";
 let app;
 afterEach(async () => { await app?.canDeactivate(); document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const tab = n => ({ id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, url: `https://example.org/${n}`, title: `Page ${n}`, zoom: 1, muted: false });
-async function mount({ tabs = [tab(1), tab(3)], closedTabs = [{ tab: tab(2), index: 1 }], reject = () => false, windows, reopeningWindow, privateWindow, present } = {}) {
+async function mount({ tabs = [tab(1), tab(3)], closedTabs = [{ tab: tab(2), index: 1 }], reject = () => false, windows, reopeningWindow, privateWindow, present, create } = {}) {
   vi.stubGlobal("ResizeObserver", class { observe() {} });
   if (present) vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, width: 900, height: 580 });
   let session = { revision: 1, tabs, activeTab: tabs[0]?.id ?? null, closedTabs };
@@ -13,6 +13,7 @@ async function mount({ tabs = [tab(1), tab(3)], closedTabs = [{ tab: tab(2), ind
     calls.push({ name, args });
     if (name === "browser_get_state") return { startupMode: "browser", session: structuredClone(session), reopeningWindow, private: privateWindow };
     if (name === "browser_control" && args.request.kind === "status") return { surfaceRevision: 0, tabs: [] };
+    if (name === "browser_control" && args.request.kind === "create") return create?.(args.request);
     if (name === "browser_control" && args.request.kind === "present") return present?.();
     if (name === "browser_window_command") return windows?.(args);
     if (name === "browser_save_session") {
@@ -164,4 +165,94 @@ it("keeps an unsuccessful native restoration pending and acknowledges only after
   fails = false;
   retry().click();
   await waitFor(() => expect(h.calls.filter(call => call.args?.action === "reopenReady")).toHaveLength(1));
+});
+
+const closedSearch = '[data-i18n-text="Search closed tabs"]';
+function openMenu(root) {
+  const menu = root.querySelector(".browser-options");
+  menu.open = true;
+  menu.dispatchEvent(new Event("toggle"));
+  return menu.querySelector(closedSearch);
+}
+const dialogMethods = ["showModal", "close"].map(key => [key, Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, key)]);
+afterEach(() => {
+  for (const [key, descriptor] of dialogMethods) {
+    if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, key, descriptor);
+    else delete HTMLDialogElement.prototype[key];
+  }
+});
+async function searchClosed(root) {
+  const proto = HTMLDialogElement.prototype;
+  Object.defineProperty(proto, "showModal", { configurable: true, value() { this.open = true; } });
+  Object.defineProperty(proto, "close", { configurable: true, value() { this.open = false; this.dispatchEvent(new Event("close")); } });
+  openMenu(root).click();
+  return waitFor(() => {
+    const node = document.querySelector(".browser-tab-search-dialog[open]");
+    expect(node).not.toBeNull();
+    return node;
+  });
+}
+const closedEntries = () => [2, 4, 5].map(n => ({ tab: { ...tab(n), title: n === 5 ? "新页面" : "资料" }, index: 1 }));
+it("restores only the chosen older same-title tab and retains the rest after restart", async () => {
+  const h = await mount({ closedTabs: closedEntries() });
+  const dialog = await searchClosed(h.root);
+  const input = dialog.querySelector("input");
+  const urls = () => [...dialog.querySelectorAll(".browser-tab-search-result")].map(node => node.title);
+  expect(urls()).toEqual([5, 4, 2].map(n => tab(n).url));
+  input.value = "资料";
+  input.dispatchEvent(new Event("input"));
+  expect(urls()).toEqual([tab(4).url, tab(2).url]);
+  input.value = "EXAMPLE.ORG/2";
+  input.dispatchEvent(new Event("input"));
+  expect(urls()).toEqual([tab(2).url]);
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await waitFor(() => expect(dialog.open).toBe(false));
+  expect(h.saved().tabs.map(item => item.id)).toEqual([1, 2, 3].map(n => tab(n).id));
+  expect(h.saved().activeTab).toBe(tab(2).id);
+  expect(h.calls.some(call => call.name === "browser_window_command")).toBe(false);
+  await app.canDeactivate();
+  document.body.replaceChildren();
+  const next = await mount(structuredClone(h.saved()));
+  const restored = await searchClosed(next.root);
+  expect([...restored.querySelectorAll(".browser-tab-search-result")].map(node => node.title)).toEqual([tab(5).url, tab(4).url]);
+  restored.close();
+});
+it("preserves the chosen closed tab and search results for retry on failed persistence", async () => {
+  let fail = true;
+  const h = await mount({ closedTabs: closedEntries(), reject: () => fail });
+  const dialog = await searchClosed(h.root);
+  const chosen = dialog.querySelectorAll(".browser-tab-search-result")[1];
+  chosen.click();
+  await waitFor(() => expect(dialog.querySelector('[role="status"]').textContent).toContain("Test storage unavailable"));
+  expect(h.saved().closedTabs).toEqual(closedEntries());
+  expect(dialog.open).toBe(true);
+  fail = false;
+  chosen.click();
+  await waitFor(() => expect(dialog.open).toBe(false));
+  expect(h.saved().activeTab).toBe(tab(4).id);
+  expect(h.saved().closedTabs.map(item => item.tab.id)).toEqual([tab(2).id, tab(5).id]);
+});
+it("does not expose the closed tab picker in private windows", async () => {
+  const h = await mount({ privateWindow: true, closedTabs: closedEntries() });
+  const trigger = openMenu(h.root);
+  expect(trigger.hidden).toBe(true);
+  trigger.click();
+  await app.canDeactivate();
+  expect(document.querySelector(".browser-tab-search-dialog")).toBeNull();
+  expect(h.saved().closedTabs).toEqual(closedEntries());
+});
+
+it("discards the hidden view when closed tab search is dismissed during preparation", async () => {
+  let finish;
+  const h = await mount({ closedTabs: closedEntries(), create: request => {
+    if (request.tabId === tab(4).id) return new Promise(resolve => { finish = resolve; });
+  } });
+  const dialog = await searchClosed(h.root);
+  dialog.querySelectorAll(".browser-tab-search-result")[1].click();
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
+  dialog.close();
+  finish();
+  await waitFor(() => expect(h.calls.some(c => c.args?.request?.kind === "close" && c.args.request.tab === tab(4).id)).toBe(true));
+  expect(h.saved().closedTabs).toEqual(closedEntries());
+  expect(h.saved().activeTab).toBe(tab(1).id);
 });

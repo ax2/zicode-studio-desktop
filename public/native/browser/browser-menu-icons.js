@@ -8,6 +8,7 @@ const paths = {
   "New private window": "M3 12h18 M6 11l2-7 4 2 4-2 2 7 M10 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M10 16h4",
   "Recently closed windows": restore,
   "Reopen closed tab": restore,
+  "Search closed tabs": restore,
   "Search tabs": search,
   "Find in page": search,
   "Bookmarks": "m12 3 3 6 6 1-4.5 4.4 1 6.2-5.5-3-5.5 3 1-6.2L3 10l6-1z",
