@@ -204,4 +204,13 @@ export default {
   "Build the site locally to its default output folder to preview its pages.": "将站点构建到默认输出目录后即可预览页面。",
   "The site preview is unavailable. Build the site again.": "站点预览当前不可用，请重新构建站点。",
   Description: "描述",
+  "Image descriptions": "图片说明",
+  "Check image descriptions": "检查图片说明",
+  "Recheck image descriptions": "重新检查图片说明",
+  "{missing} missing · {empty} empty": "缺少说明 {missing} 张 · 空说明 {empty} 张",
+  "No missing or empty image descriptions found.": "未发现缺少说明或空说明的图片。",
+  "Choose an image to edit its source. Leave the description empty only for decorative images.": "选择图片可定位到源码。仅装饰性图片可保留空说明。",
+  "Source line {line}": "正文第 {line} 行",
+  "Empty description": "空说明",
+  "Missing description": "缺少说明",
 };

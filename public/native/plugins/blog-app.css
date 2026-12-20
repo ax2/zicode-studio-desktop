@@ -362,3 +362,10 @@
     align-self: stretch;
   }
 }
+
+.blog-image-review { margin-block-end: var(--space-3); }
+.blog-image-review .ui-toolbar { flex-wrap: wrap; }
+.blog-image-review p { margin-block: var(--space-2); color: var(--text-secondary); }
+.blog-image-review ol { list-style: none; overflow: auto; max-block-size: 32vh; padding: var(--space-1); margin: 0; }
+.blog-image-review li button { inline-size: 100%; justify-content: space-between; flex-wrap: wrap; white-space: normal; block-size: auto; }
+.blog-body textarea.blog-source-measure { position: absolute; visibility: hidden; height: 0; min-height: 0; overflow-y: scroll; }
