@@ -109,6 +109,12 @@ pub(crate) enum Request {
     Import,
     ImportBatch,
     ImportReferences,
+    #[cfg(windows)]
+    RelinkReferences {
+        #[serde(rename = "libraryId")]
+        library_id: String,
+        action: super::reference_relink::Action,
+    },
     ReauthorizeReference {
         #[serde(rename = "libraryId")]
         library_id: String,
@@ -271,7 +277,11 @@ pub(crate) async fn visual_assets_control(
     }
     // The native picker is the source authorization. IPC accepts no local path.
     #[cfg(windows)]
-    let reference = if matches!(
+    let repair = matches!(&request, Request::RelinkReferences {
+        action: super::reference_relink::Action::Preview { .. }, ..
+    });
+    #[cfg(windows)]
+    let reference = if repair || matches!(
         request,
         Request::ImportReferences | Request::ReauthorizeReference { .. }
     ) {
@@ -283,7 +293,7 @@ pub(crate) async fn visual_assets_control(
         }
         let picked = super::reference_commands::pick(
             app.clone(),
-            matches!(request, Request::ImportReferences),
+            repair || matches!(request, Request::ImportReferences),
             move || {
                 crate::resource_export_picker::context(&picker_window, &picker_workspace)
                     .is_ok_and(|current| current == expected)
@@ -488,6 +498,16 @@ pub(crate) async fn visual_assets_control(
                     .map_err(|_| "visual_assets_unavailable")?
                     .read(&tx, &root, &owner, &handle)?;
                 json!({"mimeType": "image/png", "base64": bytes})
+            }
+            #[cfg(windows)]
+            Request::RelinkReferences { library_id: expected, action } => {
+                if expected != library_id {
+                    return Err("visual_assets_library_changed".into());
+                }
+                super::reference_relink::handle(&tx, &profile, owner, library_id, action, reference, || {
+                    crate::resource_export_picker::context(&window, &workspace_id)
+                        .is_ok_and(|current| current == context)
+                }).map_err(super::reference_import::public_error)?
             }
             Request::ReauthorizeReference {
                 library_id: expected,
