@@ -552,3 +552,41 @@ it("requires every selected conflict to be resolved and clears choices on desele
     bookmarkIds: ["item"], reviewedChanges: ["item"], conflictChoices: { item: { title: "local", url: "incoming", destination: "incoming" } },
   });
 });
+
+it("only saves versions by choice and requires reviewed entries to restore a local version", async () => {
+  const { screen, requests } = await openSync(({ kind }) => {
+    if (kind === "state") return { ...senderState(), bookmarkHistory: [{ id: "saved", created: 1700000000, count: 1 }] };
+    if (kind === "previewBookmarkHistory" || kind === "previewReceive") return {
+      reviewId: kind, profileId: source, peerFingerprint: fingerprint, peerProfileId: peer,
+      preview: { kind: "receiveBookmarks", restoring: kind === "previewBookmarkHistory",
+        linkChanges: kind === "previewBookmarkHistory"
+          ? { item: { kind: "update", titleConflict: true, previousTitle: "New guide", title: "Guide" } } : {},
+        tree: { folders: [], bookmarks: [bookmark("item", "Guide", 0)] } },
+    };
+    if (kind === "approve") return { kind: "receiveBookmarks" };
+    return null;
+  });
+  fireEvent.input(await screen.findByRole("textbox", { name: "Received encrypted transfer code" }), { target: { value: "code" } });
+  screen.getByRole("button", { name: "Review received settings" }).click();
+  const keep = await screen.findByRole("checkbox", { name: /Save a local version/ });
+  expect(keep.checked).toBe(false);
+  keep.click();
+  screen.getByRole("checkbox", { name: /Guide/ }).click();
+  screen.getByRole("checkbox", { name: /I verified/ }).click();
+  screen.getByRole("button", { name: "Approve and add bookmarks" }).click();
+  await screen.findByText("Browser bookmarks added");
+  expect(requests).toContainEqual(expect.objectContaining({ kind: "approve", keepVersion: true }));
+  screen.getByRole("button", { name: "Preview bookmark version" }).click();
+  const restore = await screen.findByRole("button", { name: "Restore selected bookmarks" });
+  expect(requests).toContainEqual({ kind: "previewBookmarkHistory", profileId: source, snapshot: "saved" });
+  expect(screen.queryByRole("checkbox", { name: /Save a local version/ })).toBeNull();
+  screen.getByRole("checkbox", { name: /I verified/ }).click();
+  expect(restore.disabled).toBe(true);
+  screen.getByRole("checkbox", { name: /Guide/ }).click();
+  expect(restore.disabled).toBe(true);
+  expect(screen.getByText("Saved version · Guide")).toBeTruthy();
+  fireEvent.change(screen.getByRole("combobox", { name: "Guide · Title" }), { target: { value: "incoming" } });
+  restore.click();
+  await screen.findByText("Bookmark version restored");
+  expect(requests).toContainEqual(expect.objectContaining({ kind: "approve", reviewId: "previewBookmarkHistory", bookmarkIds: ["item"] }));
+});

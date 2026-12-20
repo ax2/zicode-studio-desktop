@@ -313,7 +313,7 @@ fn signed_bytes(domain: &[u8], value: &impl Serialize) -> Result<Vec<u8>, String
     Ok(bytes)
 }
 
-fn protect(bytes: &[u8], label: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
+pub(super) fn protect(bytes: &[u8], label: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
     let source = blob(bytes)?;
     let entropy = blob(label)?;
     let mut output = CRYPT_INTEGER_BLOB::default();

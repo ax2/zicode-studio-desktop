@@ -174,6 +174,7 @@ impl Store {
         tree: &'a Tree,
         current: &Library,
         exclusions: &mut Vec<SelectionExclusion<'a>>,
+        restoring: bool,
     ) -> Result<LinkChanges, String> {
         let mut read = self
             .0
@@ -219,18 +220,26 @@ impl Store {
                 exclusion.reason = ExclusionReason::IncompatibleFolder;
                 continue;
             }
-            let destination =
-                if incoming.folder_id != stored.folder_id && incoming.folder_id != parent {
-                    Some(Box::new(Destination {
-                        previous: path(&folders, stored.folder_id.as_deref())?,
-                        incoming: path(&folders, incoming.folder_id.as_deref())?,
-                        target: incoming.folder_id.clone(),
-                    }))
+            let destination = if incoming.folder_id != stored.folder_id
+                && (restoring || incoming.folder_id != parent)
+            {
+                Some(Box::new(Destination {
+                    previous: path(&folders, stored.folder_id.as_deref())?,
+                    incoming: path(&folders, incoming.folder_id.as_deref())?,
+                    target: incoming.folder_id.clone(),
+                }))
+            } else {
+                None
+            };
+            let compare = |base: &[u8; 32], local: &str, remote: &str| {
+                if restoring && local != remote {
+                    (Some(remote.to_owned()), true)
                 } else {
-                    None
-                };
-            let (title, title_conflict) = change(&title_base, &stored.title, &incoming.title);
-            let (url, url_conflict) = change(&url_base, &stored.url, &incoming.url);
+                    change(base, local, remote)
+                }
+            };
+            let (title, title_conflict) = compare(&title_base, &stored.title, &incoming.title);
+            let (url, url_conflict) = compare(&url_base, &stored.url, &incoming.url);
             // Query and fragment data must stay out of the review and cannot
             // be replaced as a side effect of merging another field.
             if url.is_some() && stored.url.contains(['?', '#']) {
