@@ -2,7 +2,7 @@
 use super::{
     bookmarks,
     profile_settings::Preview,
-    profile_sync_bookmarks::Tree,
+    profile_sync_bookmarks::{LinkChanges, Tree},
     profile_sync_crypto::{self as crypto, Content, Endpoint, Keys},
     Store,
 };
@@ -103,6 +103,7 @@ pub(crate) enum Request {
         fingerprint: String,
         confirmed: bool,
         bookmark_ids: Option<Vec<String>>,
+        reviewed_changes: Option<Vec<String>>,
     },
     Cancel {
         review_id: Uuid,
@@ -147,6 +148,7 @@ enum Operation {
         sequence: i64,
         revision: i64,
         tree: Tree,
+        changes: LinkChanges,
     },
     Revoke(Endpoint),
 }
@@ -163,7 +165,15 @@ impl Operation {
         }
     }
 
-    fn apply_bookmark_selection(self, selected: Option<Vec<String>>) -> Result<Self, String> {
+    fn apply_bookmark_selection(
+        self,
+        selected: Option<Vec<String>>,
+        reviewed: Option<Vec<String>>,
+    ) -> Result<Self, String> {
+        let mut reviewed = reviewed.unwrap_or_default();
+        if !reviewed.is_empty() && !matches!(self, Self::BookmarkReceive { .. }) {
+            return Err(APPROVAL.into());
+        }
         match (self, selected) {
             (
                 Self::BookmarkReceive {
@@ -171,11 +181,18 @@ impl Operation {
                     sequence,
                     revision,
                     tree,
+                    mut changes,
                 },
                 Some(ids),
             ) => {
                 let tree = Tree::select(tree.into_library(), &ids)?;
+                changes.retain(|id, _| ids.contains(id));
+                reviewed.sort();
+                if !changes.keys().eq(reviewed.iter()) {
+                    return Err(APPROVAL.into());
+                }
                 Ok(Self::BookmarkReceive {
+                    changes,
                     peer,
                     sequence,
                     revision,
@@ -408,14 +425,21 @@ impl Store {
                         tree.validate()?;
                         let current = self.read_sync_bookmarks(owner)?;
                         let revision = current.revision;
-                        let selection_exclusions = tree.selection_exclusions(&current)?;
+                        let mut selection_exclusions = tree.selection_exclusions(&current)?;
+                        let changes = self.review_received_links(
+                            &profile.to_string(),
+                            &tree,
+                            &current,
+                            &mut selection_exclusions,
+                        )?;
                         let preview = json!({
-                            "kind": "receiveBookmarks", "tree": &tree, "selectionExclusions": selection_exclusions,
+                            "kind": "receiveBookmarks", "tree": &tree, "selectionExclusions": selection_exclusions, "linkChanges": &changes,
                         });
                         reviews.add(
                             owner,
                             local,
                             Operation::BookmarkReceive {
+                                changes,
                                 peer,
                                 sequence,
                                 revision,
@@ -466,11 +490,12 @@ impl Store {
                 fingerprint,
                 confirmed,
                 bookmark_ids,
+                reviewed_changes,
                 ..
             } => {
                 let operation = reviews
                     .take(owner, &local, review_id, &fingerprint, confirmed)?
-                    .apply_bookmark_selection(bookmark_ids)?;
+                    .apply_bookmark_selection(bookmark_ids, reviewed_changes)?;
                 self.approve_sync(owner, &keys, local, pair, operation, &values)?
             }
             Request::Profiles

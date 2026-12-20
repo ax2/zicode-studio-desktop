@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+#[path = "profile_sync_link_changes.rs"]
+mod link_changes;
+pub(super) use link_changes::LinkChanges;
+
 pub(super) const MAX_ITEMS: usize = 128;
 const COLLISION: &str = "A selected bookmark already exists; review a different selection";
 const INVALID: &str = "Invalid bookmark transfer";
@@ -21,6 +25,7 @@ pub(super) struct Tree {
 #[serde(rename_all = "camelCase")]
 enum ExclusionReason {
     ExistingBookmark,
+    ChangedOnBothDevices,
     ExistingParent,
     IncompatibleFolder,
 }
@@ -235,7 +240,11 @@ impl Tree {
         Ok(result)
     }
 
-    pub(super) fn append(self, mut library: Library) -> Result<Library, String> {
+    pub(super) fn append(
+        self,
+        mut library: Library,
+        changes: LinkChanges,
+    ) -> Result<Library, String> {
         let offset = bookmarks::entries(&mut library)
             .filter_map(|(_, _, position)| *position)
             .max()
@@ -270,6 +279,11 @@ impl Tree {
         incoming
             .folders
             .retain(|folder| !reused.contains(&folder.id));
+        incoming.bookmarks.retain(|link| {
+            !changes
+                .get(&link.id)
+                .is_some_and(|change| change.is_update())
+        });
         for (id, _, position) in bookmarks::entries(&mut incoming) {
             if existing
                 .insert(Uuid::parse_str(id).map_err(|_| INVALID)?, None)
@@ -278,6 +292,11 @@ impl Tree {
                 return Err(COLLISION.into());
             }
             *position = Some(position.ok_or(INVALID)? + offset);
+        }
+        for local in &mut library.bookmarks {
+            if let Some(change) = changes.get(&local.id) {
+                change.apply(local)?;
+            }
         }
         library.folders.extend(incoming.folders);
         library.bookmarks.extend(incoming.bookmarks);

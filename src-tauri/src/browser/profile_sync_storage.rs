@@ -21,7 +21,16 @@ impl Store {
              );
              CREATE TABLE IF NOT EXISTS browser_sync_bookmark_scopes (
                 profile TEXT PRIMARY KEY, owner TEXT NOT NULL
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS browser_sync_received_links (
+                profile TEXT NOT NULL, entry TEXT NOT NULL, parent TEXT,
+                title_digest BLOB NOT NULL, url_digest BLOB NOT NULL,
+                PRIMARY KEY(profile, entry)
+             );
+             CREATE TRIGGER IF NOT EXISTS browser_sync_forget_links
+             AFTER DELETE ON browser_sync_bookmark_scopes BEGIN
+                DELETE FROM browser_sync_received_links WHERE profile = OLD.profile;
+             END;",
             )
             .map_err(database_error)
     }
@@ -134,6 +143,7 @@ impl Store {
                 sequence,
                 revision,
                 tree,
+                changes,
             } => {
                 self.require_bookmark_scope(owner, local.profile, pair.as_ref())?;
                 let pair = current_pair(pair, &peer)?;
@@ -141,7 +151,9 @@ impl Store {
                 if sequence <= pair.received || current.revision != revision {
                     return Err(STALE.into());
                 }
-                let next = tree.append(current)?;
+                // Store only explicitly accepted remote values, never the merged local fields.
+                self.remember_received_links(&profile, &tree)?;
+                let next = tree.append(current, changes)?;
                 Self::bookmarks_in_transaction(
                     &self.0,
                     owner,

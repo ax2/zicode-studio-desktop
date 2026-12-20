@@ -161,7 +161,9 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     information.append(document.createTextNode(" "), profile);
     const selected = node("p", "Selected profile");
     selected.append(document.createTextNode(` · ${target.selectedOptions[0].textContent}`));
-    const approve = button(approvals[details.kind], () => {
+    const hasChanges = Object.keys(details.linkChanges ?? {}).length > 0;
+    const actionTitle = hasChanges ? "Approve selected bookmark changes" : approvals[details.kind];
+    const approve = button(actionTitle, () => {
       if (!current() || review !== result || approve.disabled) return;
       void run(async () => {
         // The Host can consume the review before replying. Do not cancel it on close while approval is pending.
@@ -170,7 +172,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
         try {
           approved = await call("approve", {
             reviewId, fingerprint: peerFingerprint, confirmed: peer.input.checked,
-            ...(bookmarkSelection && { bookmarkIds: bookmarkSelection.selection() }),
+            ...bookmarkSelection?.approval(),
           });
         } catch (cause) {
           if (current()) {
@@ -191,7 +193,7 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
             await onRestore(result.profileId);
             status.textContent = t("Browser sync settings applied");
           } else if (approved.kind === "receiveBookmarks") {
-            status.textContent = t("Browser bookmarks added");
+            status.textContent = hasChanges ? t("Selected bookmark changes applied") : t("Browser bookmarks added");
           } else {
             status.textContent = t(approved.kind === "pair" ? "Browser sync device paired" : "Browser sync device revoked");
           }
@@ -204,14 +206,16 @@ export function showBrowserProfileSync({ profiles, request, onRestore, onClose }
     };
     updateApproval();
     peer.input.onchange = updateApproval;
-    preview.append(node("h3", approvals[details.kind]), selected, information, peer.code);
+    preview.append(node("h3", actionTitle), selected, information, peer.code);
     if (details.changes) preview.append(renderChanges(details.changes));
     if (details.kind === "sendBookmarks") preview.append(createBookmarkSyncTree(details.tree).element);
     if (details.kind === "receiveBookmarks") {
       bookmarkSelection = createBookmarkSyncTree(details.tree, {
-        selectable: true, selectionExclusions: details.selectionExclusions, onSelection: updateApproval,
+        selectable: true, selectionExclusions: details.selectionExclusions, linkChanges: details.linkChanges, onSelection: updateApproval,
       });
-      preview.append(node("p", "Selected entries will be added to this window's bookmarks."), bookmarkSelection.element);
+      preview.append(node("p", hasChanges
+        ? "Select entries to add or restore. Updates only change the fields shown with arrows."
+        : "Selected entries will be added to this window's bookmarks."), bookmarkSelection.element);
     }
     if (details.kind === "pair" && details.bookmarkScope) {
       preview.append(node("p", "This pairing can transfer bookmarks in this window."));
