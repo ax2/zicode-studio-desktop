@@ -14,6 +14,7 @@ export type MailAccount = {
   displayName?: string;
   isDefault?: boolean;
   remoteImages?: boolean;
+  signatures?: import("./MailSignatureEditor").MailSignatures;
   draftCount?: number;
 };
 type SupportedProvider = "gmail" | "alibaba";
