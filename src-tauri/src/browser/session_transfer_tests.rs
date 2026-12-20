@@ -189,6 +189,76 @@ fn two_profiles_export_cancel_confirm_and_reopen_without_crossing_windows() {
 }
 
 #[test]
+fn changing_tabs_while_choosing_a_file_invalidates_both_operations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("session.json");
+    let mut other = Store::open(root).unwrap();
+    let owner = "picker";
+    let first = tab("https://example.test/first");
+    let original = other
+        .save(owner, 0, vec![first.clone()], Some(first.id.clone()))
+        .unwrap();
+    let export = Request::Export {
+        ids: vec![first.id],
+        revision: original.revision,
+        profile: other.state(owner).unwrap().profile_id,
+    };
+    let mut choose = |_| {
+        let revision = other.state(owner)?.session.revision;
+        let next = tab("https://example.test/next");
+        other.save(owner, revision, vec![next.clone()], Some(next.id))?;
+        Ok(Some(path.clone()))
+    };
+    let saved = dispatch(export, root, owner.into(), &mut choose);
+    assert_eq!(saved.unwrap_err(), STALE);
+    assert!(!path.exists());
+
+    save_new(
+        &path,
+        br#"{"version":1,"tabs":[{"url":"https://example.test/import"}]}"#,
+    )
+    .unwrap();
+    let preview = dispatch(Request::Preview, root, owner.into(), choose);
+    assert_eq!(preview.unwrap_err(), STALE);
+    let current = other.state(owner).unwrap().session;
+    assert_eq!(current.revision, original.revision + 2);
+    assert_eq!(current.tabs[0].url, "https://example.test/next");
+}
+
+#[test]
+fn choosing_a_file_for_another_profile_requires_a_fresh_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("session.json");
+    save_new(
+        &path,
+        br#"{"version":1,"tabs":[{"url":"https://example.test/import"}]}"#,
+    )
+    .unwrap();
+    let other = Store::open(root).unwrap();
+    let profile = other.add_profile("Target").unwrap();
+    let owner = "picker-profile";
+    let result = dispatch(Request::Preview, root, owner.into(), |_| {
+        other.bind_profile(owner, &profile)?;
+        Ok(Some(path.clone()))
+    });
+    assert_eq!(result.unwrap_err(), STALE);
+    let fresh = dispatch(Request::Preview, root, owner.into(), |_| Ok(Some(path))).unwrap();
+    assert_eq!(fresh["profile"], "Target");
+    assert!(other.state(owner).unwrap().session.tabs.is_empty());
+    dispatch(
+        Request::Cancel {
+            review_id: fresh["reviewId"].as_str().unwrap().into(),
+        },
+        root,
+        owner.into(),
+        |_| unreachable!(),
+    )
+    .unwrap();
+}
+
+#[test]
 fn preview_omits_web_addresses_too_long_for_the_saved_session() {
     let prefix = "https://example.test/";
     let limit = format!("{prefix}{}", "x".repeat(MAX_SAVED_URL_BYTES - prefix.len()));
