@@ -18,6 +18,7 @@ import { BlogDraftPreview } from "./BlogDraftPreview";
 import { BlogMarkdownEditor } from "./BlogMarkdownEditor";
 import { BlogSitePreview } from "./BlogSitePreview";
 import { type BlogEdit as Edit, readBlogDraft, writeBlogDraft } from "./blogDraftRecovery";
+import { TagAliases } from "./TagAliases";
 import { IncomingLinks } from "./IncomingLinks";
 import { LocalSiteBuild } from "./LocalSiteBuild";
 import { LocalSitePublish } from "./LocalSitePublish";
@@ -511,6 +512,12 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
                 {t("New article")}
               </button>
             </div>
+            {!dirty && <TagAliases key={root} site={site} invoke={invoke} busy={busy} run={run}
+              refresh={async updated => {
+                const current = updated.find(item => item.path === edit?.path);
+                if (current) setEdit(editor(current.path, current.text, framework));
+                await loadSite(await invoke<Site>({ action: "list" }));
+              }} />}
             <ul className="blog-files">
               {paths.slice(0, limit).map((path) => (
                 <li key={path}>
