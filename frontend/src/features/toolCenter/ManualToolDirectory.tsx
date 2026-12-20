@@ -1,3 +1,4 @@
+import { FavoriteTransfer } from "./FavoriteTransfer";
 import { OpenToolTabs } from "./OpenToolTabs";
 import { toolDirectoryDisplay } from "../../../../public/native/plugins/tool-directory-display.js";
 import { type DragEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -523,6 +524,8 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
         }}>{t("Confirm clear")}</button>
       </fieldset>}
     </fieldset>}
+    {accessStore && view === "favorites" && <FavoriteTransfer key={JSON.stringify([scope.sceneId, scope.workspaceId, catalogRevision])}
+      api={api} scope={scope} store={accessStore} disabled={recentBusy || movingFavorite} refresh={access.retry} />}
     <div className="tool-directory-filters">
     <label className="tool-input-field tool-filter-wide">{t("Search individual tools")}
       <input ref={searchInput} type="search" className="ui-input" value={composition ?? query} maxLength={128}
