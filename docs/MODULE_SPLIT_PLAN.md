@@ -261,8 +261,16 @@ All 12 test names still use the `notes_vault::tests::` prefix. The
 Astro publication test retains its explicit dependency download opt-in.
 This reduces `notes_vault.rs` from 713 to 259 lines without changing
 production code. It retains shared types, Markdown import, Astro publishing
-and atomic writes. Only 2 of 70 vault files exceed 500 lines, both testing
-sync behavior (`conflicts.rs` and `transfer.rs`). No dead code exemptions
+and atomic writes.
+
+The sync conflict tests now group edit/delete and purge scenarios under
+`conflicts::deletions` and invalid decisions and failed writes under
+`conflicts::decisions`. The root shrank from 757 to 415 lines. Lost index
+writes, retry deadlines and resumable downloads use `transfer::retry`,
+reducing `transfer.rs` from 506 to 321 lines. To run all 15 cases, pass
+both `notes_vault::sync::tests::conflicts::` and
+`notes_vault::sync::tests::transfer::` after the Cargo test separator
+`--`. All 73 vault files now stay below 500 lines. No dead code exemptions
 were added.
 
 Workspace habit tracking and its scene authorization live in `host_server/habit_routes.rs`.
