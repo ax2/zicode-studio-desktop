@@ -74,3 +74,57 @@ it("clears a previous preview before choosing a replacement and never saves a ba
   expect(f.transfer.preview.hidden).toBe(true);
   expect(f.save).not.toHaveBeenCalled();
 });
+
+it("skips each duplicate once, keeping the first new URL, distinct fragments and the folder tree", async () => {
+  const f = fixture();
+  f.imported.bookmarks.push(
+    { id: "saved", url: "https://EXISTING.org:443", folderId: null },
+    { id: "saved-again", url: "https://existing.org/", folderId: "imported" },
+    { id: "repeated", url: "https://example.org", folderId: null },
+    { id: "fragment", url: "https://example.org/#part", folderId: null },
+  );
+  const source = structuredClone(f.imported);
+  f.transfer.buttons[0].click();
+  const preview = f.transfer.preview;
+  await waitFor(() => expect(preview.hidden).toBe(false));
+  const skip = getByRole(preview, "checkbox", { name: t("Skip duplicate URLs") });
+  expect(skip.checked).toBe(false);
+  skip.click();
+  expect(preview.textContent).toContain(t("Skipping {count} links ({saved} already bookmarked, {file} repeated in this file).")
+    .replace("{count}", "3").replace("{saved}", "1").replace("{file}", "2"));
+  expect(preview.textContent).toContain(t("Import {bookmarks} bookmarks and {folders} folders into a new folder.")
+    .replace("{bookmarks}", "2").replace("{folders}", "1"));
+  skip.click();
+  expect(preview.textContent).toContain(t("Duplicate links to keep: {count}.").replace("{count}", "3"));
+  skip.click();
+  expect(f.save).not.toHaveBeenCalled();
+  getByRole(preview, "button", { name: t("Import bookmarks") }).click();
+  await waitFor(() => expect(f.save).toHaveBeenCalledOnce());
+  const [folders, links] = f.save.mock.calls[0];
+  expect(links.map(link => link.id)).toEqual(["old", "new", "fragment"]);
+  expect(links[1].folderId).toBe("imported");
+  expect(links[2].folderId).toBe(folders[1].id);
+  expect(folders[2].parentId).toBe(folders[1].id);
+  expect(f.imported).toEqual(source);
+});
+
+it("refreshes the skipped set after a library change and blocks an empty import", async () => {
+  const f = fixture();
+  f.imported.folders = [];
+  f.imported.bookmarks[0].folderId = null;
+  f.transfer.buttons[0].click();
+  const preview = f.transfer.preview;
+  await waitFor(() => expect(preview.hidden).toBe(false));
+  const skip = getByRole(preview, "checkbox");
+  skip.click();
+  f.library.bookmarks.push({ id: "later", url: "https://example.org" });
+  f.library.revision++;
+  const confirm = getByRole(preview, "button", { name: t("Import bookmarks") });
+  confirm.click();
+  expect(confirm.disabled).toBe(true);
+  expect(f.save).not.toHaveBeenCalled();
+  skip.click();
+  expect(confirm.disabled).toBe(false);
+  getByRole(preview, "button", { name: t("Cancel import") }).click();
+  expect(f.save).not.toHaveBeenCalled();
+});

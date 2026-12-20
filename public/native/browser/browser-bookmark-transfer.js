@@ -1,15 +1,23 @@
 import { t } from "../../i18n.js";
 import { nextBookmarkPosition } from "./browser-bookmarks-data.js";
 
-function countDuplicates(imported, library) {
-  const seen = new Set(library.bookmarks.map(bookmark => new URL(bookmark.url).href));
-  let count = 0;
-  for (const bookmark of imported.bookmarks) {
+function reviewDuplicates(imported, library) {
+  const saved = new Set(library.bookmarks.map(bookmark => new URL(bookmark.url).href));
+  const seen = new Set();
+  let withinFile = 0;
+  let alreadySaved = 0;
+  const unique = imported.bookmarks.filter(bookmark => {
     const url = new URL(bookmark.url).href;
-    if (seen.has(url)) count++;
-    else seen.add(url);
-  }
-  return count;
+    if (seen.has(url)) {
+      withinFile++;
+      return false;
+    }
+    seen.add(url);
+    if (!saved.has(url)) return true;
+    alreadySaved++;
+    return false;
+  });
+  return { unique, withinFile, alreadySaved };
 }
 
 export function createBookmarkTransfer({ invoke, getLibrary, save, isOpen, run, report }) {
@@ -39,7 +47,12 @@ export function createBookmarkTransfer({ invoke, getLibrary, save, isOpen, run, 
 
   function show(result) {
     const summary = document.createElement("p");
-    summary.textContent = t("Import {bookmarks} bookmarks and {folders} folders into a new folder.").replace("{bookmarks}", String(result.bookmarks.length)).replace("{folders}", String(result.folders.length));
+    summary.setAttribute("aria-live", "polite");
+    const option = document.createElement("label");
+    option.className = "browser-bookmark-skip";
+    const skip = document.createElement("input");
+    skip.type = "checkbox";
+    option.append(skip, t("Skip duplicate URLs"));
     const duplicates = document.createElement("p");
     const skipped = document.createElement("p");
     skipped.textContent = t("Skipped {count} unsupported or invalid links.").replace("{count}", String(result.skipped));
@@ -54,12 +67,26 @@ export function createBookmarkTransfer({ invoke, getLibrary, save, isOpen, run, 
     title.addEventListener("input", () => title.setCustomValidity(""));
 
     let reviewedRevision;
+    let analysis;
+    let selected;
     function refresh() {
       const current = getLibrary();
-      if (current.revision === reviewedRevision) return;
-      duplicates.textContent = t("Duplicate links to keep: {count}.").replace("{count}", String(countDuplicates(result, current)));
-      reviewedRevision = current.revision;
+      if (!analysis || current.revision !== reviewedRevision) {
+        analysis = reviewDuplicates(result, current);
+        reviewedRevision = current.revision;
+      }
+      const { unique, withinFile, alreadySaved } = analysis;
+      selected = skip.checked ? unique : result.bookmarks;
+      summary.textContent = t("Import {bookmarks} bookmarks and {folders} folders into a new folder.")
+        .replace("{bookmarks}", String(selected.length)).replace("{folders}", String(result.folders.length));
+      duplicates.textContent = skip.checked
+        ? t("Skipping {count} links ({saved} already bookmarked, {file} repeated in this file).")
+          .replace("{count}", String(withinFile + alreadySaved))
+          .replace("{saved}", String(alreadySaved)).replace("{file}", String(withinFile))
+        : t("Duplicate links to keep: {count}.").replace("{count}", String(withinFile + alreadySaved));
+      confirm.disabled = !selected.length && !result.folders.length;
     }
+    skip.addEventListener("change", refresh);
 
     const review = { refresh };
     const confirm = button("Import bookmarks", async () => {
@@ -78,20 +105,19 @@ export function createBookmarkTransfer({ invoke, getLibrary, save, isOpen, run, 
       const root = crypto.randomUUID();
       const importFolder = { id: root, title: title.value.trim(), parentId: null, position: nextBookmarkPosition(current, null) };
       const folders = [...current.folders, importFolder, ...result.folders.map(folder => ({ ...folder, parentId: folder.parentId ?? root }))];
-      const bookmarks = [...current.bookmarks, ...result.bookmarks.map(bookmark => ({ ...bookmark, folderId: bookmark.folderId ?? root }))];
+      const bookmarks = [...current.bookmarks, ...selected.map(bookmark => ({ ...bookmark, folderId: bookmark.folderId ?? root }))];
       await save(folders, bookmarks);
       if (!isOpen()) return;
       clear();
       report(t("Bookmarks imported. Existing bookmarks were kept."));
     });
-    confirm.disabled = !result.bookmarks.length && !result.folders.length;
     const actions = document.createElement("div");
     actions.className = "ui-toolbar";
     actions.append(confirm, button("Cancel import", clear));
 
     refresh();
     pending = review;
-    preview.replaceChildren(summary, duplicates, skipped, label, actions);
+    preview.replaceChildren(summary, option, duplicates, skipped, label, actions);
     preview.hidden = false;
   }
 
