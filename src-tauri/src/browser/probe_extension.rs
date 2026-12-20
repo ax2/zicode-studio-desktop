@@ -153,13 +153,17 @@ fn check_page(app: &AppHandle, origin: &str, path: &str, expected: &str) -> Resu
     for key in ["tauri", "internal", "token"] {
         require(page[key] == "undefined", "Page bridge exposed")?;
     }
+    require(
+        evaluate(app, A, "typeof window.__zicodeHostFetch")? == "undefined",
+        "Studio Host adapter exposed to page",
+    )?;
     for _ in 0..30 {
         let value = evaluate(
             app,
             A,
             "document.documentElement.dataset.extensionProof || ''",
         )?;
-        if value != "" {
+        if value != "" && (expected.is_empty() || value != "pending") {
             return require(value == expected, "Unexpected content script proof");
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -224,20 +228,37 @@ pub fn verify(app: &AppHandle, root: &Path, origin: &str, phase: &str) -> Result
     let fixture = dir.join("fixture");
     let profile = dir.join("profile");
     let manifest = json!({"manifest_version":3,"name":"Studio native probe","version":"1.0","permissions":["storage"],
+        "background":{"service_worker":"worker.js"},
         "content_scripts":[{"matches":["http://127.0.0.1/a*"],"js":["sample.js"],"run_at":"document_end"}]});
+    // Both isolated worlds must be free of Studio capabilities. Send only a
+    // fixed proof, never page data, through the extension's internal channel.
+    let isolated = r#"["__TAURI__","__TAURI_INTERNALS__","__zicodeDesktopToken","__zicodeHostFetch"]
+        .every(key => typeof globalThis[key] === "undefined") && !globalThis.chrome?.webview"#;
+    let worker = format!(
+        r#"chrome.runtime.onMessage.addListener((message, sender, reply) => {{
+        if (message !== "check" || sender.id !== chrome.runtime.id ||
+            !sender.url || new URL(sender.url).origin !== {} || !({isolated})) return false;
+        chrome.storage.local.get("marker").then(({{marker}}) => reply(marker), () => reply("failed"));
+        return true;
+    }});"#,
+        json!(origin)
+    );
     let script = format!(
         r#"if(location.origin==={}) (async()=>{{
         const d=document.documentElement.dataset;
-        if([globalThis.__TAURI__,globalThis.__TAURI_INTERNALS__,globalThis.__zicodeDesktopToken,globalThis.chrome?.webview].some(v=>v!==undefined)){{d.extensionProof="bridge";return;}}
+        d.extensionProof="pending";
+        if(!({isolated})){{d.extensionProof="bridge";return;}}
         const {{marker}}=await chrome.storage.local.get("marker");
         await chrome.storage.local.set({{marker:"saved"}});
-        d.extensionProof=marker || "fresh";
+        const proof=await chrome.runtime.sendMessage("check");
+        d.extensionProof=proof==="saved" ? (marker || "fresh") : "worker-failed";
     }})().catch(()=>document.documentElement.dataset.extensionProof="failed");"#,
         json!(origin)
     );
     let files = [
         ("manifest.json", manifest.to_string()),
         ("sample.js", script),
+        ("worker.js", worker),
     ];
     if phase != "extension" {
         for path in [&dir, &fixture, &profile] {
@@ -299,7 +320,7 @@ pub fn verify(app: &AppHandle, root: &Path, origin: &str, phase: &str) -> Result
         check_page(app, origin, "a", "")?;
 
         return Ok(
-            json!({"status":"passed","phase":phase,"browserPid":pid,"id":id,"disabledAfterRestart":true,"removed":true,"storage":"saved"}),
+            json!({"status":"passed","phase":phase,"browserPid":pid,"id":id,"disabledAfterRestart":true,"removed":true,"storage":"saved","workerReply":true}),
         );
     }
     std::fs::create_dir(&dir)
@@ -329,6 +350,6 @@ pub fn verify(app: &AppHandle, root: &Path, origin: &str, phase: &str) -> Result
     check_page(app, origin, "a", "")?;
     let pid = browser_pid(app)?;
     Ok(
-        json!({"status":"passed","phase":phase,"browserPid":pid,"id":id,"nativeBridgesDisabled":true,"peerIsolated":true,"matched":true,"disabled":true,"nonMatching":true}),
+        json!({"status":"passed","phase":phase,"browserPid":pid,"id":id,"nativeBridgesDisabled":true,"workerReply":true,"peerIsolated":true,"matched":true,"disabled":true,"nonMatching":true}),
     )
 }

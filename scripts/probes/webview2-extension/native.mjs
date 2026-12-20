@@ -53,6 +53,7 @@ async function run(phase) {
 try {
   const first = await run("extension");
   if (
+    first.workerReply !== true ||
     first.nativeBridgesDisabled !== true ||
     first.peerIsolated !== true ||
     first.disabled !== true ||
@@ -63,6 +64,7 @@ try {
   await Bun.sleep(1500);
   const resumed = await run("extension-resume");
   if (
+    resumed.workerReply !== true ||
     resumed.disabledAfterRestart !== true ||
     resumed.removed !== true ||
     resumed.storage !== "saved"
