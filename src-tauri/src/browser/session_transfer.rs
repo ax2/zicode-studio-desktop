@@ -168,6 +168,20 @@ fn dispatch(
 ) -> Result<Value, String> {
     let mut store = Store::open(root)?;
     let state = store.state(&owner)?;
+    // Native file dialogs can outlive the session that opened them. Never hold
+    // a database transaction while waiting for the user to pick a file.
+    let choose_current = |mode| {
+        let Some(file) = choose(mode)? else {
+            return Ok(None);
+        };
+        let current = store.state(&owner)?;
+        if current.profile_id != state.profile_id
+            || current.session.revision != state.session.revision
+        {
+            return Err(STALE.to_owned());
+        }
+        Ok(Some(file))
+    };
     match request {
         Request::Export {
             ids,
@@ -209,14 +223,14 @@ fn dispatch(
             if bytes.len() > MAX_BYTES {
                 return Err("Session file is too large".into());
             }
-            let Some(file) = choose(FileMode::Save)? else {
+            let Some(file) = choose_current(FileMode::Save)? else {
                 return Ok(Value::Null);
             };
             save_new(&file, &bytes)?;
             Ok(json!({"saved":count,"skipped":ids.len()-count}))
         }
         Request::Preview => {
-            let Some(file) = choose(FileMode::Open)? else {
+            let Some(file) = choose_current(FileMode::Open)? else {
                 return Ok(Value::Null);
             };
             let raw = super::profile_backup_files::read_file_limited(&file, MAX_BYTES)?;
