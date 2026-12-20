@@ -1,5 +1,15 @@
 # ZiCode Studio Desktop
 
+## Issue planning
+
+Create standalone issues without parent or sub-issue links. Assign a numbered
+milestone and a primary module in Project #4 when creating each issue. Use
+GitHub dependencies for blockers. Each planned release focuses on one module
+and contains at least ten independent deliverables. Return work already
+shipped to its verified historical milestone. Run
+`bun scripts/project-status.mjs --check-milestones --check-planning-fields --check-release-capacity`
+after planning changes.
+
 ## Product
 
 **ZiCode Studio Desktop** is a local-first, cross-platform personal developer

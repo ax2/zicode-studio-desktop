@@ -2,16 +2,25 @@ import { deliveryExclusion, ISSUE_MINIMUM, publishedCompletionIssues } from "./r
 
 export function summarizePlanningFields(issues, items, repository) {
   const required = ["Status", "优先级", "模块", "阶段", "负责会话"];
-  const missingFields = [];
+  const missingFields = [], missingModules = [];
+  const tracked = new Set();
   for (const item of items) {
-    if (item.__typename !== "Issue" || item.archived || item.state !== "OPEN" ||
+    if (item.__typename !== "Issue" ||
         item.repository?.nameWithOwner?.toLowerCase() !== repository.toLowerCase()) continue;
-    const fields = required.filter(name => !item.fields[name]?.trim());
+    tracked.add(item.number);
+    if (!item.fields?.["模块"]?.trim()) missingModules.push(item.number);
+    if (item.archived || item.state !== "OPEN") continue;
+    const fields = required.filter(name => !item.fields?.[name]?.trim());
     if (fields.length) missingFields.push({ number: item.number, url: item.url, fields });
+  }
+  for (const issue of issues) {
+    if (tracked.has(issue.number)) continue;
+    if (issue.state === "closed" && issue.labels.some(({name}) => /^module:\S/.test(name))) continue;
+    missingModules.push(issue.number);
   }
   const issuesWithoutType = issues.filter(issue => !issue.labels.some(({name}) => /^type:.+/.test(name)))
     .map(({number, html_url: url}) => ({number, url}));
-  return { missingFields, issuesWithoutType };
+  return { missingFields, missingModules, issuesWithoutType };
 }
 
 export function summarizeOpenMilestones(milestones, issues) {
@@ -41,9 +50,9 @@ export function summarizeReleaseCapacity(milestones, issues, releases, reserve, 
   const names = new Set([...reserve.planned, ...reserve.missingViews].map(item => item.title));
   const transition = publicationTransition(milestones, releases);
   const alreadyPublished = publishedCompletionIssues(releases, repository);
-  const statuses = new Map(projectItems.filter(item => item.__typename === "Issue" && !item.archived &&
+  const fields = new Map(projectItems.filter(item => item.__typename === "Issue" && !item.archived &&
     item.repository?.nameWithOwner?.toLowerCase() === repository.toLowerCase())
-    .map(item => [item.number, item.fields?.Status?.trim() || "待补状态"]));
+    .map(item => [item.number, item.fields]));
   const rows = new Map(milestones.filter(milestone => names.has(milestone.title)).map(milestone => [
     milestone.title, {
       title: milestone.title,
@@ -64,7 +73,7 @@ export function summarizeReleaseCapacity(milestones, issues, releases, reserve, 
     seen.add(issue.number);
     const exclusion = deliveryExclusion(issue, alreadyPublished);
     const reason = issue.state_reason?.toLowerCase();
-    const status = statuses.get(issue.number) ?? "未纳入项目";
+    const status = fields.get(issue.number)?.Status?.trim() || "未纳入项目";
     if (exclusion) row.excluded[exclusion].push(issue.number);
     else if (issue.state === "open") {
       row.open.push(issue.number);
@@ -76,8 +85,18 @@ export function summarizeReleaseCapacity(milestones, issues, releases, reserve, 
   }
   const versions = [...rows.values()].map(row => {
     const issueCount = row.open.length + row.closedCompleted.length;
+    const primaryModule = row.theme?.split("｜", 1)[0].trim() || null;
+    const counts = new Map();
+    for (const number of [...row.open, ...row.closedCompleted]) {
+      const module = fields.get(number)?.["模块"]?.trim() || "未指定";
+      counts.set(module, (counts.get(module) ?? 0) + 1);
+    }
+    const primaryCount = counts.get(primaryModule) ?? 0;
+    const focused = primaryCount > 0 && !counts.has("未指定") &&
+      [...counts].every(([name, count]) => name === primaryModule || count < primaryCount);
     return {
       ...row,
+      primaryModule, moduleCounts: Object.fromEntries(counts), focused,
       statuses: Object.fromEntries(row.statuses),
       issueCount,
       shortfall: Math.max(0, ISSUE_MINIMUM - issueCount),
@@ -87,6 +106,7 @@ export function summarizeReleaseCapacity(milestones, issues, releases, reserve, 
     minimumIssues: ISSUE_MINIMUM,
     reserve,
     transition: transition ? { title: transition.title, url: transition.html_url, reason: "already-in-formal-publication" } : null,
+    unfocused: versions.filter(version => !version.focused).map(version => version.title),
     missingThemes: versions.filter(version => !version.theme).map(version => version.title),
     versionsBelowMinimum: versions.filter(version => version.shortfall).map(
       ({ title, issueCount, shortfall }) => ({ title, issueCount, shortfall })),

@@ -31,8 +31,8 @@ it("uses stable cursor pagination for repository issues, including closed issue 
   expect(issues[0]).toMatchObject({ node_id: "2", state: "closed", milestone: null, labels: [] });
   expect(parents.get("2")).toEqual(parent(1));
   expect(parents.get("1")).toBeNull();
-  const result = summarizeHierarchy(issues, parents, repository, /^v\d+\.\d+\.\d+$/);
-  expect(result).toMatchObject({ total: 2, withParent: 1, rootsWithoutEpic: [], unavailable: [] });
+  const result = summarizeHierarchy(issues, parents);
+  expect(result).toMatchObject({ total: 2, withParent: 1, parentLinks: [{ number: 2, parent: 1, repository }], unavailable: [] });
 });
 
 it("reads additional label pages when the initial issue payload does not contain the last labels", async () => {

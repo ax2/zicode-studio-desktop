@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read only. Never re-add removed items or overwrite user planning changes.
 import { readGitHubJson as gh, readRepositoryIssues, readRepositoryReleases } from "./project-api.mjs";
-import { indexCompletedChildren, openIssuesInPublishedMilestones, summarizeHierarchy, summarizeVersionReserve } from "./project-hierarchy.mjs";
+import { openIssuesInPublishedMilestones, summarizeHierarchy, summarizeVersionReserve } from "./project-hierarchy.mjs";
 
 import { publicationTransition, summarizeOpenMilestones, summarizePlanningFields, summarizeReleaseCapacity } from "./project-planning.mjs";
 
@@ -60,19 +60,12 @@ async function allPages(endpoint) {
 
 const repo = "ax2/zicode-studio-desktop";
 const checkCapacity = process.argv.includes("--check-release-capacity");
-const completedIndexes = `query CompletedChildIndexes {
-  repository(owner: "ax2", name: "zicode-studio-desktop") {
-    windows: issue(number: 138) { number body }
-    defects: issue(number: 140) { number body }
-  }
-}`;
 try {
-  const [{ project, items }, { issues: repositoryIssues, parents }, releases, repositoryMilestones, archives] = await Promise.all([
+  const [{ project, items }, { issues: repositoryIssues, parents }, releases, repositoryMilestones] = await Promise.all([
     readProjectItems(),
     readRepositoryIssues(graphql, repo),
     readRepositoryReleases(graphql, repo, { includeNotes: checkCapacity }),
     allPages(`repos/${repo}/milestones?state=all`),
-    graphql(completedIndexes, {}),
   ]);
   const openPublishedMilestoneIssues = openIssuesInPublishedMilestones(repositoryIssues, releases);
   const milestones = summarizeOpenMilestones(repositoryMilestones, repositoryIssues);
@@ -83,8 +76,7 @@ try {
     .filter(issue => !issue.milestone)
     .map(issueSummary);
   const versionMilestone = /^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/;
-  const roadmaps = [archives.repository?.windows, archives.repository?.defects].filter(Boolean);
-  const hierarchy = summarizeHierarchy(repositoryIssues, parents, repo, versionMilestone, indexCompletedChildren(roadmaps));
+  const hierarchy = summarizeHierarchy(repositoryIssues, parents);
   const issuesWithoutVersionMilestone = repositoryIssues
     .filter(issue => !versionMilestone.test(issue.milestone?.title ?? ""))
     .map(issue => ({ ...issueSummary(issue), milestone: issue.milestone?.title ?? null }));
@@ -107,7 +99,7 @@ try {
     .filter(m => activeVersionTitles.has(m.title))
     .map(milestoneSummary);
   const planningFields = summarizePlanningFields(repositoryIssues, items, repo);
-  const known = new Set(items.map(i => i.url));
+  const known = new Set(items.filter(i => !i.archived).map(i => i.url));
   const untracked = repositoryIssues
     .filter(issue => issue.state === "open" && !known.has(issue.html_url))
     .map(issueSummary);
@@ -115,13 +107,18 @@ try {
     instruction: "Read selected issue body, all comments and dependencies before work. Untracked items are for review only; do not automatically re-add removed work." }, null, 2));
 
   if (releaseCapacity && (releaseReserve.shortfall || releaseReserve.missingViews.length ||
-      releaseCapacity.missingThemes.length || releaseCapacity.versionsBelowMinimum.length)) {
+      releaseCapacity.versions.some(version => version.excluded.shipped.length) ||
+      releaseCapacity.missingThemes.length || releaseCapacity.unfocused.length || releaseCapacity.versionsBelowMinimum.length)) {
     process.exitCode = 1;
   }
   if (process.argv.includes("--check-planning-fields") && (planningFields.missingFields.length || planningFields.issuesWithoutType.length)) {
     process.exitCode = 1;
   }
-  if (process.argv.includes("--check-milestones") &&
+  const checkMilestones = process.argv.includes("--check-milestones");
+  if ((checkMilestones || checkCapacity || process.argv.includes("--check-planning-fields")) &&
+      (hierarchy.withParent || hierarchy.unavailable.length || untracked.length ||
+        planningFields.missingModules.length)) process.exitCode = 1;
+  if (checkMilestones &&
     (issuesWithoutVersionMilestone.length ||
       activeReleaseMilestonesWithoutView.length ||
       openPublishedMilestoneIssues.length)) {
