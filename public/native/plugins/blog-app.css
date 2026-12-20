@@ -261,6 +261,20 @@
   overflow-wrap: anywhere;
 }
 
+.blog-tag-alias {
+  margin-block: var(--space-2);
+}
+
+.blog-tag-alias p {
+  margin-block: var(--space-2);
+}
+
+.blog-tag-alias select {
+  min-block-size: var(--control-height-md);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
 .blog-incoming summary {
   cursor: pointer;
 }
@@ -417,6 +431,7 @@
     max-height: 30vh;
     flex-shrink: 0;
   }
+  .blog-layout aside:has(.blog-tag-alias[open]),
   .blog-layout:not(:has(.blog-editor)) aside:has(.blog-publication-history details[open], .blog-sync[open] .blog-release-review) {
     max-height: none;
     overflow: visible;
