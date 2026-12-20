@@ -76,6 +76,30 @@
   margin: 0 0 0.45rem;
 }
 
+.blog-permalinks {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  margin-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.blog-permalinks ul {
+  margin: 0;
+  inline-size: 100%;
+  box-sizing: border-box;
+}
+
+.blog-permalinks code {
+  display: block;
+  margin-block: var(--space-1);
+  white-space: normal;
+}
+
+.blog-permalinks small {
+  color: var(--text-secondary);
+}
+
 .blog-local-publish ul,
 .blog-publication-history > ol {
   max-block-size: calc(var(--control-height-md) * 6);

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { Framework } from "./article";
 import type { Invoke } from "./index";
+import { PermalinkCheck } from "./PermalinkCheck";
 import { messageForError } from "./messages";
 
 type Review = {
@@ -131,6 +132,9 @@ export function LocalSiteBuild({
 
   return (
     <section className="blog-local-publish" aria-label={t("Build site locally")}>
+      {!dirty && !review && !active && (
+        <PermalinkCheck key={site} site={site} framework={framework} invoke={invoke} disabled={disabled} />
+      )}
       {!review && !active && (
         <>
           <button

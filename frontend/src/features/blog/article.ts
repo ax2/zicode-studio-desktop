@@ -34,6 +34,10 @@ function split(text: string) {
   return { parts, doc, meta: doc.toJS({ maxAliasCount: 50 }) };
 }
 
+export function articleMetadata(text: string): Record<string, unknown> {
+  return split(text).meta;
+}
+
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value];
   return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
