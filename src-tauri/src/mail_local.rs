@@ -12,6 +12,7 @@ mod account_tests;
 mod preferences;
 mod pane_preferences;
 mod remote_images;
+mod search_views;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -60,6 +61,8 @@ pub(crate) enum Request {
     },
     PickAttachment { account: String, id: String, revision: i64 },
     RemoveAttachment { account: String, id: String, revision: i64, attachment: String },
+    SearchViews { account: String, action: search_views::Action },
+    FilteredSearch { account: String, filters: search_views::Filters, query: String, offset: u32 },
     Search { account: Option<String>, label: Option<String>, query: String, offset: u32 },
     Add {
         provider: String,
@@ -206,6 +209,13 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
             tx.commit().map_err(|_| "mail_storage")?;
             Ok(json!({"changed":true,"revision":revision+1}))
         }
+        Request::SearchViews { account, action } => search_views::operate(&mut db, scope, &account, action),
+        Request::FilteredSearch { account, filters, query, offset } => {
+            accounts::require_account(&db, scope, &account)?;
+            filters.validate()?;
+            let label = (!filters.folder.is_empty()).then_some(filters.folder.as_str());
+            filtered_search(&mut db, scope, Some(&account), label, &query, offset, Some(&filters))
+        }
         Request::Search { account, label, query, offset } => search_cache(&mut db, scope, account.as_deref(), label.as_deref(), &query, offset),
         Request::Accounts => remote_images::annotate_accounts(&db, scope),
         Request::UpdateAccount { account, display_name } => accounts::update(&db, scope, &account, &display_name),
@@ -298,11 +308,18 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
 }
 
 fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: Option<&str>, query: &str, offset: u32) -> Result<Value, String> {
+    filtered_search(db, scope, account, label, query, offset, None)
+}
+
+fn filtered_search(
+    db: &mut Connection, scope: &str, account: Option<&str>, label: Option<&str>,
+    query: &str, offset: u32, filters: Option<&search_views::Filters>,
+) -> Result<Value, String> {
     fn fold_case(text: &str) -> String {
         unicase::UniCase::new(text).to_folded_case()
     }
     let query = query.trim();
-    if label.is_some() && account.is_none() || query.is_empty() || query.len() > 512 {
+    if (label.is_some() || filters.is_some()) && account.is_none() || (query.is_empty() && filters.is_none()) || query.len() > 512 {
         return Err("mail_invalid".into());
     }
     let mut sources = Vec::new();
@@ -346,6 +363,9 @@ fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: 
     )
     .map_err(|_| "mail_storage")?;
     let query = fold_case(query);
+    let sender = filters.map(|f| fold_case(f.sender.trim())).unwrap_or_default();
+    let start = filters.map_or("", |f| f.start.as_str());
+    let end = filters.map_or("", |f| f.end.as_str());
     // Resolve attachment metadata only for the returned page, against the same
     // database snapshot as the matching mail rows and current IMAP epochs.
     let result_queries = sources.iter().map(|(sql, _)| *sql).collect::<Vec<_>>();
@@ -360,7 +380,7 @@ fn search_cache(db: &mut Connection, scope: &str, account: Option<&str>, label: 
         attachment_lookups.join(" "),
     );
     let mut statement = db.prepare(&sql).map_err(|_| "mail_storage")?;
-    let mut items = statement.query_map(params![scope, account, query, offset, label], |r| {
+    let mut items = statement.query_map(params![scope, account, query, offset, label, sender, start, end], |r| {
         let mut item = json!({
             "account": r.get::<_, String>(0)?, "address": r.get::<_, String>(1)?,
             "provider": r.get::<_, String>(2)?, "id": r.get::<_, String>(3)?,

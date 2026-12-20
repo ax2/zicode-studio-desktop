@@ -1,7 +1,7 @@
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value};
 
-fn require_account(db: &Connection, scope: &str, account: &str) -> Result<(), String> {
+pub(super) fn require_account(db: &Connection, scope: &str, account: &str) -> Result<(), String> {
     let exists = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM accounts WHERE scope=? AND id=?)",

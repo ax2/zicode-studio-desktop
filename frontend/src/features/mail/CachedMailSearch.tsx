@@ -1,3 +1,4 @@
+import { emptyFilters, MailSearchViews, type SearchFilters } from "./MailSearchViews";
 import { MailReadStatus } from "./MailMessageHeader";
 import { SearchReadAction } from "./SearchReadAction";
 import { useAutoRead } from "./mail-auto-read";
@@ -78,6 +79,11 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   automaticRead.current = { enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess };
   const [scope, setScope] = useState(current);
   const [folder, setFolder] = useState("");
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState(emptyFilters);
+  const filtered = Boolean(filters.sender.trim() || filters.start || filters.end);
+  const canSearch = Boolean(query.trim() || (scope && (folder || filtered))) &&
+    !(filters.start && filters.end && filters.start > filters.end);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [directoryFailed, setDirectoryFailed] = useState(false);
   const [directoryLoading, setDirectoryLoading] = useState(false);
@@ -85,7 +91,6 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const provider = accounts.find(account => account.id === scope)?.provider;
   const directoryInvoke = provider === "gmail" ? gmail : provider === "alibaba" ? alibaba : undefined;
   const directoryKind = provider === "gmail" ? "cachedLabels" : "cachedFolders";
-  const [query, setQuery] = useState("");
   const [page, setPage] = useState<Page | null>(null);
   const receipts = useRef<{ selected: Hit; unread: boolean }[] | null>(null);
   useLayoutEffect(() => {
@@ -257,6 +262,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const changeScope = useCallback((next: string) => {
     ++directoryGeneration.current;
     clear();
+    setFilters(emptyFilters);
     setFolder("");
     setFolders([]);
     setDirectoryFailed(false);
@@ -271,10 +277,13 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   useEffect(() => {
     if (folder && folder !== "INBOX" && !folders.some(item => item.id === folder)) {
       setFolder("");
+      setFilters(emptyFilters);
       clear();
     }
   }, [folder, folders, clear]);
-  const search = useCallback(async (start: number, background = false, button?: HTMLButtonElement) => {
+  const search = useCallback(async (start: number, background = false, button?: HTMLButtonElement, view?: SearchFilters) => {
+    const criteria = view ?? (filtered || (!query.trim() && folder) ? { ...filters, folder } : null);
+    if (criteria && !scope) return;
     requestedOffset.current = start;
     const version = ++searchGeneration.current;
     refreshRetryInFlight.current = background && Boolean(button);
@@ -290,6 +299,10 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       // A new request (including a fallback to page one) reads a fresh snapshot.
       const readPage = (position: number) => {
         receipts.current = [];
+        if (criteria) {
+          return invoke<Page>({ kind: "filteredSearch", account: scope, filters: criteria,
+            query: view ? "" : query.trim(), offset: position });
+        }
         return invoke<Page>({
           kind: "search", account: scope || null, ...(folder ? { label: folder } : {}),
           query: query.trim(), offset: position,
@@ -335,7 +348,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         setBusy(false);
       }
     }
-  }, [invoke, scope, query, folder, closeReading]);
+  }, [invoke, scope, query, folder, filtered, filters, closeReading]);
   useEffect(() => {
     const resumed = active && !wasActive.current;
     wasActive.current = active;
@@ -487,7 +500,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const results = <>
     <form className={splitPanes ? "mail-search-form" : undefined} onSubmit={event => {
       event.preventDefault();
-      if (!searchBlocked && query.trim()) void search(0);
+      if (!searchBlocked && canSearch) void search(0);
     }}>
       <div className="mail-search-query">
         <label>{t("Search cached mail")}
@@ -495,9 +508,9 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
             onChange={event => { clear(); setQuery(event.target.value); }} />
         </label>
         <button className={splitPanes ? "ui-button ui-button--primary" : "ui-button"} type="submit"
-          disabled={!query.trim()} aria-disabled={searchBlocked || undefined}>{t("Search")}</button>
-        {splitPanes && <button className="ui-button ui-button--ghost" type="button" disabled={!query}
-          onClick={() => { clear(); setQuery(""); queryInput.current?.focus(); }}>{t("Clear search")}</button>}
+          disabled={!canSearch} aria-disabled={searchBlocked || undefined}>{t("Search")}</button>
+        {splitPanes && <button className="ui-button ui-button--ghost" type="button" disabled={!query && !filtered && !page}
+          onClick={() => { clear(); setQuery(""); setFilters(emptyFilters); queryInput.current?.focus(); }}>{t("Clear search")}</button>}
       </div>
       <div className="mail-search-filters">
       <label>{t("Search scope")}<select className="ui-select" value={scope} onChange={e => changeScope(e.target.value)}>
@@ -513,6 +526,16 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         </select>
       </label>}
       </div>
+      {scope && provider && <MailSearchViews key={scope} account={scope} invoke={invoke}
+        filters={{ ...filters, folder }} folders={folders} blocked={searchBlocked}
+        onEdit={next => { clear(); setFilters(next); }}
+        onApply={view => {
+          clear();
+          setQuery("");
+          setFilters({ sender: view.sender, start: view.start, end: view.end });
+          setFolder(view.folder);
+          void search(0, false, undefined, view);
+        }} />}
       {directoryFailed && <>
         <p role="status">{t("Could not read saved labels or folders.")}</p>
         <button className="ui-button" type="button" disabled={directoryLoading} onClick={() => void readDirectory()}>

@@ -16,10 +16,14 @@ FROM (
                WHEN 'true' THEN 1 WHEN 'false' THEN 0 END END AS body_read_state,
            CASE WHEN c.kind='page' THEN CASE json_type(hit.value,'$.unread')
                WHEN 'true' THEN 1 WHEN 'false' THEN 0 END END AS page_state,
-           (instr(mail_fold_case(json_extract(hit.value,'$.subject')),?3)>0
+           ((?6='' OR instr(mail_fold_case(json_extract(hit.value,'$.from')),?6)>0)
+             AND ((?7='' AND ?8='') OR date(coalesce(json_extract(hit.value,'$.sentAtMs'),
+                  nullif(json_extract(hit.value,'$.internalDate'),0))/1000, 'unixepoch','localtime')
+                  BETWEEN ?7 AND coalesce(nullif(?8,''),'9999-12-31'))
+             AND (?3='' OR instr(mail_fold_case(json_extract(hit.value,'$.subject')),?3)>0
              OR instr(mail_fold_case(json_extract(hit.value,'$.from')),?3)>0
              OR instr(mail_fold_case(json_extract(hit.value,'$.snippet')),?3)>0
-             OR instr(mail_fold_case(json_extract(hit.value,'$.plainText')),?3)>0) AS matches
+             OR instr(mail_fold_case(json_extract(hit.value,'$.plainText')),?3)>0)) AS matches
     FROM accounts a JOIN gmail_cache c ON c.workspace=a.scope AND c.account=a.id
     JOIN json_each(CASE c.kind WHEN 'page' THEN json_extract(c.value,'$.items')
                            WHEN 'body' THEN json_array(json(c.value)) ELSE '[]' END) hit
