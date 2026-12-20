@@ -43,6 +43,14 @@ impl Store {
              AFTER DELETE ON browser_sync_bookmark_scopes BEGIN
                 DELETE FROM browser_sync_history WHERE profile = OLD.profile;
              END;
+             CREATE TABLE IF NOT EXISTS browser_sync_received_folders (
+                profile TEXT NOT NULL, entry TEXT NOT NULL, parent TEXT,
+                PRIMARY KEY(profile, entry)
+             );
+             CREATE TRIGGER IF NOT EXISTS browser_sync_forget_folders
+             AFTER DELETE ON browser_sync_bookmark_scopes BEGIN
+                DELETE FROM browser_sync_received_folders WHERE profile = OLD.profile;
+             END;
              CREATE TABLE IF NOT EXISTS browser_sync_received_links (
                 profile TEXT NOT NULL, entry TEXT NOT NULL, parent TEXT,
                 title_digest BLOB NOT NULL, url_digest BLOB NOT NULL,
@@ -195,7 +203,7 @@ impl Store {
                     if sequence <= pair.received {
                         return Err(STALE.into());
                     }
-                    self.remember_received_links(&profile, &tree)?;
+                    self.remember_received_links(&profile, &tree, &current)?;
                 }
                 let selected = keep_version.then(|| {
                     tree.bookmarks

@@ -385,3 +385,71 @@ fn bookmark_history_is_opt_in_bounded_and_restores_without_replaying_the_peer() 
     b.approve(&revoke, true).unwrap();
     assert!(b.store.bookmark_history(b.profile).unwrap().is_empty());
 }
+
+#[test]
+fn folder_rename_needs_a_known_pair_explicit_choice_and_unchanged_parent() {
+    let (mut a, mut b) = (Device::new(), Device::new());
+    let [id, child, parent] = std::array::from_fn(|_| Uuid::new_v4());
+    save(&mut a, vec![folder(id, "空文件夹", None, 0)], vec![]);
+    pair(&mut a, &mut b);
+    let first = review(&mut b, &send_bookmarks(&mut a, &[id]));
+    approve_bookmarks(&mut b, &first, &[id], true).unwrap();
+    let local = save(&mut b, vec![folder(id, "本机", None, 0)], vec![]);
+    let incoming = folder(id, "另一台设备", None, 0);
+    save(
+        &mut a,
+        vec![incoming.clone(), folder(child, "未批准", Some(id), 1)],
+        vec![],
+    );
+    let transfer = send_bookmarks(&mut a, &[child]);
+    let pending = review(&mut b, &transfer);
+    assert_eq!(
+        pending["preview"]["linkChanges"][id.to_string()]["kind"],
+        "folderTitle"
+    );
+    assert_eq!(
+        pending["preview"]["selectionExclusions"][0]["reason"],
+        "incompatibleFolder"
+    );
+    assert!(confirm(&mut b, &pending, id).is_err());
+    let choose = |b: &mut Device, transfer: &Value, ids: Vec<Uuid>, choice: &str| {
+        let p = review(b, transfer);
+        b.request(
+            json!({"kind":"approve","reviewId":p["reviewId"],"fingerprint":p["peerFingerprint"],
+                "confirmed":true,"bookmarkIds":ids,"reviewedChanges":[id],
+                "conflictChoices":{(id.to_string()):{"title":choice}}
+            }),
+        )
+    };
+    assert!(choose(&mut b, &transfer, vec![id, child], "incoming").is_err());
+    assert_eq!(library(&mut b), local);
+    choose(&mut b, &transfer, vec![id], "local").unwrap();
+    assert_eq!(library(&mut b).folders, local.folders);
+    let again = send_bookmarks(&mut a, &[id]);
+    choose(&mut b, &again, vec![id], "incoming").unwrap();
+    b.open();
+    assert_eq!(library(&mut b).folders, vec![incoming]);
+    save(
+        &mut a,
+        vec![
+            folder(parent, "上级", None, 0),
+            folder(id, "移动后", Some(parent), 1),
+        ],
+        vec![],
+    );
+    let moved = review(&mut b, &send_bookmarks(&mut a, &[id]));
+    assert!(moved["preview"]["linkChanges"][id.to_string()].is_null());
+    let revoke = b.request(json!({"kind":"previewRevoke"})).unwrap();
+    b.approve(&revoke, true).unwrap();
+    assert_eq!(
+        b.store
+            .0
+            .query_row(
+                "SELECT count(*) FROM browser_sync_received_folders",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+}
