@@ -522,6 +522,7 @@ export default {
   "Local HTML preview": "本地 HTML 预览",
   "Drop documents here": "拖入文档",
   "Folders cannot be opened as documents.": "无法将文件夹作为文档打开。",
+  "Unreadable files: {count}.": "有 {count} 个文件无法读取。",
   "Could not open these documents": "无法打开这些文档",
   "Could not prepare desktop file data": "无法准备桌面文件数据",
   "This browser action is not available yet": "此浏览器操作暂未开放",
