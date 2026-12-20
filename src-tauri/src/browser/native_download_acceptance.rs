@@ -221,3 +221,179 @@ fn cancelling_active_transfer_removes_only_its_partial_file() {
     assert!(!target.try_exists().unwrap());
     assert_eq!(fs::read(sibling).unwrap(), b"keep");
 }
+
+#[test]
+#[ignore = "Windows WebView2 interrupted download, loopback text only"]
+fn interrupted_transfer_keeps_retry_separate() {
+    use axum::{
+        body::Body,
+        http::{HeaderMap, StatusCode},
+        response::IntoResponse,
+    };
+    use futures_util::{stream, StreamExt};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use wry::WebViewExtWindows;
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("original.txt");
+    let retry = root.path().join("retry.txt");
+    let healthy = Arc::new(AtomicBool::new(false));
+    let ranges = Arc::new(AtomicUsize::new(0));
+    let ready = healthy.clone();
+    let seen = ranges.clone();
+    let site = site_with_routes(
+        Router::new()
+            .route(
+                "/",
+                get(|| async { Html(r#"<a href="/file" download>Save</a>"#) }),
+            )
+            .route(
+                "/file",
+                get(move |headers: HeaderMap| async move {
+                    let response = [
+                        ("content-type", "application/octet-stream"),
+                        ("content-disposition", "attachment; filename=sample.txt"),
+                        ("content-length", "2097152"),
+                        ("accept-ranges", "bytes"),
+                        ("etag", "\"local-text-v1\""),
+                        ("cache-control", "no-store"),
+                    ];
+                    if ready.load(Ordering::SeqCst) {
+                        return (response, vec![b'x'; 2097152]).into_response();
+                    }
+                    if headers.contains_key("range") {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            [("content-disposition", "attachment; filename=sample.txt")],
+                            "unavailable",
+                        )
+                            .into_response();
+                    }
+                    let first = Ok::<_, std::io::Error>(vec![b'x'; 262144]);
+                    let interrupted = stream::once(async {
+                        tokio::time::sleep(Duration::from_millis(1200)).await;
+                        Err(std::io::Error::from(std::io::ErrorKind::ConnectionAborted))
+                    });
+                    (
+                        response,
+                        Body::from_stream(stream::iter([first]).chain(interrupted)),
+                    )
+                        .into_response()
+                }),
+            ),
+    );
+    let owner = HiddenOwner::new();
+    let (mut engine, tab) = open(&owner, &root.path().join("profile"), &site, |_| {});
+    let mut version = windows::core::PWSTR::null();
+    unsafe {
+        engine
+            .view(&tab)
+            .unwrap()
+            .environment()
+            .BrowserVersionString(&mut version)
+    }
+    .unwrap();
+    eprintln!("WebView2 {}", webview2_com::take_pwstr(version));
+    let click = || {
+        engine
+            .view(&tab)
+            .unwrap()
+            .evaluate_script("document.querySelector('a').click()")
+            .unwrap()
+    };
+    click();
+    let original = wait(|| engine.downloads.list().pop());
+    assert_eq!(original.state, "waiting");
+    engine.downloads.save(&original.id, &target).unwrap();
+    let extra = wait_for(Duration::from_secs(25), || {
+        engine
+            .downloads
+            .list()
+            .into_iter()
+            .find(|entry| entry.id != original.id)
+    });
+    assert!(
+        ranges.load(Ordering::SeqCst) > 0,
+        "No Range request observed"
+    );
+    assert_eq!(extra.tab, tab);
+    assert_eq!(extra.url, original.url);
+    assert_eq!(extra.state, "waiting");
+    assert!(extra.path.is_none() && extra.partial_path.is_none());
+    engine.downloads.cancel(&extra.id).unwrap();
+    assert!(engine.downloads.save(&extra.id, &retry).is_err());
+    let current = || {
+        engine
+            .downloads
+            .list()
+            .into_iter()
+            .find(|entry| entry.id == original.id)
+            .unwrap()
+    };
+    assert_eq!(current().received, 262144);
+    engine.downloads.cancel(&original.id).unwrap();
+    let cancel = Instant::now();
+    let after = wait(|| {
+        let entry = current();
+        (entry.state != "downloading" || cancel.elapsed() >= Duration::from_secs(6))
+            .then_some(entry)
+    });
+    eprintln!(
+        "after cancel={} stalled={} received={} error={:?}",
+        after.state, after.stalled, after.received, after.error
+    );
+    assert!(!target.exists() && !retry.exists());
+    if after.state == "downloading" {
+        assert!(after.stalled && after.error.is_some());
+    }
+    // Keep a second controller alive while the owner closes. Never infer an
+    // interrupted operation's terminal state from another download's URL.
+    let next = uuid::Uuid::new_v4().to_string();
+    engine
+        .create(&owner, &next, &site, BOUNDS, 1.0, false)
+        .unwrap();
+    wait(|| engine.export_ready(&next).then_some(()));
+    engine.activate(Some(&next), BOUNDS, false).unwrap();
+    engine.destroy(&tab).unwrap();
+    let closed = engine
+        .downloads
+        .list()
+        .into_iter()
+        .find(|r| r.id == original.id)
+        .unwrap();
+    assert!(matches!(
+        closed.state.as_str(),
+        "interrupted" | "cancelled" | "failed"
+    ));
+    assert!(!closed.can_resume);
+    eprintln!("after source close={}", closed.state);
+    healthy.store(true, Ordering::SeqCst);
+    engine
+        .view(&next)
+        .unwrap()
+        .evaluate_script("document.querySelector('a').click()")
+        .unwrap();
+    let request = wait(|| {
+        engine
+            .downloads
+            .list()
+            .into_iter()
+            .find(|entry| entry.state == "waiting")
+    });
+    assert_eq!(request.tab, next);
+    assert_ne!(request.id, original.id);
+    assert_ne!(request.id, extra.id);
+    assert!(request.path.is_none() && request.partial_path.is_none());
+    engine.downloads.save(&request.id, &retry).unwrap();
+    wait(|| {
+        engine
+            .downloads
+            .list()
+            .into_iter()
+            .find(|entry| entry.id == request.id && entry.state == "completed")
+    });
+    assert!(fs::read(&retry).unwrap() == vec![b'x'; 2097152]);
+    assert!(!target.exists());
+    eprintln!("fresh download verified");
+    close_profile(engine, &next);
+}
