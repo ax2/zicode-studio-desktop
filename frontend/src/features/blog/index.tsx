@@ -650,7 +650,7 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
                   onLocate={onLocate}
                 />
               )}
-              {preview && <BlogDraftPreview title={article.title} body={article.body} />}
+              {preview && <BlogDraftPreview title={article.title} body={article.body} onLocate={onLocate} />}
               {recovery && !dirty && !preview && (
                 <div className="blog-recovery">
                   <span>{t("A local recovery copy is available.")}</span>
