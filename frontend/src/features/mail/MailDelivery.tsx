@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from "react";
 import {t} from "../../shared/i18n";
+import { needsAttachmentReminder } from "./attachment-reminder";
 import {gmailError, type GmailGrantLoss} from "./GmailInbox";
 import {mailError} from "./AlibabaInbox";
 import type {Draft,Invoke} from "./index";
@@ -34,8 +35,9 @@ function DraftPreview({text}:{text:string}){
   </section>;
 }
 
-export function MailDelivery({invoke,id,address,draft,configured,provider="alibaba",onGmailGrantLost}:{
+export function MailDelivery({invoke,id,address,draft,configured,provider="alibaba",onReturnToEditor,onGmailGrantLost}:{
   provider?:Provider; invoke:Invoke; id:string; address:string; draft:Draft; configured:boolean;
+  onReturnToEditor?: () => void;
   onGmailGrantLost?:(loss:GmailGrantLoss)=>void;
 }){
   const [outcome, setOutcome] = useState<Outcome>(null);
@@ -120,6 +122,7 @@ export function MailDelivery({invoke,id,address,draft,configured,provider="aliba
     }
   }
 
+  const reminder = review && needsAttachmentReminder(draft);
   const checking = check === "pending" || check === "retrying";
   const showRetry = outcome === "unknown" || check === "failed" || check === "retrying";
   const errorText = error?.grantLoss && configured && onGmailGrantLost
@@ -131,14 +134,23 @@ export function MailDelivery({invoke,id,address,draft,configured,provider="aliba
         setError(null);setReview(true);
       }}>{t("Review before sending")}</button>}
     {review&&!deliveryLocked&&<section className="mail-send-review" id={reviewId} aria-label={t("Confirm sending email")}>
-      <h3 ref={reviewHeading} tabIndex={-1}>{t("Send this saved draft now?")}</h3><dl>
+      <h3 ref={reviewHeading} tabIndex={-1}>{t("Send this saved draft now?")}</h3>
+      {reminder && <div className="mail-attachment-reminder">
+        <strong role="alert">{t("This draft mentions an attachment, but no files are attached.")}</strong>
+        <button className="ui-button ui-button--secondary" type="button" onClick={() => {
+          setReview(false);
+          if (onReturnToEditor) onReturnToEditor();
+          else reviewButton.current?.focus();
+        }}>{t("Return to editing")}</button>
+      </div>}
+      <dl>
         <dt>{t("Mail account")}</dt><dd translate="no">{address}</dd><dt>{t("Recipient")}</dt><dd translate="no">{draft.recipient}</dd>
         <dt>{t("Mail subject")}</dt><dd translate="no">{draft.subject||t("No subject")}</dd></dl>
       <DraftPreview text={draft.body}/>
       {Boolean(draft.attachments?.length)&&<ul aria-label={t("Attachments")}>
         {draft.attachments?.map(file=><li key={file.id} translate="no">{file.name} ({file.size} B)</li>)}
       </ul>}
-      <button className="ui-button" type="button" disabled={!configured || check !== "ready" || busy} onClick={()=>void submit()}>{t("Confirm and send email")}</button>
+      <button className="ui-button" type="button" disabled={!configured || check !== "ready" || busy} onClick={()=>void submit()}>{t(reminder ? "Send without attachments" : "Confirm and send email")}</button>
       <button className="ui-button" type="button" onClick={event => {
         setReview(false);
         if (event.currentTarget.ownerDocument.activeElement === event.currentTarget) reviewButton.current?.focus({ preventScroll: true });
