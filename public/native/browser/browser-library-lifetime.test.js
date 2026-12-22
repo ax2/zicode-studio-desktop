@@ -37,6 +37,7 @@ afterEach(() => {
 });
 
 async function mount({
+  nativeSurface = true,
   readUrl = async () => ({ url: tab.url }),
   readPanel = async (_name, value) => value,
   takePreview = async () => "data:image/jpeg;base64,AA==",
@@ -64,7 +65,7 @@ async function mount({
   next.textContent = "Notes";
   document.body.append(container, next);
   let emit;
-  app = setupBrowserApp({ invoke, listen: async (_name, callback) => { emit = payload => callback({ payload }); } });
+  app = setupBrowserApp({ invoke, nativeSurface, listen: async (_name, callback) => { emit = payload => callback({ payload }); } });
   app.renderContent(container);
   const didPresent = ([command, args]) => command === "browser_control" && args.request.kind === "present";
   await waitFor(() => expect(invoke.mock.calls.some(didPresent)).toBe(true));
@@ -379,4 +380,13 @@ it("does not show a DevTools failure from a previous Browser activation", async 
   h.open("Developer tools");
   await app.finishWindowWrites();
   expect(openDeveloperTools).toHaveBeenCalledTimes(2);
+});
+
+it("opens the history panel over a DOM page without requesting a WebView snapshot", async () => {
+  const takePreview = vi.fn();
+  const h = await mount({ nativeSurface: false, takePreview });
+  h.open("Browsing history");
+  await waitFor(() => expect(panel("Browsing history")).toBeTruthy());
+  expect(takePreview).not.toHaveBeenCalled();
+  expect(h.invoke.mock.calls.some(([, args]) => args?.request?.kind === "hide")).toBe(true);
 });
