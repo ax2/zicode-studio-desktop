@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { Invoke, Site } from "./index";
 
 type Review = { reviewId: string; paths: string[]; deletions: string[]; sizes?: Record<string, number> };

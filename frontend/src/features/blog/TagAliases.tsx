@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { Invoke, Site } from "./index";
 import { applyTags, reviewTags, type TagChange, validTag } from "./tag-alias";
 

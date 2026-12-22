@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Invoke, Site } from "./index";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 type Mode = "off" | "check" | "pull" | "both";
 type Settings = { mode: Mode; minutes: number };
 type ReceiptEvent = { root: string; message: string; persistent: boolean };

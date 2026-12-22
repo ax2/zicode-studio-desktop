@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { Invoke } from "./index";
 import { messageForError } from "./messages";
 type Receipt = { repository: string; branch: string; commit: string; workflows: string[] };

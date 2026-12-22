@@ -2,8 +2,8 @@ import { ArticlesConfigTab } from "./ArticlesConfigTab";
 import { ScheduledSync } from "./ScheduledSync";
 import { GitHubRelease } from "./GitHubRelease";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { t } from "../../shared/i18n";
+import { createStudioApp, type Invoke as StudioInvoke } from "@zicode/studio-sdk";
+import { t } from "@zicode/studio-sdk";
 import {
   blankArticle,
   homepagePicks,
@@ -68,7 +68,7 @@ type Request = {
   owners?: string[];
   deletions?: string[];
 };
-export type Invoke = <T>(request: Request) => Promise<T>;
+export type Invoke = StudioInvoke<Request>;
 
 function editor(path: string, original: string | null, framework: Framework): Edit {
   const { article, urlSlug } =
@@ -793,30 +793,5 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
 }
 
 export function setupBlogApp(invoke: Invoke, getSceneId: () => string = () => "programming") {
-  let root: Root | null = null;
-  let mount: HTMLElement | null = null;
-  return {
-    renderContent(el: HTMLElement) {
-      if (!mount) {
-        mount = document.createElement("div");
-        mount.className = "plugin-app-mount";
-        root = createRoot(mount);
-      }
-      if (mount.parentNode !== el) el.append(mount);
-      root?.render(<Blog invoke={invoke} sceneId={getSceneId()} />);
-    },
-    handlesCommand(id: string) {
-      return id === "blog.open";
-    },
-    executeCommand() {},
-    deactivate() {},
-    async refresh() {},
-    async setTarget() { root?.render(<Blog invoke={invoke} sceneId={getSceneId()} />); },
-    destroy() {
-      root?.unmount();
-      root = null;
-      mount?.remove();
-      mount = null;
-    },
-  };
+  return createStudioApp("blog.open", () => <Blog invoke={invoke} sceneId={getSceneId()} />);
 }

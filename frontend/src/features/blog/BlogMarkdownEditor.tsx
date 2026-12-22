@@ -1,14 +1,14 @@
 import { type KeyboardEvent, type RefObject, useRef } from "react";
-import { t } from "../../shared/i18n";
-import { isImeComposing } from "../../shared/ime";
+import { t } from "@zicode/studio-sdk";
+import { isImeComposing } from "@zicode/studio-sdk";
 import {
   insertMarkdownLinePrefix,
   insertMarkdownLink,
   insertMarkdownTable,
   wrapMarkdownCodeBlock,
   wrapMarkdownSelection,
-} from "../../shared/markdownFormatting";
-import { applyMarkdownTextareaEdit, insertMarkdownBlock } from "../../shared/markdownTextarea";
+} from "@zicode/studio-sdk";
+import { applyMarkdownTextareaEdit, insertMarkdownBlock } from "@zicode/studio-sdk";
 
 const formatButtons = [
   { action: "heading", label: "Heading", text: "H₂" },

@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "paths": { "@zicode/studio-sdk": ["./src/studio-sdk.ts"] },
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",

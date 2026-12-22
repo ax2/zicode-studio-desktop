@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { setLocale } from "../../shared/i18n";
+import { setLocale } from "@zicode/studio-sdk";
 import { blankArticle, type Framework } from "./article";
 import { checkArticleLinks } from "./articleLinks";
 import { Blog, type Invoke, type Site } from "./index";

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { setLocale, t } from "../../shared/i18n";
+import { setLocale, t } from "@zicode/studio-sdk";
 import { Blog, type Invoke, type Site } from "./index";
 import { LocalSiteBuild } from "./LocalSiteBuild";
 import { messageForError } from "./messages";
