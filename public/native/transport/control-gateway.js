@@ -60,6 +60,12 @@ export class HostControlGateway {
     );
   }
 
+  async toolFilterPresets(scope, request) {
+    return this.#request("tool_filter_presets", {
+      schemaVersion: 1, sceneId: scope.sceneId, workspaceId: scope.workspaceId, request,
+    }, 15000);
+  }
+
   async startProjectTask(workspaceId, name, fingerprint, directory = "") {
     return this.#request(
       "start_project_task",

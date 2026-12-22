@@ -1,7 +1,7 @@
 use super::*;
 use std::path::PathBuf;
 
-fn fixture() -> PathBuf {
+pub(super) fn fixture() -> PathBuf {
     let root = std::env::temp_dir().join(format!("zicode-tool-access-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     root

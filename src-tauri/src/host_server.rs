@@ -3232,7 +3232,7 @@ async fn dispatch_host_operation(
     frame: &Value,
 ) -> Result<Value, (&'static str, String)> {
     match operation {
-        "tool_access_read" | "tool_access_mutate" => {
+        "tool_access_read" | "tool_access_mutate" | "tool_filter_presets" => {
             tool_access::dispatch(state, request_id, operation, frame).await
         }
         "workspace_git_stage" | "workspace_git_unstage" => {

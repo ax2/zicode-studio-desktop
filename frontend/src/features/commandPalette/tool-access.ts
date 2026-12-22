@@ -15,6 +15,7 @@ export type ToolAccessMutation =
   | { kind: "recentRemove"; id: string }
   | { kind: "recentClear"; revision?: number };
 export interface ToolAccessStore {
+  filterPresets?: import("../toolCenter/tool-filter-presets").FilterPresetTransport;
   read(scope: ToolAccessScope): Promise<ToolAccessState>;
   mutate(scope: ToolAccessScope, mutation: ToolAccessMutation): Promise<ToolAccessState>;
 }

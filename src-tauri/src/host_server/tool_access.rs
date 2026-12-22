@@ -32,6 +32,35 @@ pub(super) async fn dispatch(
             "Unsupported tool-access schema".into(),
         ));
     }
+    if operation == "tool_filter_presets" {
+        use crate::metadata_store::tool_access::FilterRequest;
+        let request = frame
+            .get("request")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<FilterRequest>(value).ok())
+            .ok_or((
+                "tool_filter_presets_invalid",
+                "Invalid filter preset request".into(),
+            ))?;
+        let metadata = state.tool_access.clone();
+        let presets = tokio::task::spawn_blocking(move || {
+            let mut store = metadata
+                .lock()
+                .map_err(|_| "tool_filter_presets_unavailable")?;
+            store.tool_filter_presets(&scene, &workspace, request)
+        })
+        .await
+        .map_err(|_| {
+            (
+                "tool_filter_presets_unavailable",
+                "Could not open filter presets".into(),
+            )
+        })?
+        .map_err(|code| (code, "Could not load or save filter presets".into()))?;
+        return Ok(
+            json!({"type":"host_response","operation":operation,"requestId":request_id,"presets":presets}),
+        );
+    }
     let mutation = if operation == "tool_access_mutate" {
         Some(
             serde_json::from_value::<Mutation>(frame.get("mutation").cloned().ok_or((
