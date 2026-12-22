@@ -656,6 +656,7 @@ export function Blog({ invoke, sceneId = "programming" }: { invoke: Invoke; scen
                   site={site}
                   source={edit.path || `${article.slug || "untitled"}.md`}
                   article={article}
+                  sourceSlug={edit.urlSlug || article.slug}
                   invoke={invoke}
                   onLocate={onLocate}
                 />

@@ -37,7 +37,11 @@ export function articleTarget(path: string, text: string, framework: Framework, 
   const language = (field(meta.lang ?? meta.language ?? meta.locale) || (suffix ? suffix[1] : ""))
     .replaceAll("_", "-").toLowerCase();
   const custom = field(framework === "hugo" ? meta.url ?? meta.permalink : meta.permalink ?? meta.url);
-  if (custom) return { url: normalize(custom), language };
+  if (custom) {
+    // Hugo URLs starting at the site root bypass the language prefix.
+    const siteRoot = framework === "hugo" && meta.url != null && custom.startsWith("/");
+    return { url: normalize(custom), language: siteRoot ? "" : language };
+  }
   const slug = (field(meta.urlSlug) || field(meta.slug)).replace(/^\/+|\/+$/g, "");
   stem = stem.replace(/(^|\/)index$/, "");
   const name = framework === "hugo" && slug && !slug.includes("/")

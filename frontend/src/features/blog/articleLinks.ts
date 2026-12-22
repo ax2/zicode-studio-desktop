@@ -64,7 +64,7 @@ export function destination(href: string, source: string) {
   return { page: parts.join("/").replace(/\.html?$/i, ""), fragment };
 }
 
-export function articlePages(site: Site, source?: string, article?: Article) {
+export function articlePages(site: Site, source?: string, sourceSlug?: string) {
   const framework = site.framework ?? "astro";
   const collection = site.collection?.split("/").at(-1) || (framework === "astro" ? "blog" : "posts");
   const pages = new Map<string, Set<string>>();
@@ -75,7 +75,7 @@ export function articlePages(site: Site, source?: string, article?: Article) {
     pages.set(name, entries);
   }
   for (const path of new Set(source ? [...site.paths, source] : site.paths)) {
-    const slug = site.catalog?.[path]?.urlSlug || (path === source && article?.slug);
+    const slug = path === source ? sourceSlug : site.catalog?.[path]?.urlSlug;
     const stem = path.replace(/\.mdx?$/i, "");
     const names = [path, stem, stem.replace(/(^|\/)_?index$/, "")];
     if (slug) names.push(slug, stem.replace(/[^/]+$/, () => slug));
@@ -87,11 +87,11 @@ export function articlePages(site: Site, source?: string, article?: Article) {
   return { pages, register, collection };
 }
 
-export async function checkArticleLinks(site: Site, source: string, article: Article, invoke: Invoke, signal: AbortSignal) {
+export async function checkArticleLinks(site: Site, source: string, article: Article, invoke: Invoke, signal: AbortSignal, sourceSlug = article.slug) {
   const framework = site.framework ?? "astro";
   const body = article.body.replace(/\r\n?/g, "\n");
   const { links, anchors } = inspect(body, framework);
-  const { pages } = articlePages(site, source, article);
+  const { pages } = articlePages(site, source, sourceSlug);
   const loaded = new Map<string, { draft: boolean; anchors: Set<string> } | null>();
   loaded.set(source, { draft: false, anchors });
   const findings: Finding[] = [];
