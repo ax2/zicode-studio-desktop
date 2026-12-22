@@ -517,6 +517,7 @@ permissions = [
   "allow-get-system-information",
   "allow-browser-control",
   "allow-browser-open-dropped-pdf",
+  "allow-browser-take-pdf-drop",
   "allow-browser-capture-page",
   "allow-browser-recognize-image-text",
   "allow-browser-preview-image",
@@ -702,6 +703,11 @@ commands.allow = ["browser_control"]
 identifier = "allow-browser-open-dropped-pdf"
 description = "Allows trusted workspace windows to open bytes from browser document drops in the local PDF reader."
 commands.allow = ["browser_open_dropped_pdf"]
+
+[[permission]]
+identifier = "allow-browser-take-pdf-drop"
+description = "Allows trusted workspace windows to redeem one-shot document drops from their own local PDF views."
+commands.allow = ["browser_take_pdf_drop"]
 
 [[permission]]
 identifier = "allow-browser-capture-page"

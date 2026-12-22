@@ -10,6 +10,8 @@ use super::{policy::BrowserPolicy, proxy_endpoint::HttpProxy};
 mod event_lifetime;
 #[path = "local_pdf.rs"]
 pub(super) mod local_pdf;
+#[path = "pdf_drop.rs"]
+pub(super) mod pdf_drop;
 #[path = "native_view.rs"]
 mod native_view;
 #[path = "native_profile_lifecycle.rs"]
@@ -52,6 +54,7 @@ pub(super) type VisitId = Arc<std::sync::OnceLock<i64>>;
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(super) enum EngineEvent {
+    DocumentsDropped { tab: String, files: Vec<pdf_drop::Ticket>, unreadable: usize },
     HistoryChanged { tab: String, history: super::windows_policy::HistoryState },
     Favicon { tab: String, image: Option<String> },
     ContextAction { tab: String, action: String },
@@ -248,6 +251,11 @@ impl NativeBrowserEngine {
         }
         self.create_view(parent, tab, ViewStart::LocalPdf(Arc::new(document)), bounds, 1.0, false)
     }
+    pub(super) fn take_drop(&self, tab: &str, id: &str) -> Option<std::path::PathBuf> {
+        let view = self.views.get(tab)?;
+        if view.local_pdf_bytes == 0 || !view.events.is_live() || view.closing.get() { return None; }
+        view.drops.take(id)
+    }
     pub(super) fn is_local_pdf(&self, tab: &str) -> bool {
         self.views.get(tab).is_some_and(|view| view.local_pdf_bytes > 0)
     }
@@ -336,6 +344,20 @@ impl NativeBrowserEngine {
             None => builder,
         };
         let builder = if let Some(environment) = environment { builder.with_environment(environment) } else { builder };
+        // Local PDFs own a separate child HWND. Never intercept ordinary website uploads.
+        let drops = std::rc::Rc::new(pdf_drop::Pending::default());
+        let builder = if local_pdf.is_some() {
+            let pending = drops.clone();
+            let emit = tab_emit.clone();
+            let tab = tab.to_owned();
+            builder.with_drag_drop_handler(move |event| {
+                if let wry::DragDropEvent::Drop { paths, .. } = event {
+                    let (files, unreadable) = pending.insert(paths);
+                    emit(EngineEvent::DocumentsDropped { tab: tab.clone(), files, unreadable });
+                }
+                true
+            })
+        } else { builder };
         let view = builder
             .with_incognito(self.private)
             .with_bounds(initial_bounds)
@@ -401,6 +423,7 @@ impl NativeBrowserEngine {
             events,
             opener,
             local_pdf_bytes,
+            drops,
             closing: Default::default(),
             navigation: Default::default(),
             profile_lease,

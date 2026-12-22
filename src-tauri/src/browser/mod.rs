@@ -400,6 +400,31 @@ async fn handle_browser_request(
 }
 
 #[tauri::command]
+pub(crate) async fn browser_take_pdf_drop(
+    window: WebviewWindow, tab: String, id: String,
+) -> Result<tauri::ipc::Response, String> {
+    crate::require_workspace_window(&window)?;
+    #[cfg(windows)]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        window.app_handle().clone().run_on_main_thread(move || {
+            let _ = tx.send(crate::require_workspace_window(&window)
+                .and_then(|_| runtime::take_drop(window.label(), &tab, &id)));
+        }).map_err(|e| e.to_string())?;
+        let path = rx.await.map_err(|_| "Browser UI thread stopped")??;
+        tauri::async_runtime::spawn_blocking(move || {
+            let limit = engine::pdf_drop::limit(&path).ok_or("Unsupported document")?;
+            crate::associated_entry::read_file(&path, limit).map(tauri::ipc::Response::new)
+        }).await.map_err(|_| "Cannot read dropped document")?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (tab, id);
+        Err("Local PDF drops require Windows".into())
+    }
+}
+
+#[tauri::command]
 pub(crate) async fn browser_open_dropped_pdf(
     window: WebviewWindow,
     request: tauri::ipc::Request<'_>,

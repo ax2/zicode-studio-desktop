@@ -98,6 +98,7 @@ pub(super) struct NativeView {
     pub events: EventLifetime,
     pub opener: Option<String>,
     pub local_pdf_bytes: usize,
+    pub drops: Rc<super::pdf_drop::Pending>,
     pub closing: Rc<Cell<bool>>,
     pub navigation: super::super::windows_policy::NavigationState,
     pub suspension: Suspension,
