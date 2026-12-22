@@ -1,5 +1,5 @@
 import { createElement, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { allowedImageData, type InlineMailImage, inlineImageId, maxRemoteImages, remoteImageUrl, useRemoteMailImages } from "./mail-body-images";
 import { MailLinkContext, MailLinkReview } from "./MailLinkReview";
 import { mailLinkUrl, mailTextLinks } from "./mail-link-url";

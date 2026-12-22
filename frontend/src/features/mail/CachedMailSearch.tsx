@@ -7,7 +7,7 @@ import { MailDraftActionButton } from "./MailActionIcon";
 import { needsInlineImages } from "./mail-body-images";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { MailAttachments, MailAttachmentReturn } from "./MailAttachments";
 import { type CreateMailReply, gmailReplyNeedsRefresh } from "./GmailInbox";
 import { MailBody } from "./MailBody";

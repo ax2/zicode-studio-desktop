@@ -1,6 +1,6 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { MailPreviewActive } from "./MailAttachments";
 import { MailActionIcon } from "./MailActionIcon";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";

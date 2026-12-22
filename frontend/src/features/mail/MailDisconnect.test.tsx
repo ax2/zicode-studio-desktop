@@ -1,6 +1,6 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
-import {setLocale} from "../../shared/i18n";
+import {setLocale} from "@zicode/studio-sdk";
 import {Mail,type Invoke} from "./index";
 import {MailDisconnect} from "./MailDisconnect";
 afterEach(()=>{cleanup();vi.restoreAllMocks()});

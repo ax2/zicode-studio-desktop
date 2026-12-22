@@ -2,7 +2,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-libra
 import {afterEach,expect,it,vi} from "vitest";
 import {Mail,type Invoke} from "./index";
 import { AlibabaInbox } from "./AlibabaInbox";
-import {setLocale} from "../../shared/i18n";
+import {setLocale} from "@zicode/studio-sdk";
 afterEach(()=>{cleanup();vi.restoreAllMocks()});
 const summary={uid:30,subject:"Inbox fixture",sender:"from@example.test",replyTo:"reply@example.test"};
 function setup(provider="alibaba",initiallyConfigured=true,backlog=0,archiveBody?:string,openMailLink?: (url: string) => Promise<void>){

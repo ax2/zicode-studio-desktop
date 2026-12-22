@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { setLocale } from "../../shared/i18n";
+import { setLocale } from "@zicode/studio-sdk";
 import { Mail, type Invoke } from "./index";
 import { MailPaneDivider, MailPaneSizing, ResetMailPaneSizes } from "./MailPaneSizing";
 import { useMailPanePreferences } from "./mail-pane-preferences";

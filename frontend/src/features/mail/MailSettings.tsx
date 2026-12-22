@@ -1,6 +1,6 @@
 import { folderRefreshIntervals, type useFolderRefreshPreference } from "./mailbox-refresh";
 import { useEffect, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { Invoke } from "./index";
 
 const pageSizes = [10, 20, 30] as const;

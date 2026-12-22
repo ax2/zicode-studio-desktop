@@ -1,6 +1,6 @@
 import { act as actReact, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { setLocale } from "../../shared/i18n";
+import { setLocale } from "@zicode/studio-sdk";
 import { MailMessageActions, MailMessageCheckbox, type MailManagementAction, useMailMessageSelection } from "./MailMessageActions";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });

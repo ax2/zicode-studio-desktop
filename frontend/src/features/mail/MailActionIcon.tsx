@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 
 const paths = {
   account: "M3 6h14v10H3z M3 6l7 5 7-5 M7 6V3h6v3",

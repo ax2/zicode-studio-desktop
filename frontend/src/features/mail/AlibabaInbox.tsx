@@ -14,7 +14,7 @@ import type { MailConnection } from "./MailAccountManagement";
 import {MailDisconnect} from "./MailDisconnect";
 import { MailDraftActions, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import {useCallback,useEffect,useRef,useState} from "react";
-import {t} from "../../shared/i18n";
+import {t} from "@zicode/studio-sdk";
 import type {Draft,Invoke} from "./index";
 
 export type MessageRef={folder?:string;uidValidity:number,uid:number};

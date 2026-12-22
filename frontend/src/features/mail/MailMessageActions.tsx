@@ -1,6 +1,6 @@
 import { MailDraftActionButton } from "./MailActionIcon";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 
 const MAX_SELECTION = 50;
 type MailId = string | number;

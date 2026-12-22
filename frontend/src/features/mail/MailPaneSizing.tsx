@@ -1,6 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { limitPane, paneDefaults as defaults, paneRules as rules, type Pane, type useMailPanePreferences } from "./mail-pane-preferences";
 type Sizes = Record<Pane, number>;
 

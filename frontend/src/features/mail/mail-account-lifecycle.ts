@@ -1,7 +1,7 @@
 import type { Invoke } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
 import type { Dispatch, SetStateAction } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { defaultDirectory, type MailDirectoryChange, type MailSource } from "./mail-directory-state";
 
 export type AccountAction =

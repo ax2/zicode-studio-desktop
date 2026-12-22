@@ -1,5 +1,5 @@
 import { createContext, useId, useLayoutEffect, useRef } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { mailLinkLabelDiffers } from "./mail-link-url";
 
 export const MailLinkContext = createContext<((url: string) => Promise<void>) | undefined>(undefined);

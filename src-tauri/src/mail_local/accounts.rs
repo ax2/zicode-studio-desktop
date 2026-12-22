@@ -82,7 +82,7 @@ pub(super) fn remove(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "mail_storage")?;
     let draft_count =
-        studio_alibaba_mail::directory_preferences::unsent_draft_count(&tx, scope, account)
+        super::directory_preferences::unsent_draft_count(&tx, scope, account)
             .map_err(|_| "mail_storage")?
             .ok_or("mail_account_not_found")?;
     if draft_count > 0 && !confirm_drafts {

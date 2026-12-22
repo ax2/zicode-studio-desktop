@@ -1,6 +1,6 @@
 
 import { useEffect, useId, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { Invoke } from "./index";
 import { MailAccountActions } from "./MailAccountActions";
 import type { AccountAction } from "./mail-account-lifecycle";

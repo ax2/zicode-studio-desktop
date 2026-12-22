@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { isImeComposing } from "../../shared/ime";
-import { t } from "../../shared/i18n";
+import { isImeComposing } from "@zicode/studio-sdk";
+import { t } from "@zicode/studio-sdk";
 import { MailActionIcon } from "./MailActionIcon";
 import { type MailAccount, type MailConnection, mailConnectionCopy, providerName, readConnection } from "./MailAccountManagement";
 import { type DirectoryEntry, MailboxDirectory, MailDirectoryTarget } from "./MailInboxLayout";

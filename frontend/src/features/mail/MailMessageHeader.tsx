@@ -1,4 +1,4 @@
-import { getLocale, t } from "../../shared/i18n";
+import { getLocale, t } from "@zicode/studio-sdk";
 
 export interface MailHeaderFields {
   sentAtMs?: number;

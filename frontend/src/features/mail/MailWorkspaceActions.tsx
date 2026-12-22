@@ -1,6 +1,6 @@
 import type { Ref } from "react";
-import { t } from "../../shared/i18n";
-import { PageHeaderActions } from "../../shared/PageHeaderActions";
+import { t } from "@zicode/studio-sdk";
+import { PageHeaderActions } from "@zicode/studio-sdk";
 import { MailActionIcon } from "./MailActionIcon";
 import { MailAttachmentBatchButton } from "./MailAttachmentBatch";
 

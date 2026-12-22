@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from "react";
-import {t} from "../../shared/i18n";
+import {t} from "@zicode/studio-sdk";
 import { needsAttachmentReminder } from "./attachment-reminder";
 import {gmailError, type GmailGrantLoss} from "./GmailInbox";
 import {mailError} from "./AlibabaInbox";

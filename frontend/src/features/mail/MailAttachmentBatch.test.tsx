@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MailAttachmentBatch, MailAttachmentBatchButton } from "./MailAttachmentBatch";
 import { MailAttachments } from "./MailAttachments";
 import type { Invoke } from "./index";
-import { setLocale } from "../../shared/i18n";
+import { setLocale } from "@zicode/studio-sdk";
 
 afterEach(cleanup);
 

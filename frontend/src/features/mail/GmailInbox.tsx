@@ -13,7 +13,7 @@ import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingL
 import {MailDisconnect} from "./MailDisconnect";
 import { MailDraftActions, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
 import type { MailConnection } from "./MailAccountManagement";
 
