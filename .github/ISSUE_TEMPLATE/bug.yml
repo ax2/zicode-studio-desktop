@@ -3,6 +3,11 @@ description: 记录实际问题、复现方法和预期行为
 title: "[问题] "
 labels: ["type:bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        这里跟踪桌面版交付和跨仓库问题。查看应用代码或提交独立开发问题，可前往
+        [博客](https://github.com/ax2/zicode-studio-blog) · [邮件](https://github.com/ax2/zicode-studio-mail) · [备忘](https://github.com/ax2/zicode-studio-notes) · [视觉中心](https://github.com/ax2/zicode-studio-visual-assets) · [浏览器](https://github.com/ax2/zicode-studio-browser)。
   - type: dropdown
     id: module
     attributes:

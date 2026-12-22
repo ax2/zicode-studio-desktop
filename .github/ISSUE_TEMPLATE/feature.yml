@@ -3,6 +3,11 @@ description: 提出功能、体验改进或规划调整
 title: "[需求] "
 labels: ["type:feature"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        这里跟踪桌面版交付和跨仓库问题。查看应用代码或提交独立开发问题，可前往
+        [博客](https://github.com/ax2/zicode-studio-blog) · [邮件](https://github.com/ax2/zicode-studio-mail) · [备忘](https://github.com/ax2/zicode-studio-notes) · [视觉中心](https://github.com/ax2/zicode-studio-visual-assets) · [浏览器](https://github.com/ax2/zicode-studio-browser)。
   - type: dropdown
     id: module
     attributes:
