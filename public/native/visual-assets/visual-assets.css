@@ -297,3 +297,21 @@
   max-width: 100%;
   min-width: 0;
 }
+
+.visual-contact-sheet {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2);
+}
+.visual-contact-sheet .ui-toolbar {flex-wrap: wrap;}
+.visual-contact-sheet button {max-inline-size: 100%;}
+.visual-contact-sheet bdi {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.visual-contact-sheet img {
+  max-inline-size: 100%;
+  block-size: auto;
+  border-radius: var(--radius-md);
+}
