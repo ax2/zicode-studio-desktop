@@ -109,7 +109,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git add -- studio-notes.lock.json frontend/src/features/notes public/native/plugins/notes-app.css public/native/plugins/notes-list-layout.css public/locales/zh-CN/notes.js src-tauri/src/notes_vault/models.rs src-tauri/src/notes_vault/validation.rs src-tauri/src/notes_vault/note_file.rs src-tauri/src/notes_vault/move_history.rs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git -c user.name=github-actions[bot] -c user.enotes=41898282+github-actions[bot]@users.noreply.github.com commit -m "Update Studio Notes to $env:VERSION"
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Update Studio Notes to $env:VERSION"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git push origin "HEAD:refs/heads/$branch"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
