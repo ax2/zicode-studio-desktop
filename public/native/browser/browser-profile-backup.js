@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 import { searchProviders } from "./browser-address.js";
 
 const fields = [

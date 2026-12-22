@@ -1,5 +1,4 @@
-import { t } from "../../i18n.js";
-import { randomId } from "../utils/random-id.js";
+import { t, randomId } from "../studio-browser-sdk.js";
 import { showBrowserComparisonEvidence } from "./browser-comparison-evidence.js";
 
 const maxPeers = 2;

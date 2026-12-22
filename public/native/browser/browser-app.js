@@ -1,7 +1,7 @@
+import { copyText, ArtifactGateway, NotesGateway, t, browserHost } from "../studio-browser-sdk.js";
 import { showSessionTransfer } from "./browser-session-transfer.js";
 import { createBrowserDocumentContent } from "./browser-document-content.js";
 import { bindBrowserDocumentDrop, openDroppedBrowserDocuments } from "./browser-document-drop.js";
-import { copyText } from "../../ui/copy.js";
 import { createBrowserTabActivation } from "./browser-tab-activation.js";
 import { createBrowserStartup } from "./browser-startup.js";
 import { createBrowserUserAgentSettings } from "./browser-user-agent-settings.js";
@@ -40,15 +40,12 @@ import { showBrowserCapture } from "./browser-capture-preview.js";
 import { createBrowserModelGateway } from "./browser-model-gateway.js";
 import { showBrowserReader } from "./browser-reader.js";
 import { createBrowserAnalysisArtifacts } from "./browser-analysis-artifact.js";
-import { ArtifactGateway } from "../plugins/artifact-gateway.js";
-import { NotesGateway } from "../plugins/notes-gateway.js";
 import { createBrowserNoteWriter } from "./browser-note-snapshot.js";
-import { t } from "../../i18n.js";
 
 const LAUNCHER_PREVIEW_WAIT_MS = 96;
 
-export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
-  listen = globalThis.__TAURI__?.event?.listen, nativeWindow = globalThis.__TAURI__?.window?.getCurrentWindow?.(), notify = () => {}, getTarget = () => null, onPrepareDraft, canOpenDraftConversation, openDraftConversation, onTranslateSelection, onOpenCommandPalette, modelGateway } = {}) {
+export function setupBrowserApp(options = {}) {
+  const { invoke, listen, nativeWindow, notify = () => {}, getTarget = () => null, onPrepareDraft, canOpenDraftConversation, openDraftConversation, onTranslateSelection, onOpenCommandPalette, modelGateway } = { ...browserHost(), ...options };
   let startupState, searchSettings, ordering, tabStripControls, tabMenu, tabSearch, pageControls, find, shortcuts, fullscreen;
   let refreshOpenPageControls, siteSettingsPanel, libraryPanel, readerPanel;
   let receiveDocuments;

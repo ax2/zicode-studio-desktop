@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 
 export function setupBrowserTabMenu(host, { available, actionsFor, focusTab }) {
   const doc = host.ownerDocument;

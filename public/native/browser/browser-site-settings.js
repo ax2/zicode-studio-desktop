@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 
 export const SITE_SETTINGS_CHANGED = "Site changed. Open site settings again.";
 

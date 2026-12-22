@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 
 export function setupRecentBrowserWindows(menu, section, { available, list, reopen }) {
   const label = "Recently closed windows";

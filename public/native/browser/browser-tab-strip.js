@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 
 // The tablist remains scrollable for dragging, touch and keyboard focus, while
 // explicit arrows replace its scrollbar. Resize does not steal page focus.

@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 import { createBrowserImageOcr } from "./browser-image-ocr.js";
 
 export function pageMetadataRows(metadata = {}) {

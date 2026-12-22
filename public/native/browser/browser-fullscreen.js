@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 
 export function createBrowserFullscreen({ control, beforeChange = () => {}, afterChange = () => {}, report = () => {} }) {
   let fullscreen = false, pending = null, generation = 0, timer;

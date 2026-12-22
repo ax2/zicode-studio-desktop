@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 import { bookmarkUrlKey, folderOptions, nextBookmarkPosition } from "./browser-bookmarks-data.js";
 
 function reviewDuplicates(imported, library) {
