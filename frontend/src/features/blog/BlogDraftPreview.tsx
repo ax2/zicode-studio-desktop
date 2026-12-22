@@ -1,6 +1,6 @@
 import { ImageAltReview, type LocateImage } from "./ImageAltReview";
-import { ReadOnlyMarkdown } from "../../shared/ReadOnlyMarkdown";
-import { t } from "../../shared/i18n";
+import { ReadOnlyMarkdown } from "@zicode/studio-sdk";
+import { t } from "@zicode/studio-sdk";
 
 export function BlogDraftPreview({ title, body, onLocate }: { title: string; body: string; onLocate: LocateImage }) {
   return (

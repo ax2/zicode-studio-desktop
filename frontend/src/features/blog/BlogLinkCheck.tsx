@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { Article } from "./article";
 import { checkArticleLinks, type Finding } from "./articleLinks";
 import type { Invoke, Site } from "./index";

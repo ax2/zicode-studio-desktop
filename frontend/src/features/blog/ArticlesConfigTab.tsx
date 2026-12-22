@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { friendlyPluginError } from "../../shared/hostErrors";
-import { t } from "../../shared/i18n";
-import { type ArticlesConfig, ArticlesHttpGateway } from "../articles/articlesStore";
+import { friendlyPluginError } from "@zicode/studio-sdk";
+import { t } from "@zicode/studio-sdk";
+import { type ArticlesConfig, ArticlesHttpGateway } from "@zicode/studio-sdk";
 
 const EMPTY: ArticlesConfig = {
   wechat: {
