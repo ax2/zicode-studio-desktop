@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { setLocale } from "../../shared/i18n";
+import { setLocale } from "@zicode/studio-sdk";
 import { Mail, type Invoke } from "./index";
 
 let visible: (value: boolean) => void;

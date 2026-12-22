@@ -1,7 +1,7 @@
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {Mail,type Invoke} from "./index";
-import {setLocale} from "../../shared/i18n";
+import {setLocale} from "@zicode/studio-sdk";
 type Input=Record<string,unknown>;
 const account=(id:string)=>({id,provider:"gmail",address:id+"@example.test"});
 const draft={id:"d",revision:4,recipient:"recipient@example.test",subject:"Saved subject",body:"Body checked before sending"};

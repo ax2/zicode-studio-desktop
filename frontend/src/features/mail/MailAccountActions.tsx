@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
-import { isImeComposing } from "../../shared/ime";
+import { t } from "@zicode/studio-sdk";
+import { isImeComposing } from "@zicode/studio-sdk";
 import type { MailAccount } from "./MailAccountManagement";
 import type { AccountAction } from "./mail-account-lifecycle";
 

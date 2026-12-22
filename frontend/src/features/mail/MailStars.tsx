@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { MessageRef } from "./MailAttachments";
 import type { MailManagementReceipt } from "./MailMessageActions";
 import type { Invoke } from "./index";

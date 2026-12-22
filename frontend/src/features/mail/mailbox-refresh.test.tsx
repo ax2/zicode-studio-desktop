@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Mail, setupMailApp, type Invoke } from "./index";
-import { setLocale } from "../../shared/i18n";
+import { setLocale } from "@zicode/studio-sdk";
 import { useFolderRefreshPreference, useMailboxRefresh } from "./mailbox-refresh";
 
 afterEach(() => {

@@ -1,5 +1,5 @@
 import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { GmailAccess, GmailGrantLoss } from "./GmailInbox";
 import type { MessageRef } from "./MailAttachments";
 import type { MailManagementReceipt } from "./MailMessageActions";

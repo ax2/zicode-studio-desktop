@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { setLocale } from "../../shared/i18n";
+import { setLocale } from "@zicode/studio-sdk";
 import { MailStar, MailStars } from "./MailStars";
 import { CachedMailSearch } from "./CachedMailSearch";
 import type { Invoke } from "./index";

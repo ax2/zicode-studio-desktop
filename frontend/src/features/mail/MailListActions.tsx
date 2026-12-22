@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore, type FocusEvent, type Ref } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { MailActionIcon } from "./MailActionIcon";
 
 export type SearchTargets = { list: HTMLElement; reader: HTMLElement };
