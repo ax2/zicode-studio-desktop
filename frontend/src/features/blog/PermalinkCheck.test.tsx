@@ -15,13 +15,14 @@ function article(fields: string) {
 it.each(["astro", "hugo"] as const)("reports custom %s paths by language and refreshes after a fix without preparing or publishing", async framework => {
   setLocale("en");
   const field = framework === "astro" ? "permalink" : "url";
-  const first = article(`${field}: /新闻/new/\nlang: zh-CN`);
+  const prefix = framework === "astro" ? "/" : "";
+  const first = article(`${field}: ${prefix}新闻/new/\nlang: zh-CN`);
   const files: Record<string, string> = {
     "release.md": first,
-    "archive.md": article(`${field}: /%E6%96%B0%E9%97%BB/new\nlanguage: zh_cn`),
-    "release.en.md": article(`${field}: /新闻/new\nlocale: en`),
-    "draft.md": article(`${field}: /新闻/new\nlang: zh-CN\ndraft: true`),
-    "offline.md": article(`${field}: /新闻/new\nlang: zh-CN\noffline: true`),
+    "archive.md": article(`${field}: "${prefix}%E6%96%B0%E9%97%BB/new"\nlanguage: zh_cn`),
+    "release.en.md": article(`${field}: ${prefix}新闻/new\nlocale: en`),
+    "draft.md": article(`${field}: ${prefix}新闻/new\nlang: zh-CN\ndraft: true`),
+    "offline.md": article(`${field}: ${prefix}新闻/new\nlang: zh-CN\noffline: true`),
   };
   const site: Site = {
     root, framework, paths: Object.keys(files), changedPaths: [], pendingPush: false, homepagePicks: false,
@@ -48,13 +49,23 @@ it.each(["astro", "hugo"] as const)("reports custom %s paths by language and ref
   expect(review.textContent).toContain("archive.md");
   expect(review.textContent).toContain("release.md");
   expect(review.textContent).not.toContain("release.en.md");
-  files["archive.md"] = article(`${field}: /archive\nlanguage: zh_cn`);
+  files["archive.md"] = article(`${field}: ${prefix}archive\nlanguage: zh_cn`);
   fireEvent.click(check);
   await waitFor(() => expect(review.textContent).toContain("Articles checked 3 · Conflicting paths 0"));
   expect(review.textContent).not.toContain("archive.md");
   expect(files["release.md"]).toBe(first);
   const allowed = ["list", "read", "listLocalPublications", `${framework}BuildStatus`];
   expect(invoke.mock.calls.every(([request]) => allowed.includes(request.action))).toBe(true);
+});
+
+it("detects shared Hugo root URLs across languages and separates language-relative URLs", async () => {
+  const paths = ["a.en.md", "b.fr.md", "c.en.md", "d.fr.md"];
+  const invoke = vi.fn(async request => request.action === "list"
+    ? { root, framework: "hugo", paths }
+    : article(["url: /guide/start", "url: /guide/start/", "url: guide/start", "url: guide/start/"][paths.indexOf(request.path)]));
+  const result = await checkPermalinks(root, "hugo", invoke as Invoke, new AbortController().signal);
+  expect(result.conflicts).toEqual([{ url: "/guide/start", language: "", paths: paths.slice(0, 2) }]);
+  expect(result.checked).toBe(4);
 });
 
 it("handles Hugo language suffixes and scoped slug overrides without conflating different folders", async () => {
