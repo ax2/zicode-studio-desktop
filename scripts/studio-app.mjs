@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import semver from "semver";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
+const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
 function read(path) {
   return readFileSync(resolve(root, path), "utf8").replaceAll("\r\n", "\n");
 }
@@ -54,6 +54,8 @@ const layouts = {
   ]),
 };
 
+export const appNames = Object.keys(layouts).sort();
+
 export function sourceApp(name) {
   assert(Object.hasOwn(layouts, name), "Unknown Studio app");
   const fixed = layouts[name];
@@ -95,8 +97,17 @@ export function sourceApp(name) {
     }
   }
 
+  function pins(text = read(lock)) {
+    const pin = JSON.parse(text);
+    checkVersion(pin.version);
+    assert(pin.format === 1 && pin.id === "com.zicode." + name && pin.sdk === sdk &&
+      /^[a-f0-9]{40}$/.test(pin.revision) && /^[a-f0-9]{64}$/.test(pin.sha256) &&
+      Object.keys(pin).length === 6, "Invalid Studio app lock: " + name);
+    return pin;
+  }
+
   function verify() {
-    const { sha256, ...meta } = JSON.parse(read(lock));
+    const { sha256, ...meta } = pins();
     const paths = [...fixed.keys(), ...readdirSync(resolve(root, ui)).map(name => "src/" + name)].sort();
     const files = Object.fromEntries(paths.map(path => [path, read(destination(path))]));
     const app = { ...meta, files };
@@ -132,58 +143,93 @@ export function sourceApp(name) {
     return app;
   }
 
-  function install(current, app) {
-    const { files, ...meta } = app;
-    const changes = new Map();
-    for (const path of new Set([...Object.keys(current.files), ...Object.keys(files)])) {
-      if (current.files[path] === files[path]) continue;
-      const target = resolve(root, destination(path));
-      assert(!existsSync(target) || (Object.hasOwn(current.files, path) && lstatSync(target).isFile()),
-        "Refusing to replace unrelated file " + target);
-      changes.set(target, files[path]);
+  const cache = resolve(root, ".cache/studio-apps");
+  const receipt = resolve(cache, name + ".sha256");
+  const blob = digest => resolve(cache, digest + ".json");
+
+  function downloadPinned(pin) {
+    const { sha256, version } = pin;
+    const path = blob(sha256);
+    const cached = existsSync(path);
+    const bytes = cached ? readFileSync(path) : execFileSync(process.platform === "win32" ? "curl.exe" : "curl", [
+      "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
+      "--max-time", "90", "--retry", "2", "--max-filesize", "8388608",
+      "https://github.com/" + repo + "/releases/download/v" + version + "/studio-" + name + ".json",
+    ], { maxBuffer: 8 * 1024 * 1024 });
+    const app = decode(bytes, sha256);
+    assert(app.version === version && app.revision === pin.revision, "Lock does not match release: " + name);
+    if (!cached) {
+      mkdirSync(cache, { recursive: true });
+      writeFileSync(path, bytes, { flag: "wx" });
     }
-    const previous = new Map([...changes.keys(), resolve(root, lock)].map(path =>
-      [path, existsSync(path) ? readFileSync(path) : undefined]));
-    const sha256 = hash(serialize(app));
-    try {
-      for (const [path, text] of changes) {
-        if (text === undefined) unlinkSync(path);
-        else writeFileSync(path, text);
+    return app;
+  }
+
+  function restore() {
+    const pin = pins();
+    const next = downloadPinned(pin);
+    const last = existsSync(receipt) ? readFileSync(receipt, "utf8").trim() : null;
+    assert(!last || /^[a-f0-9]{64}$/.test(last), "Invalid cache receipt");
+    const old = last && existsSync(blob(last)) ? decode(readFileSync(blob(last)), last).files : {};
+    const changes = [];
+    for (const key of new Set([...Object.keys(old), ...Object.keys(next.files)])) {
+      const path = resolve(root, destination(key));
+      for (let dir = dirname(path); dir !== root; dir = dirname(dir)) {
+        assert(dir !== dirname(dir) && !lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink(), "Unexpected symlink: " + dir);
       }
-      writeFileSync(resolve(root, lock), JSON.stringify({ ...meta, sha256 }, null, 2) + "\n");
-      verify();
-    } catch (err) {
-      for (const [path, bytes] of previous) {
-        if (bytes) writeFileSync(path, bytes);
-        else if (existsSync(path)) unlinkSync(path);
-      }
-      throw err;
+      const info = lstatSync(path, { throwIfNoEntry: false });
+      assert(!info || (info.isFile() && info.nlink === 1), "Unexpected file: " + path);
+      const actual = info ? read(destination(key)) : undefined;
+      if (actual === next.files[key]) continue;
+      assert(!info || actual === old[key], "Local changes in " + path + ". Save them in the independent repository first.");
+      changes.push([path, next.files[key]]);
     }
+    for (const [path, data] of changes) {
+      if (data === undefined) unlinkSync(path);
+      else {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, data);
+      }
+    }
+    verify();
+    writeFileSync(receipt, pin.sha256 + "\n");
+    console.log("Restored Studio", name, pin.version);
+  }
+
+  function latest(version, expectedDigest) {
+    const current = pins();
+    const { files, ...meta } = download(version);
+    const sha256 = hash(serialize({ ...meta, files }));
+    if (expectedDigest) assert(expectedDigest === sha256, "Release changed since verification");
+    if (meta.version === current.version) {
+      assert(current.sha256 === sha256 && current.revision === meta.revision, "Published version was replaced");
+      return null;
+    }
+    assert(semver.gt(meta.version, current.version), "Refusing downgrade. Revert the integration commit instead.");
+    return { ...meta, sha256 };
   }
 
   function main([command, version, expectedDigest]) {
-    const current = verify();
-    if (command === "verify") return console.log("Verified Studio", name, current.version, current.revision);
-    assert(command === "update" || command === "check", "Use verify, check or update [X.Y.Z]");
-    const app = download(version);
-    const digest = hash(serialize(app));
-    if (expectedDigest) assert(expectedDigest === digest, "Release changed since verification");
-    if (app.version === current.version) {
-      assert(serialize(app) === serialize(current), "Published version was replaced");
-      return console.log("Already current:", current.version);
+    if (command === "restore") return restore();
+    if (command === "verify") return console.log("Verified Studio", name, verify().version);
+    assert(command === "update" || command === "check", "Use restore, verify, check or update [X.Y.Z]");
+    const next = latest(version, expectedDigest);
+    if (!next) return console.log("Already current:", pins().version);
+    console.log(pins().version, "->", next.version, next.sha256);
+    if (command === "update") {
+      const previous = read(lock);
+      writeFileSync(resolve(root, lock), JSON.stringify(next, null, 2) + "\n");
+      try { restore(); }
+      catch (error) { writeFileSync(resolve(root, lock), previous); throw error; }
     }
-    assert(semver.gt(app.version, current.version), "Refusing downgrade. Revert the integration commit instead.");
-    if (command === "update") install(current, app);
-    console.log(current.version, "->", app.version, digest);
   }
-  return { main, verify, decode };
+  return { main, verify, decode, latest, lock, pins, downloadPinned, destination, ui, fixed };
 }
-
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, target, ...args] = process.argv.slice(2);
   // Keep the original version-only Blog command and per-app workflows working.
   if (Object.hasOwn(layouts, target)) sourceApp(target).main([command, ...args]);
-  else if (command === "verify" && !target) {
+  else if (["verify", "restore"].includes(command) && !target) {
     for (const name of Object.keys(layouts)) sourceApp(name).main([command]);
   } else sourceApp("blog").main([command, target, ...args]);
 }
