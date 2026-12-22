@@ -26,7 +26,7 @@ function Get-InstalledFrontendProof([string]$PublicDirectory, [uri]$Origin, [Net
     'native/browser/browser-bookmarks-data.js', 'native/browser/browser-address.js',
     'i18n.js', 'locales/zh-CN/index.js', 'locales/zh-CN/browser.js',
     'native/react/vendor.js', 'native/react/plugin-shell.js', 'native/react/mail.js',
-    'native/react/blog.js', 'native/react/notes.js', 'native/react/tool-center.js',
+    'native/react/blog.js', 'native/react/notes.js', 'native/react/visual-assets.js', 'native/react/tool-center.js',
     'style.bundle.css', 'vendor/chart.umd.js'
   )
   $allowedTypes = @{
@@ -148,7 +148,7 @@ try {
         $observed = & bun "$PSScriptRoot/verify-windows-installed-shell.mjs" $debugger.AbsoluteUri $origin.AbsoluteUri
         if ($LASTEXITCODE) { throw 'Installed Studio WebView route verification failed' }
         $shell = $observed | ConvertFrom-Json -AsHashtable
-        Write-Host 'PASS installed Studio rendered Mail, opened its core views and served the packaged frontend resources'
+        Write-Host ("PASS installed Studio opened {0} and served the packaged frontend resources" -f ($shell.visited -join ", "))
         return [ordered]@{ assetHashes=$assets; visited=$shell.visited; visibleEnabledEntry=$shell.visibleEnabledEntry }
       }
       Start-Sleep -Milliseconds 400
