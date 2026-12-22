@@ -53,8 +53,10 @@ async function inspectInstalledViews() {
   };
   const routes = [
     ["browser", "com.zicode.browser", "input.browser-address"],
+    ["mail", "com.zicode.mail", ".mail-local"],
     ["blog", "com.zicode.blog", ".blog-workspace"],
     ["notes", "com.zicode.notes", ".notes-nav, .notes-state-panel"],
+    ["visual-assets", "com.zicode.visual-assets", ".visual-assets-shell .visual-assets-nav"],
     ["tools", "core.tools", ".tool-center-grid, .tool-center-root, .tool-center-extras"],
   ];
   const enabled = (id) => visible(activity(id)) && !activity(id).disabled;

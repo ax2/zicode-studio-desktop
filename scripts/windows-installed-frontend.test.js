@@ -36,6 +36,7 @@ it.skipIf(process.platform !== "win32")(
         "native/react/mail.js",
         "native/react/blog.js",
         "native/react/notes.js",
+        "native/react/visual-assets.js",
         "native/react/tool-center.js",
         "style.bundle.css",
         "vendor/chart.umd.js",
