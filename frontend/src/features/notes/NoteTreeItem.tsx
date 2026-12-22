@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { NoteManageButton } from "./NoteManageButton";
 import { HighlightedText, PinButton } from "./NotesControls";
 import { DEFAULT_NOTE_ICON, DEFAULT_NOTEBOOK_ICON, formatDate, type NoteSummary } from "./notesLogic";

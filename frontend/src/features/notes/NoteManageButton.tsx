@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { NoteSummary } from "./notesLogic";
 import type { NotesStore } from "./notesStore";
 

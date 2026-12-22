@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { NotesGatewayLike } from "./notesStore";
 import { type NoteReference, referenceKey, type ShortcutRepository } from "./shortcut-repository";
 

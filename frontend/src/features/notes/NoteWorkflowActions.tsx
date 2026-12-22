@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { NotesStore } from "./notesStore";
 
 export function NoteWorkflowActions({ store }: { store: NotesStore }) {

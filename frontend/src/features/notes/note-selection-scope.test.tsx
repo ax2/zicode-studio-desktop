@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { setLocale } from "../../shared/i18n";
+import { setLocale } from "@zicode/studio-sdk";
 import { NotesNav } from "./NotesApp";
 import type { Note } from "./notesLogic";
 import { createNotesStore, type NotesGatewayLike } from "./notesStore";

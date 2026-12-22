@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 
 export function notesImportError(error: Error): Error | null {
   const code = (error as Error & { code?: string }).code;

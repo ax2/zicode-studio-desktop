@@ -1,4 +1,4 @@
-import { getLocale, t } from "../../shared/i18n";
+import { getLocale, t } from "@zicode/studio-sdk";
 import type { NoteSummary } from "./notesLogic";
 
 const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";

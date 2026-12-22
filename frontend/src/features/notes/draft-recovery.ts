@@ -1,6 +1,5 @@
-import { t } from "../../shared/i18n";
-// @ts-expect-error plain JS module without type declarations (public/ui/markdown.js)
-import { renderMarkdown } from "../../../../public/ui/markdown.js";
+import { t } from "@zicode/studio-sdk";
+import { renderMarkdown } from "@zicode/studio-sdk";
 import { type AttachmentEditor, appendAttachment } from "./attachment-uploads";
 import { draftScope, type NoteDraft, type NoteDraftRepository } from "./draft-repository";
 import { createDraftCopySaver } from "./draft-copy-save";

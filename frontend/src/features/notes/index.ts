@@ -1,6 +1,6 @@
-import { notifyNotesSyncLocalChange, watchNotesSyncLocalChanges } from "../../shared/notes-sync-refresh";
+import { notifyNotesSyncLocalChange, watchNotesSyncLocalChanges } from "@zicode/studio-sdk";
 import { createElement, type ReactNode } from "react";
-import { isImeComposing } from "../../shared/ime";
+import { isImeComposing } from "@zicode/studio-sdk";
 import { createRoot, type Root } from "react-dom/client";
 import { createDesktopNoteDraftRepository } from "./desktop-draft-repository";
 import { createDesktopShortcutRepository } from "./desktop-shortcut-repository";

@@ -1,4 +1,4 @@
-import type { MarkdownEdit } from "../../shared/markdownFormatting";
+import type { MarkdownEdit } from "@zicode/studio-sdk";
 
 export function colorMarkdownSelection(value: string, start: number, end: number, color: string): MarkdownEdit {
   const selected = value.slice(start, end);

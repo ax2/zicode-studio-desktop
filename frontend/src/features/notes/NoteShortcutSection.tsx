@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
-import { isImeComposing } from "../../shared/ime";
+import { t } from "@zicode/studio-sdk";
+import { isImeComposing } from "@zicode/studio-sdk";
 import { NavSection } from "./NavSection";
 import { Icon } from "./NotesControls";
 import type { NotesStore } from "./notesStore";

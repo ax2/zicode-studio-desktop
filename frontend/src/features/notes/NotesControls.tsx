@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { highlightSegments, type NoteSummary } from "./notesLogic";
 import type { NotesStore } from "./notesStore";
 

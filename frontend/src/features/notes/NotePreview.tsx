@@ -1,11 +1,8 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
-// @ts-expect-error plain JS module without type declarations (public/ui/attachment-viewer.js)
-import * as attachmentViewer from "../../../../public/ui/attachment-viewer.js";
-// @ts-expect-error plain JS module without type declarations (public/ui/image-lightbox.js)
-import { initImageLightbox } from "../../../../public/ui/image-lightbox.js";
-// @ts-expect-error plain JS module without type declarations (public/ui/markdown.js)
-import { initCodeCopyDelegation, renderMarkdown } from "../../../../public/ui/markdown.js";
-import { getLocale, t } from "../../shared/i18n";
+import { attachmentViewer } from "@zicode/studio-sdk";
+import { initImageLightbox } from "@zicode/studio-sdk";
+import { initCodeCopyDelegation, renderMarkdown } from "@zicode/studio-sdk";
+import { getLocale, t } from "@zicode/studio-sdk";
 import { markUnresolvedWikilinks, openNoteLink, wikilinkMarkdown } from "./note-links";
 import { NotePreviewOutline } from "./NotePreviewOutline";
 import { noteTextColors } from "./note-markdown-color";

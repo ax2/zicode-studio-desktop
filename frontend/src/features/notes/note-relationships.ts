@@ -1,5 +1,5 @@
 import type { StoreApi } from "zustand";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { Note } from "./notesLogic";
 import type { NoteBacklink, NotesGatewayLike, NotesState, SimilarNote } from "./notesStore";
 import type { NotesOperationScope } from "./operation-scope";

@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import { friendlyPluginError, localizeHostError } from "../../shared/hostErrors";
-import { t } from "../../shared/i18n";
-import type { ModelToolChoice, ModelToolSelection } from "../../shared/ModelToolPicker";
+import { friendlyPluginError, localizeHostError } from "@zicode/studio-sdk";
+import { t } from "@zicode/studio-sdk";
+import type { ModelToolChoice, ModelToolSelection } from "@zicode/studio-sdk";
 import { createAttachmentUpload } from "./attachment-uploads";
 import { createChatNoteCapture } from "./chat-note-capture";
 import { createNoteDraftRecovery, type NoteRecoveryState } from "./draft-recovery";

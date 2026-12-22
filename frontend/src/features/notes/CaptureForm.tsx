@@ -1,7 +1,7 @@
 import { type ComponentType, useEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
-import { ModelToolPicker } from "../../shared/ModelToolPicker";
-import { Select } from "../../shared/Select";
+import { t } from "@zicode/studio-sdk";
+import { ModelToolPicker } from "@zicode/studio-sdk";
+import { Select } from "@zicode/studio-sdk";
 import { stripMarkdown } from "./notesLogic";
 import type { NotesStore } from "./notesStore";
 import type { CapturePreview } from "./web-capture";

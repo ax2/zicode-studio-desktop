@@ -1,8 +1,8 @@
 import { referenceKey } from "./shortcut-repository";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { t } from "../../shared/i18n";
-import { notifyNotesSyncLocalChange } from "../../shared/notes-sync-refresh";
+import { t } from "@zicode/studio-sdk";
+import { notifyNotesSyncLocalChange } from "@zicode/studio-sdk";
 import { setupNotesApp } from "./index";
 import {
   markUnresolvedWikilinks,

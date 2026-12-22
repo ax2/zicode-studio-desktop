@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { editorFingerprint } from "./editor-save";
 import { noteFrontmatter, parseTags, safeFileName } from "./notesLogic";
 import type { NotesGatewayLike, NotesState } from "./notesStore";

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { setLocale } from "../../shared/i18n";
+import { setLocale } from "@zicode/studio-sdk";
 import type { Note } from "./notesLogic";
 import { createNotesStore, type NotesGatewayLike } from "./notesStore";
 import { emptyShortcuts, type NoteShortcuts } from "./shortcut-repository";

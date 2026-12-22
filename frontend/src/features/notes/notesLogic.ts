@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 
 export const NOTES_PLUGIN_ID = "com.zicode.notes";
 export const DEFAULT_NOTEBOOK_ICON = "📓";

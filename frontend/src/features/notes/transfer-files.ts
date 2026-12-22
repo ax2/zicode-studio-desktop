@@ -1,6 +1,6 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 
-export { downloadFile as defaultDownloadFile } from "../../shared/download-file";
+export { downloadFile as defaultDownloadFile } from "@zicode/studio-sdk";
 
 export async function defaultChooseFile(accept: string): Promise<File | null> {
   return (await openNotesPicker(accept, false))[0] ?? null;
