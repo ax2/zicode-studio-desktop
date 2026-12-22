@@ -1,4 +1,8 @@
 export default {
+  "Matching thumbnails": "缩略图相同",
+  "Offline plan preview": "离线方案预览",
+  "Offline preview only. No images will be uploaded or generated.": "仅预览离线方案，不会上传或生成图片。",
+  "Local references": "本地参考图",
   "Add to contact sheet": "加入联系表",
   "Contact sheet": "联系表",
   "Image {n} is unavailable. Reconnect it or remove it from the sheet.": "第 {n} 张图片不可用，请重新关联原件或从联系表移除。",

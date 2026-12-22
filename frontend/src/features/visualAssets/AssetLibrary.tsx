@@ -367,7 +367,7 @@ export function AssetLibrary({
               reloadLibrary();
             }}
           />
-          {t("Exact duplicates")}
+          {isolated ? t("Matching thumbnails") : t("Exact duplicates")}
         </label>
         <button
           type="button"
