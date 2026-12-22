@@ -46,6 +46,8 @@ mod creation_archive;
 mod creation_commands;
 #[cfg(all(windows, test))]
 mod creation_tests;
+#[cfg(windows)]
+mod duplicate_review;
 mod duplicates;
 #[cfg(windows)]
 mod generation_attempts;

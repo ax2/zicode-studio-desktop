@@ -6,6 +6,7 @@ import { VisionLabels, type VisionRecord } from "./VisionLabels";
 import { PreviewLabels } from "./PreviewLabels";
 import { AssetTags } from "./AssetTags";
 import type { SavedAtlasSource } from "./AnimationPanel";
+import { DuplicateReview } from "./DuplicateReview";
 import { BackupPanel } from "./BackupPanel";
 import { CharacterPanel } from "./CharacterPanel";
 import { CreationSource } from "./CreationSource";
@@ -22,7 +23,7 @@ import { ReferenceRelink } from "./ReferenceRelink";
 import { ReferenceSource, referenceMessage } from "./ReferenceSource";
 
 export type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
-interface Asset {
+export interface Asset {
   id: number;
   name: string;
   digest: string;
@@ -36,6 +37,7 @@ interface Asset {
   creationJobId?:string;
 }
 interface Listing {
+  duplicateReviewAvailable?: boolean;
   libraryId: string;
   collections?: Collection[];
   page: { assets: Asset[]; next: number | null };
@@ -381,6 +383,10 @@ export function AssetLibrary({
         </button>
       </form>
       <div className="visual-assets-toolstrip">
+        {library && listing?.duplicateReviewAvailable && !backupBusy && (
+          <DuplicateReview key={JSON.stringify([workspaceId, library.id, refresh])}
+            invoke={invoke} workspaceId={workspaceId} libraryId={library.id} />
+        )}
       {sceneId && library && (
         <SemanticSearch
           key={JSON.stringify([workspaceId, sceneId, library.id])}

@@ -41,6 +41,14 @@ pub(crate) enum Request {
         #[serde(default, rename = "duplicatesOnly")]
         duplicates_only: bool,
     },
+    #[cfg(windows)]
+    CheckDuplicate {
+        #[serde(rename = "libraryId")]
+        library_id: String,
+        #[serde(rename = "assetId")]
+        asset_id: i64,
+        digest: String,
+    },
     ChangeCollections {
         #[serde(rename = "libraryId")]
         library_id: String,
@@ -536,6 +544,13 @@ pub(crate) async fn visual_assets_control(
                     return Err("visual_assets_worker_platform_unavailable".into());
                 }
             }
+            #[cfg(windows)]
+            Request::CheckDuplicate { library_id: expected, asset_id, digest } => {
+                if library_id != expected {
+                    return Err("visual_assets_library_changed".into());
+                }
+                super::duplicate_review::check(&tx, &root, asset_id, &digest)?
+            }
             Request::List {
                 after,
                 query,
@@ -573,7 +588,8 @@ pub(crate) async fn visual_assets_control(
                 #[cfg(not(windows))]
                 let has_characters = false;
                 json!({"libraryId": library_id, "page": page, "collections": collections,
-                    "contactSheetAvailable": cfg!(windows), "charactersAvailable": cfg!(windows), "hasCharacters": has_characters})
+                    "contactSheetAvailable": cfg!(windows), "duplicateReviewAvailable": cfg!(windows),
+                    "charactersAvailable": cfg!(windows), "hasCharacters": has_characters})
             }
             Request::ChangeCollections {
                 library_id: expected_library,
