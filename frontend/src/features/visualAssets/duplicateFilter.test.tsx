@@ -98,3 +98,16 @@ it("enables restore only while the empty library has no duplicate filter", async
     true,
   );
 });
+
+it("describes the isolated duplicate filter in terms of thumbnails", async () => {
+  const invoke = vi.fn<Invoke>(async () => ({
+    libraryId: "sandbox", page: { assets: [], next: null },
+  }));
+  render(<VisualAssetsApp isolated invoke={invoke} workspaceId="demo" />);
+  const filter = await screen.findByRole("checkbox", { name: "Matching thumbnails" });
+  await waitFor(() => expect(filter.hasAttribute("disabled")).toBe(false));
+  expect(screen.queryByText("Exact duplicates")).toBeNull();
+  fireEvent.click(filter);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith(expect.any(String),
+    expect.objectContaining({ request: expect.objectContaining({ duplicatesOnly: true }) })));
+});

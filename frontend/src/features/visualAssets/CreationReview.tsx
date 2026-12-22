@@ -20,7 +20,7 @@ export function CreationReview({
   return (
     <section
       className="ui-card"
-      aria-label={t(
+      aria-label={!onSubmit ? t("Offline plan preview") : t(
         generation
           ? "Confirm image generation"
           : isStyle
@@ -28,6 +28,14 @@ export function CreationReview({
             : "Confirm outfit generation",
       )}
     >
+      {!onSubmit && (
+        <>
+          <p>{t("Offline preview only. No images will be uploaded or generated.")}</p>
+          {plan.references.length > 0 && (
+            <p>{t("Local references")} · {plan.references.map((ref) => ref.name).join(" · ")}</p>
+          )}
+        </>
+      )}
       {onSubmit && <><p className="visual-assets-backup-path">
         {plan.settings.model} · {plan.settings.baseUrl}
       </p>
