@@ -2,8 +2,9 @@ use super::*;
 
 #[test]
 fn library_identity_survives_an_uncommitted_import() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../.cache/task-scratch")
+    let root = std::env::var_os("STUDIO_VISUAL_TEST_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.cache/task-scratch"))
         .join(format!("visual-assets-catalog-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let mut db = open(&root).unwrap();

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 
 function analyze(image: HTMLImageElement): string[] {
   if (!image.complete || !image.naturalWidth) throw Error();

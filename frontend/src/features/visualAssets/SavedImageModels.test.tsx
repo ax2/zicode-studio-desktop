@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { setLocale } from "../../shared/i18n";
+import { setLocale } from "@zicode/studio-sdk";
 import { ImageModelSettings } from "./ImageModelSettings";
 import { SavedImageModels } from "./SavedImageModels";
 import type { ImageSettings } from "./outfit-types";

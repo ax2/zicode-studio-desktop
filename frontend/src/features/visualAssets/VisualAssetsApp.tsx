@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { SavedAtlasSource } from "./AnimationPanel";
 import { AssetLibrary, type Invoke } from "./AssetLibrary";
 import { CreationWorkspace } from "./CreationWorkspace";
@@ -8,7 +8,7 @@ import { OutfitWorkspace } from "./OutfitWorkspace";
 
 export type { Invoke } from "./AssetLibrary";
 
-export function VisualAssetsApp(props: { invoke: Invoke; workspaceId: string; sceneId?: string }) {
+export function VisualAssetsApp(props: { invoke: Invoke; workspaceId: string; sceneId?: string; isolated?: boolean }) {
   const [view, setView] = useState<"home" | "library" | CreationWorkflowId>("home");
   const [atlasSource, setAtlasSource] = useState<SavedAtlasSource>();
   const selected = creationWorkflows.find((entry) => entry.id === view);

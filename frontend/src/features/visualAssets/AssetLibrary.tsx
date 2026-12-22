@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { ContactSheet, SheetChoice } from "./ContactSheet";
 import { SemanticSearch } from "./SemanticSearch";
 import { VisionLabels, type VisionRecord } from "./VisionLabels";
@@ -51,11 +51,13 @@ export function AssetLibrary({
   workspaceId,
   sceneId,
   atlasSource,
+  isolated,
 }: {
   invoke: Invoke;
   workspaceId: string;
   sceneId?: string;
   atlasSource?: SavedAtlasSource;
+  isolated?: boolean;
 }) {
   const [listing, setListing] = useState<Listing | null>(null);
   const [loadedLibrary, setLoadedLibrary] = useState<{
@@ -290,7 +292,7 @@ export function AssetLibrary({
         >
           {t("Import images")}
         </button>
-        <button
+        {!isolated && <button
           type="button"
           className="ui-button"
           disabled={busy || backupBusy || !workspaceId}
@@ -298,7 +300,7 @@ export function AssetLibrary({
           onClick={() => void importImages("importReferences")}
         >
           {t("Reference images")}
-        </button>
+        </button>}
         <button
           type="button"
           className="ui-button"
@@ -308,7 +310,7 @@ export function AssetLibrary({
           {t("Refresh")}
         </button>
       </div></header>
-      <p>{t("Managed originals remain in your local visual library.")}</p>
+      {!isolated && <p>{t("Managed originals remain in your local visual library.")}</p>}
       {repair && repair.workspace === workspaceId && repair.refresh === refresh && (
         <p role="status">{t("References updated") + " · " + repair.count}</p>
       )}
@@ -387,7 +389,7 @@ export function AssetLibrary({
           <DuplicateReview key={JSON.stringify([workspaceId, library.id, refresh])}
             invoke={invoke} workspaceId={workspaceId} libraryId={library.id} />
         )}
-      {sceneId && library && (
+      {!isolated && sceneId && library && (
         <SemanticSearch
           key={JSON.stringify([workspaceId, sceneId, library.id])}
           invoke={invoke}
@@ -408,7 +410,7 @@ export function AssetLibrary({
         onEdit={changeCollection}
       />
       </details>
-      <BackupPanel
+      {!isolated && <BackupPanel
         invoke={invoke}
         workspaceId={workspaceId}
         disabled={busy || !workspaceId}
@@ -435,7 +437,7 @@ export function AssetLibrary({
               }
             : undefined
         }
-      />
+      />}
       {library?.charactersAvailable && (
         <CharacterPanel
           key={JSON.stringify([workspaceId, library.id])}
@@ -512,7 +514,7 @@ export function AssetLibrary({
               </details>
             )}
             {asset.creationJobId && <CreationSource id={asset.creationJobId} invoke={invoke} workspaceId={workspaceId} sceneId={sceneId} libraryId={listing.libraryId} />}
-            {sceneId && <VisionLabels key={JSON.stringify([listing.libraryId,asset.id,asset.digest,sceneId,asset.vision?.map(r=>r.id)])} invoke={invoke}
+            {!isolated && sceneId && <VisionLabels key={JSON.stringify([listing.libraryId,asset.id,asset.digest,sceneId,asset.vision?.map(r=>r.id)])} invoke={invoke}
                 workspaceId={workspaceId} sceneId={sceneId} libraryId={listing.libraryId} assetId={asset.id} digest={asset.digest}
                 preview={previews[asset.id]?.url??""} records={asset.vision??[]} refresh={()=>setRefresh(value=>value+1)} />}
             <PreviewLabels key={listing.libraryId + asset.digest}

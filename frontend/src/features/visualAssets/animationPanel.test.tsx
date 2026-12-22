@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BackupPanel } from "./BackupPanel";
 import { type Invoke, AssetLibrary as VisualAssetsApp } from "./AssetLibrary";
 
-vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (value: string) => value }));
 afterEach(cleanup);
 
 const animation = {

@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 
 export type ImageUsage = {
   inputTokens?: number | null;

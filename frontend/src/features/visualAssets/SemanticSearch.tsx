@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
-import { isImeComposing } from "../../shared/ime";
+import { t } from "@zicode/studio-sdk";
+import { isImeComposing } from "@zicode/studio-sdk";
 import { OutfitImagePreview } from "./OutfitImagePreview";
 import type { Invoke } from "./AssetLibrary";
 

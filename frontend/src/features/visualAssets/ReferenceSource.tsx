@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 
 const referenceMessages = {
   reference_not_authorized: "Source needs authorization.",

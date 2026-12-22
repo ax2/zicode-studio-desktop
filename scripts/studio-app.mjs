@@ -23,6 +23,14 @@ const layouts = {
     ...["assets", "catalog", "homepage", "image_usage", "site"].map(name =>
       ["native/src/" + name + ".rs", "src-tauri/src/blog_workspace/" + name + ".rs"]),
   ]),
+  "visual-assets": new Map([
+    ["visual-assets.css", "public/native/visual-assets/visual-assets.css"],
+    ["creation-home.css", "public/native/visual-assets/creation-home.css"],
+    ["zh-CN.js", "public/locales/zh-CN/visual-assets.js"],
+    ...["catalog", "catalog_tests", "collections", "collections_tests", "duplicates", "duplicates_tests",
+      "name_search", "name_search_tests", "semantic_search", "tags", "tags_tests", "tags/local_preview", "tags/vision"]
+      .map(name => ["native/src/" + name + ".rs", "src-tauri/src/visual_assets/" + name + ".rs"]),
+  ]),
   notes: new Map([
     ["notes-app.css", "public/native/plugins/notes-app.css"],
     ["notes-list-layout.css", "public/native/plugins/notes-list-layout.css"],
@@ -46,7 +54,8 @@ export function sourceApp(name) {
   const fixed = layouts[name];
   const repo = "ax2/zicode-studio-" + name;
   const lock = "studio-" + name + ".lock.json";
-  const ui = "frontend/src/features/" + name;
+  const ui = "frontend/src/features/" + (name === "visual-assets" ? "visualAssets" : name);
+  const entry = name === "notes" || name === "visual-assets" ? "src/index.ts" : "src/index.tsx";
 
   function destination(path) {
     if (fixed.has(path)) return fixed.get(path);
@@ -65,7 +74,7 @@ export function sourceApp(name) {
     assert(app.format === 1 && app.id === "com.zicode." + name && app.sdk === sdk, "Incompatible app or SDK");
     assert(/^[a-f0-9]{40}$/.test(app.revision), "Invalid source revision");
     const paths = Object.keys(app.files);
-    assert(paths.length <= 500 && paths.includes(name === "notes" ? "src/index.ts" : "src/index.tsx") &&
+    assert(paths.length <= 500 && paths.includes(entry) &&
       [...fixed.keys()].every(key => paths.includes(key)), "Incomplete app package");
     const seen = new Set();
     for (const path of paths) {

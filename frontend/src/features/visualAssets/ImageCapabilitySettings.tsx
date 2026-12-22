@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { CapabilityProfile } from "./generation-types";
 
 export function ImageCapabilitySettings({

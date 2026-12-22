@@ -5,8 +5,10 @@ import { type Invoke, VisualAssetsApp } from "./VisualAssetsApp";
 export function setupVisualAssetsApp({
   invoke,
   getTarget,
+  isolated,
 }: {
   invoke?: Invoke;
+  isolated?: boolean;
   getTarget: () => { workspaceId?: string; sceneId?: string } | null;
 }) {
   let root: Root | null = null;
@@ -18,7 +20,7 @@ export function setupVisualAssetsApp({
     sceneId = target?.sceneId ?? "";
     if (invoke)
       root?.render(
-        createElement(VisualAssetsApp, { key: workspaceId, invoke, workspaceId, sceneId }),
+        createElement(VisualAssetsApp, { key: workspaceId, invoke, workspaceId, sceneId, isolated }),
       );
   }
   function deactivate() {

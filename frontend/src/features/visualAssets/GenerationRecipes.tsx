@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { ComfyGeneration } from "./ComfyGeneration";
 import type { OpenArchivedOutput } from "./ComfyOutputReview";
 import { GenerationRecipeForm, type RecipeDraft, type RecipeVersion } from "./GenerationRecipeForm";

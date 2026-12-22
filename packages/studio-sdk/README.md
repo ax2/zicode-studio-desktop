@@ -4,4 +4,4 @@
 
 桌面通过 frontend/src/studio-sdk.ts 暴露当前版本的共享能力。TypeScript、esbuild 和 Vitest 都把 @zicode/studio-sdk 指向这一适配器。独立应用将相同模块名映射到本地开发适配器，使用本仓库 index.ts、package.json 的固定副本。React 由宿主提供。应用源码不得导入兄弟仓库或读取桌面凭据。
 
-变更契约时先修改桌面 SDK 版本和适配器，再同步子项目快照。1.0 只接受完全匹配的版本。参见 [博客试点](../../docs/studio-blog.md)、[邮件](../../docs/studio-mail.md) 和 [备忘](../../docs/studio-notes.md)。
+变更契约时先修改桌面 SDK 版本和适配器，再同步子项目快照。1.0 只接受完全匹配的版本。参见 [博客试点](../../docs/studio-blog.md)、[邮件](../../docs/studio-mail.md)、[备忘](../../docs/studio-notes.md) 和 [视觉中心](../../docs/studio-visual-assets.md)。

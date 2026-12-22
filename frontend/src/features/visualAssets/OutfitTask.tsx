@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { SavedAtlasSource } from "./AnimationPanel";
 import { GenerationSummary } from "./GenerationFields";
 import { imageWorkflowLabel } from "./generation-types";

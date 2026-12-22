@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { OutfitPlan } from "./outfit-types";
 import { type Invoke, VisualAssetsApp } from "./VisualAssetsApp";
 
-vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (value: string) => value }));
 afterEach(cleanup);
 
 function host() {

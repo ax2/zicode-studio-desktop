@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { type ManuscriptEvidence, ManuscriptSource } from "./NovelChapterPicker";
 import { characterFacets as facets, type CharacterFacet as Facet } from "./characterFacets";
 import { type CharacterRequest, type RecordPage, useCharacterRecords } from "./useCharacterRecords";

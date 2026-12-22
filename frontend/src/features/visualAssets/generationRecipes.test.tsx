@@ -4,7 +4,7 @@ import type { RecipeDraft } from "./GenerationRecipeForm";
 import { GenerationRecipes } from "./GenerationRecipes";
 import type { CharacterRequest } from "./useCharacterRecords";
 
-vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (value: string) => value }));
 afterEach(cleanup);
 
 it("pins chosen inputs and keeps the settings text intact when reviewing an older version", async () => {

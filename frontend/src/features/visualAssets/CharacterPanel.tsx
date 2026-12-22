@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { CharacterReferences } from "./CharacterReferences";
 import { CharacterRevisions } from "./CharacterRevisions";
 import { GenerationRecipes, type ConfirmationStatus, type Uncertainty } from "./GenerationRecipes";

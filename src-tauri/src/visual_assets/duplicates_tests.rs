@@ -2,8 +2,11 @@ use super::*;
 
 #[test]
 fn duplicate_pages_include_group_originals_and_combine_cursor_and_exact_filters() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../.cache/task-scratch")
+    let root = std::env::var_os("STUDIO_VISUAL_TEST_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.cache/task-scratch")
+        })
         .join(format!(
             "visual-assets-duplicate-pages-{}",
             uuid::Uuid::new_v4()

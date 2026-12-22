@@ -6,7 +6,7 @@ import { OutfitWorkspace } from "./OutfitWorkspace";
 import type { OutfitPlan } from "./outfit-types";
 import type { Invoke } from "./VisualAssetsApp";
 
-vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (value: string) => value }));
 afterEach(cleanup);
 
 it("restores quota rejection and refreshes without sending another paid request", async () => {

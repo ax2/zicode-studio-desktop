@@ -7,7 +7,7 @@ import type { ImageSettings, OutfitInput, OutfitPlan } from "./outfit-types";
 import type { ImageSpecifications } from "./OutputSpecifications";
 import { type Invoke, VisualAssetsApp } from "./VisualAssetsApp";
 
-vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (value: string) => value }));
 afterEach(() => {
   cleanup();
   vi.useRealTimers();

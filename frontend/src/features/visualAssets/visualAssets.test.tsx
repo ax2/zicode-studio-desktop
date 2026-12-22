@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { type Invoke, AssetLibrary as VisualAssetsApp } from "./AssetLibrary";
 import { AssetTags } from "./AssetTags";
 
-vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (value: string) => value }));
 afterEach(cleanup);
 
 it("saves comma-separated tags and filters by a saved tag together with the filename", async () => {
