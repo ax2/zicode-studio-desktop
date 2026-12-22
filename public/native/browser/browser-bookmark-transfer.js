@@ -1,13 +1,13 @@
 import { t } from "../../i18n.js";
-import { folderOptions, nextBookmarkPosition } from "./browser-bookmarks-data.js";
+import { bookmarkUrlKey, folderOptions, nextBookmarkPosition } from "./browser-bookmarks-data.js";
 
 function reviewDuplicates(imported, library) {
-  const saved = new Set(library.bookmarks.map(bookmark => new URL(bookmark.url).href));
+  const saved = new Set(library.bookmarks.map(bookmarkUrlKey));
   const seen = new Set();
   let withinFile = 0;
   let alreadySaved = 0;
   const unique = imported.bookmarks.filter(bookmark => {
-    const url = new URL(bookmark.url).href;
+    const url = bookmarkUrlKey(bookmark);
     if (seen.has(url)) {
       withinFile++;
       return false;

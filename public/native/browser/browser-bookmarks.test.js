@@ -163,6 +163,32 @@ it("keeps imported sibling order, appends a new link, and moves an empty folder 
   expect(h.saved().folders.find(entry => entry.id === "empty")).toMatchObject({ parentId: "child", position: 0 });
 });
 
+it("uses import URL identity while keeping original addresses, titles and locations", async () => {
+  const data = library();
+  const item = data.bookmarks[0];
+  const urls = [
+    "https://example.test/first",
+    "https://EXAMPLE.test:443/first",
+    "https://example.test:8443/first",
+    "https://example.test/First",
+    "https://example.test/first#intro",
+    "https://example.test/first?q=1",
+  ];
+  data.bookmarks = urls.map((url, index) => ({
+    ...item, id: "entry" + index, title: "Example " + index, url, folderId: index === 0 ? "child" : null,
+  }));
+  const { dialog, calls, onOpen } = await open({ library: data });
+  fireEvent.change(getByLabelText(dialog, t("Bookmark view")), { target: { value: "duplicates" } });
+  const rows = [...dialog.querySelectorAll("[data-bookmark-id]")];
+  expect(rows.map(row => row.dataset.bookmarkId)).toEqual(["entry0", "entry1"]);
+  expect(rows.map(row => row.querySelector(".browser-bookmark-url").textContent)).toEqual(urls.slice(0, 2));
+  expect(rows[1].textContent).toContain("Example 1");
+  getByRole(rows[0], "button", { name: t("Show folder") + ": Docs / Rust" }).click();
+  expect(getByLabelText(dialog, t("Show folder")).value).toBe("child");
+  expect(calls.map(call => call.kind)).toEqual(["list"]);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
 it("groups exact URLs across folders and locates the original without opening or saving", async () => {
   const data = library();
   const item = data.bookmarks[0];

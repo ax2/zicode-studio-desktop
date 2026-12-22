@@ -5,7 +5,7 @@ import { createBookmarkTransfer } from "./browser-bookmark-transfer.js";
 import { t } from "../../i18n.js";
 import { closeOnSearchEscape } from "./browser-manager-keyboard.js";
 import { createBackgroundOpenButton } from "./browser-background-open.js";
-import { createBookmarkFolderIndex, folderOptions, nextBookmarkPosition, orderBookmarkRows, removeBookmarkFolder } from "./browser-bookmarks-data.js";
+import { bookmarkUrlKey, createBookmarkFolderIndex, folderOptions, nextBookmarkPosition, orderBookmarkRows, removeBookmarkFolder } from "./browser-bookmarks-data.js";
 
 export function showBrowserBookmarks({ invoke, current, currentSource, bookmarkWindow, editCurrent = false, editShortcut = false, onOpen, onClose }) {
   let library = { revision: 0, folders: [], bookmarks: [] }, editing = null, filter = "*", query = "", busy = false;
@@ -223,8 +223,9 @@ export function showBrowserBookmarks({ invoke, current, currentSource, bookmarkW
         // A matching entry brings its whole group into view, including other folders.
         const groups = new Map();
         for (const bookmark of library.bookmarks) {
-          if (!groups.has(bookmark.url)) groups.set(bookmark.url, []);
-          groups.get(bookmark.url).push(bookmark);
+          const key = bookmarkUrlKey(bookmark);
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(bookmark);
         }
         visible = Array.from(groups.values()).filter(group => group.length > 1 && group.some(matches)).flat();
       } else {
