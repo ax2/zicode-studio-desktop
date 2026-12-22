@@ -124,6 +124,10 @@ fn run(app: &AppHandle, root: PathBuf, origin: String, phase: String) -> Result<
         )?;
         for (id, path) in [(A, "/a"), (B, "/b"), (C, "/c")] {
             engine.create(&parent, id, &format!("{origin_copy}{path}"), BOX, 1.0, false)?;
+            require(
+                engine.take_drop(id, &uuid::Uuid::new_v4().to_string()).is_none(),
+                "Ordinary browser page accepted a PDF drop ticket",
+            )?;
         }
         require(
             app.get_webview_window(SHELL).is_some(),
