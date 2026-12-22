@@ -1,3 +1,7 @@
+export function bookmarkUrlKey(bookmark) {
+  return new URL(bookmark.url).href;
+}
+
 export function createBookmarkFolderIndex(folders) {
   const byId = new Map(folders.map(folder => [folder.id, folder]));
   const paths = new Map();
