@@ -7,6 +7,7 @@ import type { Invoke, Site } from "./index";
 type Props = {
   site: Site;
   source: string;
+  sourceSlug: string;
   article: Article;
   invoke: Invoke;
   onLocate(start: number, end: number): void;
@@ -22,7 +23,7 @@ function reason(problem: Finding["problem"]) {
   }
 }
 
-export function BlogLinkCheck({ site, source, article, invoke, onLocate }: Props) {
+export function BlogLinkCheck({ site, source, sourceSlug, article, invoke, onLocate }: Props) {
   const [run, setRun] = useState(false);
   const [failed, setFailed] = useState(false);
   const [result, setResult] = useState<Awaited<ReturnType<typeof checkArticleLinks>>>();
@@ -31,13 +32,13 @@ export function BlogLinkCheck({ site, source, article, invoke, onLocate }: Props
     setFailed(false);
     if (!run) return;
     const controller = new AbortController();
-    void checkArticleLinks(site, source, article, invoke, controller.signal).then(value => {
+    void checkArticleLinks(site, source, article, invoke, controller.signal, sourceSlug).then(value => {
       if (!controller.signal.aborted) setResult(value);
     }, () => {
       if (!controller.signal.aborted) setFailed(true);
     });
     return () => controller.abort();
-  }, [site, source, article, invoke, run]);
+  }, [site, source, sourceSlug, article, invoke, run]);
   const running = run && !result && !failed;
   return (
     <section className="blog-link-check" aria-label={t("Article links")}>
