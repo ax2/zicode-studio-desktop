@@ -45,7 +45,7 @@ import { createBrowserNoteWriter } from "./browser-note-snapshot.js";
 const LAUNCHER_PREVIEW_WAIT_MS = 96;
 
 export function setupBrowserApp(options = {}) {
-  const { invoke, listen, nativeWindow, notify = () => {}, getTarget = () => null, onPrepareDraft, canOpenDraftConversation, openDraftConversation, onTranslateSelection, onOpenCommandPalette, modelGateway } = { ...browserHost(), ...options };
+  const { invoke, listen, nativeWindow, nativeSurface = true, notify = () => {}, getTarget = () => null, onPrepareDraft, canOpenDraftConversation, openDraftConversation, onTranslateSelection, onOpenCommandPalette, modelGateway } = { ...browserHost(), ...options };
   let startupState, searchSettings, ordering, tabStripControls, tabMenu, tabSearch, pageControls, find, shortcuts, fullscreen;
   let refreshOpenPageControls, siteSettingsPanel, libraryPanel, readerPanel;
   let receiveDocuments;
@@ -176,7 +176,7 @@ export function setupBrowserApp(options = {}) {
     blocked: () => report(t("Popup blocked")),
   });
   async function hide(preserve = false, stillNeeded = () => true, boundedPreview = false) {
-    if (preserve && selected() && pageAvailable(active) && lastSurface) {
+    if (nativeSurface && preserve && selected() && pageAvailable(active) && lastSurface) {
       const tab = active;
       try {
         // A pending present may still have the previous WebView on screen.
