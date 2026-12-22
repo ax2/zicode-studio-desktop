@@ -1,8 +1,8 @@
 {
   "format": 1,
   "id": "com.zicode.visual-assets",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "sdk": "1.0.0",
-  "revision": "d46d7c46e45d580dbd26bc77b2de038be1ff9aad",
-  "sha256": "2a2c6cf471dcf07a6805e4d17f577aa53a49d34a74850138ca882f0135d291dc"
+  "revision": "50be02bf48e30c4a5ddf57f57515e7006fa19544",
+  "sha256": "20a8ee42e2bbb92d888157933bb22a61a8f8dddccead4c8f1a4c6b64da0ee535"
 }

@@ -1,8 +1,8 @@
 {
   "format": 1,
   "id": "com.zicode.notes",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "sdk": "1.0.0",
-  "revision": "312d3b4894c99de90d5efa862382cd9489652918",
-  "sha256": "d776e09cfe562769beda99d9690c7a7e42d77cdb113e05e0330c8ebbf046fa85"
+  "revision": "122be39695543ea990c49733909b089bc64bd32a",
+  "sha256": "79071a8761f9c306ffb2fc9c2e4585dd8a6902e1d5e13819f704ccd044601571"
 }
