@@ -46,6 +46,10 @@ export function classify(paths) {
 
   for (const file of files) {
     if (rustArea.test(file) && !/\.(?:md|txt)$/.test(file)) rust = true;
+    if (/^studio-[a-z-]+\.lock\.json$/.test(file)) {
+      types.add("typecheck");
+      vitest.add("public/native/plugins/plugin-shell.test.js");
+    }
     if (file.startsWith("frontend/")) types.add("typecheck");
     if (file.startsWith("extensions/") && !file.startsWith("extensions/dist/")) {
       types.add("typecheck:extensions-source");

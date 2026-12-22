@@ -73,6 +73,10 @@ jobs:
         with:
           components: clippy
 
+      - name: Restore locked sources for Rust-only changes
+        if: steps.plan.outputs.rust == 'true' && steps.plan.outputs.dependencies != 'true'
+        run: bun install --frozen-lockfile
+
       - name: Prepare Rust workspace
         if: steps.plan.outputs.rust == 'true'
         shell: pwsh

@@ -1,0 +1,65 @@
+name: Studio app checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/studio-*.yml'
+      - 'studio-*.lock.json'
+      - 'scripts/studio-*.mjs'
+      - 'packages/studio-sdk/**'
+      - 'frontend/src/studio-sdk.ts'
+      - 'public/native/studio-browser-sdk.js'
+      - 'public/native/plugins/plugin-shell*'
+      - 'public/native/visual-assets/**'
+      - 'src-tauri/src/browser/**'
+      - 'src-tauri/src/blog_workspace/**'
+      - 'src-tauri/src/notes_vault/**'
+      - 'src-tauri/src/mail_local/**'
+      - 'src-tauri/src/visual_assets/**'
+      - 'src-tauri/mail-alibaba/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Verify five Studio apps
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - run: bun run apps:verify
+      - run: node --test scripts/studio-browser.test.mjs scripts/studio-visual-assets.test.mjs scripts/studio-notes.test.mjs scripts/studio-mail.test.mjs scripts/studio-blog.test.mjs scripts/studio-upgrade.test.mjs
+      - run: bun run typecheck
+      - run: node scripts/check-i18n-coverage.mjs
+      - name: Exercise restored apps and desktop integration
+        run: node node_modules/vitest/vitest.mjs run public/native/browser/ frontend/src/features/blog/ frontend/src/features/mail/ frontend/src/features/notes/ frontend/src/features/visualAssets/ public/native/plugins/notes-gateway.test.js public/native/visual-assets/visual-assets-loader.test.js public/native/plugins/plugin-shell.test.js
+      - name: Compare locked native sources with base
+        id: native
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/studio-native.mjs
+      - if: steps.native.outputs.changed
+        run: |
+          git sparse-checkout set --no-cone '/*' '!/.cargo/config.toml'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PI_STUDIO_SKIP_BIN_CHECK = "1"
+          $env:RUST_TEST_THREADS = "2"
+          node scripts/studio-native.mjs test
+        env:
+          APPS: ${{ steps.native.outputs.changed }}
