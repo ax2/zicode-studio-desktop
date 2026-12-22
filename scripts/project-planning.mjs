@@ -1,3 +1,4 @@
+import { matchesAppRepository } from "./project-issue-repos.mjs";
 import { deliveryExclusion, ISSUE_MINIMUM, publishedCompletionIssues } from "./release-issue-policy.mjs";
 
 export function summarizePlanningFields(issues, items, repository) {
@@ -11,6 +12,7 @@ export function summarizePlanningFields(issues, items, repository) {
     if (!item.fields?.["模块"]?.trim()) missingModules.push(item.number);
     if (item.archived || item.state !== "OPEN") continue;
     const fields = required.filter(name => !item.fields?.[name]?.trim());
+    if (!matchesAppRepository(item.fields["模块"], item.fields["代码仓库"])) fields.push("代码仓库");
     if (fields.length) missingFields.push({ number: item.number, url: item.url, fields });
   }
   for (const issue of issues) {

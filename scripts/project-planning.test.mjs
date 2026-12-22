@@ -4,7 +4,7 @@ import { publicationTransition, summarizeOpenMilestones, summarizePlanningFields
 import { summarizeVersionReserve } from "./project-hierarchy.mjs";
 
 test("planning fields apply to open active project issues, type labels to all repository issues", () => {
-  const fields = {Status:"待开发", 优先级:"P1", 模块:"博客", 阶段:"近期", 负责会话:"主会话"};
+  const fields = {Status:"待开发", 优先级:"P1", 模块:"博客", 代码仓库:"zicode-studio-blog", 阶段:"近期", 负责会话:"主会话"};
   const active = {__typename:"Issue", state:"OPEN", archived:false,
     repository:{nameWithOwner:"AX2/Studio"}, fields, number:1, url:"/1"};
   const items = [
@@ -125,4 +125,18 @@ test("ten distinct issues suffice only with one leading module and no unmapped i
   assert.deepEqual(report(modules).unfocused, [title]);
   modules[1] = "工具";
   assert.deepEqual(report(modules).unfocused, [title]);
+});
+
+test("only open app issues need a matching code repository or the desktop host", () => {
+  const fields = {Status:"待开发", 优先级:"P1", 模块:"浏览器", 阶段:"近期", 负责会话:"主会话"};
+  const active = {__typename:"Issue", state:"OPEN", repository:{nameWithOwner:"ax2/studio"}, fields};
+  const items = [
+    {...active,number:1},
+    {...active,number:2,fields:{...fields,代码仓库:"zicode-studio-blog"}},
+    {...active,number:3,fields:{...fields,代码仓库:"zicode-studio-desktop"}},
+    {...active,number:4,fields:{...fields,模块:"工具"}},
+    {...active,number:5,state:"CLOSED"},
+  ];
+  assert.deepEqual(summarizePlanningFields([],items,"ax2/studio").missingFields.map(i=>[i.number,i.fields]),
+    [[1,["代码仓库"]],[2,["代码仓库"]]]);
 });

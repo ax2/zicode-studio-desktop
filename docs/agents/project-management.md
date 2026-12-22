@@ -6,6 +6,22 @@
 - 仓库：`ax2/zicode-studio-desktop`；Issues 保存范围/验收/证据，Project 保存优先级与状态，Milestone 保存版本范围。
 - 当前项目私人可见，仓库Issue公开；不得写凭据、私人笔记或用户文件内容。
 
+## 独立应用的代码仓库
+
+五个应用共用 Project #4。按「模块」看产品范围，按「代码仓库」筛选主要开发仓库。GitHub 自带的 Repository 字段表示 Issue 所在的仓库。涉及桌面版本、跨仓库协作或安装验收的事项保留在桌面仓库，沿用已有编号、里程碑、依赖和验收记录。
+
+| 主模块 | 应用代码 | 桌面端职责举例 |
+| --- | --- | --- |
+| 博客 | [zicode-studio-blog](https://github.com/ax2/zicode-studio-blog) | Git、站点构建和发布 |
+| 邮箱 | [zicode-studio-mail](https://github.com/ax2/zicode-studio-mail) | 服务商连接、OAuth 和凭据 |
+| 笔记 | [zicode-studio-notes](https://github.com/ax2/zicode-studio-notes) | WebDAV、跨设备同步和恢复 |
+| 视觉资产 | [zicode-studio-visual-assets](https://github.com/ax2/zicode-studio-visual-assets) | 生成任务、模型与引擎集成 |
+| 浏览器 | [zicode-studio-browser](https://github.com/ax2/zicode-studio-browser) | WebView2、系统权限、下载和本机文档 |
+
+为新建的桌面 Issue 填好模块并加入 Project 后，按实际改动选择主要仓库。用 `node scripts/project-issue-repos.mjs <编号> app` 预览应用主导的链接，宿主主导时将 `app` 换为 `desktop`。确认后追加 `--apply`，同步「代码仓库」并在公开正文追加两个仓库的源码链接。已有不同归属或链接被人工修改时先核对，脚本会停止。规划检查会报告五个模块中缺失或不匹配的仓库。
+
+只在子仓库交付的内部事项可在对应仓库建单并纳入同一个 Project。需要桌面发版时，在桌面 Issue 关联子仓库 PR 和版本，以桌面集成验收为准。跨仓库引用使用完整 URL，避免误关联同号 Issue。
+
 ## 工作前先读最新状态
 
 在每轮开始、切换事项、提交/发布前运行 `bun scripts/project-status.mjs`，再读取选中 Issue 的最新正文、全部评论和依赖：
