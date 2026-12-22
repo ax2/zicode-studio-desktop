@@ -51,6 +51,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
   listen = globalThis.__TAURI__?.event?.listen, nativeWindow = globalThis.__TAURI__?.window?.getCurrentWindow?.(), notify = () => {}, getTarget = () => null, onPrepareDraft, canOpenDraftConversation, openDraftConversation, onTranslateSelection, onOpenCommandPalette, modelGateway } = {}) {
   let startupState, searchSettings, ordering, tabStripControls, tabMenu, tabSearch, pageControls, find, shortcuts, fullscreen;
   let refreshOpenPageControls, siteSettingsPanel, libraryPanel, readerPanel;
+  let receiveDocuments;
   let panelGeneration = 0;
   let root, viewport, assistant, read, tabsHost, address, addressEditor, status, startup, strip, reloadButton, bookmarkButton;
   let tabs = [], closedTabs = [], active = null, revision = 0, visible = false;
@@ -883,6 +884,15 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     handleEvent = ({ payload }) => {
       if (payload.kind === "processFailed") { recordCrash(payload.tab); return; }
       if (payload.tab && crashedTabs.has(payload.tab)) return;
+      if (payload.kind === "documentsDropped") {
+        if (payload.tab !== active || !selected()?.localPdf || blocked()) return;
+        const files = payload.files.map(({ name, id }) => ({
+          name,
+          arrayBuffer: () => invoke("browser_take_pdf_drop", { tab: payload.tab, id }),
+        }));
+        receiveDocuments(files, false, payload.unreadable);
+        return;
+      }
       if (payload.kind === "contextAction") {
         const source = payload.action === "reader" ? readerSource() : null;
         if (payload.tab === active && !blocked()) act(async () => {
@@ -1391,7 +1401,7 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
     dropTarget.setAttribute("aria-label", t("Drop documents here"));
     dropTarget.setAttribute("data-i18n-aria-label", "Drop documents here");
     footer.prepend(dropTarget);
-    bindBrowserDocumentDrop(root, (files, hadDirectory, unreadable = 0) => {
+    receiveDocuments = (files, hadDirectory, unreadable = 0) => {
       const generation = panelGeneration;
       const scope = questionScope();
       const current = () => initialized && !blocked() && panelGeneration === generation && questionScope() === scope;
@@ -1429,6 +1439,11 @@ export function setupBrowserApp({ invoke = globalThis.__TAURI__?.core?.invoke,
             files ? `${t("Could not open these documents")} ${files}` : ""].filter(Boolean).join(" "));
         }
       });
+    };
+    bindBrowserDocumentDrop(root, receiveDocuments);
+    // Horizontal tabs move to the shell header. Vertical tabs already bubble to root.
+    bindBrowserDocumentDrop(strip, (...args) => {
+      if (!root.contains(strip)) receiveDocuments(...args);
     });
     nav.append(footer);
     const filePickerSpace = makeButton(t("Use fullscreen to choose files"), () => fullscreen.toggle());
