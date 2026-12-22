@@ -1,4 +1,4 @@
-import { NotesSyncTab } from "../settings/NotesSyncTab";
+import { NotesSyncTab } from "@zicode/studio-sdk";
 import { NoteTagTree } from "./NoteTagTree";
 import { NoteFormatOverflow } from "./NoteFormatOverflow";
 import { NoteEditorToolbar, ToolbarButton } from "./NoteEditorToolbar";
@@ -8,7 +8,7 @@ import { NoteDraftRecovery } from "./NoteDraftRecovery";
 import { NotePreview } from "./NotePreview";
 import { noteHtmlToMarkdown } from "./note-html-paste";
 import { colorMarkdownSelection } from "./note-markdown-color";
-import { applyMarkdownTextareaEdit, insertMarkdownBlock } from "../../shared/markdownTextarea";
+import { applyMarkdownTextareaEdit, insertMarkdownBlock } from "@zicode/studio-sdk";
 import { NoteRelationshipStatus } from "./NoteRelationshipStatus";
 import { NavSection } from "./NavSection";
 import { NoteQuickAccess } from "./NoteQuickAccess";
@@ -22,9 +22,9 @@ import { TrashView } from "./TrashView";
 export { markUnresolvedWikilinks, wikilinkMarkdown } from "./note-links";
 
 import { cloneElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { FirstRunGuide } from "../../shared/FirstRunGuide";
-import { getLocale, t } from "../../shared/i18n";
-import { isImeComposing } from "../../shared/ime";
+import { FirstRunGuide } from "@zicode/studio-sdk";
+import { getLocale, t } from "@zicode/studio-sdk";
+import { isImeComposing } from "@zicode/studio-sdk";
 import {
   csvToMarkdownTable,
   insertMarkdownLinePrefix,
@@ -34,8 +34,8 @@ import {
   replaceSelection,
   wrapMarkdownCodeBlock,
   wrapMarkdownSelection,
-} from "../../shared/markdownFormatting";
-import { Select } from "../../shared/Select";
+} from "@zicode/studio-sdk";
+import { Select } from "@zicode/studio-sdk";
 import { NotesImportPreview, NoteTransferActions } from "./NoteTransferActions";
 import {
   allTagSuggestions,

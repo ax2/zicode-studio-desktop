@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { NoteDraft } from "./draft-repository";
 import { editorFingerprint } from "./editor-save";
 import type { NotesGatewayLike, NotesState } from "./notesStore";

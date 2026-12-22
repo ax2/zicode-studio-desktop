@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { EditorTransitionGuard } from "./editor-transition";
 import type { Note } from "./notesLogic";
 import type { NotesGatewayLike, NotesState, NotesStoreOptions } from "./notesStore";

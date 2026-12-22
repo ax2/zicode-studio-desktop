@@ -1,6 +1,6 @@
 import { DraftSaveAttempt } from "./DraftSaveAttempt";
 import { useEffect, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { NotesStore } from "./notesStore";
 import { IncomingDraftEditor } from "./IncomingDraftEditor";
 

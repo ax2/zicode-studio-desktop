@@ -1,5 +1,5 @@
-import { t } from "../../shared/i18n";
-import type { ModelToolSelection } from "../../shared/ModelToolPicker";
+import { t } from "@zicode/studio-sdk";
+import type { ModelToolSelection } from "@zicode/studio-sdk";
 import type { EditorTransitionGuard } from "./editor-transition";
 import type { NotesGatewayLike, NotesState } from "./notesStore";
 import type { NotesOperationScope } from "./operation-scope";

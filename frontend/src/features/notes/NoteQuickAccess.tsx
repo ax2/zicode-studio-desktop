@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { NoteShortcutSection } from "./NoteShortcutSection";
 import { PinButton } from "./NotesControls";
 import { DEFAULT_NOTE_ICON, type Notebook, type NoteSummary } from "./notesLogic";

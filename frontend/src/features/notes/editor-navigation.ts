@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { EditorTransitionGuard } from "./editor-transition";
 import { DEFAULT_NOTE_ICON, DEFAULT_NOTEBOOK_ICON, parseTags } from "./notesLogic";
 import type { NotesGatewayLike, NotesState } from "./notesStore";

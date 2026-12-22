@@ -1,7 +1,7 @@
 import { type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
-import { PageHeaderActions } from "../../shared/PageHeaderActions";
-import { t } from "../../shared/i18n";
-import { isImeComposing } from "../../shared/ime";
+import { PageHeaderActions } from "@zicode/studio-sdk";
+import { t } from "@zicode/studio-sdk";
+import { isImeComposing } from "@zicode/studio-sdk";
 import { NoteReferenceButton } from "./NoteReferenceButton";
 import { Icon } from "./NotesControls";
 import { ICONS, type Note } from "./notesLogic";

@@ -49,6 +49,7 @@ mod import_references;
 mod import_transaction;
 mod knowledge;
 mod references;
+mod move_history;
 mod relocation;
 #[cfg(test)]
 mod relocation_tests;

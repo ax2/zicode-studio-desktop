@@ -1,5 +1,5 @@
 import { referenceKey } from "./shortcut-repository";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { EditorTransition, EditorTransitionGuard } from "./editor-transition";
 import type { NoteSummary } from "./notesLogic";
 import type { NotesGatewayLike, NotesState } from "./notesStore";

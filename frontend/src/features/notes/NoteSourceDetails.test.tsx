@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { getLocale, setLocale, t } from "../../shared/i18n";
+import { getLocale, setLocale, t } from "@zicode/studio-sdk";
 import { NoteSourceDetails } from "./NoteSourceDetails";
 
 const originalLocale = getLocale();

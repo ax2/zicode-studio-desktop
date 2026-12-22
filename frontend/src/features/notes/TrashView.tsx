@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { DEFAULT_NOTE_ICON, formatDate, type TrashEntry } from "./notesLogic";
 import type { NotesStore } from "./notesStore";
 import { trashEntryKey } from "./trash-actions";

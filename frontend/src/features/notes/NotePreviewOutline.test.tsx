@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { NotePreviewOutline } from "./NotePreviewOutline";
 
 const entries = [

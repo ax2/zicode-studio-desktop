@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { draftScope, type NoteDraft, type NoteDraftRepository } from "./draft-repository";
 import { createNotesStore, type NotesGatewayLike } from "./notesStore";
 

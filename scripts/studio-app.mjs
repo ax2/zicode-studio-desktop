@@ -23,6 +23,13 @@ const layouts = {
     ...["assets", "catalog", "homepage", "image_usage", "site"].map(name =>
       ["native/src/" + name + ".rs", "src-tauri/src/blog_workspace/" + name + ".rs"]),
   ]),
+  notes: new Map([
+    ["notes-app.css", "public/native/plugins/notes-app.css"],
+    ["notes-list-layout.css", "public/native/plugins/notes-list-layout.css"],
+    ["zh-CN.js", "public/locales/zh-CN/notes.js"],
+    ...["models", "note_file", "move_history", "validation"].map(name =>
+      ["native/src/" + name + ".rs", "src-tauri/src/notes_vault/" + name + ".rs"]),
+  ]),
   mail: new Map([
     ["mail-app.css", "public/native/plugins/mail-app.css"],
     ["mail-search.css", "public/native/plugins/mail-search.css"],
@@ -58,7 +65,7 @@ export function sourceApp(name) {
     assert(app.format === 1 && app.id === "com.zicode." + name && app.sdk === sdk, "Incompatible app or SDK");
     assert(/^[a-f0-9]{40}$/.test(app.revision), "Invalid source revision");
     const paths = Object.keys(app.files);
-    assert(paths.length <= 500 && paths.includes("src/index.tsx") &&
+    assert(paths.length <= 500 && paths.includes(name === "notes" ? "src/index.ts" : "src/index.tsx") &&
       [...fixed.keys()].every(key => paths.includes(key)), "Incomplete app package");
     const seen = new Set();
     for (const path of paths) {
@@ -155,7 +162,7 @@ export function sourceApp(name) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, target, ...args] = process.argv.slice(2);
-  // Keep the original version-only Blog command and both per-app workflows working.
+  // Keep the original version-only Blog command and per-app workflows working.
   if (Object.hasOwn(layouts, target)) sourceApp(target).main([command, ...args]);
   else if (command === "verify" && !target) {
     for (const name of Object.keys(layouts)) sourceApp(name).main([command]);

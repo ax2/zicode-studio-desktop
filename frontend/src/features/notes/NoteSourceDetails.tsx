@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { formatDate, type NoteSource } from "./notesLogic";
 
 function linkableSource(value: string): URL | null {
