@@ -29,6 +29,8 @@ mod collections;
 mod comfyui;
 mod commands;
 #[cfg(windows)]
+mod contact_sheet;
+#[cfg(windows)]
 mod creation_types;
 #[cfg(windows)]
 mod creation_errors;
