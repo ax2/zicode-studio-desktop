@@ -16,6 +16,10 @@ async function mount(closedTabs = [], restoredDocument = null) {
   const hooks = { openLocalPdf: async () => null, save: async () => {}, create: async () => {}, present: async () => {}, savePdf: async () => ({}), printPage: async () => {}, navigate: async () => {},
     developerTools: async () => {}, pageSettings: async () => ({ zoom: 1, muted: false }), findStart: async () => ({}), findStatus: async () => ({ active: 1, count: 2 }) };
   const invoke = async (name, args, options) => {
+    if (name === "browser_take_pdf_drop") {
+      requests.push({ kind: "takeDrop", ...args });
+      return hooks.takeDrop(args.id);
+    }
     if (name === "browser_open_dropped_pdf") {
       const id = options.headers["x-studio-pdf-tab"];
       requests.push({ kind: "openDroppedPdf", tab: id, payload: args });
@@ -900,4 +904,41 @@ it("opens a mixed Explorer drop in order and keeps local documents out of the sa
   await waitFor(() => expect(h.root.querySelector(".browser-local-document h1")?.textContent).toBe("Read only"));
   h.select("b");
   await waitFor(() => expect(h.visible()).toBe("b"));
+});
+
+it("receives successive Explorer drops over a local PDF, including mixed and failed entries", async () => {
+  const header = document.createElement("div");
+  header.id = "page-header-actions";
+  document.body.append(header);
+  const h = await mount();
+  const bytes = source => new TextEncoder().encode(source).buffer;
+  const event = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: {
+    types: ["Files"], files: [{ name: "说明.pdf", arrayBuffer: async () => bytes("%PDF-1.7") }],
+  } });
+  header.querySelector(".browser-tab-strip").dispatchEvent(event);
+  await waitFor(() => expect(h.visible()).toBe(h.requests.find(r => r.kind === "openDroppedPdf")?.tab));
+  const tab = h.visible();
+  const drop = (source, names) => h.emit({ kind: "documentsDropped", tab: source,
+    files: names.map(name => ({ name, id: name })) });
+  h.hooks.takeDrop = async id => {
+    if (id === "失效.txt") throw Error("private path");
+    return bytes(id === "页面.html" ? "<h1>离线页面预览</h1>" : id === "旅行 笔记.md" ? "# 旅行" : "中文  空格");
+  };
+  drop("a", ["忽略.txt"]);
+  drop(tab, ["页面.html"]);
+  await waitFor(() => expect(h.root.querySelector(".browser-local-document h1")?.textContent).toBe("离线页面预览"));
+  header.querySelector('[role=tab][aria-label="说明.pdf"]').click();
+  await waitFor(() => expect(h.visible()).toBe(tab));
+  drop(tab, ["旅行 笔记.md", "失效.txt", "未知.sample", "文件夹", "文本.txt"]);
+  await waitFor(() => expect(h.status()).toContain("未知.sample"));
+  expect(h.status()).toContain("文件夹");
+  expect(h.status()).toContain("失效.txt");
+  expect(h.status()).not.toContain("private path");
+  expect(h.root.querySelector(".browser-local-document pre")?.textContent).toBe("中文  空格");
+  expect(h.requests.filter(r => r.kind === "takeDrop").map(r => r.id))
+    .toEqual(["页面.html", "旅行 笔记.md", "失效.txt", "文本.txt"]);
+  expect([...header.querySelectorAll(".browser-tab-label")].map(el => el.textContent))
+    .toEqual(["Page a", "Page b", "说明.pdf", "页面.html", "旅行 笔记.md", "文本.txt"]);
+  expect(h.saved().tabs.map(t => t.id)).toEqual(["a", "b"]);
 });

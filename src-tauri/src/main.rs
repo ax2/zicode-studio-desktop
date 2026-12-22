@@ -6,7 +6,7 @@ mod app_paths;
 mod visual_assets;
 use visual_assets::visual_assets_control;
 mod browser;
-use browser::{browser_control, browser_open_dropped_pdf};
+use browser::{browser_control, browser_open_dropped_pdf, browser_take_pdf_drop};
 use browser::bookmark_files::browser_bookmark_file;
 use browser::{capture::browser_capture_page, image_ocr::{browser_preview_image, browser_recognize_image_text}, reader::browser_read_article, selection::browser_read_selection};
 #[path = "browser/store.rs"]
@@ -881,6 +881,7 @@ fn main() {
             get_system_information,
             browser_control,
             browser_open_dropped_pdf,
+            browser_take_pdf_drop,
             mail_alibaba,
             desktop_window_control,
             browser_capture_page,

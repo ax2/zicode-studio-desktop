@@ -22,6 +22,13 @@ thread_local! { static REVISIONS: RefCell<HashMap<String,u64>> = RefCell::new(Ha
 thread_local! { static CREATE_OWNERS: RefCell<HashMap<String, watch::Sender<()>>> = RefCell::default(); }
 thread_local! { static SHUTTING_DOWN: Cell<bool> = const { Cell::new(false) }; }
 
+pub(super) fn take_drop(owner: &str, tab: &str, id: &str) -> Result<PathBuf, String> {
+    WINDOWS.with(|slot| slot.with_mut(|windows| {
+        windows.get(owner).and_then(|browser| browser.engine.take_drop(tab, id))
+            .ok_or_else(|| "Document drop expired".to_owned())
+    }))
+}
+
 fn accept_revision(owner: &str, next: u64) -> Result<(), String> {
     REVISIONS.with(|slot| {
         let mut revisions = slot.borrow_mut();

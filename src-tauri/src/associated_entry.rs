@@ -228,7 +228,7 @@ pub(crate) fn open_verified(path: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let file = open_verified(path)?;
     if file
         .metadata()
@@ -251,6 +251,18 @@ fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn pdf_drop_reads_only_bounded_regular_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("旅行 笔记.md");
+        let bytes = "中文  空格".as_bytes();
+        std::fs::write(&file, bytes).unwrap();
+        assert_eq!(read_file(&file, bytes.len()).unwrap(), bytes);
+        assert!(read_file(&file, bytes.len() - 1).is_err());
+        assert!(read_file(dir.path(), 1024).is_err());
+    }
 
     #[test]
     fn rejects_unrecognized_file_kinds_and_generic_json() {
