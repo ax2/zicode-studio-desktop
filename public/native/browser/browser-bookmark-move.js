@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 import { createBookmarkFolderIndex, nextBookmarkPosition, orderBookmarkRows } from "./browser-bookmarks-data.js";
 
 export function showBookmarkMove({ content, library, button, el, folderSelect, save, cancel }) {

@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 import { closeOnSearchEscape } from "./browser-manager-keyboard.js";
 
 const states = { waiting: "Waiting to save", downloading: "Downloading", paused: "Download paused", completed: "Download complete", cancelled: "Download cancelled", failed: "Download failed", interrupted: "Download interrupted" };

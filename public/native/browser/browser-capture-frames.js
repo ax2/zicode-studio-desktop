@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 import { createBrowserCaptureImageList } from "./browser-capture-media.js";
 import { createBrowserCaptureLinks } from "./browser-capture-links.js";
 import { renderBrowserCaptureTables } from "./browser-capture-tables.js";

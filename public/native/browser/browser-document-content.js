@@ -1,6 +1,4 @@
-import { t } from "../../i18n.js";
-import { createInertDocument } from "../../ui/inert-document.js";
-import { renderMarkdown } from "../../ui/markdown.js";
+import { t, createInertDocument, renderMarkdown } from "../studio-browser-sdk.js";
 
 export async function createBrowserDocumentContent(kind, source, isCurrent) {
   if (kind === "markdown") {

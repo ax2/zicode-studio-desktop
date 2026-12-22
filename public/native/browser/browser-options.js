@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 
 import { decorateBrowserCommands } from "./browser-menu-icons.js";
 import { setupRecentBrowserWindows } from "./browser-recent-windows.js";

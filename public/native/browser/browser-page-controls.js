@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 export const zoomSteps = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 export function nextPageZoom(current, direction) {
   return direction > 0 ? zoomSteps.find(value => value > current + 0.001) ?? 5 : [...zoomSteps].reverse().find(value => value < current - 0.001) ?? 0.25;

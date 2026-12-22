@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 
 export function showStartupBackup({ request, onRestore, onClose }) {
   const dialog = document.createElement("dialog");

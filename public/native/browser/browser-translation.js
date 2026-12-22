@@ -1,4 +1,4 @@
-import { getLocale, t } from "../../i18n.js";
+import { getLocale, t } from "../studio-browser-sdk.js";
 import { webEvidenceContext } from "./browser-chat-draft.js";
 
 export const browserTranslationLanguages = {

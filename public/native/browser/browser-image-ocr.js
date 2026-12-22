@@ -1,5 +1,5 @@
+import { t } from "../studio-browser-sdk.js";
 
-import { t } from "../../i18n.js";
 
 export function createBrowserImageOcr(image, recognize) {
   const element = document.createElement("div");

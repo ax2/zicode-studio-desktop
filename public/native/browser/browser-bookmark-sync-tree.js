@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 import { orderBookmarkRows } from "./browser-bookmarks-data.js";
 
 const exclusionLabels = {

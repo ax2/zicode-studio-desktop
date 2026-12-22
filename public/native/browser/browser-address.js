@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 
 export const searchProviders = [
   ["bing", "Bing", "https://www.bing.com/search", "q"],

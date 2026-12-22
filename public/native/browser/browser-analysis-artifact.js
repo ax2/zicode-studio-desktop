@@ -1,5 +1,4 @@
-import { t } from "../../i18n.js";
-import { openSavedArtifact } from "../features/artifact-navigation.js";
+import { t, openSavedArtifact } from "../studio-browser-sdk.js";
 import { analysisWebUrl, browserAnalysisLabel, browserAnalysisPageSource } from "./browser-analysis-source.js";
 import { browserTranslationDetails } from "./browser-translation.js";
 

@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 import { isFrameTextIncomplete } from "./browser-capture-status.js";
 import { selectCapturedFrames } from "./browser-capture-frames.js";
 import { selectCapturedLinks } from "./browser-capture-links.js";

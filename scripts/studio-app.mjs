@@ -17,6 +17,11 @@ function hash(bytes) {
 }
 const sdk = JSON.parse(read("packages/studio-sdk/package.json")).version;
 const layouts = {
+  browser: new Map([
+    ["zh-CN.js", "public/locales/zh-CN/browser.js"],
+    ...["bookmarks.rs", "bookmarks_tests.rs", "history.rs", "history_tests.rs", "capture.js", "reader.js", "image_identity.js"]
+      .map(file => ["native/" + file, "src-tauri/src/browser/" + file]),
+  ]),
   blog: new Map([
     ["blog.css", "public/native/plugins/blog-app.css"],
     ["zh-CN.js", "public/locales/zh-CN/blog.js"],
@@ -54,11 +59,16 @@ export function sourceApp(name) {
   const fixed = layouts[name];
   const repo = "ax2/zicode-studio-" + name;
   const lock = "studio-" + name + ".lock.json";
-  const ui = "frontend/src/features/" + (name === "visual-assets" ? "visualAssets" : name);
-  const entry = name === "notes" || name === "visual-assets" ? "src/index.ts" : "src/index.tsx";
+  const ui = name === "browser" ? "public/native/browser" : "frontend/src/features/" + (name === "visual-assets" ? "visualAssets" : name);
+  const entry = name === "browser" ? "src/browser-app.js" : name === "notes" || name === "visual-assets" ? "src/index.ts" : "src/index.tsx";
 
   function destination(path) {
     if (fixed.has(path)) return fixed.get(path);
+    if (name === "browser") {
+      assert(/^src\/browser-[a-z0-9]+(?:-[a-z0-9]+)*(?:\.test\.js|\.js|\.css)$/.test(path),
+        "Unexpected browser path: " + path);
+      return ui + "/" + path.slice(4);
+    }
     assert(/^src\/[a-zA-Z][\w-]*(?:\.test)?\.tsx?$/.test(path), "Unexpected " + name + " path: " + path);
     return ui + "/" + path.slice(4);
   }

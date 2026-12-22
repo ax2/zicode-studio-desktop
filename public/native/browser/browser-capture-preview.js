@@ -1,10 +1,10 @@
+import { t } from "../studio-browser-sdk.js";
 import { createBrowserCompare } from "./browser-compare.js";
 import { createBrowserCaptureMedia, hasImageLocator } from "./browser-capture-media.js";
 import { createBrowserCaptureFrames } from "./browser-capture-frames.js";
 import { createBrowserCaptureLinks } from "./browser-capture-links.js";
 import { createBrowserCaptureTables } from "./browser-capture-tables.js";
 import { createBrowserNoteClip } from "./browser-note-clip.js";
-import { t } from "../../i18n.js";
 import { createBrowserModelAssistant } from "./browser-model-assistant.js";
 import { browserDraftPrompt } from "./browser-chat-draft.js";
 import { browserTranslationSource } from "./browser-translation.js";

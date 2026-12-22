@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 
 // Browser chrome can mount before native metadata and its first surface are ready.
 // Keep only that chrome inert; the app navigation and window controls stay usable.

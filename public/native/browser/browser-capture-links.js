@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 import { appendPartialCapture } from "./browser-capture-status.js";
 
 export function selectCapturedLinks(links = [], linkIndexes) {

@@ -1,4 +1,4 @@
-import { t } from "../../i18n.js";
+import { t } from "../studio-browser-sdk.js";
 import { nextBookmarkPosition } from "./browser-bookmarks-data.js";
 
 // Match the browser's public-web address policy without resolving hosts or fetching pages.

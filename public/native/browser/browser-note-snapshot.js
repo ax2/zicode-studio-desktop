@@ -1,8 +1,8 @@
+import { t } from "../studio-browser-sdk.js";
 import { pageImageDescription, pageMetadataRows } from "./browser-capture-media.js";
 import { selectCapturedFrames } from "./browser-capture-frames.js";
 import { selectCapturedLinks } from "./browser-capture-links.js";
 import { selectCapturedTables } from "./browser-capture-tables.js";
-import { t } from "../../i18n.js";
 import { browserAnalysisLabel, browserAnalysisPageSource } from "./browser-analysis-source.js";
 import { browserTranslationDetails } from "./browser-translation.js";
 
