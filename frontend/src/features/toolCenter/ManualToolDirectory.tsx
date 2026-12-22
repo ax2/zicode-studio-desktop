@@ -583,7 +583,7 @@ export function ManualToolDirectory({ api, scope, accessStore, catalogRevision, 
       </select>
     </label>}
     </div>
-    <ToolFilterPresets key={filterScope} scope={scope} current={filters} apply={setFilters}
+    <ToolFilterPresets key={filterScope} scope={scope} transport={accessStore?.filterPresets} current={filters} apply={setFilters}
       page={!loading && !error && fileFilter.ready && directoryFilter.ready && pageScope.current === draftScope &&
         loadedPage.current?.searchOptions === searchOptions && loadedPage.current.catalogRevision === catalogRevision ? page : null} />
     <div className="ui-toolbar tool-resource-filters">

@@ -1,17 +1,18 @@
 import { webcrypto } from "node:crypto";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ToolAccessStore } from "../commandPalette/tool-access";
 import { setLocale } from "../../shared/i18n";
 import { ManualToolDirectory } from "./ManualToolDirectory";
 import type { ManualToolApi } from "./manual-tools";
-import { presetKey, readPresets, writePresets } from "./tool-filter-presets";
+import { type FilterPreset, presetKey, readPresets, writePresets } from "./tool-filter-presets";
 
 const scope = { sceneId: "programming", workspaceId: "C:/synthetic/test" };
 const preset = { name: "Review", category: "text", source: "org.fixture", availability: "needsPermission" } as const;
 beforeEach(() => { setLocale("en"); vi.stubGlobal("crypto", webcrypto); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
-function fixture() {
+function fixture(accessStore?: ToolAccessStore) {
   const api = {
     searchTools: vi.fn<ManualToolApi["searchTools"]>(async (_, options) => ({
       items: [{
@@ -25,7 +26,7 @@ function fixture() {
     })),
     loadTool: vi.fn(), invoke: vi.fn(),
   } satisfies ManualToolApi;
-  const ui = (active = scope) => <ManualToolDirectory api={api} scope={active} openApplication={() => undefined} />;
+  const ui = (active = scope) => <ManualToolDirectory api={api} scope={active} accessStore={accessStore} openApplication={() => undefined} />;
   const view = render(ui());
   const change = (label: string, value: string) => fireEvent.change(view.getByLabelText(label), { target: { value } });
   const click = (name: string) => fireEvent.click(view.getByText(name));
@@ -157,4 +158,35 @@ it("restores a permission filter without granting execution or preloading the to
   expect(form.querySelector('button[type="submit"]:disabled')).toBeTruthy();
   fireEvent.submit(form);
   expect(api.invoke).not.toHaveBeenCalled();
+});
+
+it("restores a desktop preset without browser storage and submits the Host revision", async () => {
+  const key = await presetKey(scope);
+  writePresets(key, [], [preset]);
+  let stored = { revision: 0, items: [] as FilterPreset[] };
+  const transport = vi.fn<NonNullable<ToolAccessStore["filterPresets"]>>(async (owner, request) => {
+    expect(owner).toEqual(scope);
+    if (request.kind === "read" && !stored.revision) {
+      stored = { revision: 1, items: request.legacy ?? [] };
+    } else if (request.kind === "write") {
+      expect(request.revision).toBe(stored.revision);
+      stored = { revision: stored.revision + 1, items: request.items };
+    }
+    return stored;
+  });
+  const store = { filterPresets: transport, read: vi.fn(async () => ({ schemaVersion: 1 as const, revision: 0, favorites: [], recent: [] })), mutate: vi.fn() };
+  const first = fixture(store);
+  await first.expand();
+  expect(transport).toHaveBeenCalledWith(scope, { kind: "read", legacy: [preset] });
+  first.view.unmount();
+  localStorage.clear();
+
+  const second = fixture(store);
+  await second.expand();
+  expect(transport).toHaveBeenLastCalledWith(scope, { kind: "read" });
+  second.change("Saved filters", preset.name);
+  second.click("Delete preset");
+  second.click("Confirm deletion");
+  await second.view.findByText("Filter preset deleted");
+  expect(transport).toHaveBeenLastCalledWith(scope, { kind: "write", revision: 1, items: [] });
 });

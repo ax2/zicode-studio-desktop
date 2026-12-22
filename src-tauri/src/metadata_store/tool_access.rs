@@ -1,4 +1,7 @@
 //! Local UI metadata only. Atomic per-operation mutations preserve other windows' changes.
+mod filter_presets;
+pub(crate) use filter_presets::FilterRequest;
+
 use super::MetadataStore;
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};

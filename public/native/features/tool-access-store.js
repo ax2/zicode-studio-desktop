@@ -13,6 +13,7 @@ function validate(access) {
 
 export function createToolAccessStore(control) {
   return {
+    filterPresets: async (scope, request) => (await control.toolFilterPresets(scope, request)).presets,
     read: async scope => validate((await control.toolAccess(scope)).access),
     mutate: async (scope, mutation) => {
       const access = validate((await control.toolAccess(scope, mutation)).access);

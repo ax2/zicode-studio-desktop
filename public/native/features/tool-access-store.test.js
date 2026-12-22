@@ -34,3 +34,15 @@ it("invalidates cached shortcut projections only after a successful unavailable-
     window.removeEventListener("zicode:tool-access-changed", listener);
   }
 });
+
+it("routes scoped filter presets through desktop Host storage", async () => {
+  const adapter = createInMemoryRuntimeAdapter();
+  const store = createToolAccessStore(new HostControlGateway(adapter));
+  const scope = { sceneId: "s", workspaceId: "w", operation: "tool_access_mutate" };
+  const request = { kind: "write", revision: 7, items: [] };
+  const pending = store.filterPresets(scope, request);
+  const frame = adapter.takeSent();
+  expect(frame).toMatchObject({ operation: "tool_filter_presets", schemaVersion: 1, sceneId: "s", workspaceId: "w", request });
+  adapter.receive({ requestId: frame.requestId, presets: { revision: 8, items: [] } });
+  await expect(pending).resolves.toEqual({ revision: 8, items: [] });
+});

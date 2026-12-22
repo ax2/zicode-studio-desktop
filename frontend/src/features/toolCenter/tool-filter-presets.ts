@@ -3,6 +3,16 @@ import type { ToolAvailability, ToolPage } from "./manual-tools";
 
 export type DirectoryFilters = { source: string; category: string; availability: ToolAvailability | "" };
 export type FilterPreset = DirectoryFilters & { name: string };
+type PresetRequest = { kind: "read"; legacy?: FilterPreset[] } |
+  { kind: "write"; revision: number; items: FilterPreset[] };
+export type PresetSnapshot = { revision: number; items: FilterPreset[] };
+export type FilterPresetTransport = (scope: ToolAccessScope, request: PresetRequest) => Promise<PresetSnapshot>;
+
+export function validateSnapshot(value: PresetSnapshot): PresetSnapshot {
+  if (!Number.isSafeInteger(value?.revision) || value.revision < 0) throw Error("invalid_presets");
+  return { revision: value.revision, items: records(value.items) };
+}
+
 export const emptyFilters: DirectoryFilters = { source: "", category: "", availability: "" };
 export const presetLimit = 40;
 export const nameLimit = 48;
