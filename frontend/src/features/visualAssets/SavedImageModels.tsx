@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { ImageCapabilities } from "./generation-types";
 import { type CreationRequest, type ImageSettings, outfitError } from "./outfit-types";
 

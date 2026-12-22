@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 
 export interface AnimationReviewActions<T = unknown> {
   confirm: (token: string, details: T) => Promise<void>;

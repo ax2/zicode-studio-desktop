@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { type ModelPlan, ModelPlanFields } from "./NovelModelPlan";
 import { type CharacterRequest, type RecordPage, useCharacterRecords } from "./useCharacterRecords";
 

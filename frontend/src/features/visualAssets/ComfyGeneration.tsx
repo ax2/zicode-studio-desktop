@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { ArchivedOutput, OpenArchivedOutput } from "./ComfyOutputReview";
 import { ComfyOutputs, useComfyOutputReview } from "./ComfyOutputReview";
 import { useAnimationReview } from "./useAnimationReview";

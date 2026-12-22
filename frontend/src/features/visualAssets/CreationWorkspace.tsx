@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { CreationWorkflow } from "./creation-workflows";
 
 // Business destinations stay explicit while the provider-backed workflows are built.

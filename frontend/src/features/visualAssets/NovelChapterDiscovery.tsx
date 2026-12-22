@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { type CharacterFacet, characterFacets } from "./characterFacets";
 import { type Chapter, NovelChapterPicker } from "./NovelChapterPicker";
 import { NovelChapterWatch } from "./NovelChapterWatch";

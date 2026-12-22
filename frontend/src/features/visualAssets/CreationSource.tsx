@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { GenerationSummary } from "./GenerationFields";
 import { imageWorkflowLabel } from "./generation-types";
 import { type ImageUsage, OutfitUsage } from "./OutfitUsage";

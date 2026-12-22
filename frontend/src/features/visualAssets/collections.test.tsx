@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Collection, CollectionEdit } from "./Collections";
 import { type Invoke, AssetLibrary as VisualAssetsApp } from "./AssetLibrary";
 
-vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (value: string) => value }));
 afterEach(cleanup);
 
 it("adds images to a collection and requires confirmation before removing the collection", async () => {

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, expect, it, vi } from "vitest";
 import { SemanticSearch } from "./SemanticSearch";
 
-vi.mock("../../shared/i18n", () => ({ t: (s: string) => s }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (s: string) => s }));
 afterEach(cleanup);
 
 it("retries local ranking without resending an already approved model search", async () => {

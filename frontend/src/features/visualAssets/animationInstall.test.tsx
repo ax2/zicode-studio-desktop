@@ -4,7 +4,7 @@ import { AnimationInstall } from "./AnimationInstall";
 import { BackupPanel } from "./BackupPanel";
 import type { Invoke } from "./VisualAssetsApp";
 
-vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (value: string) => value }));
 afterEach(cleanup);
 
 const reviewed = {

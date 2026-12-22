@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { useAnimationReview } from "./useAnimationReview";
 import type { CharacterRequest } from "./useCharacterRecords";
 

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AnimationPanel } from "./AnimationPanel";
 import { AnimationPlayback } from "./AnimationPlayback";
 
-vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (value: string) => value }));
 afterEach(() => {
   cleanup();
   vi.useRealTimers();

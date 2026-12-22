@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AssetLibrary, type Invoke } from "./AssetLibrary";
 
-vi.mock("../../shared/i18n", () => ({ t: (key: string) => key }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (key: string) => key }));
 afterEach(cleanup);
 
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));

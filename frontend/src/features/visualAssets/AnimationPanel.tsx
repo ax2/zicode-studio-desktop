@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { AnimationInstall, type AnimationInstallActions } from "./AnimationInstall";
 import { AnimationPlayback } from "./AnimationPlayback";
 

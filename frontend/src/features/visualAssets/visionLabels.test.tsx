@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { VisionLabels, type VisionRecord } from "./VisionLabels";
-vi.mock("../../shared/i18n", () => ({ t: (s: string) => s }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (s: string) => s }));
 afterEach(cleanup);
 const core = {
   workspaceId: "w",

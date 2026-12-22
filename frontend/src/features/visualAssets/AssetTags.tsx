@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 
 interface Props {
   assetId: number;

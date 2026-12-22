@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ComfyGeneration } from "./ComfyGeneration";
 import type { CharacterRequest } from "./useCharacterRecords";
 
-vi.mock("../../shared/i18n", () => ({ t: (value: string) => value }));
+vi.mock("@zicode/studio-sdk", async (load) => ({ ...await load<typeof import("@zicode/studio-sdk")>(), t: (value: string) => value }));
 afterEach(cleanup);
 
 it("rechecks saved attempts before permitting another plan after a lost confirmation receipt", async () => {

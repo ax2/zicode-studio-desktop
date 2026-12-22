@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { GenerationSummary } from "./GenerationFields";
 import type { OutfitPlan } from "./outfit-types";
 import { StyleSummary } from "./StyleFields";
@@ -13,7 +13,7 @@ export function CreationReview({
   plan: OutfitPlan;
   isStyle: boolean;
   busy: boolean;
-  onSubmit: () => void;
+  onSubmit?: () => void;
   onCancel: () => void;
 }) {
   const generation = plan.input.generation;
@@ -28,7 +28,7 @@ export function CreationReview({
             : "Confirm outfit generation",
       )}
     >
-      <p className="visual-assets-backup-path">
+      {onSubmit && <><p className="visual-assets-backup-path">
         {plan.settings.model} · {plan.settings.baseUrl}
       </p>
       <p>
@@ -36,7 +36,7 @@ export function CreationReview({
         {plan.references.length
           ? plan.references.map((reference) => reference.name).join(" · ")
           : t("No reference image will be uploaded.")}
-      </p>
+      </p></>}
       {generation ? (
         <GenerationSummary value={generation} />
       ) : (
@@ -44,19 +44,19 @@ export function CreationReview({
           {t("Image size")} · {plan.settings.size} · {t("Image quality")} · {plan.settings.quality}
         </p>
       )}
-      <p>
+      {onSubmit && <p>
         {t(
           generation
             ? "One image. The request may take up to 180 seconds. Provider charges are not estimated."
             : "One PNG image. The request may take up to 180 seconds. Provider charges are not estimated.",
         )}
-      </p>
+      </p>}
       {plan.input.style && <StyleSummary value={plan.input.style} />}
       <details>
         <summary>{t("Full image prompt")}</summary>
         <pre className="visual-assets-prompt">{plan.prompt}</pre>
       </details>
-      <button
+      {onSubmit && <button
         type="button"
         className="ui-button ui-button--primary"
         disabled={busy}
@@ -71,7 +71,7 @@ export function CreationReview({
               ? "Confirm upload and generate styled image"
               : "Confirm upload and generate outfit",
         )}
-      </button>
+      </button>}
       <button type="button" className="ui-button" disabled={busy} onClick={onCancel}>
         {t("Cancel")}
       </button>

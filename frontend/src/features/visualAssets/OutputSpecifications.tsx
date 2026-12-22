@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { GenerationOptions } from "./generation-types";
 
 export type ImageSpecifications = {

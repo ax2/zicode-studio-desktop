@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { AnimationIntent } from "./AnimationPanel";
 import { type AnimationReviewActions, useAnimationReview } from "./useAnimationReview";
 

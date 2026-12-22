@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { type AnimationAsset, type AnimationIntent, AnimationPanel } from "./AnimationPanel";
 import { AnimationRetry } from "./AnimationRetry";
 import type { Invoke } from "./VisualAssetsApp";

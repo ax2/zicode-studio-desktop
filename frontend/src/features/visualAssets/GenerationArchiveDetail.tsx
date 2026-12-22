@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { Invoke } from "./AssetLibrary";
 import type { ArchivedOutput } from "./ComfyOutputReview";
 

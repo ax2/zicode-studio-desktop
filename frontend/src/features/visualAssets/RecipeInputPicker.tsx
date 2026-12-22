@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import { type CharacterRequest, type RecordPage, useCharacterRecords } from "./useCharacterRecords";
 
 export type Binding = "identityVersion" | "appearanceVersion" | "styleVersion" | "referenceSetId";

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { t } from "../../shared/i18n";
+import { t } from "@zicode/studio-sdk";
 import type { SavedAtlasSource } from "./AnimationPanel";
 import { CreationReview } from "./CreationReview";
 import { type GameAssetTemplateId, gameAssetTemplates } from "./creation-workflows";
@@ -25,6 +25,7 @@ import type { Invoke } from "./VisualAssetsApp";
 
 type WorkspaceProps = {
   invoke: Invoke;
+  isolated?: boolean;
   workspaceId: string;
   sceneId?: string;
   workflow?: "outfit" | "style" | "generate" | "game";
@@ -45,6 +46,7 @@ function Workspace({
   sceneId,
   workflow = "outfit",
   onUseAsAtlas,
+  isolated,
 }: WorkspaceProps) {
   const isStyle = workflow === "style";
   const isGame = workflow === "game";
@@ -249,7 +251,7 @@ function Workspace({
       )}
       {config && (
         <>
-          <ImageModelSettings
+          {!isolated && <ImageModelSettings
             generation={isGeneration}
             settings={config.settings}
             configured={config.credentialConfigured}
@@ -272,7 +274,7 @@ function Workspace({
               setSettingsEdited(false);
               setPlan(undefined);
             }}
-          />
+          />}
           {isGeneration && (
             <GenerationFields
               value={generation}
@@ -385,7 +387,7 @@ function Workspace({
               plan={plan}
               isStyle={isStyle}
               busy={busy}
-              onSubmit={() => void submit()}
+              onSubmit={isolated ? undefined : () => void submit()}
               onCancel={() => setPlan(undefined)}
             />
           )}
@@ -400,13 +402,13 @@ function Workspace({
               reviewOutput={isGame}
             />
           )}
-          <OutfitTaskHistory
+          {!isolated && <OutfitTaskHistory
             request={request}
             onOpen={(id) => {
               taskSelectionRevision.current += 1;
               setJob(id);
             }}
-          />
+          />}
         </>
       )}
       {busy && <p role="status">{t("Loading…")}</p>}
