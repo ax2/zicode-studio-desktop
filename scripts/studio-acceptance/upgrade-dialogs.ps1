@@ -125,7 +125,7 @@ public static class StudioUpgradePicker {
 foreach($version in @('1','2','3','2')){
 $source=Join-Path $Root "sample-$version.zicode-plugin"
 Assert-UpgradeFixture
-$clock=[Upgrades.Stopwatch]::StartNew()
+$clock=[Diagnostics.Stopwatch]::StartNew()
 $dialog=[IntPtr]::Zero
 do {
   Assert-UpgradeOwner
