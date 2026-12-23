@@ -1,0 +1,95 @@
+#Requires -Version 7.4
+[CmdletBinding()]
+param([ValidateSet('tools','mail','blog','visual','browser','notes')][string]$Scenario)
+$ErrorActionPreference='Stop'
+$PSNativeCommandUseErrorActionPreference=$true
+if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:STUDIO_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+    $env:GITHUB_REPOSITORY -cne 'ax2/zicode-studio-desktop' -or $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or
+    $env:GH_TOKEN -or $env:GITHUB_TOKEN -or $env:ACTIONS_RUNTIME_TOKEN) { throw 'Requires disposable GitHub Windows environment' }
+$base = Join-Path $env:RUNNER_TEMP "studio-check-$Scenario"
+$profilePath = Join-Path $base 'profile'
+$root = Join-Path $base 'fixture'
+$report = Join-Path $env:RUNNER_TEMP 'studio-evidence'
+$install = Join-Path $env:RUNNER_TEMP 'studio-installed'
+$exe = Join-Path $install 'zicode-studio-desktop.exe'
+$setup = Join-Path $env:RUNNER_TEMP 'studio-setup.exe'
+if ((Test-Path $base) -or (Test-Path $install) -or (Test-Path $report) -or
+    (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZiCode Studio Desktop')) { throw 'Expected a fresh runner' }
+$null = New-Item -ItemType Directory -Path $base,$report
+# Import only the three existing verification functions, without executing the startup CLI.
+$tokens=$errors=$null
+$ast = [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot/../verify-windows-installed-startup.ps1",[ref]$tokens,[ref]$errors)
+if ($errors.Count) { throw 'Invalid verification source' }
+foreach ($name in 'Find-InstalledStartupHost','Find-InstalledWebViewDebugger','Get-InstalledFrontendProof') {
+  $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$false)
+  . ([scriptblock]::Create($fn.Extent.Text))
+}
+$lock = [IO.File]::OpenRead($setup)
+try {
+  $sha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($lock))
+  if ($lock.Length -ne 372325615 -or $sha -cne '79F809C74E8839D1EA5626958C4D0CD9E5497CF916A6C7752680C2FED6AB70EE') { throw 'Unexpected official installer' }
+  $installer=Start-Process -FilePath $setup -ArgumentList "/S /NS /D=$install" -WindowStyle Hidden -PassThru
+  if (!$installer.WaitForExit(150000) -or $installer.ExitCode) { throw 'Studio installation failed' }
+  $installer.Dispose()
+} finally { $lock.Dispose() }
+if ((Get-Item $exe).VersionInfo.ProductVersion -notin '0.8.25','0.8.25.0') { throw 'Unexpected version' }
+$proof=[ordered]@{ installer=$sha; exe=(Get-FileHash $exe).Hash; scenario=$Scenario; commit=$env:GITHUB_SHA; phases=@() }
+Write-Host "Verified installer $sha, Studio $($proof.exe)"
+$handler=[Net.Http.HttpClientHandler]::new()
+$handler.UseProxy=$false
+$handler.AllowAutoRedirect=$false
+$client=[Net.Http.HttpClient]::new($handler)
+$client.Timeout=[TimeSpan]::FromSeconds(3)
+
+function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
+  $start=[Diagnostics.ProcessStartInfo]::new($exe)
+  $start.UseShellExecute=$false
+  $start.WorkingDirectory=$install
+  foreach ($arg in '--isolated-profile',$Folder,'--tools-only') { $start.ArgumentList.Add($arg) }
+  $start.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']='--remote-debugging-port=0 --remote-debugging-address=127.0.0.1'
+  $app=[Diagnostics.Process]::Start($start)
+  $helper=$null
+  try {
+    $deadline=[DateTime]::UtcNow.AddSeconds(85)
+    do {
+      Start-Sleep -Milliseconds 500
+      if ($app.HasExited) { throw "Desktop exited during $Phase ($($app.ExitCode))" }
+      $origin=Find-InstalledStartupHost $app $client
+      $debugger=Find-InstalledWebViewDebugger $Folder
+    } until (($origin -and $debugger) -or [DateTime]::UtcNow -gt $deadline)
+    if (!$origin -or !$debugger -or $app.MainModule.FileName -ine $exe) { throw 'Isolated Host or WebView unavailable' }
+    if ($proof.phases.port -contains $origin.Port) { throw 'Host port unexpectedly reused' }
+    $hashes=Get-InstalledFrontendProof (Join-Path $install 'public') $origin $client
+    $proof.phases+=@{name=$Phase; pid=$app.Id; port=$origin.Port; assets=$hashes}
+    Write-Host "Running $Scenario $Phase process $($app.Id) port $($origin.Port)"
+    if ($Scenario -eq 'visual' -and $Phase -in 'first','restart') {
+      $helper=Start-Process -FilePath "$PSHOME/pwsh.exe" -ArgumentList "-NoProfile -NonInteractive -File $PSScriptRoot/visual-dialogs.ps1 -StudioPid $($app.Id) -Root $root -Phase $Phase" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$report/dialogs-$Phase.txt" -RedirectStandardError "$report/dialogs-$Phase.err"
+    }
+    if ($Scenario -eq 'mail' -and $Phase -eq 'first') {
+      node "$PSScriptRoot/check.mjs" mail setup $debugger.AbsoluteUri $origin.AbsoluteUri $root $report
+      node "$PSScriptRoot/seed-mail.mjs" $Folder
+    }
+    node "$PSScriptRoot/check.mjs" $Scenario $Phase $debugger.AbsoluteUri $origin.AbsoluteUri $root $report
+    if ($helper -and (!$helper.WaitForExit(5000) -or $helper.ExitCode)) { throw 'Dialog automation failed' }
+  } finally {
+    if ($helper) {
+      if (!$helper.HasExited) { $helper.Kill() }
+      $helper.Dispose()
+      Get-Content "$report/dialogs-$Phase.txt","$report/dialogs-$Phase.err" -ErrorAction SilentlyContinue
+    }
+    if (!$app.HasExited) {
+      [void]$app.CloseMainWindow()
+      if (!$app.WaitForExit(4500)) { Write-Host 'Stopping only this isolated Studio process'; $app.Kill();$app.WaitForExit() }
+    }
+    $app.Dispose()
+    $proof | ConvertTo-Json -Depth 6 | Set-Content "$report/identity.json" -Encoding utf8NoBOM
+    Start-Sleep -Seconds 2
+  }
+}
+try {
+  Invoke-ScenarioPhase first
+  if ($Scenario -eq 'tools') { Invoke-ScenarioPhase other (Join-Path $base 'other') }
+  Invoke-ScenarioPhase restart
+  if ($Scenario -in 'tools','visual') { Invoke-ScenarioPhase verified }
+} finally { $client.Dispose() }
+Write-Host "PASS $Scenario"

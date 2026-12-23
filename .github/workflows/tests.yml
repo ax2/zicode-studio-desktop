@@ -2,12 +2,19 @@ name: Tests
 
 on:
   workflow_dispatch:
+    inputs:
+      scenario:
+        type: choice
+        description: Run unit tests or inspect the pinned installer on a clean Windows runner
+        default: unit
+        options: [unit, tools, blog, mail, visual, browser, notes]
 
 permissions:
   contents: read
 
 jobs:
   unit:
+    if: inputs.scenario == 'unit'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -44,3 +51,44 @@ jobs:
 
       - name: Unit tests, permissions and subprocess policy
         run: bun run test
+
+  installed:
+    if: inputs.scenario != 'unit' && github.repository == 'ax2/zicode-studio-desktop'
+    runs-on: windows-2022
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/studio-acceptance
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Download the official Windows release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.8.25 -R ax2/zicode-studio-desktop --pattern 'ZiCode.Studio.Desktop_0.8.25_x64-setup.exe' --output "$env:RUNNER_TEMP/studio-setup.exe"
+      - name: Verify the installed desktop and restart in the same isolated profile
+        shell: pwsh
+        env:
+          STUDIO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          SCENARIO: ${{ inputs.scenario }}
+          NO_PROXY: 'localhost,127.0.0.1,::1'
+          HTTP_PROXY: ''
+          HTTPS_PROXY: ''
+          ALL_PROXY: ''
+        run: |
+          Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN, Env:ACTIONS_RUNTIME_TOKEN -ErrorAction SilentlyContinue
+          ./scripts/studio-acceptance/run.ps1 -Scenario $env:SCENARIO
+      - name: Keep test results from the synthetic profile
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: studio-${{ inputs.scenario }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/studio-evidence/
+          if-no-files-found: warn
+          retention-days: 14
