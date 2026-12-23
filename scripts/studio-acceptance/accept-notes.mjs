@@ -92,10 +92,12 @@ export async function testNotes(phase, root) {
     main.content === saved+"\n\n["+filename+"](/attachments/"+main.id+"/"+url.searchParams.get("attachmentId")+")", "attachment belongs to note");
   link.click();
   await wait(() => one(".attachment-viewer-overlay .attachment-viewer-body")?.textContent===attachmentText, "viewer");
-  one(".attachment-viewer-overlay .attachment-viewer-close")?.click();
+  one(".attachment-viewer-overlay.open .attachment-viewer-close").click();
+  await wait(()=>!one(".attachment-viewer-overlay.open"),"viewer closed");
   const response = await fetch(url, {redirect:"error"});
   const actual = new Uint8Array(await response.arrayBuffer());
   pass(response.ok && actual.length===bytes.length && bytes.every((b,i)=>b===actual[i]),"exact attachment bytes");
-  await select(main);
+  one("button.notes-edit-tab").click();
+  await wait(() => shown(one(".notes-content-input")) && one(".notes-content-input").value===main.content, "return from preview");
   return {phase,checks,attachmentBytes:actual.length, localOnly:true};
 }

@@ -115,6 +115,21 @@ public static class StudioBrowserPicker {
     if(matches.Count>1)throw new InvalidOperationException("Ambiguous Studio picker control");
     return matches.Count==1 ? matches[0] : IntPtr.Zero;
   }
+  public static IntPtr[] ConfirmationButtons(IntPtr dialog,uint pid) {
+    var matches=new List<IntPtr>();
+    if (Dialog(dialog,pid) && IsWindowEnabled(dialog)) EnumChildWindows(dialog,(h,p)=>{
+      if(Owned(h,pid) && IsWindowEnabled(h) && Kind(h)=="Button" && GetAncestor(h,2)==dialog)
+        matches.Add(h);
+      return true;
+    },IntPtr.Zero);
+    return matches.ToArray();
+  }
+  public static void ClickConfirmation(IntPtr dialog,IntPtr h,uint pid) {
+    RequireControl(dialog,h,pid,"Button");
+    int id=GetDlgCtrlID(h);
+    if (id!=0 && id!=6)throw new InvalidOperationException("Unexpected confirmation button ID");
+    Click(dialog,h,pid,id);
+  }
   public static string Describe(IntPtr dialog,uint pid) {
     var labels=new List<string>();
     if(Dialog(dialog,pid))EnumChildWindows(dialog,(h,p)=>{
@@ -161,24 +176,53 @@ function Confirm-BrowserCollision([IntPtr]$Dialog,[IntPtr]$Parent) {
   $texts=@($element.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) |
     Where-Object {$_.Current.ProcessId -eq $StudioPid} | ForEach-Object {$_.Current.Name}) -join ' '
   if($texts -notmatch '(?i)(^|[\\\s"''])occupied\.html(\s|["'']|$)' -or $texts -notmatch '(?i)already exists|replace|已存在|替换'){throw 'Not the synthetic occupied.html collision'}
-  $buttons=@($element.FindAll([Windows.Automation.TreeScope]::Descendants,
-    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)) |
-    Where-Object {$_.Current.ProcessId -eq $StudioPid -and $_.Current.IsEnabled})
-  # Modern task dialogs use virtual buttons with no HWND. Permit exactly one affirmative label,
-  # inside the verified Studio-owned dialog for the occupied synthetic file only.
-  $affirmative=@($buttons | Where-Object {
-    $_.Current.Name.Replace('&','').Trim() -match '^(Yes|Replace|\u662F|\u66FF\u6362)(\s*\([YR]\))?$'
-  })
-  if($affirmative.Count -ne 1){
-    $ids=($buttons | ForEach-Object {$_.Current.AutomationId -replace '[^A-Za-z0-9_-]',''}) -join ','
-    throw "Unrecognized synthetic collision buttons. Automation IDs $ids, native $([StudioBrowserPicker]::Describe($Dialog,$StudioPid))"
-  }
-  $invoke=$affirmative[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+  # Windows can give both confirmation buttons ID 0 or enable Yes only after a delay.
+  # Resolve the exact affirmative name inside this collision dialog. Never use button order.
+  $accept='^(Yes|Replace|\u662F|\u66FF\u6362)(\s*\([YR]\))?$'
+  $timer=[Diagnostics.Stopwatch]::StartNew()
+  do {
+    Assert-BrowserOwner
+    if(![StudioBrowserPicker]::ChildDialog($Dialog,$Parent,$StudioPid)){throw 'Lost the synthetic collision dialog'}
+    $labels=@()
+    $native=@(foreach ($handle in [StudioBrowserPicker]::ConfirmationButtons($Dialog,$StudioPid)) {
+      $name=[StudioBrowserPicker]::Text($Dialog,$handle,$StudioPid,'Button').Replace('&','').Trim()
+      if(!$name){
+        $control=[Windows.Automation.AutomationElement]::FromHandle($handle)
+        if($control.Current.ProcessId -eq $StudioPid -and $control.Current.NativeWindowHandle -eq $handle.ToInt64()){
+          $name=$control.Current.Name.Replace('&','').Trim()
+        }
+      }
+      $labels+=($name -replace '[^a-zA-Z()]','_')
+      if($name -match $accept){$handle}
+    })
+    if($native.Count -gt 1){throw 'Ambiguous affirmative native controls'}
+    $buttons=@($element.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) |
+      Where-Object {$_.Current.ProcessId -eq $StudioPid -and $_.Current.ControlType.Id -eq [Windows.Automation.ControlType]::Button.Id})
+    $affirmative=@($buttons | Where-Object {
+      $_.Current.IsEnabled -and $_.Current.Name.Replace('&','').Trim() -match $accept
+    })
+    if($affirmative.Count -gt 1){throw 'Ambiguous affirmative automation controls'}
+    if($native.Count -eq 1 -or $affirmative.Count -eq 1){break}
+    if($timer.Elapsed.TotalSeconds -ge 5){
+      $descriptions=($buttons | ForEach-Object {($_.Current.Name -replace '[^a-zA-Z()]','_') + '/' + $_.Current.IsEnabled}) -join ','
+      throw "Unrecognized synthetic confirmation. UIA $descriptions; enabled native labels $($labels -join ','); controls $([StudioBrowserPicker]::Describe($Dialog,$StudioPid))"
+    }
+    Start-Sleep -Milliseconds 150
+  } while($true)
   Assert-BrowserOwner
+  Assert-BrowserFixture
   if(![StudioBrowserPicker]::ChildDialog($Dialog,$Parent,$StudioPid) -or
-      $affirmative[0].Current.ProcessId -ne $StudioPid -or !$affirmative[0].Current.IsEnabled -or
       (Get-FileHash -LiteralPath $occupied).Hash -ne $occupiedHash){throw 'Unexpected change to file confirmation'}
-  $invoke.Invoke()
+  if($native.Count -eq 1){
+    [StudioBrowserPicker]::ClickConfirmation($Dialog,$native[0],$StudioPid)
+    Write-Output 'Invoked the named native confirmation button'
+  } else {
+    if($affirmative[0].Current.ProcessId -ne $StudioPid -or !$affirmative[0].Current.IsEnabled -or
+       $affirmative[0].Current.Name.Replace('&','').Trim() -notmatch $accept){throw 'Lost the affirmative automation button'}
+    $invoke=$affirmative[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    $invoke.Invoke()
+    Write-Output 'Invoked the named automation confirmation button'
+  }
   Write-Output 'Confirmed the occupied synthetic HTML for no-overwrite verification'
 }
 function Invoke-BrowserPicker([string]$Action,[ValidateSet('open','folder','save','cancel','occupied')][string]$Kind,[string]$Value='') {
