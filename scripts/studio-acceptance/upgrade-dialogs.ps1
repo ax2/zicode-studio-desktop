@@ -95,6 +95,21 @@ public static class StudioUpgradePicker {
     if(matches.Count>1)throw new InvalidOperationException("Ambiguous Studio picker control");
     return matches.Count==1 ? matches[0] : IntPtr.Zero;
   }
+  public static IntPtr[] ConfirmationButtons(IntPtr dialog,uint pid) {
+    var matches=new List<IntPtr>();
+    if (Dialog(dialog,pid) && IsWindowEnabled(dialog)) EnumChildWindows(dialog,(h,p)=>{
+      if(Owned(h,pid) && IsWindowEnabled(h) && Kind(h)=="Button" && GetAncestor(h,2)==dialog)
+        matches.Add(h);
+      return true;
+    },IntPtr.Zero);
+    return matches.ToArray();
+  }
+  public static void ClickConfirmation(IntPtr dialog,IntPtr h,uint pid) {
+    RequireControl(dialog,h,pid,"Button");
+    int id=GetDlgCtrlID(h);
+    if (id!=0 && id!=1)throw new InvalidOperationException("Unexpected confirmation button ID");
+    Click(dialog,h,pid,id);
+  }
   public static string Describe(IntPtr dialog,uint pid) {
     var labels=new List<string>();
     if(Dialog(dialog,pid))EnumChildWindows(dialog,(h,p)=>{
@@ -140,23 +155,30 @@ function Confirm-StudioTestPublisher {
       $items=@($element.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) |
         Where-Object {$_.Current.ProcessId -eq $StudioPid})
       $message=($items | ForEach-Object {$_.Current.Name}) -join ' '
-      $buttons=@($items | Where-Object {
-        $_.Current.IsEnabled -and $_.Current.ControlType.Id -eq [Windows.Automation.ControlType]::Button.Id
+      $buttons=@(foreach ($handle in [StudioUpgradePicker]::ConfirmationButtons($confirm,$StudioPid)) {
+        $name=[StudioUpgradePicker]::Text($confirm,$handle,$StudioPid,'Button').Replace('&','').Trim()
+        if(!$name){
+          $control=[Windows.Automation.AutomationElement]::FromHandle($handle)
+          if($control.Current.ProcessId -eq $StudioPid -and $control.Current.NativeWindowHandle -eq $handle.ToInt64()){
+            $name=$control.Current.Name.Replace('&','').Trim()
+          }
+        }
+        [PSCustomObject]@{label=$name;handle=$handle}
       })
-      $yes=@($buttons | Where-Object {$_.Current.Name.Replace('&','').Trim() -match '^(OK|确定)(\s*\(O\))?$'})
-      $no=@($buttons | Where-Object {$_.Current.Name.Replace('&','').Trim() -match '^(Cancel|取消)(\s*\(C\))?$'})
+      $yes=@($buttons | Where-Object {$_.label -match '^(OK|确定)(\s*\(O\))?$'})
+      $no=@($buttons | Where-Object {$_.label -match '^(Cancel|取消)(\s*\(C\))?$'})
       if($message.Contains('Studio Test 1613') -and $message.Contains($hashes.fingerprint) -and
          $hashes.fingerprint -cmatch '^[0-9a-f]{64}$' -and $message -match '未请求权限|No permissions requested' -and
          $yes.Count -eq 1 -and $no.Count -eq 1){
         Assert-UpgradeFixture
         if(![StudioUpgradePicker]::Dialog($confirm,$StudioPid)){throw 'Lost confirmation dialog'}
-        $yes[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        [StudioUpgradePicker]::ClickConfirmation($confirm,$yes[0].handle,$StudioPid)
         Write-Output 'Confirmed the ephemeral, permission-free publisher in the native dialog'
         do{Start-Sleep -Milliseconds 100}while([StudioUpgradePicker]::Dialog($confirm,$StudioPid) -and [DateTime]::UtcNow -lt $deadline)
         if([StudioUpgradePicker]::Dialog($confirm,$StudioPid)){throw 'Unexpected publisher confirmation timeout'}
         return
       }
-      $summary=@{yes=$yes.Count;no=$no.Count;publisher=$message.Contains('Studio Test 1613');fingerprint=$message.Contains($hashes.fingerprint);noPermissions=($message -match '未请求权限|No permissions requested');labels=@($buttons|ForEach-Object {$_.Current.Name})}
+      $summary=@{yes=$yes.Count;no=$no.Count;publisher=$message.Contains('Studio Test 1613');fingerprint=$message.Contains($hashes.fingerprint);noPermissions=($message -match '未请求权限|No permissions requested');labels=@($buttons|ForEach-Object {$_.label})}
     }
     Start-Sleep -Milliseconds 100
   }while([DateTime]::UtcNow -lt $deadline)
