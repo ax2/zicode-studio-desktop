@@ -112,9 +112,17 @@ async function interact(action,receipt) {
     const text="v"+version+"-"+action;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(editor,text);
     editor.dispatchEvent(new Event("input",{bubbles:true}));
+    await pause(180);
+    ok(editor.value===text,"edited value");
     (await wait(()=>one(".tool-detail form button[type=submit]:enabled"),"run")).click();
-    const output=await wait(()=>one("textarea[data-tool-result]")?.value.includes(text)&&one("textarea[data-tool-result]").value,"worker output");
-    ok(JSON.parse(output).version===version,"version mismatch");
+    const detail=editor.closest(".tool-detail");
+    const output=await wait(()=>{
+      const report=detail.querySelector("div.tool-call-diagnostics textarea[readonly]")?.value;
+      if(report)throw Error("Worker did not return "+report.slice(0,650));
+      const raw=detail.querySelector("textarea[data-tool-result]")?.value;
+      return raw?.includes(text)&&raw;
+    },"worker output");
+    ok(JSON.parse(output).text===("Echo "+version+" "+text),"version mismatch");
     return {title,version};
   }
   throw Error("Unknown action "+action);
