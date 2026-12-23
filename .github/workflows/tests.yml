@@ -1,4 +1,5 @@
 name: Tests
+run-name: Studio verification · ${{ inputs.scenario }}
 
 on:
   workflow_dispatch:
@@ -7,7 +8,7 @@ on:
         type: choice
         description: Run unit tests or inspect the pinned installer on a clean Windows runner
         default: unit
-        options: [unit, tools, blog, mail, visual, browser, notes]
+        options: [unit, tools, blog, blog-hugo, mail, visual, browser, notes]
 
 permissions:
   contents: read

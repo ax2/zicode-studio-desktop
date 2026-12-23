@@ -1,11 +1,13 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([ValidateSet('tools','mail','blog','visual','browser','notes')][string]$Scenario)
+param([ValidateSet('tools','mail','blog','blog-hugo','visual','browser','notes')][string]$Scenario)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:STUDIO_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
     $env:GITHUB_REPOSITORY -cne 'ax2/zicode-studio-desktop' -or $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or
     $env:GH_TOKEN -or $env:GITHUB_TOKEN -or $env:ACTIONS_RUNTIME_TOKEN) { throw 'Requires disposable GitHub Windows environment' }
+$framework=if ($Scenario -eq 'blog-hugo') { 'hugo' } else { 'astro' }
+if ($Scenario -eq 'blog-hugo') { $Scenario='blog' }
 $base = Join-Path $env:RUNNER_TEMP "studio-check-$Scenario"
 $profilePath = Join-Path $base 'profile'
 $root = Join-Path $base 'fixture'
@@ -72,6 +74,13 @@ function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
     if ($Scenario -eq 'visual' -and $Phase -in 'first','restart') {
       $helper=Start-Process -FilePath "$PSHOME/pwsh.exe" -ArgumentList "-NoProfile -NonInteractive -File $PSScriptRoot/visual-dialogs.ps1 -StudioPid $($app.Id) -Root $root -Phase $Phase" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$report/dialogs-$Phase.txt" -RedirectStandardError "$report/dialogs-$Phase.err"
     }
+    if ($Scenario -eq 'blog' -and $Phase -eq 'first') {
+      $fixture=node "$PSScriptRoot/seed-blog.mjs" $root $framework | ConvertFrom-Json
+      $selection=Join-Path $Folder 'data/blog-workspace.json'
+      if (Test-Path $selection) { throw 'Blog site already configured' }
+      $fixture.profilePath | ConvertTo-Json -Compress | Set-Content -LiteralPath $selection -Encoding utf8NoBOM
+      Write-Host "Seeded $framework with $($fixture.files) files"
+    }
     if ($Scenario -eq 'mail' -and $Phase -eq 'first') {
       node "$PSScriptRoot/check.mjs" mail setup $debugger.AbsoluteUri $origin.AbsoluteUri $root $report
       node "$PSScriptRoot/seed-mail.mjs" $Folder
@@ -96,6 +105,7 @@ function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
 try {
   if ($Scenario -eq 'visual') { node "$PSScriptRoot/seed-visual.mjs" $root }
   Invoke-ScenarioPhase first
+  if ($Scenario -eq 'blog') { node "$PSScriptRoot/seed-blog.mjs" $root $framework correct }
   if ($Scenario -eq 'visual') {
     $digest=(Get-Content "$report/first.json" -Raw | ConvertFrom-Json).previewSHA256
     if ($digest -notmatch '^[0-9a-f]{64}$') { throw 'Missing preview digest' }
@@ -104,6 +114,7 @@ try {
   }
   if ($Scenario -eq 'tools') { Invoke-ScenarioPhase other (Join-Path $base 'other') }
   Invoke-ScenarioPhase restart
+  if ($Scenario -eq 'blog') { node "$PSScriptRoot/seed-blog.mjs" $root $framework verify-restart }
   if ($Scenario -in 'tools','visual') { Invoke-ScenarioPhase verified }
   if ($Scenario -eq 'visual') { node "$PSScriptRoot/seed-visual.mjs" $root check $digest }
 } finally { foreach ($item in $reservations) { $item.Stop() }; $client.Dispose() }
