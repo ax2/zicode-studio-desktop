@@ -1,0 +1,61 @@
+name: Sync Studio issues to Project 4
+
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: Check access and list missing issues without writing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-project-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'ax2/zicode-studio-desktop' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: studio-project-sync
+      deployment: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/sync-studio-issues.mjs
+            /scripts/sync-studio-issues.test.mjs
+      - run: node --test scripts/sync-studio-issues.test.mjs
+      - name: Check Project authorization
+        id: access
+        env:
+          CONFIGURED: ${{ secrets.STUDIO_PROJECT_TOKEN != '' }}
+        run: |
+          echo "ready=$CONFIGURED" >> "$GITHUB_OUTPUT"
+          if [[ "$CONFIGURED" != true ]]; then
+            echo "::warning::No STUDIO_PROJECT_TOKEN in studio-project-sync. Project sync skipped."
+            echo "Project sync is inactive. Configure STUDIO_PROJECT_TOKEN in studio-project-sync." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify public issue sources while awaiting authorization
+        if: steps.access.outputs.ready != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sync-studio-issues.mjs --check-sources
+      - name: Preview Project changes
+        if: steps.access.outputs.ready == 'true' && inputs.preview == true
+        env:
+          GH_TOKEN: ${{ secrets.STUDIO_PROJECT_TOKEN }}
+        run: node scripts/sync-studio-issues.mjs
+      - name: Apply Project changes
+        if: steps.access.outputs.ready == 'true' && inputs.preview != true
+        env:
+          GH_TOKEN: ${{ secrets.STUDIO_PROJECT_TOKEN }}
+        run: node scripts/sync-studio-issues.mjs --apply
