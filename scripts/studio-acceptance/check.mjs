@@ -21,25 +21,9 @@ const url=selectInstalledShell(targets,host,debug);
 if(!url) throw Error("No isolated Studio view");
 const socket=new WebSocket(url);
 const pending=new Map();
-const probes=new Set();
 let seq=0;
 socket.onmessage=({data})=>{
-  const {id,error,result,method,params}=JSON.parse(data);
-  if(scenario==="upgrade" && method==="Network.responseReceived") {
-    const response=params.response;
-    const u=new URL(response.url);
-    if(u.origin===host.origin && u.pathname==="/v2/plugin-capabilities/invoke"){
-      console.log("Synthetic invocation",response.status);
-      if(response.status>=400)probes.add(params.requestId);
-    }
-  }
-  if(scenario==="upgrade" && method==="Network.loadingFinished" && probes.delete(params.requestId)){
-    command("Network.getResponseBody",{requestId:params.requestId}).then(({body,base64Encoded})=>{
-      if(base64Encoded)return;
-      const code=JSON.parse(body)?.error?.code;
-      if(typeof code==="string" && /^[a-zA-Z_0-9.-]{1,70}$/.test(code))console.log("Synthetic tool error code:",code);
-    }).catch(()=>{console.log("Could not read error code")});
-  }
+  const {id,error,result}=JSON.parse(data);
   if(!pending.has(id))return;
   const op=pending.get(id);
   pending.delete(id);
@@ -81,7 +65,6 @@ async function visit(plugin,selector){
 try {
   await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=()=>reject(Error("Isolated socket unavailable"));});
   await command("Page.enable");
-  if(scenario==="upgrade")await command("Network.enable");
   if(phase!=="setup")await evaluate(visit,plugin,selector);
   const result=typeof module[scenario]==="function"?await module[scenario]({command,evaluate,capture,phase,root}):await evaluate(test,phase,root);
   if(!result||result.error||result.ok===false)throw Error("Check failed "+JSON.stringify(result).slice(0,900));

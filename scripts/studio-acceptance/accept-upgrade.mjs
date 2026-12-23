@@ -122,7 +122,8 @@ async function interact(action,receipt) {
       const raw=detail.querySelector("textarea[data-tool-result]")?.value;
       return raw?.includes(text)&&raw;
     },"worker output");
-    ok(JSON.parse(output).text===("Echo "+version+" "+text),"version mismatch");
+    const result=JSON.parse(output);
+    ok(result.version===version&&result.call.pluginId===receipt.pluginId&&result.call.capabilityId==="sample.echo"&&result.call.input.text===text,"worker identity or version");
     return {title,version};
   }
   throw Error("Unknown action "+action);
