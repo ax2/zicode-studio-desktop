@@ -721,8 +721,8 @@ fn verify_result_export(
     assert!(!folder.join(&renamed).exists());
     host.commit_result_text_export(context.clone(), source.clone(), grant, true)
         .unwrap();
-    assert_eq!(std::fs::read(folder.join(renamed)).unwrap(), expected.as_bytes());
-    assert_eq!(std::fs::read(existing).unwrap(), b"existing");
+    assert_eq!(std::fs::read(folder.join(&renamed)).unwrap(), expected.as_bytes());
+    assert_eq!(std::fs::read(&existing).unwrap(), b"existing");
     if revoke {
         let revoked = prepare(&format!("revoked.{extension}"));
         host.state
@@ -743,7 +743,14 @@ fn verify_result_export(
         host.cancel_result_text_export(context, source, revoked)
             .unwrap();
     }
-    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 2);
+    let actual = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        actual,
+        std::collections::BTreeSet::from([file.clone(), existing, folder.join(renamed)])
+    );
     println!(
         "RESULT_EXPORT_{} bytes={} sha256={}",
         format.to_ascii_uppercase(),
