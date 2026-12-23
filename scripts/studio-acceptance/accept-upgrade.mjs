@@ -40,6 +40,7 @@ async function interact(action,receipt) {
       await pause(350);
       ok(!incoming(),"duplicate manifest must not have review");
       const flash=all("[role=alert],.toast,[role=status]").map(el=>el.innerText).filter(x=>x);
+      ok(flash.some(msg=>msg.includes("Duplicate capabilities contribution sample.echo")),"expected rejection missing");
       return {rejected:true,flash:flash.join(" ").slice(0,210)};
     }
     const pane=await wait(incoming,"review");
@@ -74,7 +75,19 @@ async function interact(action,receipt) {
     ok(target.contains(document.elementFromPoint(x,y)),"wrong control");
     return {x,y};
   }
-  if(action==="install"){
+  if(action==="install2"){
+    const open=await wait(()=>button(preview,/^(打开工具中心|Open Tool Center)$/),"upgrade ready");
+    const receiptView=open.closest(preview);
+    ok(receiptView.innerText.includes("Studio Renamed")&&receiptView.innerText.includes("Studio Replacement"),"receipt labels");
+    const installed=await wait(()=>all(".plugin-manager-card").find(el=>el.querySelector("code")?.textContent===receipt.pluginId&&el.querySelector('[data-plugin-version="2.0.0"]')),"v2 installed");
+    const permissions=all(".plugin-manager-permission",installed);
+    const option=permissions.find(el=>el.querySelector("span")?.innerText==="pi.tools.register");
+    const control=option?.querySelector("button");
+    ok(permissions.length===1&&control?.getAttribute("aria-pressed")==="false","optional grant was inherited");
+    option.scrollIntoView({block:"center"});
+    return {fields:1,automaticGrants:0,permission:option.innerText};
+  }
+  if(action.startsWith("install")){
     const activate=await wait(()=>button(preview,/^(启用插件|Enable plugin)$/),"install receipt");
     const setup=activate.closest(preview);
     const fields=all("input[type=checkbox]",setup);
@@ -84,7 +97,7 @@ async function interact(action,receipt) {
     return {fields:fields.length,automaticGrants:fields.filter(b=>b.checked).length};
   }
   if(action==="activate"){
-    await pick(preview,/^(启用插件|Enable plugin)$/);
+    if(!button(preview,/^(打开工具中心|Open Tool Center)$/))await pick(preview,/^(启用插件|Enable plugin)$/);
     await pick(preview,/^(打开工具中心|Open Tool Center)$/);
     await wait(()=>one(dir+" .tool-center-grid[aria-busy=false]"),"activated");
     return true;
@@ -108,7 +121,12 @@ async function interact(action,receipt) {
     if(version===2)ok(!card("Studio Retired")&&card("Studio Replacement"),"retired or added incorrect");
     const primary=row.querySelector("button[data-directory-tool]");
     primary.click();
-    const editor=await wait(()=>one(".tool-detail form textarea"),"editor");
+    if(version===2){
+      await pause(380);
+      const reload=button(".tool-detail",/Reload tool details|重新加载工具详情/);
+      if(reload)reload.click();
+    }
+    const editor=await wait(()=>one(".tool-detail h2")?.textContent===title&&one(".tool-detail form textarea:enabled"),"editor");
     const text="v"+version+"-"+action;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(editor,text);
     editor.dispatchEvent(new Event("input",{bubbles:true}));
@@ -133,13 +151,13 @@ export async function upgrade({evaluate,capture,phase,root,command}){
   assert.equal(receipt.pluginId,"com.example.studio-upgrade");
   assert.match(receipt.fingerprint,/^[0-9a-f]{64}$/);
   const outcomes={phase,...receipt,steps:[]};
-  for (const [idx,action] of ["pick1","install","activate","favorite","runBaseline1","pick2","cancel","runCancel1","pick3","runRejected1","pick2","install","activate","runFinal2"].entries()){
-    if(action==="install"){
+  for (const [idx,action] of ["pick1","install","activate","favorite","runBaseline1","pick2","cancel","runCancel1","pick3","runRejected1","pick2","install2","activate","runFinal2"].entries()){
+    if(action.startsWith("install")){
       const pos=await evaluate(interact,"button",receipt);
       for(const type of ["mouseMoved","mousePressed","mouseReleased"])await command("Input.dispatchMouseEvent",{type,...pos,button:"left",clickCount:1});
     }
     const observation=await evaluate(interact,action,receipt);
-    if(action==="install") assert.equal(observation.fields,idx===1?0:1);
+    if(action.startsWith("install")) assert.equal(observation.fields,idx===1?0:1);
     outcomes.steps.push({action,observation});
     console.log("Upgrade",action,observation);
     if(action!=="activate")await capture(idx+"-"+action);
