@@ -26,11 +26,11 @@
 
 ### 新 Issue 同步
 
-当前使用 Windows 当前用户任务 `ZiCode Studio - Project 4 issue sync`。登录和每五分钟运行一次，使用 GitHub CLI 已有的 Project 权限。关机、退出登录或网络中断期间的新建事项在下次成功运行时补录。任务仅读取指定的五个仓库。加入时填充空白的「模块」和「代码仓库」，其他排期字段按实际计划填写。已处理的事项被人工移除后不会被重新添加。
+[主仓库的 GitHub Actions 工作流](https://github.com/ax2/zicode-studio-desktop/actions/workflows/project-issue-sync.yml) 在 GitHub 托管的 Linux 运行器上执行。每五分钟计划运行一次，实际启动时间取决于 GitHub 排队情况。只处理上述五个仓库的 Issue，包含两次运行之间已关闭的事项，不处理 PR。无需本机登录、计划任务或状态文件。
 
-- 已审核的脚本副本、最后一次运行日志和处理记录放在 `%LOCALAPPDATA%\ZiCodeStudio\ProjectSync`。不要把个人令牌写入脚本或提交到仓库。
-- 查看任务状态可运行 `Get-ScheduledTaskInfo -TaskName 'ZiCode Studio - Project 4 issue sync'`。在上述目录运行 `node sync-studio-issues.mjs` 可预览，追加 `--apply` 才会写入。保留状态文件 `studio-issue-sync.json`。
-- 更新时先核对 `scripts/sync-studio-issues.mjs` 的改动和测试结果，再替换安装副本。日常拉取代码不会改变已安装任务。
+- 使用 `studio-project-sync` 环境，仅允许主仓库的 `main` 分支。将具备个人 Project 写权限的专用令牌保存为环境密钥 `STUDIO_PROJECT_TOKEN`。不要使用本机 GitHub CLI 登录令牌，也不要将密钥写入仓库。未设置密钥时仅检查公开来源，运行摘要会提示未启用同步。确认 **Apply Project changes** 步骤成功才表示同步已执行。
+- 每次按创建时间回溯至 2026-12-23 00:22 UTC 的原同步起点，以 Project 成员和移除记录为准。失败后下次运行会补录并补齐空白的「模块」「代码仓库」。跳过已归档、人工移除的事项，保留已有字段和版本排期。
+- 可在 Actions 页面选择 **Run workflow**，勾选 `preview` 检查 Project 访问权限并预览待加入事项，取消勾选即可执行同步。授权失效时更新环境密钥并重新运行。
 
 ## 工作前先读最新状态
 
