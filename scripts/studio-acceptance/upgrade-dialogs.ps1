@@ -109,6 +109,18 @@ public static class StudioUpgradePicker {
     if(Read(h,0x000D,new IntPtr(s.Capacity),s,2,2500,out var n)==IntPtr.Zero)throw new InvalidOperationException("Studio picker text unavailable");
     return s.ToString();
   }
+  public static string Message(IntPtr dialog, uint pid) {
+    if (!Dialog(dialog,pid)) throw new InvalidOperationException("Unrecognized dialog");
+    var texts = new List<string>();
+    EnumChildWindows(dialog,(h,p)=>{
+      if (Owned(h,pid) && Kind(h)=="Static") {
+        var s=new StringBuilder(2048);
+        if (Read(h,0x000D,new IntPtr(s.Capacity),s,2,1000,out _)!=IntPtr.Zero) texts.Add(s.ToString());
+      }
+      return true;
+    },IntPtr.Zero);
+    return String.Join(" ",texts);
+  }
   public static void SetName(IntPtr dialog,IntPtr edit,uint pid,string text) {
     RequireControl(dialog,edit,pid,"Edit");
     if(Write(edit,0x000C,IntPtr.Zero,text,2,2500,out var result)==IntPtr.Zero || result==IntPtr.Zero)
@@ -122,6 +134,36 @@ public static class StudioUpgradePicker {
 }
 '@
 
+function Confirm-StudioTestPublisher {
+  $deadline=[DateTime]::UtcNow.AddSeconds(18)
+  do {
+    Assert-UpgradeFixture
+    $dialogs=[StudioUpgradePicker]::Dialogs($StudioPid)
+    if($dialogs.Length -gt 1){ throw 'Ambiguous Studio confirmation' }
+    if($dialogs.Length -eq 1){
+      $confirm=$dialogs[0]
+      $yes=[StudioUpgradePicker]::Find($confirm,$StudioPid,1)
+      $no=[StudioUpgradePicker]::Find($confirm,$StudioPid,2)
+      if($yes -ne [IntPtr]::Zero -and $no -ne [IntPtr]::Zero){
+        $message=[StudioUpgradePicker]::Message($confirm,$StudioPid)
+        $label=[StudioUpgradePicker]::Text($confirm,$yes,$StudioPid,'Button').Replace('&','').Trim()
+        if($message.Contains('Studio Test 1613') -and $message.Contains($hashes.fingerprint) -and
+           $hashes.fingerprint -cmatch '^[0-9a-f]{64}$' -and $message -match '未请求权限|No permissions requested' -and
+           $label -match '^(OK|确定)$'){
+          Assert-UpgradeFixture
+          [StudioUpgradePicker]::Click($confirm,$yes,$StudioPid,1)
+          Write-Output 'Confirmed the ephemeral, permission-free publisher in the native dialog'
+          do{Start-Sleep -Milliseconds 100}while([StudioUpgradePicker]::Dialog($confirm,$StudioPid) -and [DateTime]::UtcNow -lt $deadline)
+          if([StudioUpgradePicker]::Dialog($confirm,$StudioPid)){throw 'Unexpected publisher confirmation timeout'}
+          return
+        }
+      }
+    }
+    Start-Sleep -Milliseconds 100
+  }while([DateTime]::UtcNow -lt $deadline)
+  if($dialogs.Length -eq 1){Write-Output ([StudioUpgradePicker]::Describe($dialogs[0],$StudioPid))}
+  throw 'No exact native test-publisher dialog matched'
+}
 foreach($version in @('1','2','3','2')){
 $source=Join-Path $Root "sample-$version.zicode-plugin"
 Assert-UpgradeFixture
@@ -157,4 +199,5 @@ while([StudioUpgradePicker]::Dialog($dialog,$StudioPid)){
   Start-Sleep -Milliseconds 100
 }
 Write-Output "Selected Studio sample package $version"
+if ($version -eq '1'){Confirm-StudioTestPublisher}
 }

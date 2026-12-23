@@ -119,18 +119,11 @@ async function interact(action,receipt) {
   }
   throw Error("Unknown action "+action);
 }
-export async function upgrade({evaluate,capture,phase,root,command,onEvent}){
+export async function upgrade({evaluate,capture,phase,root,command}){
   const receipt=JSON.parse(await readFile(join(root,"receipt.json"),"utf8"));
   assert.equal(receipt.pluginId,"com.example.studio-upgrade");
   assert.match(receipt.fingerprint,/^[0-9a-f]{64}$/);
   const outcomes={phase,...receipt,steps:[]};
-  let approved=0;
-  onEvent("Page.javascriptDialogOpening",async data=>{
-    const accepted=approved===0&&data.type==="confirm"&&data.message.includes("Studio Test 1613")&&data.message.includes(receipt.fingerprint);
-    console.log("Publisher verification",data.type,accepted);
-    if(accepted)approved++;
-    await command("Page.handleJavaScriptDialog",{accept:accepted});
-  });
   for (const [idx,action] of ["pick1","install","activate","favorite","pick2","cancel","runCancel1","pick3","runRejected1","pick2","install","activate","runFinal2"].entries()){
     if(action==="install"){
       const pos=await evaluate(interact,"button",receipt);
@@ -142,6 +135,5 @@ export async function upgrade({evaluate,capture,phase,root,command,onEvent}){
     console.log("Upgrade",action,observation);
     if(action!=="activate")await capture(idx+"-"+action);
   }
-  assert.equal(approved,1);
   return outcomes;
 }
