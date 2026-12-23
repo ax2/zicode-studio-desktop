@@ -696,8 +696,12 @@ fn verify_result_export(
         "verified"
     );
     assert!(host
-        .commit_result_text_export(context.clone(), source.clone(), grant, true)
+        .commit_result_text_export(context.clone(), source.clone(), grant.clone(), true)
         .is_err());
+    // A saved receipt remains live for verification. Close it when this case
+    // finishes so later formats can use the same bounded host grant store.
+    host.cancel_result_text_export(context.clone(), source.clone(), grant)
+        .unwrap();
 
     let collision_name = format!("collision.{extension}");
     let collision = prepare(&collision_name);
@@ -719,9 +723,11 @@ fn verify_result_export(
     let renamed = format!("new-name.{extension}");
     let grant = prepare(&renamed);
     assert!(!folder.join(&renamed).exists());
-    host.commit_result_text_export(context.clone(), source.clone(), grant, true)
+    host.commit_result_text_export(context.clone(), source.clone(), grant.clone(), true)
         .unwrap();
     assert_eq!(std::fs::read(folder.join(&renamed)).unwrap(), expected.as_bytes());
+    host.cancel_result_text_export(context.clone(), source.clone(), grant)
+        .unwrap();
     assert_eq!(std::fs::read(&existing).unwrap(), b"existing");
     if revoke {
         let revoked = prepare(&format!("revoked.{extension}"));

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sync } from "./sync-studio-issues.mjs";
 
-const names = ["blog", "mail", "notes", "visual-assets", "browser"];
-const modules = ["博客", "邮箱", "笔记", "视觉资产", "浏览器"];
+const names = ["blog", "mail", "notes", "visual-assets", "browser", "tools"];
+const repos = names.map(name => name === "tools" ? "zicode-tools" : `zicode-studio-${name}`);
+const modules = ["博客", "邮箱", "笔记", "视觉资产", "浏览器", "工具"];
 const field = (id, values) => ({ id, options: values.map((name) => ({ name, id: name })) });
 const connection = (...nodes) => ({ nodes, pageInfo: { hasNextPage: false } });
 const issue = (id) => ({
@@ -22,19 +23,20 @@ function fixture() {
     module: field("module", modules),
     repo: field(
       "repo",
-      names.map((name) => `zicode-studio-${name}`),
+      repos,
     ),
   };
   const issues = names.map(issue);
   const writes = [];
   function api(_query, args) {
     if (args.ids) {
-      assert.equal(args.ids.length, 5);
+      assert.equal(args.ids.length, names.length);
+      assert.equal(args.ids[5], "R_kgDOWeM6rA");
       return {
         user: { projectV2: board },
         nodes: args.ids.map((id, i) => ({
           id,
-          nameWithOwner: `ax2/zicode-studio-${names[i]}`,
+          nameWithOwner: `ax2/${repos[i]}`,
           issues: connection(issues[i]),
         })),
       };
@@ -60,7 +62,7 @@ test("preview is read-only and subsequent runs need no local state", () => {
   const { api, board, writes } = fixture();
   sync(api);
   assert.equal(writes.length, 0);
-  assert.deepEqual(sync(api, true), { inspected: 5, added: 5, filled: 10, removed: 0 });
+  assert.deepEqual(sync(api, true), { inspected: 6, added: 6, filled: 12, removed: 0 });
   assert.deepEqual(
     writes.filter((x) => x.field === "module").map((x) => x.option),
     modules,
@@ -70,7 +72,7 @@ test("preview is read-only and subsequent runs need no local state", () => {
     board.repo.options.map((o) => o.name),
   );
   assert.equal(sync(api, true).added, 0);
-  assert.equal(writes.length, 15);
+  assert.equal(writes.length, 18);
 });
 
 test("retry completes partial writes, respects archives, removals and manual routing", () => {
@@ -84,10 +86,10 @@ test("retry completes partial writes, respects archives, removals and manual rou
   issues[2].removals = connection({ project: board });
   issues[3].createdAt = "2026-12-23T00:21:59Z";
   issues[4].removals = connection({ project: { id: "another" } });
-  assert.deepEqual(sync(api, true), { inspected: 5, added: 1, filled: 3, removed: 1 });
+  assert.deepEqual(sync(api, true), { inspected: 6, added: 2, filled: 5, removed: 1 });
   assert.deepEqual(
     writes.map((x) => x.issue ?? x.field),
-    ["repo", "browser", "module", "repo"],
+    ["repo", "browser", "module", "repo", "tools", "module", "repo"],
   );
   assert.equal(writes[0].item, "partial");
 });
@@ -117,7 +119,7 @@ test("page a single repo up to the original cutover", () => {
       ],
     };
   }
-  assert.equal(sync(paged).inspected, 7);
+  assert.equal(sync(paged).inspected, 8);
   assert.deepEqual(calls, [null, "next"]);
 });
 

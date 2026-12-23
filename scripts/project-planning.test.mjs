@@ -135,10 +135,11 @@ test("only open app issues need a matching code repository or the desktop host",
     {...active,number:2,fields:{...fields,代码仓库:"zicode-studio-blog"}},
     {...active,number:3,fields:{...fields,代码仓库:"zicode-studio-desktop"}},
     {...active,number:4,fields:{...fields,模块:"工具"}},
+    {...active,number:6,fields:{...fields,模块:"工具",代码仓库:"zicode-tools"}},
     {...active,number:5,state:"CLOSED"},
   ];
   assert.deepEqual(summarizePlanningFields([],items,"ax2/studio").missingFields.map(i=>[i.number,i.fields]),
-    [[1,["代码仓库"]],[2,["代码仓库"]]]);
+    [[1,["代码仓库"]],[2,["代码仓库"]],[4,["代码仓库"]]]);
 });
 
 test("per-repository numbers remain distinct in Project audits", () => {

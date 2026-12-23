@@ -10,6 +10,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      "@zicode/studio-sdk/tools": resolve(root, "frontend/src/studio-tools"),
       "@zicode/studio-sdk": resolve(root, "frontend/src/studio-sdk.ts"),
       i18n: resolve(root, "public/i18n.js"),
       themes: resolve(root, "public/themes.js"),

@@ -3,11 +3,35 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.gitignore'
       - '.github/workflows/studio-*.yml'
       - 'studio-*.lock.json'
       - 'scripts/studio-*.mjs'
       - 'packages/studio-sdk/**'
       - 'frontend/src/studio-sdk.ts'
+      - 'frontend/src/studio-tools/**'
+      - 'frontend/src/features/blog/**'
+      - 'frontend/src/features/mail/**'
+      - 'frontend/src/features/notes/**'
+      - 'frontend/src/features/visualAssets/**'
+      - 'frontend/src/features/toolCenter/**'
+      - 'frontend/src/features/quickTools/**'
+      - 'frontend/src/features/commandPalette/**'
+      - 'public/native/browser/**'
+      - 'public/native/plugins/blog-app.css'
+      - 'public/native/plugins/mail-app.css'
+      - 'public/native/plugins/mail-search.css'
+      - 'public/native/plugins/notes-app.css'
+      - 'public/native/plugins/notes-list-layout.css'
+      - 'public/native/plugins/tool-center.css'
+      - 'public/locales/zh-CN/blog.js'
+      - 'public/locales/zh-CN/browser.js'
+      - 'public/locales/zh-CN/mail.js'
+      - 'public/locales/zh-CN/notes.js'
+      - 'public/locales/zh-CN/visual-assets.js'
+      - 'public/locales/zh-CN/tools.js'
+      - 'frontend/tsconfig.json'
+      - 'vitest.config.js'
       - 'public/native/studio-browser-sdk.js'
       - 'public/native/plugins/plugin-shell*'
       - 'public/native/visual-assets/**'
@@ -27,7 +51,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Verify five Studio apps
+    name: Verify six Studio apps
     runs-on: windows-2022
     timeout-minutes: 40
     steps:
@@ -44,11 +68,13 @@ jobs:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
       - run: bun run apps:verify
-      - run: node --test scripts/studio-browser.test.mjs scripts/studio-visual-assets.test.mjs scripts/studio-notes.test.mjs scripts/studio-mail.test.mjs scripts/studio-blog.test.mjs scripts/studio-upgrade.test.mjs
+      - name: Check restored sources against desktop lint rules
+        run: bun run lint
+      - run: node --test scripts/studio-browser.test.mjs scripts/studio-visual-assets.test.mjs scripts/studio-notes.test.mjs scripts/studio-mail.test.mjs scripts/studio-blog.test.mjs scripts/studio-tools.test.mjs scripts/studio-sources.test.mjs scripts/studio-upgrade.test.mjs
       - run: bun run typecheck
       - run: node scripts/check-i18n-coverage.mjs
       - name: Exercise restored apps and desktop integration
-        run: node node_modules/vitest/vitest.mjs run public/native/browser/ frontend/src/features/blog/ frontend/src/features/mail/ frontend/src/features/notes/ frontend/src/features/visualAssets/ public/native/plugins/notes-gateway.test.js public/native/visual-assets/visual-assets-loader.test.js public/native/plugins/plugin-shell.test.js
+        run: node node_modules/vitest/vitest.mjs run public/native/browser/ frontend/src/features/blog/ frontend/src/features/mail/ frontend/src/features/notes/ frontend/src/features/visualAssets/ frontend/src/features/toolCenter/ frontend/src/features/commandPalette/ public/native/plugins/notes-gateway.test.js public/native/visual-assets/visual-assets-loader.test.js public/native/plugins/plugin-shell.test.js
       - name: Compare locked native sources with base
         id: native
         env:

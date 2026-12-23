@@ -3,12 +3,12 @@
 用户于2026-11-13授权用 [ZiCode Studio · 产品与研发](https://github.com/users/ax2/projects/4) 统一管理需求、问题、中长期路线图与版本范围。
 
 - Owner: `ax2`，Project number: `4`，ID: `PVT_kwHOACEdzs4BrZGU`。
-- 桌面与五个应用仓库的 Issue 保存范围、验收和证据。Project 保存优先级与状态，同名 Milestone 统一版本范围。
+- 桌面与六个应用仓库的 Issue 保存范围、验收和证据。Project 保存优先级与状态，同名 Milestone 统一版本范围。
 - 当前项目私人可见，仓库Issue公开；不得写凭据、私人笔记或用户文件内容。
 
 ## 独立应用的代码仓库
 
-五个应用共用 Project #4。按「模块」看产品范围，按「代码仓库」筛选主要开发仓库。GitHub 自带的 Repository 字段表示 Issue 所在的仓库。应用事项可直接参与桌面版本排期。
+六个应用共用 Project #4。按「模块」看产品范围，按「代码仓库」筛选主要开发仓库。GitHub 自带的 Repository 字段表示 Issue 所在的仓库。应用事项可直接参与桌面版本排期。
 
 | 主模块 | 应用代码 | 桌面端职责举例 |
 | --- | --- | --- |
@@ -17,16 +17,17 @@
 | 笔记 | [zicode-studio-notes](https://github.com/ax2/zicode-studio-notes) | WebDAV、跨设备同步和恢复 |
 | 视觉资产 | [zicode-studio-visual-assets](https://github.com/ax2/zicode-studio-visual-assets) | 生成任务、模型与引擎集成 |
 | 浏览器 | [zicode-studio-browser](https://github.com/ax2/zicode-studio-browser) | WebView2、系统权限、下载和本机文档 |
+| 工具 | [zicode-tools](https://github.com/ax2/zicode-tools) | 插件安装、授权、执行、持久化和托盘 |
 
-为新建的桌面 Issue 填好模块并加入 Project 后，按实际改动选择主要仓库。用 `node scripts/project-issue-repos.mjs <编号> app` 预览应用主导的链接，宿主主导时将 `app` 换为 `desktop`。确认后追加 `--apply`，同步「代码仓库」并在公开正文追加两个仓库的源码链接。已有不同归属或链接被人工修改时先核对，脚本会停止。规划检查会报告五个模块中缺失或不匹配的仓库。
+为新建的桌面 Issue 填好模块并加入 Project 后，按实际改动选择主要仓库。用 `node scripts/project-issue-repos.mjs <编号> app` 预览应用主导的链接，宿主主导时将 `app` 换为 `desktop`。确认后追加 `--apply`，同步「代码仓库」并在公开正文追加两个仓库的源码链接。已有不同归属或链接被人工修改时先核对，脚本会停止。规划检查会报告六个模块中缺失或不匹配的仓库。
 
 应用主导的事项在对应子仓库建单，使用与桌面计划同名且截止日期相同的里程碑。宿主主导和跨应用统筹事项留在桌面仓库。沿用原单并在同一 Project 管理，避免重复计入版本。所有 `gh` 命令都指定实际仓库。跨仓库引用使用完整 URL，依赖用 GitHub 的 blocked by 关系。
 
-[37 条迁移对照表](studio-issue-transfers.md)记录了原编号和新链接。版本审计和发行说明覆盖六个仓库。桌面 Issue 在发行清单中仍使用数字，子仓库使用 `blog#1`、`browser#1`、`mail#1`、`notes#1` 或 `visual-assets#1`。旧快照中的迁移编号自动解析为新地址。
+[37 条迁移对照表](studio-issue-transfers.md)记录了原编号和新链接。版本审计和发行说明覆盖七个仓库。桌面 Issue 在发行清单中仍使用数字，子仓库使用 `blog#1`、`browser#1`、`mail#1`、`notes#1`、`tools#1` 或 `visual-assets#1`。旧快照中的迁移编号自动解析为新地址。
 
 ### 新 Issue 同步
 
-[主仓库的 GitHub Actions 工作流](https://github.com/ax2/zicode-studio-desktop/actions/workflows/project-issue-sync.yml) 在 GitHub 托管的 Linux 运行器上执行。每五分钟计划运行一次，实际启动时间取决于 GitHub 排队情况。只处理上述五个仓库的 Issue，包含两次运行之间已关闭的事项，不处理 PR。无需本机登录、计划任务或状态文件。
+[主仓库的 GitHub Actions 工作流](https://github.com/ax2/zicode-studio-desktop/actions/workflows/project-issue-sync.yml) 在 GitHub 托管的 Linux 运行器上执行。每五分钟计划运行一次，实际启动时间取决于 GitHub 排队情况。只处理上述六个仓库的 Issue，包含两次运行之间已关闭的事项，不处理 PR。配置好专用授权后，云端运行无需本机登录、计划任务或状态文件。没有授权时只验证仓库来源，工作流成功仅表示来源可读。确认 `Apply Project changes` 步骤成功并核验实际字段后，才算完成云端接管。
 
 - 使用 `studio-project-sync` 环境，仅允许主仓库的 `main` 分支。将具备个人 Project 写权限的专用令牌保存为环境密钥 `STUDIO_PROJECT_TOKEN`。不要使用本机 GitHub CLI 登录令牌，也不要将密钥写入仓库。未设置密钥时仅检查公开来源，运行摘要会提示未启用同步。确认 **Apply Project changes** 步骤成功才表示同步已执行。
 - 每次按创建时间回溯至 2026-12-23 00:22 UTC 的原同步起点，以 Project 成员和移除记录为准。失败后下次运行会补录并补齐空白的「模块」「代码仓库」。跳过已归档、人工移除的事项，保留已有字段和版本排期。

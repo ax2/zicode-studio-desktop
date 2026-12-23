@@ -206,4 +206,4 @@ export class ToolCardRenderer {
 
 export { ChatFeed, describeModelError, feedFor, splitStreamingContent, t };
 
-export { mountQuickTools } from "../quickTools/QuickToolLinks";
+export { mountQuickTools } from "../toolCenter/QuickToolLinks";

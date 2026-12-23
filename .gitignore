@@ -39,6 +39,9 @@ src-tauri/resources/shell/
 
 # Studio releases restored by bun install (studio-*.lock.json)
 /.cache/studio-apps/
+/frontend/src/features/toolCenter/
+/public/native/plugins/tool-center.css
+/public/locales/zh-CN/tools.js
 /frontend/src/features/blog/
 /public/native/plugins/blog-app.css
 /public/locales/zh-CN/blog.js

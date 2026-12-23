@@ -4,6 +4,8 @@
 
 桌面通过 frontend/src/studio-sdk.ts 暴露当前版本的共享能力。TypeScript、esbuild 和 Vitest 都把 @zicode/studio-sdk 指向这一适配器。独立应用将相同模块名映射到本地开发适配器，使用本仓库 index.ts、package.json 的固定副本。React 由宿主提供。应用源码不得导入兄弟仓库或读取桌面凭据。
 
-变更契约时先修改桌面 SDK 版本和适配器，再同步子项目快照。1.0 只接受完全匹配的版本。参见 [博客试点](../../docs/studio-blog.md)、[邮件](../../docs/studio-mail.md)、[备忘](../../docs/studio-notes.md)、[视觉中心](../../docs/studio-visual-assets.md) 和 [浏览器](../../docs/studio-browser.md)。
+变更契约时先修改桌面 SDK 版本和适配器，再同步子项目快照。1.0 只接受完全匹配的版本。参见 [博客试点](../../docs/studio-blog.md)、[邮件](../../docs/studio-mail.md)、[备忘](../../docs/studio-notes.md)、[视觉中心](../../docs/studio-visual-assets.md)、[浏览器](../../docs/studio-browser.md) 和 [工具中心](../../docs/studio-tools.md)。
+
+工具中心使用 `@zicode/studio-sdk/tools`。桌面在 `frontend/src/studio-tools/` 转接共享的查找、收藏、保存、授权界面、图片和下载接口。资源执行留在桌面端，独立调试通过已核验的开发样例或内存适配器验证输入输出。
 
 原生 JavaScript 浏览器通过 public/native/studio-browser-sdk.js 适配 SDK 1.0。宿主提供本地化、界面工具、输出网关和窗口接口，应用使用 setupBrowserApp 注入 invoke、listen 与 nativeWindow，保留 renderContent、canDeactivate、deactivate 和 finishWindowWrites 生命周期。独立调试使用隔离实现。

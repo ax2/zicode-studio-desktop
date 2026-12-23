@@ -78,7 +78,7 @@ function propose(base, name) {
   if (existing.length) return { ...plan, number: existing[0].number, head: existing[0].head.sha };
 
   const title = "Update Studio " + name + " to " + pin.version;
-  const body = "[" + name + " v" + pin.version + "](https://github.com/ax2/zicode-studio-" + name +
+  const body = "[" + name + " v" + pin.version + "](https://github.com/" + app.repo +
     "/releases/tag/v" + pin.version + ") · SHA-256 " + pin.sha256;
   // Retry a transient PR creation failure without force-pushing an existing branch.
   const ref = "refs/heads/" + branch;

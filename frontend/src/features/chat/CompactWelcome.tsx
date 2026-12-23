@@ -1,5 +1,5 @@
 import { t } from "../../shared/i18n";
-import { QuickToolLinks } from "../quickTools/QuickToolLinks";
+import { QuickToolLinks } from "../toolCenter/QuickToolLinks";
 
 export function CompactWelcome({ openApp, enabledIds }: { openApp?: (id: string) => void; enabledIds?: string[] | null }) {
   const apps = [

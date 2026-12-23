@@ -1,6 +1,10 @@
 {
   "compilerOptions": {
-    "paths": { "@zicode/studio-sdk": ["./src/studio-sdk.ts"] },
+    "paths": {
+      "@zicode/studio-sdk/tools": ["./src/studio-tools/index.ts"],
+      "@zicode/studio-sdk/tools/*": ["./src/studio-tools/*"],
+      "@zicode/studio-sdk": ["./src/studio-sdk.ts"]
+    },
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
