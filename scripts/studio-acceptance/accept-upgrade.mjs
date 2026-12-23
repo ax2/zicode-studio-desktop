@@ -99,7 +99,17 @@ async function interact(action,receipt) {
   if(action==="activate"){
     if(!button(preview,/^(打开工具中心|Open Tool Center)$/))await pick(preview,/^(启用插件|Enable plugin)$/);
     await pick(preview,/^(打开工具中心|Open Tool Center)$/);
-    await wait(()=>one(dir+" .tool-center-grid[aria-busy=false]"),"activated");
+    await wait(()=>document.body.dataset.activePlugin==="core.tools","tool center");
+    const active=one("button[data-open-tool-id][aria-pressed=true]");
+    if(active?.dataset.openToolId){
+      const original=one(".tool-detail form textarea");
+      ok(original?.value==="v1-runRejected1","unexpected tab or retained input");
+      active.closest(".tool-open-tab").querySelector(".tool-tab-close").click();
+      const discard=await wait(()=>one("dialog[open] button.ui-button--danger:enabled"),"discard test input");
+      discard.click();
+      await wait(()=>!active.isConnected&&!one("dialog[open]"),"test input closed");
+    }
+    await openTools();
     return true;
   }
   if(action==="favorite"){
