@@ -8,10 +8,30 @@
 
 生成目录和指定的原生文件由 Git 忽略。请在子仓库修改应用，避免在生成目录开发。若提示本地冲突，请先保留改动并移入子仓库。缓存损坏时只移走报错摘要对应的文件，再执行恢复。当前 SDK 为 1.0.0。
 
+## 并行开发
+
+每个会话从对应子仓库新建分支，直接在子仓库安装依赖和提交改动。Studio 使用单独的工作目录。多个会话开发同一应用时，再分配不同的 Git 工作树、端口、调试资料目录与 Rust 构建目录。请勿把调试目录链接到桌面生成目录。
+
+| 应用仓库 | 原生调试建议端口 | 内存调试建议端口 |
+| --- | --- | --- |
+| [博客](https://github.com/ax2/zicode-studio-blog) | 5181 | 5191 |
+| [邮件](https://github.com/ax2/zicode-studio-mail) | 5182 | 5192 |
+| [备忘](https://github.com/ax2/zicode-studio-notes) | 5183 | 5193 |
+| [视觉中心](https://github.com/ax2/zicode-studio-visual-assets) | 5184 | 5194 |
+| [浏览器](https://github.com/ax2/zicode-studio-browser) | 5185 | 5195 |
+
+例如，在浏览器仓库运行 `bun install --frozen-lockfile`，用 `bun run dev --port 5195 --strictPort` 启动内存调试。原生调试先按子仓库说明准备 Rust 服务和独立测试资料，再运行 `bun run dev --mode native --port 5185 --strictPort`。端口占用时仅为当前会话换一个空闲端口。提交前分别运行 `bun run verify`、`bun run test:native` 和 `bun run smoke:native`。
+
+应用问题在所属仓库记录，用统一的 [Project #4](https://github.com/users/ax2/projects/4) 管理排期与依赖。跨仓协作使用完整的 Issue 链接。涉及 SDK 或平台能力的改动先在 Studio 验证对当前五份锁的兼容性，再发布依赖新能力的应用。
+
 ## 发布与集成
 
-在子仓库完成测试并推送与 package.json 版本相同的稳定标签。发布后，[Studio app upgrades](../.github/workflows/studio-app-upgrades.yml) 每六小时检查五个仓库，也可选择 main 手动运行全部或单个应用。多个变更会合成一个只修改版本锁的 PR。写入任务只运行主分支脚本，禁用依赖安装钩子。
+在子仓库完成测试并推送与 package.json 版本相同的稳定标签。发布后，[Studio app upgrades](../.github/workflows/studio-app-upgrades.yml) 每六小时检查五个仓库，也可选择 main 手动运行全部或单个应用。每个有更新的应用独立创建一个 PR，只修改对应的一份锁。写入任务只运行主分支脚本，禁用依赖安装钩子。
 
-机器人仅为本仓库、指定提交和两条已知工作流批准运行。只读任务从锁文件恢复应用，运行五个应用的回归、翻译、类型、快照与 Windows 检查。原生模块变更会追加对应 Rust 测试。两条工作流和其余检查全部成功，主分支没有推进且 PR 内容仍与提议一致时，按提交 SHA 合并。失败、超时、冲突或要求修改时保留 PR。关闭 PR 表示拒绝这一组升级。下一轮基于最新主分支重新检查。
+机器人仅为本仓库、指定提交和两条已知工作流批准运行。只读任务从锁文件恢复应用，运行五个应用的回归、翻译、类型、快照与 Windows 检查。原生模块变更会追加对应 Rust 测试。两条工作流和其余检查全部成功，主分支没有推进且 PR 内容仍与提议一致时，按提交 SHA 合并。失败、超时、冲突或要求修改时保留该应用的 PR，继续检查其余应用，整轮汇总失败项。关闭 PR 表示拒绝当前基线上的这次提议。
+
+同一轮依次处理各应用。每次合并后复核本次合并的父提交和完整文件树，再以新提交为基线处理下一个应用。如果期间有其他提交进入主分支，停止沿用旧基线，下一轮用最新主分支复查。
+
+桌面候选和正式版使用各自提交中已锁定的版本。子仓库的工作分支、未发布的主分支、待合并的升级 PR 均不会改变已冻结的构建。
 
 本地手动检查用 `bun run apps:check browser`，更新用 `bun run apps:update browser`，其他名称为 blog、mail、notes、visual-assets。回退时 revert 升级 PR 后运行恢复。桌面安装包包含已验证版本，用户运行时不需要从 GitHub 获取应用。

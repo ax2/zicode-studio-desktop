@@ -24,9 +24,12 @@ jobs:
   upgrade:
     if: github.ref == 'refs/heads/main' && github.repository == 'ax2/zicode-studio-desktop'
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    # Five independent PRs can each need the full Windows check window.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
