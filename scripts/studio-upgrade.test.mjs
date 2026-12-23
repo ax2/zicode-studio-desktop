@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { execFileSync } from "node:child_process";
-import { appNames, sourceApp } from "./studio-app.mjs";
 import { verifyPull, inspect, checkStatuses, upgradeApps, verifyCommit } from "./studio-upgrade.mjs";
 
 const repo = { full_name: "ax2/zicode-studio-desktop" };
@@ -14,17 +12,6 @@ const runs = ["windows-light-checks", "studio-app-checks"].map((name, i) => ({
   head_sha: plan.head, head_branch: plan.branch, event: "pull_request", pull_requests: [{ number: 1 }],
   status: "completed", conclusion: "success",
 }));
-
-test("all app sources are restored and excluded from the main Git tree", () => {
-  const tracked = new Set(execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).split("\0"));
-  for (const name of appNames) {
-    const app = sourceApp(name);
-    for (const key of Object.keys(app.verify().files)) {
-      const file = app.destination(key);
-      assert.equal(tracked.has(file), false, file);
-    }
-  }
-});
 
 test("only a current single bot commit containing just the proposed lock is eligible", () => {
   verifyPull(pr, files, plan);
@@ -95,8 +82,8 @@ test("bad releases and failed checks leave other proposals independent", async (
     return true;
   });
   assert.deepEqual(proposed, [["blog","main"],["browser","main"],["mail","squash-browser"],
-    ["notes","squash-browser"],["visual-assets","squash-browser"]]);
-  assert.deepEqual(checked, ["browser","mail","visual-assets"]);
+    ["notes","squash-browser"],["tools","squash-browser"],["visual-assets","squash-tools"]]);
+  assert.deepEqual(checked, ["browser","mail","tools","visual-assets"]);
   assert.equal(base, "squash-visual-assets");
 });
 

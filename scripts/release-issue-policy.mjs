@@ -8,10 +8,12 @@ const transferred = {
   browser: [14, 17, 19, 78, 1014, 1655, 1657, 1676],
   mail: [117, 135, 1455, 1456, 1507, 1509, 1617, 1618, 1619, 1620],
   notes: [21],
+  tools: [],
   "visual-assets": [38, 42, 44, 46, 47, 50, 286, 1614, 1615, 1616],
 };
 const apps = Object.keys(transferred);
-export const repositories = [desktop, ...apps.map(app => `ax2/zicode-studio-${app}`)];
+export const appRepository = app => app === "tools" ? "zicode-tools" : `zicode-studio-${app}`;
+export const repositories = [desktop, ...apps.map(app => "ax2/" + appRepository(app))];
 const legacy = new Map(apps.flatMap(app => transferred[app].map((id, index) => [id, `${app}#${index + 1}`])));
 export const migratedKey = key => legacy.get(key) ?? key;
 
@@ -32,7 +34,7 @@ export const displayKey = key => typeof key === "number" ? `#${key}` : key;
 export function issueLink(key) {
   if (!validIssueKey(key)) throw Error("Invalid Studio issue key");
   const [app, number] = typeof key === "number" ? ["desktop", key] : key.split("#");
-  return `https://github.com/ax2/zicode-studio-${app}/issues/${number}`;
+  return `https://github.com/ax2/${appRepository(app)}/issues/${number}`;
 }
 
 export function deliveryExclusion(issue, alreadyPublished) {

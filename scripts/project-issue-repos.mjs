@@ -1,7 +1,9 @@
 import { pathToFileURL } from "node:url";
+import { appRepository } from "./release-issue-policy.mjs";
 import { readGitHubJson } from "./project-api.mjs";
 
 const modules = new Map([
+  ["工具", ["tools", "host_server/plugin_resources"]],
   ["博客", ["blog", "blog_workspace"]],
   ["浏览器", ["browser", "browser"]],
   ["邮箱", ["mail", "mail_local"]],
@@ -10,12 +12,13 @@ const modules = new Map([
 ]);
 export function matchesAppRepository(module, name) {
   const app = modules.get(module);
-  return !app || name === `zicode-studio-${app[0]}` || name === "zicode-studio-desktop";
+  return !app || name === appRepository(app[0]) || name === "zicode-studio-desktop";
 }
 
 const project = "PVT_kwHOACEdzs4BrZGU";
 const marker = "<!-- studio-code-repos -->";
-const root = "https://github.com/ax2/zicode-studio-";
+const root = "https://github.com/ax2/";
+const desktopUrl = root + "zicode-studio-desktop";
 
 export function planLinks(issue, role) {
   const item = issue?.projectItems.nodes.find(i => i.project?.id === project && !i.isArchived);
@@ -23,13 +26,13 @@ export function planLinks(issue, role) {
   if (issue?.state !== "OPEN" || !target || !["app", "desktop"].includes(role))
     throw Error("Expected an open Studio app issue in Project #4 and app or desktop as primary");
   const [app, host] = target;
-  const repo = `zicode-studio-${role === "app" ? app : "desktop"}`;
+  const repo = appRepository(role === "app" ? app : "desktop");
   const appSource = app === "browser" ? "public/native/browser" : "src";
-  const appUrl = `${root}${app}`;
-  const hostUrl = `${root}desktop/tree/main/src-tauri`;
-  const application = `[zicode-studio-${app}](${appUrl}) · [应用源码](${appUrl}/tree/main/${appSource})`;
+  const appUrl = root + appRepository(app);
+  const hostUrl = `${desktopUrl}/tree/main/src-tauri`;
+  const application = `[${appRepository(app)}](${appUrl}) · [应用源码](${appUrl}/tree/main/${appSource})`;
   const extra = app === "mail" ? ` · [Gmail](${hostUrl}/src/gmail) · [阿里邮箱](${hostUrl}/mail-alibaba)` : "";
-  const desktop = `[zicode-studio-desktop](${root}desktop) · [宿主集成](${hostUrl}/src/${host})${extra}`;
+  const desktop = `[zicode-studio-desktop](${desktopUrl}) · [宿主集成](${hostUrl}/src/${host})${extra}`;
   const links = role === "app" ? [application, desktop] : [desktop, application];
   const block = [marker, "### 代码仓库", "", `- 主要开发仓库 ${links[0]}`, `- 关联仓库 ${links[1]}`].join("\n");
   const body = issue.body.replaceAll("\r\n", "\n");

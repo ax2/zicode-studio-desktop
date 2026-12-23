@@ -17,6 +17,10 @@ function hash(bytes) {
 }
 const sdk = JSON.parse(read("packages/studio-sdk/package.json")).version;
 const layouts = {
+  tools: new Map([
+    ["tool-center.css", "public/native/plugins/tool-center.css"],
+    ["zh-CN.js", "public/locales/zh-CN/tools.js"],
+  ]),
   browser: new Map([
     ["zh-CN.js", "public/locales/zh-CN/browser.js"],
     ...["bookmarks.rs", "bookmarks_tests.rs", "history.rs", "history_tests.rs", "capture.js", "reader.js", "image_identity.js"]
@@ -59,10 +63,14 @@ export const appNames = Object.keys(layouts).sort();
 export function sourceApp(name) {
   assert(Object.hasOwn(layouts, name), "Unknown Studio app");
   const fixed = layouts[name];
-  const repo = "ax2/zicode-studio-" + name;
+  const repo = name === "tools" ? "ax2/zicode-tools" : "ax2/zicode-studio-" + name;
   const lock = "studio-" + name + ".lock.json";
-  const ui = name === "browser" ? "public/native/browser" : "frontend/src/features/" + (name === "visual-assets" ? "visualAssets" : name);
-  const entry = name === "browser" ? "src/browser-app.js" : name === "notes" || name === "visual-assets" ? "src/index.ts" : "src/index.tsx";
+  const feature = { "visual-assets": "visualAssets", tools: "toolCenter" }[name] ?? name;
+  const ui = name === "browser" ? "public/native/browser" : "frontend/src/features/" + feature;
+  const entry = name === "browser" ? "src/browser-app.js" :
+    ["notes", "visual-assets", "tools"].includes(name) ? "src/index.ts" : "src/index.tsx";
+  const required = [entry, ...fixed.keys()];
+  if (name === "tools") required.push("src/ToolCenterApp.tsx", "src/QuickToolLinks.tsx");
 
   function destination(path) {
     if (fixed.has(path)) return fixed.get(path);
@@ -86,8 +94,7 @@ export function sourceApp(name) {
     assert(app.format === 1 && app.id === "com.zicode." + name && app.sdk === sdk, "Incompatible app or SDK");
     assert(/^[a-f0-9]{40}$/.test(app.revision), "Invalid source revision");
     const paths = Object.keys(app.files);
-    assert(paths.length <= 500 && paths.includes(entry) &&
-      [...fixed.keys()].every(key => paths.includes(key)), "Incomplete app package");
+    assert(paths.length <= 500 && required.every(key => paths.includes(key)), "Incomplete app package");
     const seen = new Set();
     for (const path of paths) {
       const name = destination(path).toLowerCase();
@@ -223,7 +230,7 @@ export function sourceApp(name) {
       catch (error) { writeFileSync(resolve(root, lock), previous); throw error; }
     }
   }
-  return { main, verify, decode, latest, lock, pins, downloadPinned, destination, ui, fixed };
+  return { main, verify, decode, latest, repo, lock, pins, downloadPinned, destination, ui, fixed };
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, target, ...args] = process.argv.slice(2);

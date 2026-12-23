@@ -10,7 +10,10 @@ const apps = [
   ["R_kgDOWc3QaQ", "notes", "笔记"],
   ["R_kgDOWc5k3Q", "visual-assets", "视觉资产"],
   ["R_kgDOWc8PNg", "browser", "浏览器"],
+  ["R_kgDOWeM6rA", "tools", "工具"],
 ];
+// This file also runs alone on the project sync runner.
+const repository = app => app === "tools" ? "zicode-tools" : `zicode-studio-${app}`;
 // Preserve the original cutover. Older transferred issues are already in the project.
 const since = "2026-12-23T00:22:00Z";
 
@@ -65,7 +68,7 @@ export function sync(api, apply = false) {
     if (nodes.length !== targets.length) throw Error("Incomplete repository list");
     for (const [index, repo] of nodes.entries()) {
       const [id, app, module] = targets[index];
-      const name = `zicode-studio-${app}`;
+      const name = repository(app);
       if (repo?.id !== id || repo.nameWithOwner !== `ax2/${name}`)
         throw Error("Unexpected repository");
       const fields = [
@@ -126,7 +129,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     );
     for (const [id, app] of apps) {
       const repo = nodes.find((row) => row?.id === id);
-      if (!repo?.hasIssuesEnabled || repo.nameWithOwner !== `ax2/zicode-studio-${app}`)
+      if (!repo?.hasIssuesEnabled || repo.nameWithOwner !== `ax2/${repository(app)}`)
         throw Error(`Unavailable issue source: ${app}`);
       console.log(repo.nameWithOwner, repo.issues.totalCount);
     }

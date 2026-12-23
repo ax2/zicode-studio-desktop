@@ -19,13 +19,15 @@ function check(manifest, filters, args = []) {
 }
 if (process.argv[2] === "test") {
   for (const name of process.env.APPS.split(",")) {
-    if (!appNames.includes(name)) throw Error("Unknown application");
+    if (!Object.hasOwn(tests, name)) throw Error("Unknown native application");
     check("src-tauri/Cargo.toml", tests[name], ["--bin", "zicode-studio-desktop"]);
     if (name === "mail") check("src-tauri/mail-alibaba/Cargo.toml", ["directory_preferences::"]);
   }
 } else {
   const changed = appNames.filter(name => {
     const app = sourceApp(name);
+    // UI-only apps have no native files or Rust test filters.
+    if (![...app.fixed.keys()].some(key => key.startsWith("native/"))) return false;
     const previous = app.pins(execFileSync("git", ["show", process.env.BASE + ":" + app.lock], { encoding: "utf8" }));
     if (previous.sha256 === app.pins().sha256) return false;
     const old = app.downloadPinned(previous);

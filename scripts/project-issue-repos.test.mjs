@@ -9,12 +9,12 @@ function issue(module, code) {
 }
 
 for (const [module, repo] of Object.entries({
-  "博客":"blog", "浏览器":"browser", "邮箱":"mail", "笔记":"notes", "视觉资产":"visual-assets",
+  "博客":"blog", "浏览器":"browser", "邮箱":"mail", "笔记":"notes", "视觉资产":"visual-assets", "工具":"tools",
 })) {
   test(`${module} links both repositories without changing the original text`, () => {
     const input = issue(module);
     const plan = planLinks(input, "app");
-    assert.equal(plan.repo, `zicode-studio-${repo}`);
+    assert.equal(plan.repo, repo === "tools" ? "zicode-tools" : `zicode-studio-${repo}`);
     assert.ok(plan.next.startsWith(`${input.body}\n\n`));
     assert.ok(plan.next.includes("https://github.com/ax2/" + plan.repo + "/tree/main/" +
       (repo === "browser" ? "public/native/browser" : "src")));
@@ -30,7 +30,8 @@ for (const [module, repo] of Object.entries({
 
 test("skip closed, archived, unrelated and conflicting issues", () => {
   assert.throws(() => planLinks({ ...issue("博客"), state: "CLOSED" }, "app"));
-  assert.throws(() => planLinks(issue("工具"), "app"));
+  assert.throws(() => planLinks(issue("平台"), "app"));
+  assert.throws(() => planLinks(issue("工具", {name:"zicode-studio-tools"}), "app"));
   assert.throws(() => planLinks(issue("博客", {name:"zicode-studio-mail"}), "app"));
   const archived = issue("笔记");
   archived.projectItems.nodes[0].isArchived = true;

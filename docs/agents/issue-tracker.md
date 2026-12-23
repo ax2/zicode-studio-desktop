@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Studio uses one Project across [six repositories](project-management.md#独立应用的代码仓库). File app-owned issues in the app repository and host work in `ax2/zicode-studio-desktop`. See the [migration index](studio-issue-transfers.md) for existing work.
+Studio uses one Project across [the desktop and six app repositories](project-management.md#独立应用的代码仓库). File app-owned issues in the app repository and host work in `ax2/zicode-studio-desktop`. See the [migration index](studio-issue-transfers.md) for existing work.
 
 This clone also has a read-only `upstream` remote at `shixin-guo/picot`. `gh` may select that remote by default even though `origin` points here. Use the actual owner/repository explicitly with `-R`, and the corresponding `repos/OWNER/REPO/...` API path. Verify `gh repo view OWNER/REPO --json nameWithOwner` before writing. The examples below use the desktop host.
 

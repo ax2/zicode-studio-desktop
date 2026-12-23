@@ -72,8 +72,8 @@ it.skipIf(!candidate || !receipt)("passes a real Inspect catalog choice through 
     const button = (label) => [...document.querySelectorAll("button")]
       .find((candidate) => candidate.textContent === label);
     button("Open tool").click();
-    await vi.waitFor(() => expect(button("Open application")).toBeTruthy());
-    button("Open application").click();
+    await vi.waitFor(() => expect(button("Open tool interface")).toBeTruthy());
+    button("Open tool interface").click();
     await vi.waitFor(() => expect(shell.getActivePluginId()).toBe(pluginId));
     await vi.waitFor(() => expect(document.querySelector("iframe.plugin-view-frame")).toBeTruthy());
     const iframe = document.querySelector("iframe.plugin-view-frame");

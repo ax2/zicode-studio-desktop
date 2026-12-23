@@ -1,0 +1,16 @@
+name: Upgrade Studio tools
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+  checks: read
+  statuses: read
+
+jobs:
+  upgrade:
+    uses: ./.github/workflows/studio-app-upgrades.yml
+    with:
+      app: tools

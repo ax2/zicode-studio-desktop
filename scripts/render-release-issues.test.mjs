@@ -246,18 +246,21 @@ test("native transfers keep historic plan IDs, distinct child IDs and publicatio
   const {migratePlan} = await import("./render-release-issues.mjs");
   const {issueKey, desktop, publishedCompletionIssues} = await import("./release-issue-policy.mjs");
   const rows = [issue(1), issue("mail#1"), issue("notes#1"), issue("browser#1"),
-    issue("blog#1"), issue("visual-assets#1")];
+    issue("blog#1"), issue("visual-assets#1"), issue("tools#1")];
   const migrated = migratePlan({milestones:["v1.1.0"], extraCompleted:[1621],
     exclude:{"14":"roadmap"},known:[117],knownNotes:{"117":"account verification"}});
   assert.deepEqual(migrated.extraCompleted,["blog#1"]);
   assert.equal(issueKey(desktop,1),1);
   assert.equal(issueKey("ax2/zicode-studio-browser",1),"browser#1");
+  assert.equal(issueKey("ax2/zicode-tools",1),"tools#1");
+  assert.throws(()=>issueKey("ax2/zicode-studio-tools",1));
   assert.throws(()=>issueKey("outside/other",1));
   rows[1].state="open";
   const body = render("Notes",migrated,rows,"v1.1.0");
   assert.match(body,/\[mail#1\]\(https:\/\/github.com\/ax2\/zicode-studio-mail\/issues\/1\) account verification/);
+  assert.ok(body.includes("[tools#1](https://github.com/ax2/zicode-tools/issues/1)"));
   assert.doesNotMatch(body,/browser#1/);
   assert.throws(()=>render("Notes",migrated,rows,"v1.1.0",{publish:true}), /open milestone issues mail#1/);
   const completed = publishedCompletionIssues([{published_at:"2026",body}],desktop);
-  assert.deepEqual(completed,new Set([1,"notes#1","blog#1","visual-assets#1"]));
+  assert.deepEqual(completed,new Set([1,"notes#1","blog#1","visual-assets#1","tools#1"]));
 });
