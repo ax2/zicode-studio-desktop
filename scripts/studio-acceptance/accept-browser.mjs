@@ -52,7 +52,7 @@ export async function testBrowser(phase, root) {
     if (fail) await save(await session());
     rows()[0].click();
     if(fail){
-      await wait(()=>/changed|已变|变更|重新加载|变化/.test(one(".browser-tab-search-status",dialog)?.textContent),"stale session rejected");
+      await wait(()=>/Browser session changed; reload before saving|会话已被其他窗口修改|会话已变|会话发生变化/.test(one(".browser-tab-search-status",dialog)?.textContent),"stale session rejected");
       check(dialog.open&&rows().length===1&&getClosed(await session())===[a,b].join(),"restore failure retained selected and unselected records");
     } else {
       await wait(()=>!dialog.open,"successful close of picker");
@@ -149,7 +149,7 @@ export async function testBrowser(phase, root) {
     const revised=await books({kind:"save",expectedRevision:original.revision,folders:original.folders,bookmarks:original.bookmarks});
     check(revised.revision===original.revision+1,"external revision advanced with all original entries intact");
     await idle();
-    check(/Bookmarks changed|书签已变|书签有变|书签发生变化/.test(dialog.textContent),"changed revision prevented replacing existing HTML");
+    check(/Bookmarks changed; reload before saving|书签已被其他窗口修改，请重新载入后再保存/.test(dialog.textContent),"changed revision prevented replacing existing HTML");
     one(".browser-library-heading button",dialog).click();
     await wait(()=>!dialog.open,"close bookmarks");
     await pause(500);
