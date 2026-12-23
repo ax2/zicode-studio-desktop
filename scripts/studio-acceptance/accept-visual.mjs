@@ -126,7 +126,13 @@ export async function testVisual(phase, root) {
       ["save-sheet",/Contact sheet saved|联系表已保存/]]) {
       mark(step);
       await click(()=>sheet()?.querySelector("button.ui-button--primary"),step);
-      await wait(()=>message.test(txt(sheet()?.querySelector('[role="status"]'))),step+" result",90000);
+      await wait(()=>{
+        const status=txt(sheet()?.querySelector('[role="status"]'));
+        if (message.test(status)) return true;
+        if (/Contact sheet saved|联系表已保存/.test(status)) throw Error("Unexpected save instead of "+step);
+        if (/Could not prepare or save|无法生成或保存/.test(status)) throw Error("Save rejected by the host");
+        return false;
+      },step+" result",90000);
       check(sheet()?.querySelector("img")?.src===img.src, step+" retains preview");
     }
     await click(()=>button(sheet(),/^(Exit selection|退出选择)$/),"exit contact sheet");

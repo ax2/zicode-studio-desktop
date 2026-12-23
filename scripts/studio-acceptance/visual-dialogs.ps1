@@ -77,6 +77,8 @@ public static class StudioVisualPicker {
   static extern IntPtr Read(IntPtr h,uint msg,IntPtr length,StringBuilder text,uint flags,uint timeout,out IntPtr result);
   [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageTimeoutW")]
   static extern IntPtr Write(IntPtr h,uint msg,IntPtr length,string text,uint flags,uint timeout,out IntPtr result);
+  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")]
+  static extern IntPtr Send(IntPtr h,uint msg,IntPtr a,IntPtr b,uint flags,uint timeout,out IntPtr result);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool PostMessage(IntPtr h,uint msg,IntPtr a,IntPtr b);
   static bool Owned(IntPtr h,uint pid) => h!=IntPtr.Zero && GetWindowThreadProcessId(h,out uint owner)!=0 && owner==pid && IsWindowVisible(h);
   static string Kind(IntPtr h) {var s=new StringBuilder(128);GetClassName(h,s,s.Capacity);return s.ToString();}
@@ -133,6 +135,14 @@ public static class StudioVisualPicker {
     RequireControl(dialog,edit,pid,"Edit");
     if(Write(edit,0x000C,IntPtr.Zero,text,2,2500,out var result)==IntPtr.Zero || result==IntPtr.Zero)
       throw new InvalidOperationException("Studio picker rejected filename");
+  }
+  public static void ReplaceSaveName(IntPtr dialog,IntPtr edit,uint pid,string text) {
+    RequireControl(dialog,edit,pid,"Edit");
+    // The modern Save As dialog can keep a separate pending filename on WM_SETTEXT.
+    // Replace its selection in the filename control, producing an edit notification.
+    if(Send(edit,0x00B1,IntPtr.Zero,new IntPtr(-1),2,2500,out _)==IntPtr.Zero ||
+       Write(edit,0x00C2,new IntPtr(1),text,2,2500,out _)==IntPtr.Zero)
+       throw new InvalidOperationException("Could not replace the filename in Studio Save As");
   }
   public static void Click(IntPtr dialog, IntPtr h,uint pid,int id) {
     RequireControl(dialog,h,pid,"Button");
@@ -192,8 +202,15 @@ function Invoke-VisualPicker([string]$Action,[ValidateSet('open','folder','save'
     [StudioVisualPicker]::Click($dialog,$cancel,$StudioPid,2)
   } else {
     if(!$Value){throw "Missing fixture selection for $Action"}
-    [StudioVisualPicker]::SetName($dialog,$edit,$StudioPid,$Value)
-    Start-Sleep -Milliseconds 180
+    if($Kind -in 'save','occupied'){
+      if($Value -ine (Join-Path $Root $(if($Kind -eq 'occupied'){'occupied.png'}else{'sheet.png'}))){throw 'Unexpected synthetic PNG target'}
+      # The installed application supplies PNG as its default save extension.
+      # Explorer appends it when the existing basename is replaced.
+      $Value=$Value.Substring(0,$Value.Length-4)
+      Write-Output "Selecting synthetic PNG using default extension (initial name $initial)"
+      [StudioVisualPicker]::ReplaceSaveName($dialog,$edit,$StudioPid,$Value)
+    } else { [StudioVisualPicker]::SetName($dialog,$edit,$StudioPid,$Value) }
+    Start-Sleep -Milliseconds 300
     if ([StudioVisualPicker]::Text($dialog,$edit,$StudioPid,'Edit') -cne $Value){throw "Studio picker selection differs for $Action"}
     Assert-VisualOwner
     [StudioVisualPicker]::Click($dialog,$ok,$StudioPid,1)
@@ -225,6 +242,14 @@ if ($Phase -eq 'first'){
   Invoke-VisualPicker 'save-cancel' cancel
   Invoke-VisualPicker 'save-occupied' occupied $occupied
   if((Get-FileHash -LiteralPath $occupied).Hash -ne $occupiedHash){throw 'Occupied synthetic PNG was overwritten'}
+  Start-Sleep -Milliseconds 450
+  foreach ($item in @(Get-ChildItem -LiteralPath $Root -File)) {
+    if ($item.Name -notin '.studio-visual-fixture','occupied.png') {
+      if ($item.Name -match '^(occupied|sheet|contact-sheet)(\.png)*$') {Write-Output "Unexpected synthetic output $($item.Name)"}
+      throw 'Unexpected file after occupied-name save'
+    }
+  }
+  Assert-VisualFixture
   Invoke-VisualPicker 'save-sheet' save (Join-Path $Root 'sheet.png')
 } else {
   foreach($action in @('cancel','apply')){

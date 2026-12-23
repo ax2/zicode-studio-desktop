@@ -71,8 +71,11 @@ function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
     $hashes=Get-InstalledFrontendProof (Join-Path $install 'public') $origin $client
     $proof.phases+=@{name=$Phase; pid=$app.Id; port=$origin.Port; assets=$hashes}
     Write-Host "Running $Scenario $Phase process $($app.Id) port $($origin.Port)"
-    if ($Scenario -eq 'visual' -and $Phase -in 'first','restart') {
-      $helper=Start-Process -FilePath "$PSHOME/pwsh.exe" -ArgumentList "-NoProfile -NonInteractive -File $PSScriptRoot/visual-dialogs.ps1 -StudioPid $($app.Id) -Root $root -Phase $Phase" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$report/dialogs-$Phase.txt" -RedirectStandardError "$report/dialogs-$Phase.err"
+    if ($Scenario -eq 'browser' -and $Phase -eq 'first') {
+      node "$PSScriptRoot/check.mjs" browser setup $debugger.AbsoluteUri $origin.AbsoluteUri $root $report
+    }
+    if (($Scenario -eq 'visual' -and $Phase -in 'first','restart') -or ($Scenario -eq 'browser' -and $Phase -eq 'first')) {
+      $helper=Start-Process -FilePath "$PSHOME/pwsh.exe" -ArgumentList "-NoProfile -NonInteractive -File $PSScriptRoot/$Scenario-dialogs.ps1 -StudioPid $($app.Id) -Root $root -Phase $Phase" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$report/dialogs-$Phase.txt" -RedirectStandardError "$report/dialogs-$Phase.err"
     }
     if ($Scenario -eq 'blog' -and $Phase -eq 'first') {
       $fixture=node "$PSScriptRoot/seed-blog.mjs" $root $framework | ConvertFrom-Json
@@ -104,7 +107,9 @@ function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
 }
 try {
   if ($Scenario -eq 'visual') { node "$PSScriptRoot/seed-visual.mjs" $root }
+  if ($Scenario -eq 'browser') { node "$PSScriptRoot/seed-browser.mjs" $root }
   Invoke-ScenarioPhase first
+  if ($Scenario -eq 'browser') { node "$PSScriptRoot/seed-browser.mjs" $root check-first }
   if ($Scenario -eq 'blog') { node "$PSScriptRoot/seed-blog.mjs" $root $framework correct }
   if ($Scenario -eq 'visual') {
     $digest=(Get-Content "$report/first.json" -Raw | ConvertFrom-Json).previewSHA256
@@ -114,6 +119,7 @@ try {
   }
   if ($Scenario -eq 'tools') { Invoke-ScenarioPhase other (Join-Path $base 'other') }
   Invoke-ScenarioPhase restart
+  if ($Scenario -eq 'browser') { node "$PSScriptRoot/seed-browser.mjs" $root check-restart }
   if ($Scenario -eq 'blog') { node "$PSScriptRoot/seed-blog.mjs" $root $framework verify-restart }
   if ($Scenario -in 'tools','visual') { Invoke-ScenarioPhase verified }
   if ($Scenario -eq 'visual') { node "$PSScriptRoot/seed-visual.mjs" $root check $digest }

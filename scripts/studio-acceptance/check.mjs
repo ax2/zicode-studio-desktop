@@ -75,7 +75,7 @@ try {
   console.error(error.message);
   process.exitCode=1;
   try{
-    console.log("UI",await evaluate(()=>({plugin:document.body.dataset.activePlugin,stage:document.documentElement.dataset.studioVisualStep,summary:document.body.innerText.slice(0,1800)})));
+    console.log("UI",await evaluate(()=>({plugin:document.body.dataset.activePlugin,stage:document.documentElement.dataset.studioVisualStep||document.documentElement.dataset.studioBrowserStep,summary:document.body.innerText.slice(0,1800)})));
     await capture("failure");
   }catch{console.error("Isolated view unavailable");}
 }finally{
