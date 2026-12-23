@@ -90,16 +90,29 @@ export async function quick({evaluate, capture, phase, root}) {
   await ui("closeQuick");
   await ui("retryOld", ids.a);
   await checkTray("disabled-b", "b");
+  await ui("openDirectory", "a");
+  // The tab was already open when its plugin was disabled. Its previous draft
+  // can remain visible. Verify the Host rejects the old revision and no other
+  // tool receives that input. Then inspect the actual refreshed disabled page.
+  const stale = await ui("tryStale", "a");
+  console.log("Quick retained draft", JSON.stringify(stale));
+  await proof("retained");
+  if (stale.submitted) await ui("refreshStale", "a");
+  await proof("disabled-source");
+  await identity("after-disable", "a", "disabled");
+  await ui("openDirectory", "b");
+  await identity("after-disable", "b");
   for (const key of ["a", "b"]) {
-    await ui("openDirectory", key);
-    await identity("after-disable", key, key === "a" ? "disabled" : "enabled");
+    await ui("showCommand", key);
+    await ui("openCommand", key);
+    await identity("command-after-disable", key, key === "a" ? "disabled" : "enabled");
   }
   await ui("showQuick", "b", ids);
   await ui("openQuick", "b");
   await identity("surviving-launcher", "b");
   const verifiedTray = tray.length === 5 && tray.every(check => check.status === "clicked");
   if (!verifiedTray) console.log("PARTIAL Quick UI complete, real notification menu interaction remains unverified");
-  return {phase, verifiedTray, tray, ids, opens, steps};
+  return {phase, verifiedTray, tray, stale, ids, opens, steps};
 }
 
 // Evaluated only in the shell selected by check.mjs for this Studio process.
@@ -245,6 +258,38 @@ async function controls(step, key, opt) {
     const control = command(key);
     check(target(control), "command unavailable");
     control.click();
+    return true;
+  }
+  if (step === "tryStale" || step === "refreshStale") {
+    const active = () => one('button[data-open-tool-id][aria-pressed="true"]');
+    const detail = () => many(".tool-detail").find(visible);
+    await wait(() => active()?.dataset.openToolId === tool("a") && visible(detail()), "original disabled source");
+    const disabled = () => /Plugin is disabled|插件已停用|插件已禁用/.test(detail().innerText);
+    if (step === "tryStale") {
+      if (disabled()) return {submitted:false};
+      const input = await wait(() => detail().querySelector("form textarea:enabled"), "retained input");
+      const marker = "isolated source check 1375";
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input, marker);
+      input.dispatchEvent(new Event("input", {bubbles:true}));
+      await pause(300);
+      (await wait(() => detail().querySelector("form button[type=submit]:enabled"), "submit retained form")).click();
+      const status = await wait(() => detail().querySelector("[role=alert]")?.innerText || detail().querySelector("[data-tool-result]")?.value, "rejection");
+      console.log("Retained submission", status);
+      check(/Tool changed\. Reload|Tool is unavailable|工具已变更|工具当前不可用/.test(status), "did not reject retained form " + status);
+      check(active().dataset.openToolId === tool("a") && input.value === marker && !detail().querySelector("[data-tool-result]"), "retained source or input lost");
+      return {submitted:true, status, toolId:active().dataset.openToolId};
+    }
+    const reload = many("button", detail()).find(el => target(el) && /Reload tool details|重新加载工具详情/.test(el.innerText));
+    if (reload) reload.click();
+    else {
+      active().closest(".tool-open-tab").querySelector(".tool-tab-close").click();
+      const confirm = await wait(() => one("dialog[open] button.ui-button--danger:enabled"), "close original draft");
+      confirm.click();
+      await wait(() => !many("button[data-open-tool-id]").some(el => el.dataset.openToolId === tool("a")), "original tab closed");
+      await directory();
+      (await wait(() => card("a")?.querySelector("[data-directory-tool]"), "disabled card")).click();
+    }
+    await wait(() => active()?.dataset.openToolId === tool("a") && detail() && disabled(), "reopened disabled source");
     return true;
   }
   if (step === "identity") {
