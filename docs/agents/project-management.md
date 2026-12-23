@@ -3,12 +3,12 @@
 用户于2026-11-13授权用 [ZiCode Studio · 产品与研发](https://github.com/users/ax2/projects/4) 统一管理需求、问题、中长期路线图与版本范围。
 
 - Owner: `ax2`，Project number: `4`，ID: `PVT_kwHOACEdzs4BrZGU`。
-- 仓库：`ax2/zicode-studio-desktop`；Issues 保存范围/验收/证据，Project 保存优先级与状态，Milestone 保存版本范围。
+- 桌面与五个应用仓库的 Issue 保存范围、验收和证据。Project 保存优先级与状态，同名 Milestone 统一版本范围。
 - 当前项目私人可见，仓库Issue公开；不得写凭据、私人笔记或用户文件内容。
 
 ## 独立应用的代码仓库
 
-五个应用共用 Project #4。按「模块」看产品范围，按「代码仓库」筛选主要开发仓库。GitHub 自带的 Repository 字段表示 Issue 所在的仓库。涉及桌面版本、跨仓库协作或安装验收的事项保留在桌面仓库，沿用已有编号、里程碑、依赖和验收记录。
+五个应用共用 Project #4。按「模块」看产品范围，按「代码仓库」筛选主要开发仓库。GitHub 自带的 Repository 字段表示 Issue 所在的仓库。应用事项可直接参与桌面版本排期。
 
 | 主模块 | 应用代码 | 桌面端职责举例 |
 | --- | --- | --- |
@@ -20,7 +20,17 @@
 
 为新建的桌面 Issue 填好模块并加入 Project 后，按实际改动选择主要仓库。用 `node scripts/project-issue-repos.mjs <编号> app` 预览应用主导的链接，宿主主导时将 `app` 换为 `desktop`。确认后追加 `--apply`，同步「代码仓库」并在公开正文追加两个仓库的源码链接。已有不同归属或链接被人工修改时先核对，脚本会停止。规划检查会报告五个模块中缺失或不匹配的仓库。
 
-只在子仓库交付的内部事项可在对应仓库建单并纳入同一个 Project。需要桌面发版时，在桌面 Issue 关联子仓库 PR 和版本，以桌面集成验收为准。跨仓库引用使用完整 URL，避免误关联同号 Issue。
+应用主导的事项在对应子仓库建单，使用与桌面计划同名且截止日期相同的里程碑。宿主主导和跨应用统筹事项留在桌面仓库。沿用原单并在同一 Project 管理，避免重复计入版本。所有 `gh` 命令都指定实际仓库。跨仓库引用使用完整 URL，依赖用 GitHub 的 blocked by 关系。
+
+[37 条迁移对照表](studio-issue-transfers.md)记录了原编号和新链接。版本审计和发行说明覆盖六个仓库。桌面 Issue 在发行清单中仍使用数字，子仓库使用 `blog#1`、`browser#1`、`mail#1`、`notes#1` 或 `visual-assets#1`。旧快照中的迁移编号自动解析为新地址。
+
+### 新 Issue 同步
+
+当前使用 Windows 当前用户任务 `ZiCode Studio - Project 4 issue sync`。登录和每五分钟运行一次，使用 GitHub CLI 已有的 Project 权限。关机、退出登录或网络中断期间的新建事项在下次成功运行时补录。任务仅读取指定的五个仓库。加入时填充空白的「模块」和「代码仓库」，其他排期字段按实际计划填写。已处理的事项被人工移除后不会被重新添加。
+
+- 已审核的脚本副本、最后一次运行日志和处理记录放在 `%LOCALAPPDATA%\ZiCodeStudio\ProjectSync`。不要把个人令牌写入脚本或提交到仓库。
+- 查看任务状态可运行 `Get-ScheduledTaskInfo -TaskName 'ZiCode Studio - Project 4 issue sync'`。在上述目录运行 `node sync-studio-issues.mjs` 可预览，追加 `--apply` 才会写入。保留状态文件 `studio-issue-sync.json`。
+- 更新时先核对 `scripts/sync-studio-issues.mjs` 的改动和测试结果，再替换安装副本。日常拉取代码不会改变已安装任务。
 
 ## 工作前先读最新状态
 
@@ -29,8 +39,8 @@
 ```powershell
 bun scripts/project-status.mjs --check-milestones
 bun scripts/project-status.mjs --check-release-capacity
-gh issue view <number> -R ax2/zicode-studio-desktop --comments
-gh api repos/ax2/zicode-studio-desktop/issues/<number>/dependencies/blocked_by
+gh issue view <number> -R <owner/repo> --comments
+gh api repos/<owner/repo>/issues/<number>/dependencies/blocked_by
 ```
 
 连续工作每 30 分钟重新读取。Project 暂不可用时，继续已确认、无需依赖最新状态的工作。取得最新状态后再选择新事项或发布。所有复核随主动工作进行。

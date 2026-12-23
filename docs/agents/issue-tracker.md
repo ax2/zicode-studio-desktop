@@ -1,8 +1,8 @@
 # Issue tracker: GitHub
 
-Issues and PRDs for this repo live as GitHub issues in `ax2/zicode-studio-desktop`. Use the `gh` CLI for all operations.
+Studio uses one Project across [six repositories](project-management.md#独立应用的代码仓库). File app-owned issues in the app repository and host work in `ax2/zicode-studio-desktop`. See the [migration index](studio-issue-transfers.md) for existing work.
 
-This clone also has a read-only `upstream` remote at `shixin-guo/picot`. `gh` may select that remote by default even though `origin` points here. Pass `-R ax2/zicode-studio-desktop` to every `gh issue`, `gh pr`, and `gh run` command. Before a write, verify the selected repository with `gh repo view ax2/zicode-studio-desktop --json nameWithOwner`. For `gh api`, use a full `repos/ax2/zicode-studio-desktop/...` path.
+This clone also has a read-only `upstream` remote at `shixin-guo/picot`. `gh` may select that remote by default even though `origin` points here. Use the actual owner/repository explicitly with `-R`, and the corresponding `repos/OWNER/REPO/...` API path. Verify `gh repo view OWNER/REPO --json nameWithOwner` before writing. The examples below use the desktop host.
 
 ## Conventions
 

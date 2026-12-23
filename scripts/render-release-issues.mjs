@@ -1,9 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { deliveryExclusion, ISSUE_MINIMUM, publishedCompletionIssues } from "./release-issue-policy.mjs";
+import { desktop as repository, repositories, issueKey, issueLink, migratedKey, parseKey, validIssueKey, displayKey, deliveryExclusion, ISSUE_MINIMUM, publishedCompletionIssues } from "./release-issue-policy.mjs";
 
-const repository = "ax2/zicode-studio-desktop";
+const compareIds = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true });
+
+// Keep frozen plans and their review keys readable after native GitHub issue transfers.
+export function migratePlan(plan) {
+  const keys = map => Object.fromEntries(Object.entries(map ?? {}).map(([key, value]) =>
+    [migratedKey(parseKey(key)), value]));
+  return { ...plan, known: plan.known.map(migratedKey), extraCompleted: plan.extraCompleted.map(migratedKey),
+    exclude: keys(plan.exclude), knownNotes: keys(plan.knownNotes) };
+}
 
 function isLaterMilestone(milestone, tag) {
   const numberedVersion = /^v(\d+\.\d+\.\d+)(?:-[\w.-]+)?$/;
@@ -19,7 +27,7 @@ export function assertPublicationMilestone(tag, issues) {
   const extraReleaseIssues = open.length - unfinished.length > 1;
   const blockers = extraReleaseIssues ? open : unfinished;
   if (blockers.length) {
-    const numbers = blockers.map(issue => issue.number).sort((a, b) => a - b).map(number => "#" + number);
+    const numbers = blockers.map(issue => issue.number).sort(compareIds).map(displayKey);
     throw Error(`Cannot publish ${tag}: open milestone issues ${numbers.join(", ")}. Only one release tracking issue may remain open.`);
   }
 }
@@ -32,11 +40,11 @@ export function assertBaseNotes(notes) {
 
 
 const sourceCommitPattern = /^[a-f0-9]{40}$/;
-const issueNumberPattern = /^[1-9]\d*$/;
+
 
 function reviewMapping(entries, field) {
   if (!entries || typeof entries !== "object" || Array.isArray(entries) ||
-      Object.keys(entries).some(id => !issueNumberPattern.test(id) || !Number.isSafeInteger(Number(id)))) {
+      Object.keys(entries).some(id => !validIssueKey(parseKey(id)))) {
     throw Error("Invalid release notes review " + field);
   }
   return Object.entries(entries);
@@ -47,7 +55,7 @@ function applyNotesReview(notes, plan, byId, completed, known, knownNotes, tag, 
       review.sourceCommit !== frozenSource) throw Error("Release notes review does not match the frozen source");
 
   for (const [number, text] of reviewMapping(review.addKnown, "addKnown")) {
-    const id = Number(number);
+    const id = migratedKey(parseKey(number));
     const issue = byId.get(id);
     const milestone = issue?.milestone?.title;
     if (!issue || (milestone !== "v0.0.0" && !isLaterMilestone(milestone, tag)) ||
@@ -59,7 +67,7 @@ function applyNotesReview(notes, plan, byId, completed, known, knownNotes, tag, 
   }
 
   for (const [number, edits] of reviewMapping(review.completeKnown, "completeKnown")) {
-    const id = Number(number);
+    const id = migratedKey(parseKey(number));
     const issue = byId.get(id);
     if (!plan.known.includes(id) || !issue || !Array.isArray(edits)) {
       throw Error("Invalid reviewed completion: " + id);
@@ -89,7 +97,7 @@ export function render(notes, plan, issues, tag, { publish = false, releases = [
   const byId = new Map(issues.filter(i => !i.pull_request).map(i => [i.number,i]));
   const done = i => i?.state === "closed" && i.state_reason === "completed";
   for (const id of plan.extraCompleted) if (!done(byId.get(id))) throw Error("Not completed: "+id);
-  for (const [id,reason] of Object.entries(plan.exclude)) if (!byId.has(Number(id)) || !reason.trim()) throw Error("Invalid exclusion: "+id);
+  for (const [id,reason] of Object.entries(plan.exclude)) if (!byId.has(parseKey(id)) || !reason.trim()) throw Error("Invalid exclusion: "+id);
   if (publish) assertPublicationMilestone(tag, issues);
   const checkDeliveries = isLaterMilestone(tag, "v0.8.18");
   const original = releases.find(release => release.tag_name === tag && !release.draft && release.published_at);
@@ -100,12 +108,12 @@ export function render(notes, plan, issues, tag, { publish = false, releases = [
     && (plan.milestones.includes(i.milestone?.title) || plan.extraCompleted.includes(i.number))
     && (!checkDeliveries || !deliveryExclusion(i, published)));
   if (publish && checkDeliveries && completed.length < ISSUE_MINIMUM) {
-    const ids = completed.map(issue => issue.number).sort((a, b) => a - b).map(id => `#${id}`);
+    const ids = completed.map(issue => issue.number).sort(compareIds).map(displayKey);
     throw Error(`Cannot publish ${tag}: ${completed.length} of ${ISSUE_MINIMUM} completed deliveries, ${ISSUE_MINIMUM - completed.length} missing. Counted: ${ids.join(", ") || "none"}.`);
   }
   const known = new Set([...plan.known,...[...byId.values()].filter(i=>i.state==="open" && i.milestone?.title==="v0.0.0").map(i=>i.number)]);
   const knownNotes = { ...plan.knownNotes };
-  for (const id of Object.keys(knownNotes)) if (!known.has(Number(id))) throw Error("Unlisted known issue: "+id);
+  for (const id of Object.keys(knownNotes)) if (!known.has(parseKey(id))) throw Error("Unlisted known issue: "+id);
   if (review !== undefined) {
     if (!publish) throw Error("Release notes review requires the verified candidate publication path");
     notes = applyNotesReview(notes, plan, byId, completed, known, knownNotes, tag, frozenSource, review);
@@ -121,7 +129,7 @@ export function render(notes, plan, issues, tag, { publish = false, releases = [
     if (issue?.state !== "open" && !fixedLater) throw Error(`Review stale known issue: ${id}`);
     return { ...issue, title: note || issue.title };
   });
-  const lines = rows => rows.sort((a,b)=>a.number-b.number).map(i=>"- [#"+i.number+"](https://github.com/ax2/zicode-studio-desktop/issues/"+i.number+") "+i.title.replace(/[\r\n]/g," ")).join("\n");
+  const lines = rows => rows.sort((a,b)=>compareIds(a.number,b.number)).map(i=>`- [${displayKey(i.number)}](${issueLink(i.number)}) ${i.title.replace(/[\r\n]/g," ")}`).join("\n");
   const body = notes.replace(
     /^# ZiCode Studio Desktop (v\S+)[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*/,
     (heading, version) => version === tag ? "" : heading,
@@ -129,11 +137,11 @@ export function render(notes, plan, issues, tag, { publish = false, releases = [
   return (body ? body+"\n\n" : "")+"## 已完成 Issue\n\n"+(lines(completed)||"本次无。")+"\n\n## 已知问题\n\n"+(lines(knownRows)||"本次未登记已知问题。")+"\n";
 }
 
-function readGitHubRows(endpoint, projection) {
+function readGitHubRows(endpoint, projection, sourceRepo = repository) {
   // Keep large issue bodies and attachments out of the release process and its error output.
   try {
     const result = execFileSync("gh", ["api", "--paginate",
-      `repos/${repository}/${endpoint}`, "--jq", projection],
+      `repos/${sourceRepo}/${endpoint}`, "--jq", projection],
       { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     return result.trimEnd().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
   } catch (error) {
@@ -153,14 +161,15 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   }
   const plan=JSON.parse(readFileSync("docs/releases/"+tag+".issues.json","utf8"));
   if(!plan.milestones.includes(tag))throw Error("Release milestone missing");
-  const issues = readGitHubRows("issues?state=all&per_page=100",
-    ".[] | select(.pull_request == null) | {number, title, state, state_reason, milestone: {title: .milestone.title}, labels: [.labels[] | {name}]} | @json");
+  const issues = repositories.flatMap(repo => readGitHubRows("issues?state=all&per_page=100",
+    ".[] | select(.pull_request == null) | {number, title, state, state_reason, milestone: {title: .milestone.title}, labels: [.labels[] | {name}]} | @json", repo)
+    .map(issue => ({ ...issue, number: issueKey(repo, issue.number) })));
   const releases = isLaterMilestone(tag, "v0.8.18")
     ? readGitHubRows("releases?per_page=100", ".[] | select(.draft == false) | {tag_name, published_at, body} | @json")
     : [];
   const [, reviewPath, frozenSource] = extra;
   const review = reviewPath ? JSON.parse(readFileSync(reviewPath, "utf8")) : undefined;
-  writeFileSync(output, render(readFileSync(source, "utf8"), plan, issues, tag, {
+  writeFileSync(output, render(readFileSync(source, "utf8"), migratePlan(plan), issues, tag, {
     publish: mode === "--publish", releases, review, frozenSource,
   }));
 }

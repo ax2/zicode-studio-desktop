@@ -1,18 +1,28 @@
 import { matchesAppRepository } from "./project-issue-repos.mjs";
-import { deliveryExclusion, ISSUE_MINIMUM, publishedCompletionIssues } from "./release-issue-policy.mjs";
+import { desktop, repositories, issueKey, validIssueKey, deliveryExclusion, ISSUE_MINIMUM, publishedCompletionIssues } from "./release-issue-policy.mjs";
+
+function planningItems(items, repository) {
+  return items.flatMap(item => {
+    if (item.__typename !== "Issue") return [];
+    const repo = item.repository?.nameWithOwner?.toLowerCase();
+    if (repo === repository.toLowerCase()) return [item];
+    if (repository !== desktop || !repositories.includes(repo)) return [];
+    return [{...item, number: issueKey(repo, item.number)}];
+  });
+}
 
 export function summarizePlanningFields(issues, items, repository) {
   const required = ["Status", "优先级", "模块", "阶段", "负责会话"];
   const missingFields = [], missingModules = [];
   const tracked = new Set();
-  for (const item of items) {
-    if (item.__typename !== "Issue" ||
-        item.repository?.nameWithOwner?.toLowerCase() !== repository.toLowerCase()) continue;
+  for (const item of planningItems(items, repository)) {
     tracked.add(item.number);
     if (!item.fields?.["模块"]?.trim()) missingModules.push(item.number);
     if (item.archived || item.state !== "OPEN") continue;
     const fields = required.filter(name => !item.fields?.[name]?.trim());
-    if (!matchesAppRepository(item.fields["模块"], item.fields["代码仓库"])) fields.push("代码仓库");
+    if (!matchesAppRepository(item.fields["模块"], item.fields["代码仓库"]) ||
+        (typeof item.number === "string" && item.fields["代码仓库"] !== item.repository.nameWithOwner.split("/")[1]))
+      fields.push("代码仓库");
     if (fields.length) missingFields.push({ number: item.number, url: item.url, fields });
   }
   for (const issue of issues) {
@@ -52,8 +62,7 @@ export function summarizeReleaseCapacity(milestones, issues, releases, reserve, 
   const names = new Set([...reserve.planned, ...reserve.missingViews].map(item => item.title));
   const transition = publicationTransition(milestones, releases);
   const alreadyPublished = publishedCompletionIssues(releases, repository);
-  const fields = new Map(projectItems.filter(item => item.__typename === "Issue" && !item.archived &&
-    item.repository?.nameWithOwner?.toLowerCase() === repository.toLowerCase())
+  const fields = new Map(planningItems(projectItems, repository).filter(item => !item.archived)
     .map(item => [item.number, item.fields]));
   const rows = new Map(milestones.filter(milestone => names.has(milestone.title)).map(milestone => [
     milestone.title, {
@@ -70,8 +79,7 @@ export function summarizeReleaseCapacity(milestones, issues, releases, reserve, 
   const seen = new Set();
   for (const issue of issues) {
     const row = rows.get(issue.milestone?.title);
-    if (!row || issue.pull_request || !Number.isSafeInteger(issue.number) ||
-        issue.number <= 0 || seen.has(issue.number)) continue;
+    if (!row || issue.pull_request || !validIssueKey(issue.number) || seen.has(issue.number)) continue;
     seen.add(issue.number);
     const exclusion = deliveryExclusion(issue, alreadyPublished);
     const reason = issue.state_reason?.toLowerCase();
