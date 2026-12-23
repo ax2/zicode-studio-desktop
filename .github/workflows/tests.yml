@@ -8,7 +8,7 @@ on:
         type: choice
         description: Run unit tests or inspect the pinned installer on a clean Windows runner
         default: unit
-        options: [unit, tools, favorites, result, blog, blog-hugo, mail, visual, browser, notes, diagnostic]
+        options: [unit, tools, favorites, result, blog, blog-hugo, mail, visual, browser, notes, diagnostic, save]
 
 permissions:
   contents: read
@@ -63,6 +63,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/studio-acceptance
+            tests/fixtures/devtools-json-file-0.1.0-candidate-91
+            tests/fixtures/devtools-compare-precise
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
