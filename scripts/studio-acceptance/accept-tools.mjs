@@ -18,6 +18,7 @@ export async function testTools(phase){
   const search=()=>one(".tool-directory-filters input[type=search]");
   const saved=()=>one(".tool-preset-body select");
   const name="Studio 组合 1673";
+  await wait(()=>source()?.querySelector('option[value="@builtin"]')&&!source()?.disabled,"loaded sources");
   const cardNames=[...document.querySelectorAll(".tool-center-grid[aria-busy] article h2")].map(n=>n.innerText);
   const catalog={cards:cardNames.slice(0,6),count:cardNames.length,sources:[...source().options].map(n=>n.value).slice(0,10)};
   console.log(catalog);

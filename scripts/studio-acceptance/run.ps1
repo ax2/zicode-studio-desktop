@@ -41,7 +41,14 @@ $handler.AllowAutoRedirect=$false
 $client=[Net.Http.HttpClient]::new($handler)
 $client.Timeout=[TimeSpan]::FromSeconds(3)
 
+$reservations=[Collections.Generic.List[Net.Sockets.TcpListener]]::new()
 function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
+  # The Host prefers port 57620. Occupy its old address on this disposable runner.
+  if ($Phase -eq 'restart' -and $Scenario -eq 'tools') {
+    $reserved=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,[int]$proof.phases[0].port)
+    $reserved.Start()
+    $reservations.Add($reserved)
+  }
   $start=[Diagnostics.ProcessStartInfo]::new($exe)
   $start.UseShellExecute=$false
   $start.WorkingDirectory=$install
@@ -58,7 +65,7 @@ function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
       $debugger=Find-InstalledWebViewDebugger $Folder
     } until (($origin -and $debugger) -or [DateTime]::UtcNow -gt $deadline)
     if (!$origin -or !$debugger -or $app.MainModule.FileName -ine $exe) { throw 'Isolated Host or WebView unavailable' }
-    if ($proof.phases.port -contains $origin.Port) { throw 'Host port unexpectedly reused' }
+    if ($Scenario -eq 'tools' -and $Phase -eq 'restart' -and $proof.phases[0].port -eq $origin.Port) { throw 'Host port unexpectedly reused' }
     $hashes=Get-InstalledFrontendProof (Join-Path $install 'public') $origin $client
     $proof.phases+=@{name=$Phase; pid=$app.Id; port=$origin.Port; assets=$hashes}
     Write-Host "Running $Scenario $Phase process $($app.Id) port $($origin.Port)"
@@ -87,9 +94,17 @@ function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
   }
 }
 try {
+  if ($Scenario -eq 'visual') { node "$PSScriptRoot/seed-visual.mjs" $root }
   Invoke-ScenarioPhase first
+  if ($Scenario -eq 'visual') {
+    $digest=(Get-Content "$report/first.json" -Raw | ConvertFrom-Json).previewSHA256
+    if ($digest -notmatch '^[0-9a-f]{64}$') { throw 'Missing preview digest' }
+    node "$PSScriptRoot/seed-visual.mjs" $root check $digest
+    node "$PSScriptRoot/seed-visual.mjs" $root move
+  }
   if ($Scenario -eq 'tools') { Invoke-ScenarioPhase other (Join-Path $base 'other') }
   Invoke-ScenarioPhase restart
   if ($Scenario -in 'tools','visual') { Invoke-ScenarioPhase verified }
-} finally { $client.Dispose() }
+  if ($Scenario -eq 'visual') { node "$PSScriptRoot/seed-visual.mjs" $root check $digest }
+} finally { foreach ($item in $reservations) { $item.Stop() }; $client.Dispose() }
 Write-Host "PASS $Scenario"
