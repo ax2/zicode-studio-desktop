@@ -63,10 +63,18 @@ async function interact(action,receipt) {
     await openTools();
     return true;
   }
-  if(action==="install"){
+  if(action==="button"){
     const current=incoming();
     ok(current&&current.innerText.includes(receipt.fingerprint),"only our test signer");
-    await pick(preview,/^(安装已核对签名包|Install reviewed signed package)$/);
+    const target=await wait(()=>button(preview,/^(安装已核对签名包|Install reviewed signed package)$/),"install button");
+    target.scrollIntoView({block:"center"});
+    await pause(250);
+    const r=target.getBoundingClientRect();
+    const x=Math.floor(r.x+r.width/2),y=Math.floor(r.y+r.height/2);
+    ok(target.contains(document.elementFromPoint(x,y)),"wrong control");
+    return {x,y};
+  }
+  if(action==="install"){
     const activate=await wait(()=>button(preview,/^(启用插件|Enable plugin)$/),"install receipt");
     const setup=activate.closest(preview);
     const fields=all("input[type=checkbox]",setup);
@@ -119,10 +127,15 @@ export async function upgrade({evaluate,capture,phase,root,command,onEvent}){
   let approved=0;
   onEvent("Page.javascriptDialogOpening",async data=>{
     const accepted=approved===0&&data.type==="confirm"&&data.message.includes("Studio Test 1613")&&data.message.includes(receipt.fingerprint);
+    console.log("Publisher verification",data.type,accepted);
     if(accepted)approved++;
     await command("Page.handleJavaScriptDialog",{accept:accepted});
   });
   for (const [idx,action] of ["pick1","install","activate","favorite","pick2","cancel","runCancel1","pick3","runRejected1","pick2","install","activate","runFinal2"].entries()){
+    if(action==="install"){
+      const pos=await evaluate(interact,"button",receipt);
+      for(const type of ["mouseMoved","mousePressed","mouseReleased"])await command("Input.dispatchMouseEvent",{type,...pos,button:"left",clickCount:1});
+    }
     const observation=await evaluate(interact,action,receipt);
     if(action==="install") assert.equal(observation.fields,idx===1?0:1);
     outcomes.steps.push({action,observation});
