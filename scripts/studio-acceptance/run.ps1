@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([ValidateSet('tools','favorites','result','mail','blog','blog-hugo','visual','browser','notes')][string]$Scenario)
+param([ValidateSet('tools','favorites','result','mail','blog','blog-hugo','visual','browser','notes','diagnostic')][string]$Scenario)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:STUDIO_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
@@ -44,7 +44,7 @@ $client=[Net.Http.HttpClient]::new($handler)
 $client.Timeout=[TimeSpan]::FromSeconds(3)
 
 $reservations=[Collections.Generic.List[Net.Sockets.TcpListener]]::new()
-$pluginCheck=$Scenario -in 'result'
+$pluginCheck=$Scenario -in 'result','diagnostic'
 $fixtureName=if($Scenario -eq 'result'){'diagnostic'}else{$Scenario}
 function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
   # The Host prefers port 57620. Occupy its old address on this disposable runner.

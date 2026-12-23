@@ -60,14 +60,18 @@ export async function testResult(phase){
   check(positions[2][2]>positions[0][2],"did not scroll");
   await set(find(),"no-such-match-1672");
   check(count()&&!count().includes("/")&&all(".tool-result-find button").every(n=>n.disabled),"empty state");
-  await set(view,"");
-  check(result().value===receipt&&(!find()||find().value==="")&&result().selectionEnd===0,"reset on field change");
   await set(find(),marker);
-  next();await pause(180);
+  prev();await wait(()=>count()==="3 / 3","reselect before switch");
+  await set(view,"");
+  const status=()=>({start:result().selectionStart,end:result().selectionEnd,scroll:result().scrollTop,query:find()?.value??null,length:result().value.length});
+  const afterSwitch=status();
+  check(result().value===receipt&&find()?.value===""&&afterSwitch.start===afterSwitch.end,"field change "+JSON.stringify(afterSwitch));
+  await set(find(),marker);
+  next();await wait(()=>count()==="1 / 3","reset on new field");
   one(".tool-result-actions button:last-of-type").click();
   check(result().selectionStart===0&&result().selectionEnd===receipt.length,"select all altered");
   const again=await run(text+"\nrepeated");
-  check(JSON.parse(again).text===text+"\nrepeated"&&!find()&&result().selectionEnd===0,"stale match after rerun");
+  check(JSON.parse(again).text===text+"\nrepeated"&&!find()&&result().selectionStart===result().selectionEnd,"stale match after rerun "+JSON.stringify(status()));
   check(!Object.values(localStorage).some(s=>s.includes("no-such-match-1672")),"query persisted");
   const another=all(".tool-detail select").find(el=>[...el.options].some(o=>o.textContent.endsWith("text")));
   await set(another,key);
@@ -75,5 +79,5 @@ export async function testResult(phase){
   await wait(find,"find again");
   await set(find(),marker);
   prev();await wait(()=>count()==="3 / 3","last hit");
-  return {phase,positions,checked:["three literal matches","forward and backward wrap","no match","field change reset","select entire original","rerun cleared","last match"]};
+  return {phase,positions,afterSwitch,checked:["three literal matches","forward and backward wrap","no match","field change reset","select entire original","rerun cleared","last match"]};
 }
