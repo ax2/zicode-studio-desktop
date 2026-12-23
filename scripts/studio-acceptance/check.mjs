@@ -5,7 +5,7 @@ import { localOrigin, selectInstalledShell, inspectStartingInstalledShell } from
 const [scenario,phase,debugUrl,hostUrl,root,report]=process.argv.slice(2);
 const host=localOrigin(hostUrl), debug=localOrigin(debugUrl);
 const routes={
-  tools:["core.tools",".tool-directory-filters"], favorites:["core.tools",".tool-directory-filters"],
+  tools:["core.tools",".tool-directory-filters"], result:["core.tools",".tool-directory-filters"], favorites:["core.tools",".tool-directory-filters"],
   blog:["com.zicode.blog",".blog-workspace"], mail:["com.zicode.mail",".mail-local"],
   visual:["com.zicode.visual-assets",".visual-assets-shell"], browser:["com.zicode.browser","input.browser-address"],
   notes:["com.zicode.notes",".notes-nav, .notes-state-panel"]

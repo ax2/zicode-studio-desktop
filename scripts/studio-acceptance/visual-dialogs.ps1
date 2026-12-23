@@ -10,6 +10,8 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:STUDIO_RUNNER_ENVIRO
     ($env:RUNNER_ENVIRONMENT -and $env:RUNNER_ENVIRONMENT -ne 'github-hosted') -or !$env:RUNNER_TEMP) {
   throw 'Visual acceptance is restricted to a GitHub-hosted Windows runner'
 }
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Write-Output "Visual picker PowerShell $($PSVersionTable.PSVersion) console $([Console]::OutputEncoding.WebName)"
 $temp=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
 $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\')
 $expectedRoot=Join-Path $temp 'studio-check-visual\fixture'
@@ -163,10 +165,24 @@ function Confirm-VisualCollision([IntPtr]$Dialog,[IntPtr]$Parent) {
   $texts=@($element.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) |
     Where-Object {$_.Current.ProcessId -eq $StudioPid} | ForEach-Object {$_.Current.Name}) -join ' '
   if($texts -notmatch '(?i)(^|[\\\s"''])occupied\.png(\s|["'']|$)' -or $texts -notmatch '(?i)already exists|replace|已存在|替换'){throw 'Not the synthetic occupied.png collision'}
-  $yes=[StudioVisualPicker]::Find($Dialog,$StudioPid,6)
-  if($yes -eq [IntPtr]::Zero -or [StudioVisualPicker]::Text($Dialog,$yes,$StudioPid,'Button').Replace('&','') -notmatch '^(Yes|是)'){throw 'Unexpected file collision confirmation controls'}
+  $buttons=@($element.FindAll([Windows.Automation.TreeScope]::Descendants,
+    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)) |
+    Where-Object {$_.Current.ProcessId -eq $StudioPid -and $_.Current.IsEnabled})
+  # Modern task dialogs use virtual buttons with no HWND. Permit exactly one affirmative label,
+  # inside the verified Studio-owned dialog for the occupied synthetic file only.
+  $affirmative=@($buttons | Where-Object {
+    $_.Current.Name.Replace('&','').Trim() -match '^(Yes|Replace|\u662F|\u66FF\u6362)(\s*\([YR]\))?$'
+  })
+  if($affirmative.Count -ne 1){
+    $ids=($buttons | ForEach-Object {$_.Current.AutomationId -replace '[^A-Za-z0-9_-]',''}) -join ','
+    throw "Unrecognized synthetic collision buttons. Automation IDs $ids, native $([StudioVisualPicker]::Describe($Dialog,$StudioPid))"
+  }
+  $invoke=$affirmative[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
   Assert-VisualOwner
-  [StudioVisualPicker]::Click($Dialog,$yes,$StudioPid,6)
+  if(![StudioVisualPicker]::ChildDialog($Dialog,$Parent,$StudioPid) -or
+      $affirmative[0].Current.ProcessId -ne $StudioPid -or !$affirmative[0].Current.IsEnabled -or
+      (Get-FileHash -LiteralPath $occupied).Hash -ne $occupiedHash){throw 'Unexpected change to file confirmation'}
+  $invoke.Invoke()
   Write-Output 'Confirmed the occupied synthetic PNG for no-overwrite verification'
 }
 function Invoke-VisualPicker([string]$Action,[ValidateSet('open','folder','save','cancel','occupied')][string]$Kind,[string]$Value='') {

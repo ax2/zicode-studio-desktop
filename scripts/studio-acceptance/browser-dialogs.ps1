@@ -10,6 +10,8 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:STUDIO_RUNNER_ENVIRO
     ($env:RUNNER_ENVIRONMENT -and $env:RUNNER_ENVIRONMENT -ne 'github-hosted') -or !$env:RUNNER_TEMP) {
   throw 'Browser acceptance is restricted to a GitHub-hosted Windows runner'
 }
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Write-Output "Browser picker PowerShell $($PSVersionTable.PSVersion) console $([Console]::OutputEncoding.WebName)"
 $temp=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
 $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\')
 $expectedRoot=Join-Path $temp 'studio-check-browser\fixture'
@@ -73,6 +75,8 @@ public static class StudioBrowserPicker {
   static extern IntPtr Read(IntPtr h,uint msg,IntPtr length,StringBuilder text,uint flags,uint timeout,out IntPtr result);
   [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageTimeoutW")]
   static extern IntPtr Write(IntPtr h,uint msg,IntPtr length,string text,uint flags,uint timeout,out IntPtr result);
+  [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")]
+  static extern IntPtr Send(IntPtr h,uint msg,IntPtr a,IntPtr b,uint flags,uint timeout,out IntPtr result);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool PostMessage(IntPtr h,uint msg,IntPtr a,IntPtr b);
   static bool Owned(IntPtr h,uint pid) => h!=IntPtr.Zero && GetWindowThreadProcessId(h,out uint owner)!=0 && owner==pid && IsWindowVisible(h);
   static string Kind(IntPtr h) {var s=new StringBuilder(128);GetClassName(h,s,s.Capacity);return s.ToString();}
@@ -130,6 +134,14 @@ public static class StudioBrowserPicker {
     if(Write(edit,0x000C,IntPtr.Zero,text,2,2500,out var result)==IntPtr.Zero || result==IntPtr.Zero)
       throw new InvalidOperationException("Studio picker rejected filename");
   }
+  public static void ReplaceSaveName(IntPtr dialog,IntPtr edit,uint pid,string text) {
+    RequireControl(dialog,edit,pid,"Edit");
+    // The modern Save As dialog can keep a separate pending filename on WM_SETTEXT.
+    // Replace its selection in the filename control, producing an edit notification.
+    if(Send(edit,0x00B1,IntPtr.Zero,new IntPtr(-1),2,2500,out _)==IntPtr.Zero ||
+       Write(edit,0x00C2,new IntPtr(1),text,2,2500,out _)==IntPtr.Zero)
+       throw new InvalidOperationException("Could not replace the filename in Studio Save As");
+  }
   public static void Click(IntPtr dialog, IntPtr h,uint pid,int id) {
     RequireControl(dialog,h,pid,"Button");
     if(GetDlgCtrlID(h)!=id || !PostMessage(h,0x00F5,IntPtr.Zero,IntPtr.Zero))
@@ -149,10 +161,24 @@ function Confirm-BrowserCollision([IntPtr]$Dialog,[IntPtr]$Parent) {
   $texts=@($element.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) |
     Where-Object {$_.Current.ProcessId -eq $StudioPid} | ForEach-Object {$_.Current.Name}) -join ' '
   if($texts -notmatch '(?i)(^|[\\\s"''])occupied\.html(\s|["'']|$)' -or $texts -notmatch '(?i)already exists|replace|已存在|替换'){throw 'Not the synthetic occupied.html collision'}
-  $yes=[StudioBrowserPicker]::Find($Dialog,$StudioPid,6)
-  if($yes -eq [IntPtr]::Zero -or [StudioBrowserPicker]::Text($Dialog,$yes,$StudioPid,'Button').Replace('&','') -notmatch '^(Yes|是)'){throw 'Unexpected file collision confirmation controls'}
+  $buttons=@($element.FindAll([Windows.Automation.TreeScope]::Descendants,
+    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)) |
+    Where-Object {$_.Current.ProcessId -eq $StudioPid -and $_.Current.IsEnabled})
+  # Modern task dialogs use virtual buttons with no HWND. Permit exactly one affirmative label,
+  # inside the verified Studio-owned dialog for the occupied synthetic file only.
+  $affirmative=@($buttons | Where-Object {
+    $_.Current.Name.Replace('&','').Trim() -match '^(Yes|Replace|\u662F|\u66FF\u6362)(\s*\([YR]\))?$'
+  })
+  if($affirmative.Count -ne 1){
+    $ids=($buttons | ForEach-Object {$_.Current.AutomationId -replace '[^A-Za-z0-9_-]',''}) -join ','
+    throw "Unrecognized synthetic collision buttons. Automation IDs $ids, native $([StudioBrowserPicker]::Describe($Dialog,$StudioPid))"
+  }
+  $invoke=$affirmative[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
   Assert-BrowserOwner
-  [StudioBrowserPicker]::Click($Dialog,$yes,$StudioPid,6)
+  if(![StudioBrowserPicker]::ChildDialog($Dialog,$Parent,$StudioPid) -or
+      $affirmative[0].Current.ProcessId -ne $StudioPid -or !$affirmative[0].Current.IsEnabled -or
+      (Get-FileHash -LiteralPath $occupied).Hash -ne $occupiedHash){throw 'Unexpected change to file confirmation'}
+  $invoke.Invoke()
   Write-Output 'Confirmed the occupied synthetic HTML for no-overwrite verification'
 }
 function Invoke-BrowserPicker([string]$Action,[ValidateSet('open','folder','save','cancel','occupied')][string]$Kind,[string]$Value='') {
@@ -188,8 +214,15 @@ function Invoke-BrowserPicker([string]$Action,[ValidateSet('open','folder','save
     [StudioBrowserPicker]::Click($dialog,$cancel,$StudioPid,2)
   } else {
     if(!$Value){throw "Missing fixture selection for $Action"}
-    [StudioBrowserPicker]::SetName($dialog,$edit,$StudioPid,$Value)
-    Start-Sleep -Milliseconds 180
+    if($Kind -in 'save','occupied'){
+      if($Value -ine (Join-Path $Root $(if($Kind -eq 'occupied'){'occupied.html'}else{'selected.html'}))){throw 'Unexpected synthetic HTML target'}
+      # The installed application supplies HTML as its default save extension.
+      # Explorer appends it when the existing basename is replaced.
+      $Value=$Value.Substring(0,$Value.Length-5)
+      Write-Output "Selecting synthetic HTML using default extension (initial name $initial)"
+      [StudioBrowserPicker]::ReplaceSaveName($dialog,$edit,$StudioPid,$Value)
+    } else { [StudioBrowserPicker]::SetName($dialog,$edit,$StudioPid,$Value) }
+    Start-Sleep -Milliseconds 300
     if ([StudioBrowserPicker]::Text($dialog,$edit,$StudioPid,'Edit') -cne $Value){throw "Studio picker selection differs for $Action"}
     Assert-BrowserOwner
     [StudioBrowserPicker]::Click($dialog,$ok,$StudioPid,1)

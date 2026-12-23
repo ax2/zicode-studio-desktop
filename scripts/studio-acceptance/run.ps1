@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([ValidateSet('tools','favorites','mail','blog','blog-hugo','visual','browser','notes')][string]$Scenario)
+param([ValidateSet('tools','favorites','result','mail','blog','blog-hugo','visual','browser','notes')][string]$Scenario)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:STUDIO_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
@@ -118,7 +118,7 @@ try {
     node "$PSScriptRoot/seed-visual.mjs" $root move
   }
   if ($Scenario -in 'tools','favorites') { Invoke-ScenarioPhase other (Join-Path $base 'other') }
-  Invoke-ScenarioPhase restart
+  if ($Scenario -ne 'result') { Invoke-ScenarioPhase restart }
   if ($Scenario -eq 'browser') { node "$PSScriptRoot/seed-browser.mjs" $root check-restart }
   if ($Scenario -eq 'blog') { node "$PSScriptRoot/seed-blog.mjs" $root $framework verify-restart }
   if ($Scenario -in 'tools','visual') { Invoke-ScenarioPhase verified }
