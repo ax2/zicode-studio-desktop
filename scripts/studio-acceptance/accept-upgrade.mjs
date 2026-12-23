@@ -132,7 +132,7 @@ export async function upgrade({evaluate,capture,phase,root,command}){
   assert.equal(receipt.pluginId,"com.example.studio-upgrade");
   assert.match(receipt.fingerprint,/^[0-9a-f]{64}$/);
   const outcomes={phase,...receipt,steps:[]};
-  for (const [idx,action] of ["pick1","install","activate","favorite","pick2","cancel","runCancel1","pick3","runRejected1","pick2","install","activate","runFinal2"].entries()){
+  for (const [idx,action] of ["pick1","install","activate","favorite","runBaseline1","pick2","cancel","runCancel1","pick3","runRejected1","pick2","install","activate","runFinal2"].entries()){
     if(action==="install"){
       const pos=await evaluate(interact,"button",receipt);
       for(const type of ["mouseMoved","mousePressed","mouseReleased"])await command("Input.dispatchMouseEvent",{type,...pos,button:"left",clickCount:1});
