@@ -17,10 +17,13 @@ test("all applications have matching release and issue repositories", () => {
   assert.equal(sourceApp("tools").repo, "ax2/zicode-tools");
 });
 
-test("a PR that reintroduces any app source triggers the desktop checks", () => {
+test("a PR that reintroduces any app or SDK source triggers the desktop checks", () => {
   const workflow = parse(readFileSync(".github/workflows/studio-app-checks.yml", "utf8"));
   const patterns = workflow.on.pull_request.paths;
-  const paths = [".gitignore", "frontend/src/features/quickTools/QuickToolLinks.tsx"];
+  const sdkPaths = Object.keys(JSON.parse(readFileSync("studio-sdk.files.json", "utf8")));
+  const paths = [".gitignore", "package.json", "studio-sdk.lock.json", "studio-sdk.files.json",
+    "scripts/studio-sdk.mjs", "frontend/src/features/quickTools/QuickToolLinks.tsx", ...sdkPaths];
+  assert.deepEqual(sdkPaths.filter(path => tracked.has(path.toLowerCase())), []);
   for (const name of appNames) {
     const app = sourceApp(name);
     paths.push(app.lock, ...Object.keys(app.verify().files).map(app.destination));

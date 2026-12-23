@@ -50,6 +50,11 @@ export function classify(paths) {
       types.add("typecheck");
       vitest.add("public/native/plugins/plugin-shell.test.js");
     }
+    if (file === "studio-sdk.lock.json" || file === "studio-sdk.files.json" || file === "scripts/studio-sdk.mjs") {
+      types.add("typecheck");
+      for (const test of [...sharedTests, "frontend/src/features/artifacts/", "public/i18n", "public/ui/",
+        "public/native/features/", "public/native/plugins/", "public/native/workspace/"]) vitest.add(test);
+    }
     if (file.startsWith("frontend/")) types.add("typecheck");
     if (file.startsWith("extensions/") && !file.startsWith("extensions/dist/")) {
       types.add("typecheck:extensions-source");

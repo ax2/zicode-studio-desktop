@@ -15,7 +15,9 @@ function assert(ok, reason) {
 function hash(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
-const sdk = JSON.parse(read("packages/studio-sdk/package.json")).version;
+// App packages declare the stable host contract. Upgrades can inspect it before restoring any source.
+const sdk = JSON.parse(read("studio-sdk.lock.json")).contract;
+assert(sdk === "1.0.0", "Unsupported Studio SDK contract");
 const layouts = {
   tools: new Map([
     ["tool-center.css", "public/native/plugins/tool-center.css"],
