@@ -5,7 +5,7 @@ import { localOrigin, selectInstalledShell, inspectStartingInstalledShell } from
 const [scenario,phase,debugUrl,hostUrl,root,report]=process.argv.slice(2);
 const host=localOrigin(hostUrl), debug=localOrigin(debugUrl);
 const routes={
-  tools:["core.tools",".tool-directory-filters"],
+  tools:["core.tools",".tool-directory-filters"], favorites:["core.tools",".tool-directory-filters"],
   blog:["com.zicode.blog",".blog-workspace"], mail:["com.zicode.mail",".mail-local"],
   visual:["com.zicode.visual-assets",".visual-assets-shell"], browser:["com.zicode.browser","input.browser-address"],
   notes:["com.zicode.notes",".notes-nav, .notes-state-panel"]
@@ -65,7 +65,7 @@ try {
   await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=()=>reject(Error("Isolated socket unavailable"));});
   await command("Page.enable");
   if(phase!=="setup")await evaluate(visit,plugin,selector);
-  const result=await evaluate(test,phase,root);
+  const result=scenario==="favorites"?await module.favorites({command,evaluate,capture,phase,root}):await evaluate(test,phase,root);
   if(!result||result.error||result.ok===false)throw Error("Check failed "+JSON.stringify(result).slice(0,900));
   await delay(250);
   await capture("pass");

@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([ValidateSet('tools','mail','blog','blog-hugo','visual','browser','notes')][string]$Scenario)
+param([ValidateSet('tools','favorites','mail','blog','blog-hugo','visual','browser','notes')][string]$Scenario)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:STUDIO_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
@@ -46,7 +46,7 @@ $client.Timeout=[TimeSpan]::FromSeconds(3)
 $reservations=[Collections.Generic.List[Net.Sockets.TcpListener]]::new()
 function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
   # The Host prefers port 57620. Occupy its old address on this disposable runner.
-  if ($Phase -eq 'restart' -and $Scenario -eq 'tools') {
+  if ($Phase -eq 'restart' -and $Scenario -in 'tools','notes') {
     $reserved=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,[int]$proof.phases[0].port)
     $reserved.Start()
     $reservations.Add($reserved)
@@ -67,7 +67,7 @@ function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
       $debugger=Find-InstalledWebViewDebugger $Folder
     } until (($origin -and $debugger) -or [DateTime]::UtcNow -gt $deadline)
     if (!$origin -or !$debugger -or $app.MainModule.FileName -ine $exe) { throw 'Isolated Host or WebView unavailable' }
-    if ($Scenario -eq 'tools' -and $Phase -eq 'restart' -and $proof.phases[0].port -eq $origin.Port) { throw 'Host port unexpectedly reused' }
+    if ($Scenario -in 'tools','notes' -and $Phase -eq 'restart' -and $proof.phases[0].port -eq $origin.Port) { throw 'Host port unexpectedly reused' }
     $hashes=Get-InstalledFrontendProof (Join-Path $install 'public') $origin $client
     $proof.phases+=@{name=$Phase; pid=$app.Id; port=$origin.Port; assets=$hashes}
     Write-Host "Running $Scenario $Phase process $($app.Id) port $($origin.Port)"
@@ -117,11 +117,12 @@ try {
     node "$PSScriptRoot/seed-visual.mjs" $root check $digest
     node "$PSScriptRoot/seed-visual.mjs" $root move
   }
-  if ($Scenario -eq 'tools') { Invoke-ScenarioPhase other (Join-Path $base 'other') }
+  if ($Scenario -in 'tools','favorites') { Invoke-ScenarioPhase other (Join-Path $base 'other') }
   Invoke-ScenarioPhase restart
   if ($Scenario -eq 'browser') { node "$PSScriptRoot/seed-browser.mjs" $root check-restart }
   if ($Scenario -eq 'blog') { node "$PSScriptRoot/seed-blog.mjs" $root $framework verify-restart }
   if ($Scenario -in 'tools','visual') { Invoke-ScenarioPhase verified }
+  if ($Scenario -eq 'favorites') { Invoke-ScenarioPhase verified (Join-Path $base 'other') }
   if ($Scenario -eq 'visual') { node "$PSScriptRoot/seed-visual.mjs" $root check $digest }
 } finally { foreach ($item in $reservations) { $item.Stop() }; $client.Dispose() }
 Write-Host "PASS $Scenario"
