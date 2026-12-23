@@ -5,7 +5,7 @@
 | 位置 | 维护范围 |
 | --- | --- |
 | [工具仓库](https://github.com/ax2/zicode-tools/tree/main/src) | 目录、筛选、快捷入口、输入、结果、工作台、测试、样式和中文词条 |
-| [桌面适配器](../frontend/src/studio-tools/) | `@zicode/studio-sdk/tools`，共享搜索、收藏、结果、文件授权界面、图片及下载接口 |
+| [共享适配器](https://github.com/ax2/zicode-studio-sdk/tree/main/shared/frontend/src/studio-tools) | `@zicode/studio-sdk/tools`，共享搜索、收藏、结果、文件授权界面、图片及下载接口 |
 | 桌面宿主 | 工作区、插件安装、权限、文件授权、执行、持久化、系统入口及托盘 |
 | [ZiDevTools](https://github.com/ax2/zi-devtools) | 独立的候选插件、版本化合同、来源、收据与验证样例 |
 

@@ -59,6 +59,8 @@ Rust Host 管理窗口、资料、权限、插件能力与 Pi 生命周期。网
 
 ## 本地开发
 
+[Studio SDK](https://github.com/ax2/zicode-studio-sdk) 和[六个独立应用](docs/studio-apps.md)按版本从 GitHub Releases 恢复。可在任一子仓库独立运行 `bun run dev`。桌面构建使用已合入的锁文件。
+
 默认开发分支为 `main`，包含已发布 v0.7.0 的产品代码。要复现正式发行，请检出对应 Release 的标签。[开发分支与版本回并](docs/agents/project-management.md#开发分支与版本回并)
 
 使用 Bun、Node.js 22 和 Rust stable，并安装对应平台的 [Tauri 构建依赖](https://v2.tauri.app/start/prerequisites/)。Windows 需要 Visual Studio Build Tools 的「使用 C++ 的桌面开发」组件，详见 [Windows 构建与打包](docs/windows-packaging.md)。

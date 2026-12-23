@@ -1,14 +1,20 @@
 # Studio 应用开发与自动升级
 
-浏览器、博客、邮件、备忘、视觉中心和工具中心的应用源码与测试由六个公开仓库分别维护。桌面仓库跟踪六份 `studio-*.lock.json`、SDK、加载器、平台代码和集成测试。版本历史仍包含迁移时的快照。
+浏览器、博客、邮件、备忘、视觉中心和工具中心的应用源码与测试由六个公开仓库分别维护。[Studio SDK](https://github.com/ax2/zicode-studio-sdk) 维护公共接口和组件。桌面仓库跟踪六份应用锁、[SDK 锁](../studio-sdk.lock.json)、[SDK 文件映射](../studio-sdk.files.json)、加载器、平台代码和集成测试。版本历史仍包含迁移时的快照。
 
 ## 本地构建
 
-安装 Node、Bun 和 curl 后运行 `bun install --frozen-lockfile`。安装钩子和 `bun run build:frontend` 会从固定仓库的 GitHub Release 下载源码，按锁文件校验摘要、应用、SDK、提交、版本和清单。首次安装需要联网。已验证的包按 SHA-256 缓存在 .cache/studio-apps 中，重复恢复可离线运行。切换分支或直接运行 Cargo 前运行 `bun run apps:restore`，用 `bun run apps:verify` 复核本地文件。
+安装 Node 22、Bun、Git 和 curl 后运行 `bun install --frozen-lockfile`。安装钩子和 `bun run build:frontend` 会从固定仓库的 GitHub Release 下载源码，按锁文件校验摘要、应用、SDK、提交、版本和清单。首次安装需要联网。已验证的包按 SHA-256 分别缓存在 `.cache/studio-apps` 和 `.cache/studio-sdk` 中，重复恢复可离线运行。切换分支或直接运行 Cargo 前运行 `bun run apps:restore`，用 `bun run apps:verify` 复核本地文件。
 
-生成目录和指定的原生文件由 Git 忽略。请在子仓库修改应用，避免在生成目录开发。若提示本地冲突，请先保留改动并移入子仓库。缓存损坏时只移走报错摘要对应的文件，再执行恢复。当前 SDK 为 1.0.0。
+生成目录和指定的原生文件由 Git 忽略。请在子仓库修改应用，避免在生成目录开发。若提示本地冲突，请先保留改动并移入子仓库。缓存损坏时只移走报错摘要对应的文件，再执行恢复。当前应用接口版本为 `1.0.0`，可以独立更新兼容的 SDK 发行版本。
 
 执行 `node --test scripts/studio-sources.test.mjs` 可逐个检查版本、摘要、Git 忽略规则和跟踪路径。应用源码在工作区可见，主仓库的 Git 索引里每个应用均应为 0 个源码文件。修改忽略规则或重新提交应用源码的 PR 也会触发检查。测试根据六份版本锁逐一核对恢复路径，防止新增文件绕过检查。桌面端仍负责系统权限、持久化和适配，具体边界见各应用说明。
+
+## 共享 SDK
+
+`bun run apps:restore` 和 `bun run apps:verify` 均先处理 SDK。单独处理可运行 `bun run sdk:restore` 与 `bun run sdk:verify`。首次离线恢复 SDK 可用 `STUDIO_SDK_ARCHIVE` 指向已下载的 `studio-sdk.json`，仍须与锁中的摘要、提交和接口一致。修改共享模块请在独立 SDK 仓库调试，映射以外的本地适配器在使用方维护。
+
+桌面和六个应用分别运行 [Upgrade Studio SDK](../.github/workflows/studio-sdk.yml)。每六小时检查正式版，或在 main 手动触发。机器人只提交 SDK 锁，检查全部通过才合并。桌面与应用的升级共用串行队列。若主线变化、校验失败或有人要求修改，保留已锁版本。回退时暂停该仓库升级工作流，还原对应 PR，再执行恢复。安装程序的固定副本和有写权限的 Action 由使用方另行审核，常规升级不替换它们。
 
 ## 并行开发
 
@@ -16,6 +22,7 @@
 
 | 应用仓库 | 原生调试建议端口 | 内存调试建议端口 |
 | --- | --- | --- |
+| [Studio SDK](https://github.com/ax2/zicode-studio-sdk) | 无 | 5190 |
 | [博客](https://github.com/ax2/zicode-studio-blog) | 5181 | 5191 |
 | [邮件](https://github.com/ax2/zicode-studio-mail) | 5182 | 5192 |
 | [备忘](https://github.com/ax2/zicode-studio-notes) | 5183 | 5193 |
@@ -23,7 +30,7 @@
 | [浏览器](https://github.com/ax2/zicode-studio-browser) | 5185 | 5195 |
 | [工具中心](https://github.com/ax2/zicode-tools) | 5186 | 5196 |
 
-例如，在浏览器仓库运行 `bun install --frozen-lockfile`，用 `bun run dev --port 5195 --strictPort` 启动内存调试。原生调试先按子仓库说明准备 Rust 服务和独立测试资料，再运行 `bun run dev --mode native --port 5185 --strictPort`。端口占用时仅为当前会话换一个空闲端口。提交前分别运行 `bun run verify`、`bun run test:native` 和 `bun run smoke:native`。
+在任意独立仓库运行 `bun install --frozen-lockfile` 与 `bun run dev` 即可使用本机内存调试。SDK 提供独立挂载、移动、刷新和销毁示例。六个应用还可运行 `bun run dev:native`。前五个应用需要 Rust 和本机编译工具。端口占用时仅为当前会话换一个空闲端口。提交前运行 `bun run verify`，六个应用还需运行 `bun run test:native` 和 `bun run smoke:native`。
 
 [工具中心](studio-tools.md) 的 `bun run dev:native` 使用 Node WASI 运行固定 Compare 样例，`bun run dev` 使用内存样例。两种调试方式均无需桌面端或 Rust 构建目录。
 

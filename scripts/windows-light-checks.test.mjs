@@ -8,6 +8,17 @@ import { changedFiles, classify } from "./windows-light-checks.mjs";
 
 const base = "b".repeat(40);
 
+test("an SDK-only change selects shared and host regressions without Rust", () => {
+  for (const file of ["studio-sdk.lock.json", "studio-sdk.files.json", "scripts/studio-sdk.mjs"]) {
+    const plan = classify([file]);
+    assert.equal(plan.rust, false);
+    assert.ok(plan.types.includes("typecheck"));
+    for (const path of ["frontend/src/shared/", "public/native/plugins/", "public/ui/", "public/i18n"]) {
+      assert.ok(plan.vitest.includes(path), file + " must test " + path);
+    }
+  }
+});
+
 test("a documentation-only change leaves an always-present job with no product checks", () => {
   assert.deepEqual(classify(["README.md", "docs/example.md", "docs/releases/v0.7.9.issues.json"]), {
     files: ["README.md", "docs/example.md", "docs/releases/v0.7.9.issues.json"],
