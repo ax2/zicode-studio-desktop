@@ -1,8 +1,8 @@
 {
   "format": 1,
   "id": "com.zicode.blog",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "sdk": "1.0.0",
-  "revision": "0ef59f9b02e943b985ae6fa00fb7773e89bdc61f",
-  "sha256": "fee27a58c03e06ac1384e5395317bf417a1f513adbd6ee71f7f453831ee52c64"
+  "revision": "5342dd4770b578ce32ad7931fe520701591aa812",
+  "sha256": "fb6e00250e4f0e167479e7eed7de1d1362d9769386beb32dbc95d16c825db6b7"
 }
