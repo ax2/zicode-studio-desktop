@@ -140,3 +140,15 @@ test("only open app issues need a matching code repository or the desktop host",
   assert.deepEqual(summarizePlanningFields([],items,"ax2/studio").missingFields.map(i=>[i.number,i.fields]),
     [[1,["代码仓库"]],[2,["代码仓库"]]]);
 });
+
+test("per-repository numbers remain distinct in Project audits", () => {
+  const fields = {Status:"待开发", 优先级:"P1", 模块:"博客", 阶段:"近期", 负责会话:"主会话"};
+  const items=["desktop","blog","mail"].map(app=>({
+    __typename:"Issue",state:"OPEN",number:1,repository:{nameWithOwner:"ax2/zicode-studio-"+app},
+    fields:{...fields,代码仓库:"zicode-studio-"+app},
+  }));
+  const rows=[1,"mail#1","blog#1"].map(number=>({number,labels:[{name:"type:feature"}]}));
+  const report=summarizePlanningFields(rows,items,"ax2/zicode-studio-desktop");
+  assert.deepEqual(report.missingModules,[]);
+  assert.deepEqual(report.missingFields.map(row=>row.number),["mail#1"]);
+});

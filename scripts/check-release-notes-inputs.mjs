@@ -1,5 +1,6 @@
 import { appendFileSync, lstatSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { parseKey, validIssueKey } from "./release-issue-policy.mjs";
 import { assertBaseNotes } from "./render-release-issues.mjs";
 
 export function assertReleaseNotesInputs(tag, notes, plan, { platform, publish = false } = {}) {
@@ -8,14 +9,14 @@ export function assertReleaseNotesInputs(tag, notes, plan, { platform, publish =
     throw Error(`Release issue snapshot does not include ${tag}`);
 
   for (const field of ["extraCompleted", "known"]) {
-    if (!Array.isArray(plan[field]) || !plan[field].every(id => Number.isSafeInteger(id) && id > 0))
+    if (!Array.isArray(plan[field]) || !plan[field].every(validIssueKey))
       throw Error(`Invalid issue numbers in ${field}`);
   }
   for (const [field, entries] of [["exclude", plan.exclude], ["knownNotes", plan.knownNotes ?? {}]]) {
     if (!entries || typeof entries !== "object" || Array.isArray(entries))
       throw Error(`Invalid issue mapping in ${field}`);
     for (const [number, text] of Object.entries(entries)) {
-      if (!/^[1-9]\d*$/.test(number) || typeof text !== "string" || !text.trim())
+      if (!validIssueKey(parseKey(number)) || typeof text !== "string" || !text.trim())
         throw Error(`Invalid issue entry in ${field}: ${number}`);
     }
   }

@@ -58,12 +58,22 @@ async function allPages(endpoint) {
   }
 }
 
-const repo = "ax2/zicode-studio-desktop";
+import { desktop as repo, repositories, issueKey } from "./release-issue-policy.mjs";
+
+async function readStudioIssues() {
+  const sources = await Promise.all(repositories.map(name => readRepositoryIssues(graphql, name)));
+  return {
+    issues: sources.flatMap(({issues}, i) => issues.map(issue => ({
+      ...issue, number: issueKey(repositories[i], issue.number),
+    }))),
+    parents: new Map(sources.flatMap(source => [...source.parents])),
+  };
+}
 const checkCapacity = process.argv.includes("--check-release-capacity");
 try {
   const [{ project, items }, { issues: repositoryIssues, parents }, releases, repositoryMilestones] = await Promise.all([
     readProjectItems(),
-    readRepositoryIssues(graphql, repo),
+    readStudioIssues(),
     readRepositoryReleases(graphql, repo, { includeNotes: checkCapacity }),
     allPages(`repos/${repo}/milestones?state=all`),
   ]);
