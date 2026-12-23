@@ -186,7 +186,85 @@ function Confirm-StudioTestPublisher {
   Write-Output ($summary|ConvertTo-Json -Compress)
   throw 'No exact native test-publisher dialog matched'
 }
+$report=Join-Path $temp 'studio-evidence'
+Assert-UpgradePath $report $true
+Add-Type -Path "$PSScriptRoot/quick-native.cs"
+Add-Type -AssemblyName System.Drawing
+$names=@{
+  a='Studio Original · com.example.studio-upgrade'
+  b='Studio Retired · com.example.studio-upgrade'
+  r='Studio Renamed · com.example.studio-upgrade'
+}
+function Check-UpgradeMenu([string]$stage,[string]$order) {
+  Assert-UpgradeFixture
+  $native=[QuickTray]::new($StudioPid)
+  $request=Join-Path $Root "$stage.request"
+  $clock.Restart()
+  while(!(Test-Path -LiteralPath $request)) {
+    Assert-UpgradeOwner
+    if ($clock.Elapsed.TotalSeconds -gt 130) {throw "No quick tool request for $stage"}
+    Start-Sleep -Milliseconds 90
+  }
+  Assert-UpgradePath $request $false
+  Assert-UpgradeOwner
+  if ([IO.File]::ReadAllText($request) -cne $stage) {throw 'Unexpected quick tool stage'}
+  $reply=[ordered]@{
+    stage=$stage; shell=$native.ShellPresent; receiver=$native.HasReceiver
+    status='unavailable'; reason=''; labels=@(); screenshot=$false; focused=$false
+  }
+  try {
+    $reply.reason=$native.Open()
+    if ($null -ne $native.Labels) {
+      $reply.labels=@($native.Labels)
+      if ($native.Labels.Length -ne ($order.Length + 1) -or $native.Labels[-1] -notmatch '^(添加 / 管理快捷工具|Choose quick tools)') {
+        throw 'Unexpected Studio quick menu length or manage action'
+      }
+      for ($i=0;$i -lt $order.Length;$i++) {
+        if ($names[[string]$order[$i]] -cne $native.Labels[$i]) { throw "Unexpected native menu order at $i" }
+      }
+    }
+    if (!$reply.reason) {
+      $box=$native.Bounds()
+      $w=$box.right-$box.left
+      $h=$box.bottom-$box.top
+      if ($w -lt 10 -or $h -lt 10 -or $w -gt 2400 -or $h -gt 1200) {throw 'Unexpected Studio popup dimensions'}
+      $image=[Drawing.Bitmap]::new($w,$h)
+      try {
+        $g=[Drawing.Graphics]::FromImage($image)
+        try {
+          $dc=$g.GetHdc()
+          try { $reply.screenshot=$native.Capture($dc) } finally { $g.ReleaseHdc($dc) }
+        } finally { $g.Dispose() }
+        if ($reply.screenshot) {
+          $image.Save((Join-Path $report "tray-$stage.png"),[Drawing.Imaging.ImageFormat]::Png)
+        }
+      } finally { $image.Dispose() }
+      Assert-UpgradeOwner
+      $key=[string]$stage[-1]
+      $reply.reason=$native.Click($order.IndexOf($key),$names[$key])
+      if (!$reply.reason) {
+        $reply.status='clicked'
+        $reply.focused=$native.Focused
+      }
+    }
+  } catch {
+    $reply.status='failed'
+    $reply.reason=$_.Exception.Message
+  } finally {
+    $native.Cancel()
+  }
+  $json=$reply|ConvertTo-Json -Compress
+  $tempReply=Join-Path $Root "$stage.tmp"
+  [IO.File]::WriteAllText($tempReply,$json)
+  [IO.File]::Move($tempReply,(Join-Path $Root "$stage.json"))
+  Write-Output $json
+  if ($reply.status -eq 'failed') {throw 'Quick menu did not match Studio state'}
+  if ($reply.status -eq 'unavailable') {throw 'Tray unavailable'}
+}
+
+$pick=0
 foreach($version in @('1','2','3','2')){
+$pick++
 $source=Join-Path $Root "sample-$version.zicode-plugin"
 Assert-UpgradeFixture
 $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -221,5 +299,10 @@ while([StudioUpgradePicker]::Dialog($dialog,$StudioPid)){
   Start-Sleep -Milliseconds 100
 }
 Write-Output "Selected Studio sample package $version"
-if ($version -eq '1'){Confirm-StudioTestPublisher}
+if ($pick -eq 1){
+  Confirm-StudioTestPublisher
+  Check-UpgradeMenu 'original-a' 'ab'
+}
+if ($pick -eq 3){Check-UpgradeMenu 'retained-a' 'ab'}
+if ($pick -eq 4){Check-UpgradeMenu 'renamed-r' 'r'}
 }

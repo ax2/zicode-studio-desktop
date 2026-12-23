@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 async function interact(action,receipt) {
@@ -160,7 +160,24 @@ export async function upgrade({evaluate,capture,phase,root,command}){
   const receipt=JSON.parse(await readFile(join(root,"receipt.json"),"utf8"));
   assert.equal(receipt.pluginId,"com.example.studio-upgrade");
   assert.match(receipt.fingerprint,/^[0-9a-f]{64}$/);
-  const outcomes={phase,...receipt,steps:[]};
+  const outcomes={phase,...receipt,steps:[],tray:[]};
+  const tray=async stage=>{
+    await new Promise(resolve=>setTimeout(resolve,650));
+    await writeFile(join(root,stage+".request"),stage,{flag:"wx"});
+    for(let i=0;i<200;i++){
+      try{
+        const proof=JSON.parse(await readFile(join(root,stage+".json"),"utf8"));
+        console.log("Upgrade tray",JSON.stringify(proof));
+        assert.equal(proof.stage,stage);
+        assert.equal(proof.status,"clicked");
+        assert.equal(proof.focused,true);
+        outcomes.tray.push(proof);
+        return;
+      }catch(error){if(error.code!=="ENOENT")throw error;}
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    throw Error("Missing Studio tray receipt "+stage);
+  };
   for (const [idx,action] of ["pick1","install","activate","favorite","runBaseline1","pick2","cancel","runCancel1","pick3","runRejected1","pick2","install2","activate","runFinal2"].entries()){
     if(action.startsWith("install")){
       const pos=await evaluate(interact,"button",receipt);
@@ -169,8 +186,12 @@ export async function upgrade({evaluate,capture,phase,root,command}){
     const observation=await evaluate(interact,action,receipt);
     if(action.startsWith("install")) assert.equal(observation.fields,idx===1?0:1);
     outcomes.steps.push({action,observation});
+    if(action==="runBaseline1")await tray("original-a");
+    if(action==="runRejected1")await tray("retained-a");
+    if(action==="runFinal2")await tray("renamed-r");
     console.log("Upgrade",action,observation);
     if(action!=="activate")await capture(idx+"-"+action);
   }
+  assert.equal(outcomes.tray.length,3);
   return outcomes;
 }
