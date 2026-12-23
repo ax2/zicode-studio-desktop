@@ -1,3 +1,8 @@
+import {installLocal} from "./diagnostic-install.mjs";
+export async function result(context){
+  await installLocal(context,"com.zicode.studio-diagnostic");
+  return context.evaluate(testResult,context.phase);
+}
 export async function testResult(phase){
   const one=s=>document.querySelector(s);
   const all=s=>[...document.querySelectorAll(s)];
@@ -16,9 +21,9 @@ export async function testResult(phase){
     el.dispatchEvent(new Event(el.tagName==="SELECT"?"change":"input",{bubbles:true}));
     await pause(180);
   }
-  const open=await wait(()=>all(".manual-tool-directory-list article").find(c=>c.querySelector("h2").textContent==="Add to clipboard inbox")?.querySelector("button[data-directory-tool]:enabled"),"built-in clipboard action");
+  const open=await wait(()=>all(".manual-tool-directory-list article").find(c=>c.querySelector("h2").textContent==="Studio Echo 1382")?.querySelector("button[data-directory-tool]:enabled"),"installed echo");
   open.click();
-  const editor=await wait(()=>one(".tool-detail form textarea.tool-input-long-text"),"clipboard input");
+  const editor=await wait(()=>one(".tool-detail form textarea.tool-input-long-text"),"echo input");
   const marker="对照.[一]";
   const text=Array.from({length:42},(_,n)=>"测试行 "+(n+1)+([1,15,38].includes(n)?" "+marker:"")).join("\n");
   const result=()=>one("textarea[data-tool-result]");
@@ -30,7 +35,7 @@ export async function testResult(phase){
     const last=result();
     await set(editor,content);
     (await wait(()=>one('.tool-detail form button[type=submit]:enabled'),"run tool")).click();
-    await wait(()=>result()&&result()!==last&&result().value.includes("测试行"),"new clipboard receipt");
+    await wait(()=>result()&&result()!==last&&result().value.includes("测试行"),"new echo receipt");
     return result().value;
   };
   const receipt=await run(text);

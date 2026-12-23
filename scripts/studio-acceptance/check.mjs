@@ -65,7 +65,7 @@ try {
   await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=()=>reject(Error("Isolated socket unavailable"));});
   await command("Page.enable");
   if(phase!=="setup")await evaluate(visit,plugin,selector);
-  const result=scenario==="favorites"?await module.favorites({command,evaluate,capture,phase,root}):await evaluate(test,phase,root);
+  const result=typeof module[scenario]==="function"?await module[scenario]({command,evaluate,capture,phase,root}):await evaluate(test,phase,root);
   if(!result||result.error||result.ok===false)throw Error("Check failed "+JSON.stringify(result).slice(0,900));
   await delay(250);
   await capture("pass");

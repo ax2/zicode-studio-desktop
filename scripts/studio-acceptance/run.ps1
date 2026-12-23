@@ -44,6 +44,8 @@ $client=[Net.Http.HttpClient]::new($handler)
 $client.Timeout=[TimeSpan]::FromSeconds(3)
 
 $reservations=[Collections.Generic.List[Net.Sockets.TcpListener]]::new()
+$pluginCheck=$Scenario -in 'result'
+$fixtureName=if($Scenario -eq 'result'){'diagnostic'}else{$Scenario}
 function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
   # The Host prefers port 57620. Occupy its old address on this disposable runner.
   if ($Phase -eq 'restart' -and $Scenario -in 'tools','notes') {
@@ -74,8 +76,8 @@ function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
     if ($Scenario -eq 'browser' -and $Phase -eq 'first') {
       node "$PSScriptRoot/check.mjs" browser setup $debugger.AbsoluteUri $origin.AbsoluteUri $root $report
     }
-    if (($Scenario -eq 'visual' -and $Phase -in 'first','restart') -or ($Scenario -eq 'browser' -and $Phase -eq 'first')) {
-      $helper=Start-Process -FilePath "$PSHOME/pwsh.exe" -ArgumentList "-NoProfile -NonInteractive -File $PSScriptRoot/$Scenario-dialogs.ps1 -StudioPid $($app.Id) -Root $root -Phase $Phase" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$report/dialogs-$Phase.txt" -RedirectStandardError "$report/dialogs-$Phase.err"
+    if (($Scenario -eq 'visual' -and $Phase -in 'first','restart') -or (($Scenario -eq 'browser' -or $pluginCheck) -and $Phase -eq 'first')) {
+      $helper=Start-Process -FilePath "$PSHOME/pwsh.exe" -ArgumentList "-NoProfile -NonInteractive -File $PSScriptRoot/$fixtureName-dialogs.ps1 -StudioPid $($app.Id) -Root $root -Phase $Phase" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$report/dialogs-$Phase.txt" -RedirectStandardError "$report/dialogs-$Phase.err"
     }
     if ($Scenario -eq 'blog' -and $Phase -eq 'first') {
       $fixture=node "$PSScriptRoot/seed-blog.mjs" $root $framework | ConvertFrom-Json
@@ -108,6 +110,7 @@ function Invoke-ScenarioPhase([string]$Phase, [string]$Folder=$profilePath) {
 try {
   if ($Scenario -eq 'visual') { node "$PSScriptRoot/seed-visual.mjs" $root }
   if ($Scenario -eq 'browser') { node "$PSScriptRoot/seed-browser.mjs" $root }
+  if ($pluginCheck) { node "$PSScriptRoot/seed-$fixtureName.mjs" $root }
   Invoke-ScenarioPhase first
   if ($Scenario -eq 'browser') { node "$PSScriptRoot/seed-browser.mjs" $root check-first }
   if ($Scenario -eq 'blog') { node "$PSScriptRoot/seed-blog.mjs" $root $framework correct }
@@ -118,7 +121,7 @@ try {
     node "$PSScriptRoot/seed-visual.mjs" $root move
   }
   if ($Scenario -in 'tools','favorites') { Invoke-ScenarioPhase other (Join-Path $base 'other') }
-  if ($Scenario -ne 'result') { Invoke-ScenarioPhase restart }
+  if (!$pluginCheck) { Invoke-ScenarioPhase restart }
   if ($Scenario -eq 'browser') { node "$PSScriptRoot/seed-browser.mjs" $root check-restart }
   if ($Scenario -eq 'blog') { node "$PSScriptRoot/seed-blog.mjs" $root $framework verify-restart }
   if ($Scenario -in 'tools','visual') { Invoke-ScenarioPhase verified }
