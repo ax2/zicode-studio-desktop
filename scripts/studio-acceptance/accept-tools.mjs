@@ -54,6 +54,7 @@ export async function testTools(phase){
   await ready();
   if(search().value!=="other-query-1673")throw Error("Preset replaced live query");
   one(".tool-preset-body button.ui-button--ghost").click();
+  await wait(()=>one(".tool-preset-body button.ui-button--danger"),"delete prompt");
   (await wait(()=>one(".tool-preset-body button.ui-button--secondary"),"cancel")).click();
   await wait(()=>saved()?.value===name&&one(".tool-preset-body button.ui-button--ghost"),"retained preset");
   one(".tool-preset-body button.ui-button--ghost").click();

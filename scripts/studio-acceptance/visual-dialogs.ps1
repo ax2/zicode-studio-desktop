@@ -102,7 +102,9 @@ public static class StudioVisualPicker {
       if (button>0) {
         if (Kind(h)=="Button" && id==button) matches.Add(h);
       } else if (Kind(h)=="Edit") {
-        bool field=id==1152 || id==1148;
+        // Common Item dialogs can expose Save As as a standalone Edit#1001.
+        // A separate mode is used only when Save and contact-sheet.png are also verified.
+        bool field=id==1152 || id==1148 || (button==-1 && id==1001);
         for(var parent=GetParent(h);parent!=IntPtr.Zero && parent!=dialog;parent=GetParent(parent)) {
           if(GetDlgCtrlID(parent)==1148 || GetDlgCtrlID(parent)==1152) {field=true;break;}
         }
@@ -167,7 +169,8 @@ function Invoke-VisualPicker([string]$Action,[ValidateSet('open','folder','save'
     if($dialogs.Length -gt 1){throw "More than one active Studio dialog for $Action"}
     if($dialogs.Length -eq 1) {
       $dialog=$dialogs[0]
-      $edit=[StudioVisualPicker]::Find($dialog,$StudioPid,0)
+      $fieldId=if($Kind -in 'save','occupied','cancel'){-1}else{0}
+      $edit=[StudioVisualPicker]::Find($dialog,$StudioPid,$fieldId)
       $ok=[StudioVisualPicker]::Find($dialog,$StudioPid,1)
       $cancel=[StudioVisualPicker]::Find($dialog,$StudioPid,2)
       if ($edit -ne [IntPtr]::Zero -and $ok -ne [IntPtr]::Zero -and $cancel -ne [IntPtr]::Zero){break}
