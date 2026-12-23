@@ -5,7 +5,7 @@ import { localOrigin, selectInstalledShell, inspectStartingInstalledShell } from
 const [scenario,phase,debugUrl,hostUrl,root,report]=process.argv.slice(2);
 const host=localOrigin(hostUrl), debug=localOrigin(debugUrl);
 const routes={
-  diagnostic:["core.tools",".tool-directory-filters"], save:["core.tools",".tool-directory-filters"], quick:["core.tools",".tool-directory-filters"],
+  diagnostic:["core.tools",".tool-directory-filters"], save:["core.tools",".tool-directory-filters"], quick:["core.tools",".tool-directory-filters"], upgrade:["core.tools",".tool-directory-filters"],
   tools:["core.tools",".tool-directory-filters"], result:["core.tools",".tool-directory-filters"], favorites:["core.tools",".tool-directory-filters"],
   blog:["com.zicode.blog",".blog-workspace"], mail:["com.zicode.mail",".mail-local"],
   visual:["com.zicode.visual-assets",".visual-assets-shell"], browser:["com.zicode.browser","input.browser-address"],
@@ -20,10 +20,13 @@ const targets=await (await fetch(new URL("json/list",debug),{redirect:"error"}))
 const url=selectInstalledShell(targets,host,debug);
 if(!url) throw Error("No isolated Studio view");
 const socket=new WebSocket(url);
+const subscriptions=new Map();
+function onEvent(method,fn){ subscriptions.set(method,fn); }
 const pending=new Map();
 let seq=0;
 socket.onmessage=({data})=>{
-  const {id,error,result}=JSON.parse(data);
+  const {id,error,result,method,params}=JSON.parse(data);
+  if(method&&subscriptions.has(method)){ void subscriptions.get(method)(params); return; }
   if(!pending.has(id))return;
   const op=pending.get(id);
   pending.delete(id);
@@ -66,7 +69,7 @@ try {
   await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=()=>reject(Error("Isolated socket unavailable"));});
   await command("Page.enable");
   if(phase!=="setup")await evaluate(visit,plugin,selector);
-  const result=typeof module[scenario]==="function"?await module[scenario]({command,evaluate,capture,phase,root}):await evaluate(test,phase,root);
+  const result=typeof module[scenario]==="function"?await module[scenario]({command,evaluate,capture,phase,root,onEvent}):await evaluate(test,phase,root);
   if(!result||result.error||result.ok===false)throw Error("Check failed "+JSON.stringify(result).slice(0,900));
   await delay(250);
   await capture("pass");
