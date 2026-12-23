@@ -109,18 +109,6 @@ public static class StudioUpgradePicker {
     if(Read(h,0x000D,new IntPtr(s.Capacity),s,2,2500,out var n)==IntPtr.Zero)throw new InvalidOperationException("Studio picker text unavailable");
     return s.ToString();
   }
-  public static string Message(IntPtr dialog, uint pid) {
-    if (!Dialog(dialog,pid)) throw new InvalidOperationException("Unrecognized dialog");
-    var texts = new List<string>();
-    EnumChildWindows(dialog,(h,p)=>{
-      if (Owned(h,pid) && Kind(h)=="Static") {
-        var s=new StringBuilder(2048);
-        if (Read(h,0x000D,new IntPtr(s.Capacity),s,2,1000,out _)!=IntPtr.Zero) texts.Add(s.ToString());
-      }
-      return true;
-    },IntPtr.Zero);
-    return String.Join(" ",texts);
-  }
   public static void SetName(IntPtr dialog,IntPtr edit,uint pid,string text) {
     RequireControl(dialog,edit,pid,"Edit");
     if(Write(edit,0x000C,IntPtr.Zero,text,2,2500,out var result)==IntPtr.Zero || result==IntPtr.Zero)
@@ -135,6 +123,7 @@ public static class StudioUpgradePicker {
 '@
 
 function Confirm-StudioTestPublisher {
+  $summary=@{}
   $deadline=[DateTime]::UtcNow.AddSeconds(18)
   do {
     Assert-UpgradeFixture
@@ -142,26 +131,37 @@ function Confirm-StudioTestPublisher {
     if($dialogs.Length -gt 1){ throw 'Ambiguous Studio confirmation' }
     if($dialogs.Length -eq 1){
       $confirm=$dialogs[0]
-      $yes=[StudioUpgradePicker]::Find($confirm,$StudioPid,1)
-      $no=[StudioUpgradePicker]::Find($confirm,$StudioPid,2)
-      if($yes -ne [IntPtr]::Zero -and $no -ne [IntPtr]::Zero){
-        $message=[StudioUpgradePicker]::Message($confirm,$StudioPid)
-        $label=[StudioUpgradePicker]::Text($confirm,$yes,$StudioPid,'Button').Replace('&','').Trim()
-        if($message.Contains('Studio Test 1613') -and $message.Contains($hashes.fingerprint) -and
-           $hashes.fingerprint -cmatch '^[0-9a-f]{64}$' -and $message -match '未请求权限|No permissions requested' -and
-           $label -match '^(OK|确定)$'){
-          Assert-UpgradeFixture
-          [StudioUpgradePicker]::Click($confirm,$yes,$StudioPid,1)
-          Write-Output 'Confirmed the ephemeral, permission-free publisher in the native dialog'
-          do{Start-Sleep -Milliseconds 100}while([StudioUpgradePicker]::Dialog($confirm,$StudioPid) -and [DateTime]::UtcNow -lt $deadline)
-          if([StudioUpgradePicker]::Dialog($confirm,$StudioPid)){throw 'Unexpected publisher confirmation timeout'}
-          return
-        }
+      Add-Type -AssemblyName UIAutomationClient
+      Add-Type -AssemblyName UIAutomationTypes
+      $element=[Windows.Automation.AutomationElement]::FromHandle($confirm)
+      if($element.Current.ProcessId -ne $StudioPid -or $element.Current.NativeWindowHandle -ne $confirm.ToInt64()){
+        throw 'Unexpected approval window'
       }
+      $items=@($element.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) |
+        Where-Object {$_.Current.ProcessId -eq $StudioPid})
+      $message=($items | ForEach-Object {$_.Current.Name}) -join ' '
+      $buttons=@($items | Where-Object {
+        $_.Current.IsEnabled -and $_.Current.ControlType.Id -eq [Windows.Automation.ControlType]::Button.Id
+      })
+      $yes=@($buttons | Where-Object {$_.Current.Name.Replace('&','').Trim() -match '^(OK|确定)(\s*\(O\))?$'})
+      $no=@($buttons | Where-Object {$_.Current.Name.Replace('&','').Trim() -match '^(Cancel|取消)(\s*\(C\))?$'})
+      if($message.Contains('Studio Test 1613') -and $message.Contains($hashes.fingerprint) -and
+         $hashes.fingerprint -cmatch '^[0-9a-f]{64}$' -and $message -match '未请求权限|No permissions requested' -and
+         $yes.Count -eq 1 -and $no.Count -eq 1){
+        Assert-UpgradeFixture
+        if(![StudioUpgradePicker]::Dialog($confirm,$StudioPid)){throw 'Lost confirmation dialog'}
+        $yes[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Write-Output 'Confirmed the ephemeral, permission-free publisher in the native dialog'
+        do{Start-Sleep -Milliseconds 100}while([StudioUpgradePicker]::Dialog($confirm,$StudioPid) -and [DateTime]::UtcNow -lt $deadline)
+        if([StudioUpgradePicker]::Dialog($confirm,$StudioPid)){throw 'Unexpected publisher confirmation timeout'}
+        return
+      }
+      $summary=@{yes=$yes.Count;no=$no.Count;publisher=$message.Contains('Studio Test 1613');fingerprint=$message.Contains($hashes.fingerprint);noPermissions=($message -match '未请求权限|No permissions requested');labels=@($buttons|ForEach-Object {$_.Current.Name})}
     }
     Start-Sleep -Milliseconds 100
   }while([DateTime]::UtcNow -lt $deadline)
   if($dialogs.Length -eq 1){Write-Output ([StudioUpgradePicker]::Describe($dialogs[0],$StudioPid))}
+  Write-Output ($summary|ConvertTo-Json -Compress)
   throw 'No exact native test-publisher dialog matched'
 }
 foreach($version in @('1','2','3','2')){
