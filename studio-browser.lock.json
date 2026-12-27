@@ -1,8 +1,8 @@
 {
   "format": 1,
   "id": "com.zicode.browser",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "sdk": "1.0.0",
-  "revision": "1e39ecaa8b40585fd29eab364ede6bbe703800e2",
-  "sha256": "324e93931bc7d49fc4ab5d95b383ef64b08fcab040b74d40f89e029145a0cf4b"
+  "revision": "7b8ddf89fc0fe1aff00d3883723393c7a9790abe",
+  "sha256": "ff30b90cdaad202cb50fe559c7a1d65bde1b1bc4598f86e29763aafb8706ef3c"
 }
