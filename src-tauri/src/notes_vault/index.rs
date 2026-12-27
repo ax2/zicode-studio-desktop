@@ -1,4 +1,8 @@
 //! Search the live vault and rebuild its diagnostic index on demand.
+mod bounds;
+#[cfg(test)]
+mod link_target_tests;
+mod link_targets;
 #[cfg(test)]
 mod tests;
 
@@ -7,7 +11,15 @@ use super::{
     NotesSnapshot, NotesVault, TaggedNote, VaultInvalidFile, VaultRebuildReport, MAX_NOTES,
     VAULT_SCHEMA_VERSION,
 };
+use bounds::{scan_complete, CompleteIndex};
+use link_targets::{LinkTarget, NotesListing, MAX_LINK_TARGETS};
 use std::{collections::BTreeSet, fs};
+
+struct NoteScan {
+    notes: Vec<NoteSummary>,
+    invalid_markdown: bool,
+    complete: bool,
+}
 
 fn snippet_for(content: &str, needle: &str) -> Option<String> {
     let needle = needle.trim();
@@ -65,6 +77,7 @@ impl NotesVault {
         source_only: bool,
     ) -> Result<NotesSnapshot, NotesError> {
         self.list_with_tag_index(notebook_id, query, tag, source_only, false)
+            .map(|listing| listing.snapshot)
     }
 
     pub(crate) fn list_with_tag_index(
@@ -74,10 +87,11 @@ impl NotesVault {
         tag: Option<&str>,
         source_only: bool,
         include_tag_index: bool,
-    ) -> Result<NotesSnapshot, NotesError> {
+    ) -> Result<NotesListing, NotesError> {
         let mut tagged_notes = include_tag_index.then(Vec::new);
-        let notebooks = self.list_notebooks()?;
         let selected = notebook_id.map(validate_opaque_id).transpose()?;
+        let (mut notebooks, complete) = self.notebook_descriptors(include_tag_index)?;
+        let mut targets = CompleteIndex::new(include_tag_index && complete, MAX_LINK_TARGETS);
         let query = query
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -89,25 +103,30 @@ impl NotesVault {
         let mut notes = Vec::new();
         let mut tags = BTreeSet::new();
         let mut repair_notebook_ids = Vec::new();
-        for notebook in &notebooks {
+        for notebook in &mut notebooks {
+            let scan = self.scan_notes(&notebook.id)?;
+            notebook.note_count = scan.notes.len();
+            if !scan.complete {
+                targets.invalidate();
+            }
             let notebook_matches = selected.as_ref().is_none_or(|id| id == &notebook.id);
             if !notebook_matches && !include_tag_index {
                 continue;
             }
-            let (summaries, invalid_markdown) = self.scan_notes(&notebook.id)?;
             if notebook_matches {
                 let root = self.vault_root(&notebook.id)?;
-                if invalid_markdown
+                if scan.invalid_markdown
                     || !readable_index(&root)
-                    || orphan_attachment_directories(&root, &summaries)
+                    || orphan_attachment_directories(&root, &scan.notes)
                         .is_ok_and(|dirs| !dirs.is_empty())
                 {
                     repair_notebook_ids.push(notebook.id.clone());
                 }
             }
-            let mut page_open = notebook_matches;
-            for (index, mut note) in summaries.into_iter().enumerate() {
+            let mut page_open = notebook_matches && notes.len() < MAX_NOTES;
+            for (index, mut note) in scan.notes.into_iter().enumerate() {
                 if let Some(tagged) = &mut tagged_notes {
+                    targets.push(|| LinkTarget::from_summary(&note));
                     if index < MAX_NOTES && !note.tags.is_empty() {
                         tagged.push(TaggedNote {
                             id: note.id.clone(),
@@ -166,14 +185,15 @@ impl NotesVault {
             }
         }
         notes.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-        Ok(NotesSnapshot {
+        let snapshot = NotesSnapshot {
             repair_notebook_ids,
             notebook_order: self.stored_notebook_order()?,
             notebooks,
             notes,
             tags: tags.into_iter().collect(),
             tagged_notes,
-        })
+        };
+        Ok(NotesListing::new(snapshot, targets))
     }
 
     pub fn rebuild_index(&self, notebook_id: &str) -> Result<VaultRebuildReport, NotesError> {
@@ -248,10 +268,10 @@ impl NotesVault {
         &self,
         notebook_id: &str,
     ) -> Result<Vec<NoteSummary>, NotesError> {
-        self.scan_notes(notebook_id).map(|(notes, _)| notes)
+        self.scan_notes(notebook_id).map(|scan| scan.notes)
     }
 
-    fn scan_notes(&self, notebook_id: &str) -> Result<(Vec<NoteSummary>, bool), NotesError> {
+    fn scan_notes(&self, notebook_id: &str) -> Result<NoteScan, NotesError> {
         let directory = self
             .vault_root(notebook_id)?
             .join("src")
@@ -260,23 +280,33 @@ impl NotesVault {
         let entries = fs::read_dir(directory)
             .map_err(|_| NotesError::new("vault_corrupt", "Notebook notes directory is missing"))?;
         let mut notes = Vec::new();
-        let mut invalid = false;
-        for entry in entries.flatten().take(MAX_NOTES + 1) {
+        let mut invalid_markdown = false;
+        let complete = scan_complete(entries, MAX_NOTES + 1, |entry| {
             let Ok(file_type) = entry.file_type() else {
-                continue;
+                return false;
             };
             if !file_type.is_file()
                 || file_type.is_symlink()
                 || entry.path().extension().and_then(|value| value.to_str()) != Some("md")
             {
-                continue;
+                return true;
             }
             match read_note_file(&entry.path(), notebook_id) {
-                Ok(note) => notes.push(note.summary),
-                Err(_) => invalid = true,
+                Ok(note) => {
+                    notes.push(note.summary);
+                    true
+                }
+                Err(_) => {
+                    invalid_markdown = true;
+                    false
+                }
             }
-        }
-        Ok((notes, invalid))
+        });
+        Ok(NoteScan {
+            notes,
+            invalid_markdown,
+            complete,
+        })
     }
 }
 

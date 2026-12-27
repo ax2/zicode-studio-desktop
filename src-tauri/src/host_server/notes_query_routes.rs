@@ -1,4 +1,7 @@
 //! Query and rebuild the Notes projections exposed by the desktop Host.
+#[cfg(test)]
+mod tests;
+
 use super::{ensure_notes_authorized, notes_api_error, notes_unavailable, HostState};
 use axum::{
     extract::{Query, State},

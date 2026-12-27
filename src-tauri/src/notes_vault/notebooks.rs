@@ -136,41 +136,65 @@ impl NotesVault {
     }
 
     pub(crate) fn list_notebooks(&self) -> Result<Vec<NotebookDescriptor>, NotesError> {
+        let (mut notebooks, _) = self.notebook_descriptors(false)?;
+        for notebook in &mut notebooks {
+            notebook.note_count = self.scan_notebook_notes(&notebook.id)?.len();
+        }
+        Ok(notebooks)
+    }
+
+    // List queries already scan notes for filtering. Let that same scan supply
+    // the count and index, so a second read cannot disagree with the first.
+    pub(super) fn notebook_descriptors(
+        &self,
+        for_link_index: bool,
+    ) -> Result<(Vec<NotebookDescriptor>, bool), NotesError> {
         let vaults = self.vaults_dir();
         fs::create_dir_all(&vaults)
             .map_err(|_| NotesError::new("storage_unavailable", "Notes storage is unavailable"))?;
         let entries = fs::read_dir(vaults)
             .map_err(|_| NotesError::new("storage_unavailable", "Cannot read notebooks"))?;
         let mut notebooks = Vec::new();
-        for entry in entries
-            .flatten()
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|id| validate_opaque_id(id).is_ok())
-            })
-            .take(MAX_NOTEBOOKS + 1)
-        {
-            let Ok(file_type) = entry.file_type() else {
+        let mut complete = true;
+        let mut candidates = 0;
+        for (position, entry) in entries.enumerate() {
+            if candidates > MAX_NOTEBOOKS {
+                break;
+            }
+            // Allow space for non-notebook metadata without scanning an
+            // unbounded number of unrelated entries for a link index.
+            if for_link_index && position >= 2 * MAX_NOTEBOOKS {
+                complete = false;
+                break;
+            }
+            let Ok(entry) = entry else {
+                complete = false;
                 continue;
             };
-            if !file_type.is_dir() || file_type.is_symlink() {
-                continue;
-            }
             let Some(id) = entry.file_name().to_str().map(str::to_string) else {
                 continue;
             };
             if validate_opaque_id(&id).is_err() {
                 continue;
             }
-            if let Ok(mut descriptor) = self.read_notebook(&id) {
-                descriptor.note_count = self.scan_notebook_notes(&id)?.len();
-                notebooks.push(descriptor);
+            candidates += 1;
+            if candidates > MAX_NOTEBOOKS {
+                complete = false;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                complete = false;
+                continue;
+            };
+            if !file_type.is_dir() || file_type.is_symlink() {
+                continue;
+            }
+            match self.read_notebook(&id) {
+                Ok(descriptor) => notebooks.push(descriptor),
+                Err(_) => complete = false,
             }
         }
         notebooks.sort_by_key(|notebook| notebook.title.to_lowercase());
-        Ok(notebooks)
+        Ok((notebooks, complete))
     }
 
     pub(super) fn read_notebook(

@@ -140,7 +140,8 @@ fn tag_index_tracks_active_notes_outside_the_current_filter() {
     let read = || {
         let snapshot = vault
             .list_with_tag_index(None, Some("absent query"), None, false, true)
-            .unwrap();
+            .unwrap()
+            .snapshot;
         assert!(snapshot.notes.is_empty());
         snapshot.tagged_notes.unwrap()
     };
@@ -198,7 +199,8 @@ fn notebook_filter_preserves_ordinary_results_and_indexes_every_notebook() {
         .unwrap();
     let mut indexed = vault
         .list_with_tag_index(Some(&first.id), None, Some("shared"), false, true)
-        .unwrap();
+        .unwrap()
+        .snapshot;
     let tagged = indexed.tagged_notes.take().unwrap();
     assert_eq!(
         serde_json::to_value(&ordinary).unwrap(),
