@@ -23,42 +23,42 @@ function resourceSources(checkout, tracked, sourceFile) {
   function readPackage(name, key) {
     const sdk = name === 'sdk';
     if (!packages.has(name)) {
-      const pin = JSON.parse(sourceFile('studio-' + name + '.lock.json'));
+      const pin = JSON.parse(sourceFile(`studio-${name}.lock.json`));
       const contract = sdk ? 'contract' : 'sdk';
       if (pin.format !== 1 || pin.id !== (sdk ? '@zicode/studio-sdk' : 'com.zicode.browser') ||
           pin[contract] !== '1.0.0' || typeof pin.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(pin.version) ||
           typeof pin.revision !== 'string' || !sha.test(pin.revision) ||
           typeof pin.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(pin.sha256)) {
-        throw new Error('Invalid frozen lock: ' + name);
+        throw new Error(`Invalid frozen lock: ${name}`);
       }
       let path = checkout;
       let stat;
-      for (const part of ['.cache', sdk ? 'studio-sdk' : 'studio-apps', pin.sha256 + '.json']) {
+      for (const part of ['.cache', sdk ? 'studio-sdk' : 'studio-apps', `${pin.sha256}.json`]) {
         path = join(path, part);
         stat = lstatSync(path, { throwIfNoEntry: false });
-        if (!stat || stat.isSymbolicLink()) throw new Error('Missing or linked frozen package: ' + name);
+        if (!stat || stat.isSymbolicLink()) throw new Error(`Missing or linked frozen package: ${name}`);
       }
       if (!stat.isFile() || !stat.size || stat.size >= (sdk ? 4 : 8) * 1024 * 1024) {
-        throw new Error('Invalid frozen package: ' + name);
+        throw new Error(`Invalid frozen package: ${name}`);
       }
       const bytes = readFileSync(path);
-      if (digest(bytes) !== pin.sha256) throw new Error('Frozen package digest mismatch: ' + name);
+      if (digest(bytes) !== pin.sha256) throw new Error(`Frozen package digest mismatch: ${name}`);
       const data = JSON.parse(bytes);
       if (['format', 'id', 'version', 'revision', contract].some(field => data[field] !== pin[field])) {
-        throw new Error('Frozen package identity mismatch: ' + name);
+        throw new Error(`Frozen package identity mismatch: ${name}`);
       }
       packages.set(name, data.files);
     }
     const text = packages.get(name)?.[key];
-    if (typeof text !== 'string' || !text || /[\r\0]/.test(text)) throw new Error('Invalid frozen source: ' + key);
+    if (typeof text !== 'string' || !text || /[\r\0]/.test(text)) throw new Error(`Invalid frozen source: ${key}`);
     return Buffer.from(text);
   }
   return (file) => {
     if (tracked.has(file)) return sourceFile(file);
     if (file === 'public/i18n.js') return readPackage('sdk', 'shared/public/i18n.js');
     if (file === 'public/locales/zh-CN/browser.js') return readPackage('browser', 'zh-CN.js');
-    if (file.startsWith('public/native/browser/')) return readPackage('browser', 'src/' + basename(file));
-    throw new Error('Missing frozen source: ' + file);
+    if (file.startsWith('public/native/browser/')) return readPackage('browser', `src/${basename(file)}`);
+    throw new Error(`Missing frozen source: ${file}`);
   };
 }
 
@@ -69,21 +69,21 @@ function browserSyncProof(executable, sourceFile) {
     throw new Error('Expected the extracted Windows Studio executable');
   }
   return Object.fromEntries(browserSyncModules.map((file) => {
-    const relative = 'public/' + file;
+    const relative = `public/${file}`;
     const source = sourceFile(relative);
     let path = dirname(exe);
     for (const part of relative.split('/')) {
       path = join(path, part);
-      if (lstatSync(path).isSymbolicLink()) throw new Error('Linked candidate resource: ' + relative);
+      if (lstatSync(path).isSymbolicLink()) throw new Error(`Linked candidate resource: ${relative}`);
     }
     const stat = lstatSync(path);
     if (!stat.isFile() || !stat.size || stat.size > source.length * 2) {
-      throw new Error('Invalid candidate resource: ' + relative);
+      throw new Error(`Invalid candidate resource: ${relative}`);
     }
     const bytes = readFileSync(path);
     const exact = bytes.equals(source);
     if (!exact && !bytes.equals(Buffer.from(source.toString('utf8').replace(/\r?\n/g, '\r\n')))) {
-      throw new Error('Candidate differs from frozen source: ' + relative);
+      throw new Error(`Candidate differs from frozen source: ${relative}`);
     }
     return [relative, { sourceSha256: digest(source), packagedSha256: digest(bytes), exact }];
   }));
@@ -112,7 +112,7 @@ export function verifyFrozenCandidateInputs(sourceCommit, receipt, checkout = ro
   const result = { sourceCommit, version, inputs, sourceWorkflowBlob };
   if (executable !== undefined) {
     if (receipt.platform !== 'windows-x64') throw new Error('Expected a Windows x64 receipt');
-    const paths = browserSyncModules.map(file => 'public/' + file);
+    const paths = browserSyncModules.map(file => `public/${file}`);
     const tracked = new Set(git(['ls-tree', '-r', '--name-only', '-z', sourceCommit, '--', ...paths]).toString().split('\0'));
     result.browserSync = browserSyncProof(executable, resourceSources(checkout, tracked, sourceFile));
   }

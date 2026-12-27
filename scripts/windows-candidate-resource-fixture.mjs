@@ -27,15 +27,16 @@ export function resourceFixture(t, { legacy = false, mutate = () => {} } = {}) {
   git('init', '--quiet', '--template=', '--object-format=sha1');
   const version = '0.1.0';
   const tree = Object.fromEntries(LOCKED_INPUTS.map(path => [path, path === 'src-tauri/tauri.conf.json'
-    ? JSON.stringify({ version }) : path + '\n']));
+    ? JSON.stringify({ version }) : `${path}\n`]));
   const browser = {};
   const sdk = {};
   const runtime = join(dir, 'runtime');
   const exe = put(join(runtime, 'zicode-studio-desktop.exe'), 'synthetic payload, never executed');
   const resources = {};
   for (const file of modules) {
-    const path = 'public/' + file;
-    const bytes = resources[path] = 'source for ' + path + '\n';
+    const path = `public/${file}`;
+    const bytes = `source for ${path}\n`;
+    resources[path] = bytes;
     put(join(runtime, path), bytes);
     if (!legacy && file.startsWith('native/browser/')) browser[file.replace('native/browser/', 'src/')] = bytes;
     else if (!legacy && file === 'locales/zh-CN/browser.js') browser['zh-CN.js'] = bytes;
@@ -50,10 +51,10 @@ export function resourceFixture(t, { legacy = false, mutate = () => {} } = {}) {
         revision: 'a'.repeat(40), [library ? 'contract' : 'sdk']: '1.0.0' };
       const data = { ...pin, files };
       mutate(name, data, pin);
-      const bytes = JSON.stringify(data) + '\n';
+      const bytes = `${JSON.stringify(data)}\n`;
       const sha256 = digest(bytes);
-      tree['studio-' + name + '.lock.json'] = JSON.stringify({ ...pin, sha256 });
-      cache[name] = put(join(checkout, '.cache', library ? 'studio-sdk' : 'studio-apps', sha256 + '.json'), bytes);
+      tree[`studio-${name}.lock.json`] = JSON.stringify({ ...pin, sha256 });
+      cache[name] = put(join(checkout, '.cache', library ? 'studio-sdk' : 'studio-apps', `${sha256}.json`), bytes);
     }
   }
   for (const [path, bytes] of Object.entries(tree)) put(join(checkout, path), bytes);

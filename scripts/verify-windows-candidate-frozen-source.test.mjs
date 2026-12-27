@@ -88,8 +88,8 @@ test('rejects mismatched identities and absent modules even for digest-matching 
 test('rejects linked caches and installed directories even when the bytes are identical', t => {
   const { cache, runtime, proof } = setup(t);
   const link = path => {
-    renameSync(path, path + '-target');
-    symlinkSync(path + '-target', path, process.platform === 'win32' ? 'junction' : 'dir');
+    renameSync(path, `${path}-target`);
+    symlinkSync(`${path}-target`, path, process.platform === 'win32' ? 'junction' : 'dir');
   };
   link(join(runtime, 'public/native/browser'));
   assert.throws(proof, /Linked candidate resource/);
