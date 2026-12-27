@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { desktop as repository, repositories, issueKey, issueLink, migratedKey, parseKey, validIssueKey, displayKey, deliveryExclusion, ISSUE_MINIMUM, publishedCompletionIssues } from "./release-issue-policy.mjs";
+import { desktop as repository, releaseRepositories, independentReleases, desktopIssues, assertReleaseIssueScope,
+  issueKey, issueLink, migratedKey, parseKey, validIssueKey, displayKey, deliveryExclusion, ISSUE_MINIMUM,
+  publishedCompletionIssues } from "./release-issue-policy.mjs";
 
 const compareIds = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true });
 
@@ -21,6 +23,7 @@ function isLaterMilestone(milestone, tag) {
 }
 
 export function assertPublicationMilestone(tag, issues) {
+  if (independentReleases(tag)) issues = desktopIssues(issues);
   const open = issues.filter(issue =>
     !issue.pull_request && issue.state === "open" && issue.milestone?.title === tag);
   const unfinished = open.filter(issue => !issue.labels?.some(label => label.name === "type:release"));
@@ -94,6 +97,8 @@ export function render(notes, plan, issues, tag, { publish = false, releases = [
   if (!Array.isArray(plan.milestones) || !plan.milestones.length || !Array.isArray(plan.known)
       || !Array.isArray(plan.extraCompleted) || !plan.exclude || Array.isArray(plan.exclude))
     throw Error("Incomplete release issue plan");
+  assertReleaseIssueScope(tag, plan);
+  if (independentReleases(tag)) issues = desktopIssues(issues);
   const byId = new Map(issues.filter(i => !i.pull_request).map(i => [i.number,i]));
   const done = i => i?.state === "closed" && i.state_reason === "completed";
   for (const id of plan.extraCompleted) if (!done(byId.get(id))) throw Error("Not completed: "+id);
@@ -107,7 +112,7 @@ export function render(notes, plan, issues, tag, { publish = false, releases = [
   const completed = [...byId.values()].filter(i => done(i) && !Object.hasOwn(plan.exclude,i.number)
     && (plan.milestones.includes(i.milestone?.title) || plan.extraCompleted.includes(i.number))
     && (!checkDeliveries || !deliveryExclusion(i, published)));
-  if (publish && checkDeliveries && completed.length < ISSUE_MINIMUM) {
+  if (publish && checkDeliveries && !independentReleases(tag) && completed.length < ISSUE_MINIMUM) {
     const ids = completed.map(issue => issue.number).sort(compareIds).map(displayKey);
     throw Error(`Cannot publish ${tag}: ${completed.length} of ${ISSUE_MINIMUM} completed deliveries, ${ISSUE_MINIMUM - completed.length} missing. Counted: ${ids.join(", ") || "none"}.`);
   }
@@ -161,7 +166,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   }
   const plan=JSON.parse(readFileSync("docs/releases/"+tag+".issues.json","utf8"));
   if(!plan.milestones.includes(tag))throw Error("Release milestone missing");
-  const issues = repositories.flatMap(repo => readGitHubRows("issues?state=all&per_page=100",
+  const issues = releaseRepositories(tag).flatMap(repo => readGitHubRows("issues?state=all&per_page=100",
     ".[] | select(.pull_request == null) | {number, title, state, state_reason, milestone: {title: .milestone.title}, labels: [.labels[] | {name}]} | @json", repo)
     .map(issue => ({ ...issue, number: issueKey(repo, issue.number) })));
   const releases = isLaterMilestone(tag, "v0.8.18")

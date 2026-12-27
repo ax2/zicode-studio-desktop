@@ -134,10 +134,10 @@ test("merged scopes and advances count once, excluding shipped and administrativ
     /9 of 10 completed deliveries/);
 });
 
-test("the v0.8.18 exception preserves history while later numbered releases enforce the minimum", () => {
+test("the ten-delivery gate only applies to historical v0.8.19–26 issues", () => {
   const plan = { ...projectedPlan, milestones: ["v0.8.18"] };
   assert.doesNotThrow(() => render("Notes", plan, [], "v0.8.18", { publish: true }));
-  for (const tag of ["v0.8.20", "v0.10.0", "v1.0.0"]) {
+  for (const tag of ["v0.8.20", "v0.8.26"]) {
     assert.throws(() => render("Notes", { ...projectedPlan, milestones: [tag] }, [], tag, { publish: true }),
       /0 of 10 completed deliveries, 10 missing/);
   }
@@ -256,11 +256,30 @@ test("native transfers keep historic plan IDs, distinct child IDs and publicatio
   assert.throws(()=>issueKey("ax2/zicode-studio-tools",1));
   assert.throws(()=>issueKey("outside/other",1));
   rows[1].state="open";
-  const body = render("Notes",migrated,rows,"v1.1.0");
+  migrated.milestones = ["v0.8.26"];
+  for (const row of rows) row.milestone = {title: "v0.8.26"};
+  const body = render("Notes",migrated,rows,"v0.8.26");
   assert.match(body,/\[mail#1\]\(https:\/\/github.com\/ax2\/zicode-studio-mail\/issues\/1\) account verification/);
   assert.ok(body.includes("[tools#1](https://github.com/ax2/zicode-tools/issues/1)"));
   assert.doesNotMatch(body,/browser#1/);
-  assert.throws(()=>render("Notes",migrated,rows,"v1.1.0",{publish:true}), /open milestone issues mail#1/);
+  assert.throws(()=>render("Notes",migrated,rows,"v0.8.26",{publish:true}), /open milestone issues mail#1/);
   const completed = publishedCompletionIssues([{published_at:"2026",body}],desktop);
   assert.deepEqual(completed,new Set([1,"notes#1","blog#1","visual-assets#1","tools#1"]));
+});
+
+test("desktop releases use their own issue list even when app milestones have the same title", async () => {
+  const { desktop, releaseRepositories } = await import("./release-issue-policy.mjs");
+  for (const tag of ["v0.8.27", "v0.8.27-rc.1", "v0.10.0", "v1.0.0"]) {
+    const plan = { milestones:[tag], extraCompleted:[], known:[], exclude:{} };
+    const row = (number, state) => issue(number, { state, milestone:{ title:tag } });
+    const rows = [row("mail#1", "open"), row("notes#2", "closed"), issue("blog#3", {state:"open", milestone:{title:"v0.0.0"}})];
+    const publish = (items, data = plan) => render("Notes", data, items, tag, {publish:true});
+    assert.deepEqual(releaseRepositories(tag), [desktop]);
+    assert.match(publish(rows), /本次无。/);
+    const text = publish([...rows, row(1, "closed")]);
+    assert.match(text, /\[#1\]/);
+    assert.doesNotMatch(text, /mail#1|notes#2|blog#3/);
+    assert.throws(() => publish([...rows, row(1, "open")]), /open milestone issues #1/);
+    assert.throws(() => publish(rows, {...plan, extraCompleted:["notes#2"]}), /desktop issue numbers/);
+  }
 });

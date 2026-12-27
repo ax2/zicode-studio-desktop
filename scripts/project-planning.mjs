@@ -80,6 +80,7 @@ export function summarizeReleaseCapacity(milestones, issues, releases, reserve, 
   for (const issue of issues) {
     const row = rows.get(issue.milestone?.title);
     if (!row || issue.pull_request || !validIssueKey(issue.number) || seen.has(issue.number)) continue;
+    if (repository === desktop && typeof issue.number !== "number") continue;
     seen.add(issue.number);
     const exclusion = deliveryExclusion(issue, alreadyPublished);
     const reason = issue.state_reason?.toLowerCase();
@@ -95,30 +96,24 @@ export function summarizeReleaseCapacity(milestones, issues, releases, reserve, 
   }
   const versions = [...rows.values()].map(row => {
     const issueCount = row.open.length + row.closedCompleted.length;
-    const primaryModule = row.theme?.split("｜", 1)[0].trim() || null;
     const counts = new Map();
     for (const number of [...row.open, ...row.closedCompleted]) {
       const module = fields.get(number)?.["模块"]?.trim() || "未指定";
       counts.set(module, (counts.get(module) ?? 0) + 1);
     }
-    const primaryCount = counts.get(primaryModule) ?? 0;
-    const focused = primaryCount > 0 && !counts.has("未指定") &&
-      [...counts].every(([name, count]) => name === primaryModule || count < primaryCount);
     return {
       ...row,
-      primaryModule, moduleCounts: Object.fromEntries(counts), focused,
+      moduleCounts: Object.fromEntries(counts),
       statuses: Object.fromEntries(row.statuses),
       issueCount,
       shortfall: Math.max(0, ISSUE_MINIMUM - issueCount),
     };
   });
   return {
-    minimumIssues: ISSUE_MINIMUM,
+    planningTarget: ISSUE_MINIMUM,
     reserve,
     transition: transition ? { title: transition.title, url: transition.html_url, reason: "already-in-formal-publication" } : null,
-    unfocused: versions.filter(version => !version.focused).map(version => version.title),
-    missingThemes: versions.filter(version => !version.theme).map(version => version.title),
-    versionsBelowMinimum: versions.filter(version => version.shortfall).map(
+    belowPlanningTarget: versions.filter(version => version.shortfall).map(
       ({ title, issueCount, shortfall }) => ({ title, issueCount, shortfall })),
     versions,
   };

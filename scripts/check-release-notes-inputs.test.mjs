@@ -42,6 +42,10 @@ test("checks the selected product inputs without consulting the tag workflow", t
 
   const plan = { milestones: ["v1.2.3"], extraCompleted: [], known: [], exclude: {} };
   const planFile = join(root, "docs/releases/v1.2.3.issues.json");
+  for (const known of [["mail#1"], [1621]]) {
+    writeFileSync(planFile, JSON.stringify({...plan, known}));
+    assert.match(check("windows", true).stderr, /desktop issue numbers/);
+  }
   const setBaseline = (version, sha256) =>
     writeFileSync(planFile, JSON.stringify({ ...plan, windowsUpgradeFrom: { version, sha256 } }));
   setBaseline("1.2.3", "a".repeat(64));

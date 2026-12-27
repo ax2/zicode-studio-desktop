@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
-import { readGitHubJson, readRepositoryIssues, readRepositoryReleases } from "./project-api.mjs";
+import { readGitHubJson, readRepositoryIssues, readRepositoryReleases, readRepositoryMilestones } from "./project-api.mjs";
 import { summarizeHierarchy } from "./project-hierarchy.mjs";
 
 const repository = "owner/studio";
@@ -13,6 +13,18 @@ const item = (number, fields = {}) => ({
   parent: null, milestone: { title: "v1.2.3" }, labels: labelPage(), ...fields,
 });
 const issuesPage = (nodes, totalCount, cursor) => ({ repository: { issues: { nodes, totalCount, pageInfo: pageInfo(cursor) } } });
+
+it("reads the full desktop milestone history and rejects repeated or incomplete pages", async () => {
+  const first = {number:1, title:"v0.8.26", html_url:"/1", state:"CLOSED"};
+  const next = {number:2, title:"v0.8.27", html_url:"/2", state:"OPEN"};
+  const page = (node, cursor) => ({repository:{milestones:{nodes:[node], totalCount:2, pageInfo:pageInfo(cursor)}}});
+  const read = vi.fn().mockReturnValueOnce(page(first, "cursor")).mockReturnValueOnce(page(next));
+  const result = await readRepositoryMilestones(read, repository);
+  expect(read.mock.calls[1][1]).toEqual({owner:"owner",name:"studio",cursor:"cursor"});
+  expect(result).toEqual([{...first,state:"closed"},{...next,state:"open"}]);
+  await expect(readRepositoryMilestones(() => page(first), repository)).rejects.toThrow("Incomplete");
+  await expect(readRepositoryMilestones(() => page(next, "cursor"), repository)).rejects.toThrow("repeated");
+});
 
 it("uses stable cursor pagination for repository issues, including closed issue ancestry outside the Project", async () => {
   const root = item(1, { labels: labelPage(["type:epic"]) });

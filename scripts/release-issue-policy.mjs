@@ -14,6 +14,15 @@ const transferred = {
 const apps = Object.keys(transferred);
 export const appRepository = app => app === "tools" ? "zicode-tools" : `zicode-studio-${app}`;
 export const repositories = [desktop, ...apps.map(app => "ax2/" + appRepository(app))];
+// Preserve already published issue snapshots. New desktop releases consume
+// independent releases, never a union of matching milestone titles.
+export function independentReleases(tag) {
+  const version = /^v(\d+\.\d+\.\d+)(?:-[\w.-]+)?$/.exec(tag)?.[1];
+  return Boolean(version && version.localeCompare("0.8.27", "en", { numeric: true }) >= 0);
+}
+
+export const releaseRepositories = tag => independentReleases(tag) ? [desktop] : repositories;
+export const desktopIssues = issues => issues.filter(issue => Number.isSafeInteger(issue.number));
 const legacy = new Map(apps.flatMap(app => transferred[app].map((id, index) => [id, `${app}#${index + 1}`])));
 export const migratedKey = key => legacy.get(key) ?? key;
 
@@ -30,6 +39,14 @@ export function validIssueKey(key) {
 }
 
 export const parseKey = id => /^[1-9]\d*$/.test(id) ? Number(id) : id;
+export function assertReleaseIssueScope(tag, plan) {
+  if (!independentReleases(tag)) return;
+  const listed = [...plan.known, ...plan.extraCompleted, ...Object.keys(plan.exclude).map(parseKey),
+    ...Object.keys(plan.knownNotes ?? {}).map(parseKey)];
+  if (listed.some(id => !Number.isSafeInteger(id) || migratedKey(id) !== id))
+    throw Error("Use desktop issue numbers only. Link independent app release notes in the component list.");
+}
+
 export const displayKey = key => typeof key === "number" ? `#${key}` : key;
 export function issueLink(key) {
   if (!validIssueKey(key)) throw Error("Invalid Studio issue key");

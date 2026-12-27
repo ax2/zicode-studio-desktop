@@ -1,14 +1,29 @@
 # ZiCode Studio Desktop
 
-## Issue planning
+## Ownership, planning and handoff (2026-12-27)
+
+Start with [the host plan](docs/PLAN.md) and [cross-machine handoff](docs/HANDOFF.md).
+This session owns the desktop platform, SDK, settings, native contracts, packaging
+and integration. Each app session owns its own plan, implementation, verification
+and stable releases. Keep changes in the owning repository. Do not queue desktop
+work behind an app's sprint, open issues, draft PRs or a legacy release theme.
 
 Create standalone issues without parent or sub-issue links. Assign a numbered
-milestone and a primary module in Project #4 when creating each issue. Use
-GitHub dependencies for blockers. Each planned release focuses on one module
-and contains at least ten independent deliverables. Return work already
-shipped to its verified historical milestone. Run
+milestone in the owning repository and a primary module in Project #4. Use
+GitHub dependencies for real blockers. Return work already shipped to its
+verified historical milestone. Run
 `bun scripts/project-status.mjs --check-milestones --check-planning-fields --check-release-capacity`
-after planning changes.
+after desktop planning changes. The default scope is the desktop repository.
+Use `--all-repositories` only for an explicit shared board audit. The planning
+target is informational. New desktop releases have no theme or issue quota.
+
+From v0.8.27, integrate each of the six apps and the SDK at its latest published
+stable GitHub Release. Before freezing, run `bun run release:sync-sources`,
+`bun run apps:restore`, `bun run apps:verify` and `bun run release:check-sources`.
+Review and commit verified lock changes before building the Windows candidate.
+Rebuild if an upstream stable release changes before publication. Never replace
+packages in a tested installer. Preserve all artifact, compatibility, installation
+and data protection checks. Never bump a version for a handoff or ordinary edit.
 
 ## Product
 

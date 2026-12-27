@@ -18,7 +18,7 @@
 
 ## 并行开发
 
-每个会话从对应子仓库新建分支，直接在子仓库安装依赖和提交改动。Studio 使用单独的工作目录。多个会话开发同一应用时，再分配不同的 Git 工作树、端口、调试资料目录与 Rust 构建目录。请勿把调试目录链接到桌面生成目录。
+主会话负责桌面平台、设置、SDK 与发布。各应用在对应独立仓库开发、调试、测试、维护自己的 PR 和发布节奏。使用[各仓开发计划与交接入口](HANDOFF.md)定位仓库，沿用各自的依赖、隔离测试资料与缓存。避免将应用目录链接到桌面生成路径。
 
 | 应用仓库 | 原生调试建议端口 | 内存调试建议端口 |
 | --- | --- | --- |
@@ -30,13 +30,29 @@
 | [浏览器](https://github.com/ax2/zicode-studio-browser) | 5185 | 5195 |
 | [工具中心](https://github.com/ax2/zicode-tools) | 5186 | 5196 |
 
-在任意独立仓库运行 `bun install --frozen-lockfile` 与 `bun run dev` 即可使用本机内存调试。SDK 提供独立挂载、移动、刷新和销毁示例。六个应用还可运行 `bun run dev:native`。前五个应用需要 Rust 和本机编译工具。端口占用时仅为当前会话换一个空闲端口。提交前运行 `bun run verify`，六个应用还需运行 `bun run test:native` 和 `bun run smoke:native`。
+独立仓库采用 Node.js 22 与 Bun 1.4.3，具体要求见各仓 README。安装使用 `bun install --frozen-lockfile`。SDK 的 `bun run dev` 提供独立挂载、移动、刷新和销毁示例。博客的 `bun run dev` 打开独立写作台。浏览器、邮箱、备忘、视觉中心和工具中心各有自己的示例入口。六个应用还支持 `bun run dev:native`。前五个应用的原生模式需要 Rust 和系统编译工具。端口占用时为当前会话另选端口。独立仓提交前运行 `bun run verify`，应用仓还需运行 `bun run test:native` 和 `bun run smoke:native`。
 
 [工具中心](studio-tools.md) 的 `bun run dev:native` 使用 Node WASI 运行固定 Compare 样例，`bun run dev` 使用内存样例。两种调试方式均无需桌面端或 Rust 构建目录。
 
 应用问题在所属仓库记录，用统一的 [Project #4](https://github.com/users/ax2/projects/4) 管理排期与依赖。跨仓协作使用完整的 Issue 链接。涉及 SDK 或平台能力的改动先在 Studio 验证对当前六份锁的兼容性，再发布依赖新能力的应用。
 
 ## 发布与集成
+
+从桌面 v0.8.27 开始，独立应用的开发进度和里程碑归应用仓。桌面发版以 GitHub 标记的最新稳定 Release 为准，覆盖六个应用及 Studio SDK。普通开发仍然按当前锁文件恢复。正式发版前在干净的桌面集成分支执行下列命令。
+
+```powershell
+bun run release:sync-sources
+bun run apps:restore
+bun run apps:verify
+bun run release:check-sources
+git diff -- "studio-*.lock.json"
+```
+
+同步命令通过已登录的 GitHub CLI 读取固定的七个公开仓库。校验稳定标签、提交、资产名称、大小及 SHA-256。先用现有格式和路径规则验证全部变更包，再写对应锁文件。版本替换、降级、协议不兼容、锁文件存在本地编辑时停止。复核差异并按改动完成桌面集成测试，把需要的锁变更提交后再冻结候选。手动同步和既有自动升级都只改变锁文件，应用原始实现由所属仓库维护。
+
+`release:check-sources` 只读。用于正式发布的已认证 Windows 候选、正式构建及发布前均核对最新版本。最终发行说明从同一个待发布提交读取七份锁，列出源包版本和提交链接。验证期间若稳定版更新，重新同步、验收并构建。保留旧候选和失败记录，不在安装器中就地替换文件。
+
+### 独立版本与自动升级
 
 在子仓库完成测试并推送与 package.json 版本相同的稳定标签。发布后，[Studio app upgrades](../.github/workflows/studio-app-upgrades.yml) 每六小时检查六个仓库，也可选择 main 手动运行全部或单个应用。每个有更新的应用独立创建一个 PR，只修改对应的一份锁。写入任务只运行主分支脚本，禁用依赖安装钩子。
 

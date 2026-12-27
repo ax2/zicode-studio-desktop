@@ -1,6 +1,6 @@
 import { appendFileSync, lstatSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { parseKey, validIssueKey } from "./release-issue-policy.mjs";
+import { assertReleaseIssueScope, parseKey, validIssueKey } from "./release-issue-policy.mjs";
 import { assertBaseNotes } from "./render-release-issues.mjs";
 
 export function assertReleaseNotesInputs(tag, notes, plan, { platform, publish = false } = {}) {
@@ -21,6 +21,7 @@ export function assertReleaseNotesInputs(tag, notes, plan, { platform, publish =
     }
   }
 
+  assertReleaseIssueScope(tag, plan);
   if (!["windows", "all"].includes(platform)) return;
   const version = tag.slice(1).split("-")[0];
   const compare = (left, right) => left.localeCompare(right, "en", { numeric: true });

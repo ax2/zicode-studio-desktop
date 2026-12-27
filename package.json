@@ -52,6 +52,8 @@
     "apps:verify": "node scripts/studio-sdk.mjs verify && node scripts/studio-app.mjs verify",
     "apps:update": "node scripts/studio-app.mjs update",
     "apps:check": "node scripts/studio-app.mjs check",
+    "release:check-sources": "node scripts/studio-release-sources.mjs check",
+    "release:sync-sources": "node scripts/studio-release-sources.mjs sync",
     "build:react": "node scripts/build-react.js",
     "typecheck": "tsc -p frontend/tsconfig.json --noEmit",
     "typecheck:external-clients": "tsc -p tsconfig.external-clients.json --noEmit",

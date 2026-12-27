@@ -91,11 +91,10 @@ test("release capacity counts distinct work and reports reserves, exclusions and
     { __typename: "PullRequest", number: 3, repository: { nameWithOwner: "Owner/Studio" }, fields: { Status: "开发中" } },
   ];
   const report = summarizeReleaseCapacity(milestones, issues, releases, reserve, project, repo);
-  assert.equal(report.minimumIssues, 10);
+  assert.equal(report.planningTarget, 10);
   assert.deepEqual(report.transition, { title: transitionVersion, url: "/" + transitionVersion, reason: "already-in-formal-publication" });
   assert.equal(report.reserve.shortfall, 4);
-  assert.deepEqual(report.missingThemes, [small]);
-  assert.deepEqual(report.versionsBelowMinimum, [{ title: small, issueCount: 9, shortfall: 1 }]);
+  assert.deepEqual(report.belowPlanningTarget, [{ title: small, issueCount: 9, shortfall: 1 }]);
   assert.equal(report.versions[0].issueCount, 11);
   assert.deepEqual(report.versions[0].open, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   assert.deepEqual(report.versions[0].closedCompleted, [11]);
@@ -107,24 +106,21 @@ test("release capacity counts distinct work and reports reserves, exclusions and
   assert.equal(publicationTransition(milestones, [{ tag_name: transitionVersion, draft: false, published_at: "2026-12-11" }]), null);
 });
 
-test("ten distinct issues suffice only with one leading module and no unmapped items", () => {
+test("desktop planning reports the mix of modules without requiring a leading one or counting app work", () => {
   const title = "v1.0.0";
   const issues = Array.from({length:10}, (_, index) => ({
     number:index + 1, state:"open", milestone:{title},
   }));
   const report = modules => summarizeReleaseCapacity(
-    [{title, state:"open", description:"笔记｜编辑与导入"}], issues, [],
+    [{title, state:"open"}], [...issues, {...issues[0], number:"blog#1"}], [],
     {planned:[{title}], missingViews:[]}, modules.map((name,index) => ({
-      __typename:"Issue", repository:{nameWithOwner:"owner/studio"}, number:index+1, fields:{模块:name},
-    })), "owner/studio");
-  const modules = [...Array(6).fill("笔记"), ...Array(4).fill("工具")];
-  assert.deepEqual(report(modules).versionsBelowMinimum, []);
-  assert.deepEqual(report(modules).unfocused, []);
-  assert.deepEqual(report(modules.slice(0,9)).unfocused, [title]);
-  modules[0] = "工具";
-  assert.deepEqual(report(modules).unfocused, [title]);
-  modules[1] = "工具";
-  assert.deepEqual(report(modules).unfocused, [title]);
+      __typename:"Issue", repository:{nameWithOwner:"ax2/zicode-studio-desktop"}, number:index+1, fields:{模块:name},
+    })), "ax2/zicode-studio-desktop");
+  const result = report([...Array(5).fill("笔记"), ...Array(5).fill("工具")]);
+  assert.equal(result.versions[0].issueCount, 10);
+  assert.deepEqual(result.versions[0].moduleCounts, {笔记:5, 工具:5});
+  assert.equal(result.versions[0].theme, null);
+  assert.deepEqual(result.belowPlanningTarget, []);
 });
 
 test("only open app issues need a matching code repository or the desktop host", () => {
