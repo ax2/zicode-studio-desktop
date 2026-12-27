@@ -16,6 +16,52 @@ const browserSyncModules = [
   'native/browser/browser-address.js', 'i18n.js', 'locales/zh-CN/index.js', 'locales/zh-CN/browser.js',
 ];
 
+// Release verification also runs from a pinned, standalone copy of this file.
+// Never import code from the checkout or trust its restored working files.
+function resourceSources(checkout, tracked, sourceFile) {
+  const packages = new Map();
+  function readPackage(name, key) {
+    const sdk = name === 'sdk';
+    if (!packages.has(name)) {
+      const pin = JSON.parse(sourceFile('studio-' + name + '.lock.json'));
+      const contract = sdk ? 'contract' : 'sdk';
+      if (pin.format !== 1 || pin.id !== (sdk ? '@zicode/studio-sdk' : 'com.zicode.browser') ||
+          pin[contract] !== '1.0.0' || typeof pin.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(pin.version) ||
+          typeof pin.revision !== 'string' || !sha.test(pin.revision) ||
+          typeof pin.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(pin.sha256)) {
+        throw new Error('Invalid frozen lock: ' + name);
+      }
+      let path = checkout;
+      let stat;
+      for (const part of ['.cache', sdk ? 'studio-sdk' : 'studio-apps', pin.sha256 + '.json']) {
+        path = join(path, part);
+        stat = lstatSync(path, { throwIfNoEntry: false });
+        if (!stat || stat.isSymbolicLink()) throw new Error('Missing or linked frozen package: ' + name);
+      }
+      if (!stat.isFile() || !stat.size || stat.size >= (sdk ? 4 : 8) * 1024 * 1024) {
+        throw new Error('Invalid frozen package: ' + name);
+      }
+      const bytes = readFileSync(path);
+      if (digest(bytes) !== pin.sha256) throw new Error('Frozen package digest mismatch: ' + name);
+      const data = JSON.parse(bytes);
+      if (['format', 'id', 'version', 'revision', contract].some(field => data[field] !== pin[field])) {
+        throw new Error('Frozen package identity mismatch: ' + name);
+      }
+      packages.set(name, data.files);
+    }
+    const text = packages.get(name)?.[key];
+    if (typeof text !== 'string' || !text || /[\r\0]/.test(text)) throw new Error('Invalid frozen source: ' + key);
+    return Buffer.from(text);
+  }
+  return (file) => {
+    if (tracked.has(file)) return sourceFile(file);
+    if (file === 'public/i18n.js') return readPackage('sdk', 'shared/public/i18n.js');
+    if (file === 'public/locales/zh-CN/browser.js') return readPackage('browser', 'zh-CN.js');
+    if (file.startsWith('public/native/browser/')) return readPackage('browser', 'src/' + basename(file));
+    throw new Error('Missing frozen source: ' + file);
+  };
+}
+
 function browserSyncProof(executable, sourceFile) {
   const exe = resolve(executable);
   const info = lstatSync(exe);
@@ -66,7 +112,9 @@ export function verifyFrozenCandidateInputs(sourceCommit, receipt, checkout = ro
   const result = { sourceCommit, version, inputs, sourceWorkflowBlob };
   if (executable !== undefined) {
     if (receipt.platform !== 'windows-x64') throw new Error('Expected a Windows x64 receipt');
-    result.browserSync = browserSyncProof(executable, sourceFile);
+    const paths = browserSyncModules.map(file => 'public/' + file);
+    const tracked = new Set(git(['ls-tree', '-r', '--name-only', '-z', sourceCommit, '--', ...paths]).toString().split('\0'));
+    result.browserSync = browserSyncProof(executable, resourceSources(checkout, tracked, sourceFile));
   }
   return result;
 }
