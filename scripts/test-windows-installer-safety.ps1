@@ -39,6 +39,15 @@ function Invoke-FixtureInstaller([string]$Path) {
   }
   return $process.ExitCode
 }
+$template = Get-Content -LiteralPath (Join-Path $repo 'src-tauri/windows/installer-safe.nsi') -Raw
+$start = $template.IndexOf('  ; Preserve a same-named Run value', [StringComparison]::Ordinal)
+$end = if ($start -ge 0) { $template.IndexOf('  ; Delete app data', $start, [StringComparison]::Ordinal) } else { -1 }
+if ($end -lt 0) { throw 'Expected the scoped login cleanup block in the installer template' }
+$runKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
+$cleanup = $template.Substring($start, $end - $start).Replace($runKey, "$registryKey\Login")
+if ($cleanup -match 'CurrentVersion\\Run' -or $cleanup -notmatch 'ReadRegStr[^\r\n]+ZiCodeInstallerSafetyTests') {
+  throw 'The login cleanup fixture must operate only on the synthetic registry key'
+}
 $source = @'
 Unicode True
 Name "ZiCode installer safety fixture"
@@ -57,6 +66,30 @@ ${StrLoc}
 Var PassiveMode
 LangString appRunning 1033 "{{product_name}} is running. Close it and try again."
 !include "@HOOKS@"
+!define MAINBINARYNAME "zicode-studio-desktop"
+Var UpdateMode
+Function CheckLoginCleanup
+@LOGIN_CLEANUP@
+FunctionEnd
+Function RemoveLoginFixture
+  DeleteRegKey HKCU "@REGISTRY@\Login"
+  DeleteRegKey /ifempty HKCU "@REGISTRY@"
+FunctionEnd
+!macro CheckLoginCleanup mode input expected errorCode
+  StrCpy $UpdateMode "${mode}"
+  ClearErrors
+  WriteRegStr HKCU "@REGISTRY@\Login" "${PRODUCTNAME}" '${input}'
+  IfErrors 0 +4
+    Call RemoveLoginFixture
+    SetErrorLevel 44
+    Quit
+  Call CheckLoginCleanup
+  ReadRegStr $R8 HKCU "@REGISTRY@\Login" "${PRODUCTNAME}"
+  StrCmpS $R8 '${expected}' +4
+    Call RemoveLoginFixture
+    SetErrorLevel ${errorCode}
+    Quit
+!macroend
 Section
   StrCpy $PassiveMode 0
   StrCpy $R0 "preserve-r0"
@@ -67,10 +100,17 @@ Section
     Abort
   StrCmp $R1 "preserve-r1" +2
     Abort
+  StrCpy $INSTDIR "C:\Program Files\Studio synthetic"
+  !insertmacro CheckLoginCleanup 0 '"C:\Other App\example.exe" --zicode-studio-login' '"C:\Other App\example.exe" --zicode-studio-login' 45
+  !insertmacro CheckLoginCleanup 0 '"C:\Other App\zicode-studio-desktop.exe" --zicode-studio-login' '"C:\Other App\zicode-studio-desktop.exe" --zicode-studio-login' 46
+  !insertmacro CheckLoginCleanup 0 '"C:\Program Files\Studio synthetic\zicode-studio-desktop.exe" --ZICODE-STUDIO-LOGIN' '"C:\Program Files\Studio synthetic\zicode-studio-desktop.exe" --ZICODE-STUDIO-LOGIN' 47
+  !insertmacro CheckLoginCleanup 1 '"C:\Program Files\Studio synthetic\zicode-studio-desktop.exe" --zicode-studio-login' '"C:\Program Files\Studio synthetic\zicode-studio-desktop.exe" --zicode-studio-login' 48
+  !insertmacro CheckLoginCleanup 0 '"C:\Program Files\Studio synthetic\zicode-studio-desktop.exe" --zicode-studio-login' "" 49
+  Call RemoveLoginFixture
   SetErrorLevel 0
 SectionEnd
 '@
-$source = $source.Replace('@OUTPUT@', 'fixture-probe.exe').Replace('@PLUGIN@', $pluginDir).Replace('@REGISTRY@', $registryKey).Replace('@HOOKS@', $hooks)
+$source = $source.Replace('@OUTPUT@', 'fixture-probe.exe').Replace('@PLUGIN@', $pluginDir).Replace('@REGISTRY@', $registryKey).Replace('@HOOKS@', $hooks).Replace('@LOGIN_CLEANUP@', $cleanup)
 [IO.File]::WriteAllText($script, $source, [Text.UTF8Encoding]::new($true))
 Push-Location $scratch
 try {
@@ -78,7 +118,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Failed to compile NSIS fixture' }
 } finally { Pop-Location }
 if (Get-Process -Name 'zicode-safety-test' -ErrorAction SilentlyContinue) { throw 'Fixture process name already in use' }
-if ((Invoke-FixtureInstaller $installer) -ne 0) { throw 'No-process check failed' }
+$baseline = Invoke-FixtureInstaller $installer
+if ($baseline -ne 0) { throw "Installer safety fixture exited with code $baseline" }
 $start = [Diagnostics.ProcessStartInfo]::new()
 $start.FileName = $binary
 $start.UseShellExecute = $false
