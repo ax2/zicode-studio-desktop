@@ -150,7 +150,7 @@ fn invalid_notes_titles_and_notebook_metadata_disable_the_entire_index() {
 }
 
 #[test]
-fn link_targets_reject_over_budget_or_incomplete_workspaces() {
+fn link_targets_reject_over_budget_and_noncanonical_ids() {
     let temp = tempfile::tempdir().unwrap();
     let vault = NotesVault::new(temp.path().join("plugins")).unwrap();
     let book = vault.create_notebook("Book", None, None).unwrap();
@@ -159,6 +159,19 @@ fn link_targets_reject_over_budget_or_incomplete_workspaces() {
         .unwrap()
         .summary;
     let mut snapshot = vault.list(None, None, None, false).unwrap();
+    assert!(LinkTarget::from_summary(&note).is_some());
+    for invalid in [
+        "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+        "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+        "aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa",
+    ] {
+        let mut malformed = note.clone();
+        malformed.id = invalid.into();
+        assert!(LinkTarget::from_summary(&malformed).is_none());
+        let mut malformed_book = note.clone();
+        malformed_book.notebook_id = invalid.into();
+        assert!(LinkTarget::from_summary(&malformed_book).is_none());
+    }
     snapshot.tagged_notes = Some(Vec::new());
     let mut targets = CompleteIndex::new(true, MAX_LINK_TARGETS);
     for i in 0..=MAX_LINK_TARGETS {
@@ -168,19 +181,34 @@ fn link_targets_reject_over_budget_or_incomplete_workspaces() {
     let over = to_value(NotesListing::new(snapshot, targets)).unwrap();
     assert_eq!(over["linkTargets"], json!([]));
     assert_eq!(over["notes"].as_array().unwrap().len(), 1);
+}
 
-    // Extra root metadata must not force a potentially unbounded index scan,
-    // or reduce the existing quota for non-indexed listings and backups.
+#[test]
+fn unrelated_root_metadata_never_hides_books_from_the_indexed_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let vault = NotesVault::new(temp.path().join("plugins")).unwrap();
+    fs::create_dir_all(vault.vaults_dir()).unwrap();
     for i in 0..2 * MAX_NOTEBOOKS {
-        fs::write(vault.vaults_dir().join(format!("unrelated-{i}")), []).unwrap();
+        fs::write(vault.vaults_dir().join(format!("!unrelated-{i}")), []).unwrap();
     }
-    let limited = to_value(
+    let book = vault.create_notebook("Book", None, None).unwrap();
+    let note = vault
+        .create_note(&book.id, "Title", "body", vec![], None, None)
+        .unwrap();
+    let mut indexed = to_value(
         vault
             .list_with_tag_index(None, None, None, false, true)
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(limited["linkTargets"], json!([]));
-    assert_eq!(vault.list(None, None, None, false).unwrap().notes.len(), 1);
+    let ordinary = to_value(vault.list(None, None, None, false).unwrap()).unwrap();
+    assert_eq!(ordinary["notes"][0]["id"], note.summary.id);
+    let fields = indexed.as_object_mut().unwrap();
+    assert_eq!(
+        fields.remove("linkTargets").unwrap(),
+        json!([{"id":note.summary.id,"notebookId":book.id,"title":"Title"}])
+    );
+    assert_eq!(fields.remove("taggedNotes").unwrap(), json!([]));
+    assert_eq!(indexed, ordinary);
     assert_eq!(vault.list_notebooks().unwrap()[0].note_count, 1);
 }

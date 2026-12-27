@@ -90,7 +90,7 @@ impl NotesVault {
     ) -> Result<NotesListing, NotesError> {
         let mut tagged_notes = include_tag_index.then(Vec::new);
         let selected = notebook_id.map(validate_opaque_id).transpose()?;
-        let (mut notebooks, complete) = self.notebook_descriptors(include_tag_index)?;
+        let (mut notebooks, complete) = self.notebook_descriptors()?;
         let mut targets = CompleteIndex::new(include_tag_index && complete, MAX_LINK_TARGETS);
         let query = query
             .map(str::trim)

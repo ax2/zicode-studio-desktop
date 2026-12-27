@@ -136,7 +136,7 @@ impl NotesVault {
     }
 
     pub(crate) fn list_notebooks(&self) -> Result<Vec<NotebookDescriptor>, NotesError> {
-        let (mut notebooks, _) = self.notebook_descriptors(false)?;
+        let (mut notebooks, _) = self.notebook_descriptors()?;
         for notebook in &mut notebooks {
             notebook.note_count = self.scan_notebook_notes(&notebook.id)?.len();
         }
@@ -147,7 +147,6 @@ impl NotesVault {
     // the count and index, so a second read cannot disagree with the first.
     pub(super) fn notebook_descriptors(
         &self,
-        for_link_index: bool,
     ) -> Result<(Vec<NotebookDescriptor>, bool), NotesError> {
         let vaults = self.vaults_dir();
         fs::create_dir_all(&vaults)
@@ -157,14 +156,11 @@ impl NotesVault {
         let mut notebooks = Vec::new();
         let mut complete = true;
         let mut candidates = 0;
-        for (position, entry) in entries.enumerate() {
+        // The ordinary and indexed views must count the same UUID candidates.
+        // Ignore unrelated root metadata without opening it or charging it
+        // against the notebook limit.
+        for entry in entries {
             if candidates > MAX_NOTEBOOKS {
-                break;
-            }
-            // Allow space for non-notebook metadata without scanning an
-            // unbounded number of unrelated entries for a link index.
-            if for_link_index && position >= 2 * MAX_NOTEBOOKS {
-                complete = false;
                 break;
             }
             let Ok(entry) = entry else {

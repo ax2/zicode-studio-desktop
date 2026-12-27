@@ -1,6 +1,6 @@
 //! Desktop-only projection. The shared NotesSnapshot stays backwards compatible.
 use super::{
-    super::{validate_icon, MAX_TITLE_CHARS},
+    super::{validate_icon, validate_opaque_id, MAX_TITLE_CHARS},
     bounds::CompleteIndex,
     NoteSummary, NotesSnapshot, MAX_NOTES,
 };
@@ -37,8 +37,10 @@ impl LinkTarget {
     pub(super) fn from_summary(note: &NoteSummary) -> Option<Self> {
         // File-backed data may predate validation. Never truncate a title or
         // advertise an ID that cannot be represented by zicode-note://.
-        if note.id.len() != 36
-            || note.notebook_id.len() != 36
+        let id = validate_opaque_id(&note.id).ok()?;
+        let notebook_id = validate_opaque_id(&note.notebook_id).ok()?;
+        if id != note.id
+            || notebook_id != note.notebook_id
             || note.title.chars().nth(MAX_TITLE_CHARS).is_some()
             || note.title.trim().is_empty()
         {
@@ -46,8 +48,8 @@ impl LinkTarget {
         }
         let icon = note.icon.as_ref().filter(|s| s.len() <= 32).cloned();
         Some(Self {
-            id: note.id.clone(),
-            notebook_id: note.notebook_id.clone(),
+            id,
+            notebook_id,
             title: note.title.clone(),
             icon: validate_icon(icon).ok().flatten(),
             snippet: None,
