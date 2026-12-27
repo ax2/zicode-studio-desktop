@@ -79,7 +79,12 @@ async fn link_targets_require_an_indexed_authorized_workspace_query() {
         .unwrap();
     assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
     let data = denied.json::<Value>().await.unwrap();
-    assert_eq!(data["error"]["code"], "permission_denied");
+    // Revoking required storage disables Notes before the permission check.
+    assert_eq!(data["error"]["code"], "plugin_not_enabled");
     assert!(data.get("snapshot").is_none());
+    let response = data.to_string();
+    for private in ["linkTargets", "My title", "Other workspace", "hidden body"] {
+        assert!(!response.contains(private));
+    }
     host.stop_and_wait().await.unwrap();
 }
