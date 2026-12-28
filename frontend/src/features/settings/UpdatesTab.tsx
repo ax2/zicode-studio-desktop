@@ -120,14 +120,14 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
         </div>}
         {updater.enabled && <div className="settings-row">
           <label className="settings-label" htmlFor="desktop-update-mode">{t("Automatic updates")}</label>
-          <select id="desktop-update-mode" disabled={updater.modeBusy} value={updater.mode} onChange={event => {
+          <select className="ui-select" id="desktop-update-mode" disabled={updater.modeBusy} value={updater.mode} onChange={event => {
             const mode = event.target.value;
             if (mode === "manual" || mode === "notify" || mode === "download") updater.setMode(mode);
           }}>
             <option value="manual">{t("Check manually")}</option>
             <option value="notify">{t("Notify me about new versions")}</option>
-            <option value="download">{development ? t("Automatically install development updates when I quit Studio")
-              : t("Automatically install stable updates when I quit Studio")}</option>
+            <option value="download">{development ? t("Download Dev updates and install on exit")
+              : t("Download stable updates and install on exit")}</option>
           </select>
         </div>}
         {updater.modeError && <p role="status">{updater.modeError}</p>}

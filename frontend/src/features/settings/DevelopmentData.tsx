@@ -33,10 +33,10 @@ export function DevelopmentData() {
     <button type="button" className="ui-button ui-button--secondary" disabled={busy} onClick={() => void change()}>{t("Retry")}</button>
   </div>;
   if (!choice) return null;
-  return <div className="settings-dev-data">
+  return <>
     <div className="settings-row">
       <label className="settings-label" htmlFor="studio-dev-source">{t("Data on next launch")}</label>
-      <select id="studio-dev-source" aria-describedby="studio-dev-source-info" disabled={busy} value={choice.next}
+      <select className="ui-select" id="studio-dev-source" aria-describedby="studio-dev-source-info" disabled={busy} value={choice.next}
         onChange={event => void change(event.target.value)}>
         <option value="separate">{t("Separate Dev data")}</option>
         <option value="daily">{t("Share with Studio Desktop")}</option>
@@ -50,5 +50,5 @@ export function DevelopmentData() {
         ? t("Saved. Fully quit both versions, including the tray, and reopen Studio Dev. Both sets of data are kept.")
         : t("When sharing, use one version at a time. Back up important data first.")}
     </div>
-  </div>;
+  </>;
 }
