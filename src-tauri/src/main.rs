@@ -41,6 +41,8 @@ mod blog_deploy;
 mod clipboard_inbox;
 mod credential_broker;
 mod desktop_scene_credentials;
+mod desktop_models;
+use desktop_models::desktop_model_config;
 use desktop_scene_credentials::{delete_scene_credential, scene_credential_status, store_scene_credential};
 mod desktop_automation;
 use desktop_automation::{
@@ -867,6 +869,7 @@ fn main() {
             store_scene_credential,
             delete_scene_credential,
             scene_credential_status,
+            desktop_model_config,
             desktop_model_proxy_get,
             desktop_model_proxy_set,
             send_desktop_notification,

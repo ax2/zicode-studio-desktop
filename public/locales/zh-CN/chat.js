@@ -100,4 +100,8 @@ export default {
   "Wait a moment, then try again or choose another model.": "请稍后重试，或选择其他模型。",
   "The model did not return a usable response.": "模型没有返回可用的响应。",
   "Open model settings": "打开模型设置",
+  "Models saved. Reopen Chat to refresh this conversation.": "模型已保存。请重新打开此对话以加载最新配置。",
+  "Choose a model before sending. Your draft is saved here.": "请先选择可用模型再发送。草稿已保留。",
+  "Chat could not start here. Open a new conversation in the main window or retry.":
+    "这里暂时无法启动对话。请在主窗口新建对话，或稍后重试。",
 };

@@ -7,6 +7,45 @@ import { createConfigStore } from "./configStore";
 afterEach(() => setLocale("zh-CN"));
 
 describe("model settings recovery without legacy scene terminology", () => {
+  it("loads, stores a key and selects default and app models without any conversation", async () => {
+    setLocale("en");
+    const invoke = vi.fn(), changed = vi.fn();
+    const model = { provider: "fixture", modelId: "one" };
+    const routes = { models: [{ ...model, name: "One" }], revision: "default-1",
+      effective: null, bindings: { mail: { selection: null, revision: "mail-1" } } };
+    const call = vi.fn(async (op: string) => ({
+      ok: true, data: op === "list_studio_models" ? routes : { providers: [], channels: [], content: "{}" },
+    }));
+    const store = createConfigStore({
+      configGateway: { standaloneModels: true, call }, getTarget: () => null, invoke,
+      onModelConfigurationChanged: changed,
+    });
+    const state = store.getState;
+    await state().loadAll();
+    expect(state().routes?.models).toHaveLength(1);
+    await state().openApiKeyEditor({ provider: "fixture" });
+    state().setApiKeyInput("fixture-key");
+    await state().saveApiKey();
+    expect(invoke).toHaveBeenCalledWith("store_scene_credential",
+      { sceneId: "programming", provider: "fixture", secret: "fixture-key" });
+    expect(state().apiKeyInput).toBe("");
+    changed.mockClear();
+    await state().selectModel("mail", null);
+    expect(call).toHaveBeenCalledWith("save_studio_model",
+      { module: "mail", selection: null, expectedRevision: "mail-1" }, { target: { sceneId: "programming" } });
+    expect(changed).not.toHaveBeenCalled();
+    await state().selectModel("studio", model);
+    expect(changed).toHaveBeenCalledWith(model);
+    const draft = '{"fontSize":13}';
+    store.setState({ configEditor: { ...state().configEditor, content: draft } });
+    call.mockClear();
+    await state().selectModel("studio", model);
+    expect(call).not.toHaveBeenCalled();
+    expect(state().routeError).toMatch(/save your changes/i);
+    expect(state().configEditor.content).toBe(draft);
+    expect(invoke.mock.calls.map(([name]) => name)).not.toContain("spawn_session");
+  });
+
   it.each(["zh-CN", "en"])("points failures at available settings in %s", locale => {
     setLocale(locale);
     const messages = [
@@ -23,16 +62,16 @@ describe("model settings recovery without legacy scene terminology", () => {
     }
   });
 
-  it("explains how to recover a missing conversation without writing credentials", async () => {
+  it("protects credentials when neither local models nor a legacy host are available", async () => {
     setLocale("zh-CN");
     const call = vi.fn(), invoke = vi.fn(), confirmImpl = vi.fn();
     const store = createConfigStore({ configGateway: { call }, invoke, confirmImpl, getTarget: () => null });
     await store.getState().openApiKeyEditor({ provider: "fixture" });
     store.getState().setApiKeyInput("fixture-key");
     await store.getState().saveApiKey();
-    expect(store.getState().apiKeyError).toBe("请先打开一个对话，再修改模型设置。");
+    expect(store.getState().apiKeyError).toBe("此设备暂时无法访问模型设置，请在 Studio 桌面端重试。");
     await store.getState().removeChannel({ provider: "fixture", revision: "fixture-revision" });
-    expect(store.getState().channelError).toBe("请先打开一个对话，再修改模型设置。");
+    expect(store.getState().channelError).toBe("此设备暂时无法访问模型设置，请在 Studio 桌面端重试。");
     expect(store.getState().apiKeyInput).toBe("fixture-key");
     expect(call).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();

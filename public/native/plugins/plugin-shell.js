@@ -50,6 +50,8 @@ export function setupPluginShell({
   capabilityGateway = null,
   commandGateway = null,
   getTarget = () => null,
+  prepareChat = null,
+  toolModels,
   getProject = () => null,
   openSettings = () => {},
   openHelp = () => {},
@@ -376,15 +378,16 @@ export function setupPluginShell({
     ) {
       pluginId = CHAT_PLUGIN_ID;
     }
-    if (activePluginId === SETTINGS_VIEW_ID && pluginId !== SETTINGS_VIEW_ID) {
-      settingsApp?.deactivate?.();
-    }
     const activeApplication = applicationViews.get(activePluginId);
     if (
       pluginId !== activePluginId &&
       (await activeApplication?.canDeactivate?.()) === false
     ) {
       return;
+    }
+    if (pluginId === CHAT_PLUGIN_ID && prepareChat && !(await prepareChat())) return;
+    if (activePluginId === SETTINGS_VIEW_ID && pluginId !== SETTINGS_VIEW_ID) {
+      settingsApp?.deactivate?.();
     }
     if (pluginId !== activePluginId && activePluginId === HABITS_APP_ID) {
       if (habitsEntry?.packageActive() &&
@@ -729,6 +732,7 @@ export function setupPluginShell({
       const directoryTarget = resourceViewTarget(target);
       const directoryRevision = catalogRevision;
       toolCenter.show(pluginMain, {
+        models: toolModels,
         entries: getApplicationDirectory(),
         onOpenViewOperation: openViewOperationFromDirectory,
         onOpenToolApplication: async (pluginId, capabilityId, version, entry) => {

@@ -440,6 +440,10 @@ jobs:
       - name: Build bundled extensions
         run: bun run build:extensions
 
+      - name: Verify shared models and live Chat with the bundled runtimes
+        if: runner.os == 'Windows'
+        run: node scripts/verify-studio-models.mjs
+
       - name: Verify bundled bridge registration with embedded Pi
         run: bun scripts/smoke-finance-extension.js
 
