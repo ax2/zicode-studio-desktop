@@ -1,5 +1,7 @@
 # Windows 打包
 
+对外发布前请先[选择正式版或开发版](windows-development.md)。开发版从桌面 `stable` 分支运行 [Windows development release](https://github.com/ax2/zicode-studio-desktop/actions/workflows/development.yml)。下文的候选构建、回执与复用流程用于正式版验收。
+
 ## 本机开发与构建
 
 使用锁定的前端依赖。`bun run build:frontend` 统一生成 React、CSS 和 Chart.js 资源。
