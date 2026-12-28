@@ -60,6 +60,18 @@ test("a shell selector cannot hide inside a selector list, condition, pseudo-cla
   assert.throws(() => tools('body[data-active-plugin="core.tools"] .sidebar * {}'), /scope/);
 });
 
+test("gallery controls own their descendants but cannot style the shell or other apps", () => {
+  const check = css => checkStyles("visual-assets", { "visual-assets.css": css }, ["visual-assets.css"]);
+  check(".visual-import-results .ui-toolbar, .visual-asset-tag-editor [role=status] {}");
+  check(".visual-thumbnail-open img, .visual-thumbnail-viewer::backdrop, .visual-thumbnail-canvas img {}");
+  for (const css of [
+    ".visual-sidebar {}", ".visual-import-results-global {}", ".visual-thumbnail-viewer + .sidebar {}",
+    ".visual-thumbnail-open, .mail-sidebar {}", "body:has(.visual-asset-tag-editor) {}",
+    "@keyframes visual-thumbnail-open { to { opacity: 0 } }",
+  ]) assert.throws(() => check(css), /scope/, css);
+  assert.throws(() => checkStyles("notes", { "notes.css": ".visual-import-results {}" }, ["notes.css"]), /scope/);
+});
+
 test("every stylesheet must load from an entry without cycles or imports from outside the app", () => {
   const check = css => checkStyles("mail", { "mail.css": css, "search.css": ".mail-search {}" }, ["mail.css"]);
   assert.equal(check('@import url("./search.css");'), 2);
