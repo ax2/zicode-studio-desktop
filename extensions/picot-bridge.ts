@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { setupFinanceTools } from "./finance/extension";
-import { handlePicotConfig, isModelChannelDisabled } from "./picot-config";
+import { handlePicotConfig, isModelChannelDisabled, reloadStudioModels } from "./picot-config";
 import projectTrust from "./project-trust";
 
 type ConfigRequest = {
@@ -10,6 +10,9 @@ type ConfigRequest = {
 };
 
 export default function picotBridge(pi: ExtensionAPI) {
+  const reloadMarker = process.env.PI_DESKTOP_MODEL_RELOAD;
+  delete process.env.PI_DESKTOP_MODEL_RELOAD;
+  const providers = new Set<string>(reloadMarker ? JSON.parse(process.env.PI_DESKTOP_MODEL_PROVIDERS || "[]") : []);
   projectTrust(pi);
   setupFinanceTools(pi);
 
@@ -98,11 +101,21 @@ export default function picotBridge(pi: ExtensionAPI) {
       const op = typeof request.op === "string" ? request.op : "";
       const params = request.params && typeof request.params === "object" ? request.params : {};
       try {
-        const result = await handlePicotConfig(op, params, ctx);
+        const reload = op === "reload_studio_models";
+        if (reload) {
+          if (!reloadMarker) return respond({ ok: false, error: "studio_models_unavailable" });
+          try {
+            const reply = await ctx.ui.input(reloadMarker, undefined, { timeout: 10_000 });
+            await reloadStudioModels(ctx.modelRegistry, providers, reply);
+          } catch {
+            return respond({ ok: false, error: "studio_models_unavailable" });
+          }
+        }
+        const result = reload ? { ok: true } : await handlePicotConfig(op, params, ctx);
         respond(result as unknown as Record<string, unknown>);
         if (
           result.ok &&
-          (op === "save_provider_channel" || op === "set_provider_channel_enabled" || op === "write_models_config") &&
+          (reload || op === "save_provider_channel" || op === "set_provider_channel_enabled" || op === "write_models_config") &&
           ctx.model?.provider &&
           !ctx.isIdle()
         ) {

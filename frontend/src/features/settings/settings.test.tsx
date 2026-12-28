@@ -328,16 +328,17 @@ describe("settings React panel", () => {
     expect(store.getState().activeTab).toBe("configuration");
   });
 
-  it("explains tool-only sessions once and restores model controls when Chat is available", () => {
+  it("keeps the same model controls available on tool routes and in Chat", () => {
     const { store, controller } = renderApp();
     act(() => {
       controller.widgetsStore.getState().setTarget({ runtimeMode: "tools" });
       store.getState().openSettings("auth");
     });
     const models = required<HTMLElement>('[data-settings-panel="configuration"]');
-    expect(models.textContent).toContain(t("Open or create an AI session in Chat to manage models and API keys."));
-    expect(models.querySelector("#provider-channel-add")).toBeNull();
-    expect(models.querySelector("#settings-api-keys")).toBeNull();
+    expect(models.querySelectorAll(".provider-channel-presets button")).toHaveLength(7);
+    expect(models.querySelector("#provider-channel-add")).toBeTruthy();
+    expect(models.querySelector("#settings-api-keys")).toBeTruthy();
+    expect(models.querySelectorAll("details[open]")).toHaveLength(0);
     act(() => controller.widgetsStore.getState().setTarget({ runtimeMode: "ai" }));
     expect(models.querySelector("#provider-channel-add")).toBeTruthy();
     expect(models.querySelector("#settings-api-keys")).toBeTruthy();

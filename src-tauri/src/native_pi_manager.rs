@@ -49,7 +49,7 @@ fn model_proxy_bypass(agent_dir: Option<&str>) -> String {
     hosts.join(",")
 }
 
-fn apply_model_proxy(command: &mut std::process::Command, proxy: Option<&str>, agent_dir: Option<&str>) {
+pub(crate) fn apply_model_proxy(command: &mut std::process::Command, proxy: Option<&str>, agent_dir: Option<&str>) {
     command.env_remove("PI_DESKTOP_MODEL_PROXY_CONFIGURED");
     let Some(proxy) = proxy else { return };
     // Pi's OpenAI SDK delegates HTTP to Bun's fetch. Set proxy variables only
@@ -183,6 +183,7 @@ impl NativePiManager {
         let _ = self.reap_stale_temporary_runtimes(TEMP_RUNTIME_GRACE);
         let launch = spec.command_description();
         let mut command = new_command(&launch.program);
+        let model_reload = format!("studio-models/{}", uuid::Uuid::new_v4().simple());
         crate::desktop_profile::configure_pi_child(&mut command);
         // Model channels reference <PROVIDER>_API_KEY. Strip ambient keys from
         // the desktop shell, then restore only this scene's broker credentials
@@ -199,6 +200,7 @@ impl NativePiManager {
         command
             .args(&launch.args)
             .envs(&launch.environment)
+            .env("PI_DESKTOP_MODEL_RELOAD", &model_reload)
             .current_dir(&spec.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -239,7 +241,7 @@ impl NativePiManager {
                     spawned_at: Instant::now(),
                 },
             );
-        self.start_event_pump(target, bridge);
+        self.start_event_pump(target, bridge, Some(model_reload));
         Ok(())
     }
 
@@ -270,7 +272,7 @@ impl NativePiManager {
                     spawned_at: Instant::now(),
                 },
             );
-        self.start_event_pump(target, bridge);
+        self.start_event_pump(target, bridge, None);
         Ok(process)
     }
 
@@ -453,7 +455,12 @@ impl NativePiManager {
         }
     }
 
-    fn start_event_pump(&self, target: RuntimeTarget, bridge: PiRpcBridge) {
+    fn start_event_pump(
+        &self,
+        target: RuntimeTarget,
+        bridge: PiRpcBridge,
+        model_reload: Option<String>,
+    ) {
         let inner = Arc::clone(&self.inner);
         // Started from the synchronous startup path (Tauri `setup` hook), which
         // has no entered Tokio runtime — use Tauri's global runtime handle so
@@ -477,6 +484,17 @@ impl NativePiManager {
                         serde_json::json!({ "type": "protocol_error", "message": message })
                     }
                 };
+                // A private stdin/stdout exchange with the bundled extension.
+                // Never put vault values into prompts, history, pending UI or WebSocket events.
+                if let Some(id) = crate::desktop_models::reload_id(&event, model_reload.as_deref())
+                {
+                    let response =
+                        crate::desktop_models::reload_reply(id, target.scene_id.clone()).await;
+                    if bridge.send_frame(response).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
                 let sequenced = {
                     let Ok(mut coordinator) = inner.coordinator.lock() else {
                         return;

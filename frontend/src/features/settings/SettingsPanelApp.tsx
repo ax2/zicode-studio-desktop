@@ -119,7 +119,6 @@ export function SettingsContent({
   const activeTab = store((state) => state.activeTab);
   const open = store((state) => state.open);
   const embedded = store((state) => state.embedded);
-  const toolsOnly = controller.widgetsStore((state) => state.toolsOnly);
 
   useEffect(() => {
     // Every mount creates a fresh React-owned DOM subtree. The vanilla
@@ -167,7 +166,7 @@ export function SettingsContent({
         className={`settings-tab${activeTab === "configuration" ? " active" : ""}`}
         data-settings-panel="configuration"
       >
-        <ConfigTab store={controller.configStore} toolsOnly={toolsOnly} />
+        <ConfigTab store={controller.configStore} />
       </div>
       <div
         className={`settings-tab${activeTab === "remote-access" ? " active" : ""}`}

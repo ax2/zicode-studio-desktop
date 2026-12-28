@@ -6,24 +6,14 @@ import type {
   ConfigModel,
   ConfigProvider,
   ConfigStore,
+  ModelChoice,
   ProviderChannel,
 } from "./configStore";
 import { ModelProxySettings } from "./ModelProxySettings";
 
-export function ConfigTab({ store, toolsOnly = false }: { store: ConfigStore; toolsOnly?: boolean }) {
+export function ConfigTab({ store }: { store: ConfigStore }) {
   const configEditor = store((state) => state.configEditor);
   const modelsEditor = store((state) => state.modelsEditor);
-  if (toolsOnly) {
-    return (
-      <div className="settings-body">
-        <section className="settings-section">
-          <h2 className="settings-section-title">{t("Model channels")}</h2>
-          <p role="status">{t("Open or create an AI session in Chat to manage models and API keys.")}</p>
-        </section>
-        <ModelProxySettings />
-      </div>
-    );
-  }
   return (
     <div className="settings-body">
       <div className="settings-section">
@@ -39,30 +29,27 @@ export function ConfigTab({ store, toolsOnly = false }: { store: ConfigStore; to
           </button>
         </div>
         <p className="settings-help">
-          {t(
-            "Configure an OpenAI-, Anthropic-, or Google-compatible endpoint.",
-          )}{" "}
-          {t("Credentials are stored separately from {file}.").replace(
-            "{file}",
-            "models.json",
-          )}
+          {t("Choose a provider, enter its API key, then select a model. Keys stay in your system credential vault.")}
         </p>
         <ModelChannelPresets store={store} />
         <ChannelEditorForm store={store} />
+        <SharedModels store={store} />
         <div className="provider-channel-list" id="provider-channel-list">
           <ProviderChannelsPanel store={store} />
         </div>
       </div>
-      <div className="settings-section">
-        <div className="settings-section-title">{t("Authentication")}</div>
+      <details className="settings-section model-disclosure">
+        <summary>{t("Provider keys and model visibility")}</summary>
         <p className="settings-help">
           {t("Keys are stored in the operating system credential vault, separately from model configuration.")}
         </p>
         <div className="settings-api-keys" id="settings-api-keys">
           <ApiKeysPanel store={store} />
         </div>
-      </div>
-      <ModelProxySettings />
+      </details>
+      <details className="settings-section model-disclosure">
+        <summary>{t("Proxy and advanced configuration")}</summary>
+        <ModelProxySettings />
       <div className="settings-section">
         <div className="settings-section-title">{t("Agent")}</div>
         <div className="settings-config-meta">
@@ -100,7 +87,67 @@ export function ConfigTab({ store, toolsOnly = false }: { store: ConfigStore; to
         </div>
         <InlineEditor store={store} kind="models" />
       </div>
+      </details>
     </div>
+  );
+}
+
+const appLabels = {
+  browser: "Browser", mail: "Mail", notes: "Notes", blog: "Blog", "visual-assets": "Visual assets", tools: "Tools",
+};
+
+function SharedModels({ store }: { store: ConfigStore }) {
+  const routes = store(state => state.routes);
+  const error = store(state => state.routeError);
+  const saving = store(state => state.routeSaving);
+  const providers = store(state => state.providers);
+  const scene = store(state => state.sceneName);
+  if (error) return (
+    <div className="settings-config-actions" role="alert">
+      {error}
+      <button type="button" className="ui-button" onClick={() => void store.getState().loadRoutes()}>{t("Retry")}</button>
+    </div>
+  );
+  if (!routes || !routes.models.length) return null;
+  const key = (model: ModelChoice) => JSON.stringify([model.provider, model.modelId]);
+  const names = new Map(providers.map(provider => [provider.provider, provider.displayName || provider.provider]));
+  const options = routes.models.map(model => ({
+    value: key(model),
+    label: `${names.get(model.provider) ?? model.provider} · ${model.name || model.modelId}`,
+  }));
+  function picker(module: string, label: string, choice?: ModelChoice | null) {
+    const inherit = module !== "studio";
+    const value = choice ? key(choice) : "";
+    const choices = [...options];
+    if (inherit || !value) choices.unshift({ value: "", label: inherit ? t("Use Studio default") : t("Choose a default model") });
+    if (choice && !options.some(item => item.value === value)) {
+      choices.unshift({ value, label: t("Unavailable") + " · " + choice.modelId });
+    }
+    return (
+      <div className="studio-model-choice" key={module}>
+        <span className="settings-label">{label}</span>
+        <Select
+          id={`studio-model-${module}`} label={label} value={value} options={choices}
+          onChange={next => {
+            if (next === value || saving) return;
+            const model = routes?.models.find(candidate => key(candidate) === next);
+            if (model || (!next && inherit)) {
+              void store.getState().selectModel(module, model ? { provider: model.provider, modelId: model.modelId } : null);
+            }
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <fieldset className="studio-models" disabled={saving} aria-busy={saving}>
+      <legend>{t("Shared models for {scene}").replace("{scene}", () => t(scene))}</legend>
+      {picker("studio", t("Studio default"), routes.effective)}
+      <details className="model-disclosure">
+        <summary>{t("Choose different models for individual apps")}</summary>
+        {Object.entries(appLabels).map(([id, label]) => picker(id, t(label), routes.bindings[id]?.selection))}
+      </details>
+    </fieldset>
   );
 }
 
@@ -427,10 +474,15 @@ function ProviderChannelsPanel({ store }: { store: ConfigStore }) {
     return <div>{t("Loading channels…")}</div>;
   }
   if (status === "error" && error) {
-    return <div className="settings-api-keys-empty">{error}</div>;
+    return (
+      <div className="settings-api-keys-empty" role="alert">
+        {error}
+        <button type="button" className="ui-button" onClick={() => void store.getState().loadAll()}>{t("Retry")}</button>
+      </div>
+    );
   }
   if (channels.length === 0) {
-    return <div className="settings-api-keys-empty">{t("No custom model channels.")}</div>;
+    return error ? <p role="alert">{error}</p> : null;
   }
   return (
     <>
@@ -783,6 +835,7 @@ function InlineEditor({
   kind: "config" | "models";
 }) {
   const editor = store((state) => (kind === "config" ? state.configEditor : state.modelsEditor));
+  const savingDefault = store((state) => kind === "config" && state.routeSaving);
   const textareaId = kind === "config" ? "inline-config-textarea" : "inline-models-textarea";
   const errorId = kind === "config" ? "inline-config-error" : "inline-models-error";
   const saveId = kind === "config" ? "inline-config-save" : "inline-models-save";
@@ -795,6 +848,7 @@ function InlineEditor({
       <textarea
         className="ui-textarea config-editor-textarea settings-config-textarea"
         id={textareaId}
+        readOnly={editor.loading || editor.saving || savingDefault}
         spellCheck={false}
         autoComplete="off"
         autoCorrect="off"

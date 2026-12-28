@@ -135,6 +135,10 @@ jobs:
         if: inputs.rust_profile == 'standard' && inputs.attest_candidate
         run: bun run test
 
+      - name: Verify shared models and live Chat with the bundled runtimes
+        if: inputs.rust_profile == 'standard' && inputs.attest_candidate
+        run: node scripts/verify-studio-models.mjs
+
       - name: Build one Windows installer
         id: package
         shell: pwsh

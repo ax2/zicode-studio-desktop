@@ -38,6 +38,25 @@ function registry() {
 
 const originalMatchMedia = globalThis.matchMedia;
 
+it("only prepares Chat on activation and keeps the tool view if the runtime cannot start", async () => {
+  history.replaceState(null, "", "/app/workspaces/w/sessions/tools-a?app=core.tools");
+  const prepareChat = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const shell = setupPluginShell({
+    registry: registry(), getTarget: () => ({ workspaceId: "w", sessionId: "tools-a" }), prepareChat,
+  });
+  try {
+    await vi.waitFor(() => expect(shell.getActivePluginId()).toBe("core.tools"));
+    expect(prepareChat).not.toHaveBeenCalled();
+    await shell.activate("core.chat");
+    expect(shell.getActivePluginId()).toBe("core.tools");
+    await shell.activate("core.chat");
+    expect(shell.getActivePluginId()).toBe("core.chat");
+    expect(prepareChat).toHaveBeenCalledTimes(2);
+  } finally {
+    shell.destroy();
+  }
+});
+
 it("translates a mounted Notes editor without replacing its text selection", async () => {
   const target = { sceneId: "programming", workspaceId: "notes-locale" };
   const note = { id: "saved-note", notebookId: "fixture-book", title: "Existing note",

@@ -79,6 +79,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../scripts/bun-runtime-version.json");
     println!("cargo:rerun-if-changed=../extensions/picot-bridge.ts");
     println!("cargo:rerun-if-changed=../extensions/dist/picot-bridge.mjs");
+    println!("cargo:rerun-if-changed=../extensions/dist/studio-model-service.mjs");
     println!("cargo:rerun-if-env-changed=PI_STUDIO_SKIP_BIN_CHECK");
 
     let profile = std::env::var("PROFILE").unwrap_or_default();
@@ -98,6 +99,12 @@ fn main() {
 
     let bin_path = manifest_dir.join("resources").join("pi").join(bin_name);
     let extension_bundle_path = extension_dist_dir.join("picot-bridge.mjs");
+    assert!(
+        extension_dist_dir
+            .join("studio-model-service.mjs")
+            .is_file(),
+        "Missing shared model service. Run `bun run build:extensions` before packaging."
+    );
     let bun_name = if cfg!(target_os = "windows") {
         "bun.exe"
     } else {
