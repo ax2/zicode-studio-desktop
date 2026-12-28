@@ -3,10 +3,12 @@
 ## Ownership, planning and handoff (2026-12-27)
 
 Start with [the host plan](docs/PLAN.md) and [cross-machine handoff](docs/HANDOFF.md).
-This session owns the desktop platform, SDK, settings, native contracts, packaging
-and integration. Each app session owns its own plan, implementation, verification
-and stable releases. Keep changes in the owning repository. Do not queue desktop
-work behind an app's sprint, open issues, draft PRs or a legacy release theme.
+Follow the [shared application UI contract](docs/studio-ui-contract.md) for standalone
+products, previews and embedded views. Each app repository owns its business UI,
+app-specific settings, styles, interactions, tests and stable releases. This session
+owns the platform, SDK, common settings shell, native contracts, packaging and
+integration. Verify both entrypoints with the same fixtures, including switching
+apps and recovery. Keep desktop work independent of app sprints and draft PRs.
 
 Create standalone issues without parent or sub-issue links. Assign a numbered
 milestone in the owning repository and a primary module in Project #4. Use
@@ -175,9 +177,10 @@ This repo uses the single-context domain docs layout: root `CONTEXT.md` plus ADR
   Keep them excluded from repository formatting and automatic fixes. Validate file counts,
   sizes and SHA-256 against their receipt before runtime acceptance; never update expected
   digests merely to make a failed check pass. Preserve drift evidence before any verified repair.
-- ZiDevTools owns tool implementations and its standalone UI; Studio owns the generic Host,
-  permissions, install lifecycle and integration acceptance. New Host APIs require an explicit
-  versioned extension and conformance evidence before providers advertise support.
+- [ZiCode Tools](https://github.com/ax2/zicode-tools) owns the Studio tool center,
+  quick tools and shared standalone and embedded views. ZiDevTools supplies separately
+  verified tool packages. Studio owns the generic host, permissions, installation
+  and integration acceptance. Version new host APIs and verify provider support.
 
 ## Package manager commands
 
