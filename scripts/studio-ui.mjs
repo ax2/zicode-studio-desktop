@@ -17,6 +17,12 @@ const scopes = {
   "visual-assets": /^(?:visual-assets-|visual-contact-|asset-copy-)/,
 };
 
+// Gallery components with existing class names outside the visual-assets-* namespace.
+const galleryClasses = new Set([
+  "visual-import-results", "visual-asset-tag-editor",
+  "visual-thumbnail-open", "visual-thumbnail-viewer", "visual-thumbnail-canvas",
+]);
+
 // Existing shell slots and adjacent status elements. Keep exceptions exact.
 // New slots need desktop integration tests before an app release can target them.
 const slots = {
@@ -39,7 +45,8 @@ function scoped(name, selector) {
   for (const part of selector.children) {
     if (part.type === "TypeSelector" && /^(html|body)$/i.test(part.name)) documentRoot = true;
     if (part.type === "PseudoClassSelector" && part.name.toLowerCase() === "root") documentRoot = true;
-    if (part.type === "ClassSelector" && scopes[name].test(part.name)) own = true;
+    if (part.type === "ClassSelector" &&
+        (scopes[name].test(part.name) || (name === "visual-assets" && galleryClasses.has(part.name)))) own = true;
     if (part.type === "Combinator") {
       if (own && !documentRoot && (part.name === " " || part.name === ">")) return true;
       own = false;
