@@ -28,7 +28,10 @@ export function developmentConfig(version) {
     identifier: "com.zicode.studio.desktop.development",
     mainBinaryName: "zicode-studio-dev",
     version,
-    bundle: { createUpdaterArtifacts: false },
+    bundle: {
+      createUpdaterArtifacts: false,
+      windows: { nsis: { languages: ["English", "SimpChinese"] } },
+    },
     plugins: { updater: { endpoints: [] } },
   };
 }

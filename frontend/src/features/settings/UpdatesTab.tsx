@@ -4,6 +4,7 @@ import { SettingsToggle } from "./SettingsToggle";
 import type { SettingsStore } from "./store";
 import type { SettingsWidgetsStore } from "./settingsWidgetsStore";
 import { desktopUpdateDownloadDirectory, useAppUpdaterStore, windowsChannel } from "./updaterStore";
+import { DevelopmentData } from "./DevelopmentData";
 import { ReleaseNotes } from "./ReleaseNotes";
 
 export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: SettingsWidgetsStore }) {
@@ -12,6 +13,7 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
   const updater = useAppUpdaterStore();
   const channel = windowsChannel();
   const development = channel === "development";
+  const active = store(state => state.activeTab === "updates");
   const releases = "https://github.com/ax2/zicode-studio-desktop/releases";
   const releaseUrl = development ? releases + "?q=dev-" : releases + "/latest";
   const [downloadDirectory, setDownloadDirectory] = useState<string | null>(null);
@@ -37,11 +39,12 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
           <span className="settings-label settings-label-stack">
             <span className="settings-label-main">{t("Update channel")}</span>
             <span className="settings-label-sub">{development
-              ? t("Uses the desktop stable branch and the main branches of the SDK and six apps. Data is separate.")
+              ? t("Uses the desktop stable branch and the main branches of the SDK and six apps.")
               : t("Only published stable updates are installed. Studio Dev is a separate download.")}</span>
           </span>
           <span className="settings-static-value">{development ? t("Development") : t("Stable release")}</span>
         </div>}
+        {development && active && <DevelopmentData />}
         <div className="settings-row" id="setting-pi-version">
           <span className="settings-label">{t("Pi version")}</span>
           <span className="settings-static-value" id="setting-pi-version-value">

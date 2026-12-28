@@ -59,6 +59,7 @@ test("development identity covers install, browser view, Rust feature and update
   assert.equal(config.productName, "ZiCode Studio Dev");
   assert.equal(config.version, doc.version);
   assert.equal(config.bundle.createUpdaterArtifacts, false);
+  assert.deepEqual(config.bundle.windows.nsis.languages, ["English", "SimpChinese"]);
   assert.deepEqual(config.plugins.updater.endpoints, []);
   const html = developmentPage(read("public/index.html"));
   assert(html.includes('name="studio-release-channel" content="development"'));
@@ -68,7 +69,33 @@ test("development identity covers install, browser view, Rust feature and update
   const hooks = read("src-tauri/windows/hooks.nsh");
   assert(hooks.includes(config.mainBinaryName + ".exe") && hooks.includes("zicode-studio-desktop.exe"));
   const body = notes(doc, "b".repeat(64));
+  assert.match(body, /默认.*独立资料/);
+  assert.match(body, /下次启动使用的资料/);
   for (const entry of [doc.desktop, ...doc.sources]) assert(body.includes(entry.repository + "/commit/" + entry.revision));
+});
+
+test("Dev checks the destination before copying and the installation before saving a choice", () => {
+  const hooks = read("src-tauri/windows/hooks.nsh");
+  const source = read("src-tauri/windows/installer-safe.nsi") + "\n" + hooks;
+  const early = source.slice(source.indexOf("Section EarlyChecks"), source.indexOf("Section Install"));
+  const install = source.slice(source.indexOf("Section Install"), source.indexOf("Function .onInstSuccess"));
+  assert.match(early, /ZiCodeRequireStopped[\s\S]*!insertmacro ZiCodeDevPreflight/);
+  assert.match(hooks, /!macro ZiCodeDevPreflight[\s\S]*Call DevCheckFolder[\s\S]*SetErrorLevel 44/);
+  assert.match(source, /!if "\${MAINBINARYNAME}" == "zicode-studio-dev"[\s\S]*AllowSkipFiles off/);
+  assert.match(install, /WriteUninstaller[\s\S]*!insertmacro ZiCodeDevVerifyInstall/);
+  assert.match(hooks, /!macro ZiCodeDevVerifyInstall[\s\S]*ReadRegStr .*"InstallLocation"[\s\S]*ReadRegStr .*"UninstallString"[\s\S]*Call DevSaveChoice/);
+  const page = source.slice(source.indexOf("Function DevSourcePage"), source.indexOf("Function DevSourceLeave"));
+  assert.match(page, /Silent[\s\S]*PassiveMode[\s\S]*UpdateMode[\s\S]*Abort/);
+  assert.match(page, /StrCpy \$DevOriginal "separate"/);
+  assert.match(source, /FileWrite \$1 "\$DevNext"[\s\S]*MoveFileExW/);
+  assert(!source.includes("desktop-profile.json"));
+  const native = read("src-tauri/src/desktop_profile/development.rs");
+  for (const mode of ["daily", "separate"]) {
+    assert(source.includes('StrCpy $DevNext "' + mode + '"'));
+    assert(native.includes('Ok(b"' + mode + '")'));
+  }
+  assert(source.includes('!define DEV_SOURCE "${DEV_FOLDER}\\data-source"'));
+  assert(native.includes('const SOURCE: &str = "data-source";'));
 });
 
 test("a partial, altered or stable release cannot pass development publication checks", () => {

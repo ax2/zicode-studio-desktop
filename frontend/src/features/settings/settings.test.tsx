@@ -370,6 +370,24 @@ describe("settings React panel", () => {
     }
   });
 
+  it("loads Dev data choices only when opening Windows development update settings", async () => {
+    const marker = document.createElement("meta");
+    marker.name = "studio-release-channel";
+    marker.content = "development";
+    document.head.append(marker);
+    const invoke = vi.fn(async op => op === "desktop_development_data" ? { current: "separate", next: "separate" } : null);
+    vi.stubGlobal("__TAURI__", { core: { invoke } });
+    try {
+      const { store } = renderApp();
+      expect(invoke.mock.calls.some(([op]) => op === "desktop_development_data")).toBe(false);
+      act(() => store.getState().openSettings("updates"));
+      await waitFor(() => expect(document.querySelector("#studio-dev-source")).toBeTruthy());
+    } finally {
+      marker.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps all vanilla sub-panel mount points and widget ids in the DOM", () => {
     renderApp();
     const expectedIds = [
