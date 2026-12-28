@@ -1,4 +1,5 @@
-//! Windows x64 full-installer channel. The renderer never supplies a URL or a local path.
+//! Windows x64 full installers. The channel is fixed at compile time.
+//! The renderer never supplies a URL or a local path.
 use futures_util::StreamExt;
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
@@ -129,7 +130,15 @@ fn select(release: &Release, current: &semver::Version) -> Result<Option<Candida
     if version <= *current {
         return Ok(None);
     }
-    let name = format!("ZiCode.Studio.Desktop_{version}_x64-setup.exe");
+    verified_installer(release, &version, "ZiCode.Studio.Desktop").map(Some)
+}
+
+fn verified_installer(
+    release: &Release,
+    version: &semver::Version,
+    product: &str,
+) -> Result<Candidate, String> {
+    let name = format!("{product}_{version}_x64-setup.exe");
     let mut matching = release.assets.iter().filter(|a| a.name == name);
     let asset = matching
         .next()
@@ -150,12 +159,47 @@ fn select(release: &Release, current: &semver::Version) -> Result<Option<Candida
     {
         return Err("Invalid official Windows installer metadata".into());
     }
-    Ok(Some(Candidate {
+    Ok(Candidate {
         version: version.to_string(),
         url,
         size: asset.size,
         sha: digest.to_ascii_lowercase(),
-    }))
+    })
+}
+
+// dev-X.Y.Z.N is separate from stable vX.Y.Z tags and the legacy beta feed.
+// Only exact, published development builds can update this installation.
+fn development_version(release: &Release) -> Option<semver::Version> {
+    if release.draft || !release.prerelease || release.published_at.is_none() {
+        return None;
+    }
+    let (base, serial) = release.tag_name.strip_prefix("dev-")?.rsplit_once('.')?;
+    let serial = serial.parse::<u16>().ok().filter(|n| *n > 0)?;
+    let mut version = semver::Version::parse(base).ok()?;
+    if !version.pre.is_empty()
+        || !version.build.is_empty()
+        || release.tag_name != format!("dev-{version}.{serial}")
+    {
+        return None;
+    }
+    version.pre = semver::Prerelease::new(&format!("dev.{serial}")).ok()?;
+    Some(version)
+}
+
+fn development_installable(
+    releases: Vec<Release>,
+    current: &semver::Version,
+) -> Result<Option<(Release, Candidate)>, String> {
+    let newest = releases
+        .into_iter()
+        .filter_map(|release| Some((development_version(&release)?, release)))
+        .filter(|(version, _)| version > current)
+        .max_by(|a, b| a.0.cmp(&b.0));
+    let Some((version, release)) = newest else {
+        return Ok(None);
+    };
+    let candidate = verified_installer(&release, &version, "ZiCode.Studio.Dev")?;
+    Ok(Some((release, candidate)))
 }
 fn installable(
     releases: Vec<Release>,
@@ -237,6 +281,9 @@ async fn latest(current: &semver::Version) -> Result<Option<(Release, Candidate)
             serde_json::from_slice(&bytes).map_err(|_| "Invalid official release metadata")?;
         releases.extend(batch);
         if !more {
+            if cfg!(feature = "studio-development") {
+                return development_installable(releases, current);
+            }
             return installable(releases, current);
         }
     }
@@ -618,6 +665,48 @@ mod tests {
                 digest: Some(format!("sha256:{}", "bc".repeat(32))),
             }],
         }
+    }
+    #[test]
+    fn development_and_stable_installers_never_cross_channels() {
+        fn preview(n: u16) -> Release {
+            let mut r = release();
+            r.tag_name = format!("dev-0.8.27.{n}");
+            r.prerelease = true;
+            r.published_at = Some("2026-12-28T00:00:00Z".into());
+            let asset = &mut r.assets[0];
+            asset.name = format!("ZiCode.Studio.Dev_0.8.27-dev.{n}_x64-setup.exe");
+            asset.browser_download_url = format!("{DOWNLOAD}/{}/{}", r.tag_name, asset.name);
+            r
+        }
+        let base = semver::Version::parse("0.8.27-dev.1").unwrap();
+        let next = development_installable(vec![preview(11), release(), preview(2)], &base)
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.1.version, "0.8.27-dev.11");
+        assert!(development_installable(vec![release(), preview(1)], &base)
+            .unwrap()
+            .is_none());
+        let stable = installable(vec![preview(11), release()], &semver::Version::new(0, 6, 1))
+            .unwrap()
+            .unwrap();
+        assert_eq!(stable.1.version, "0.6.2");
+        let mut invalid = preview(2);
+        invalid.assets[0].digest = None;
+        assert!(development_installable(vec![invalid], &base).is_err());
+        let mut wrong = preview(2);
+        wrong.assets = release().assets;
+        assert!(development_installable(vec![wrong], &base).is_err());
+        for tag in ["dev-0.8.27.0", "dev-0.8.27.01", "v0.8.27-dev.2", "beta"] {
+            let mut r = preview(2);
+            r.tag_name = tag.into();
+            assert!(development_version(&r).is_none());
+        }
+        let mut unpublished = preview(2);
+        unpublished.draft = true;
+        assert!(development_version(&unpublished).is_none());
+        let mut ordinary = preview(2);
+        ordinary.prerelease = false;
+        assert!(development_version(&ordinary).is_none());
     }
     #[test]
     fn newer_official_asset_is_version_architecture_size_and_digest_bound() {

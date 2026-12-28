@@ -1,0 +1,140 @@
+name: Windows development release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-development-windows
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Freeze upstreams and verify Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      PI_TARGET_PLATFORM: windows-x64
+    outputs:
+      manifest: ${{ steps.freeze.outputs.manifest_sha }}
+      installer: ${{ steps.install.outputs.installer_sha }}
+    steps:
+      - name: Require the stable desktop branch
+        run: |
+          if ($env:GITHUB_REPOSITORY -cne 'ax2/zicode-studio-desktop' -or $env:GITHUB_REF -cne 'refs/heads/stable') {
+            throw 'Select the stable branch to build Studio Dev'
+          }
+          git config --global core.longpaths true
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Use the hosted Windows toolchain
+        run: |
+          git sparse-checkout set --no-cone '/*' '!/.cargo/config.toml'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CARGO_TARGET_DIR=$env:GITHUB_WORKSPACE/target" >> $env:GITHUB_ENV
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun scripts/check-release-target.mjs
+      - uses: actions/cache/restore@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-1.3.14-packages-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-1.3.14-packages-
+      - name: Install locked tooling without restoring stable app releases
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Freeze SDK and all six apps from main
+        id: freeze
+        run: |
+          $manifest = "$env:RUNNER_TEMP/studio-development.json"
+          node scripts/studio-development.mjs freeze $manifest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sha = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
+          "manifest_sha=$sha" >> $env:GITHUB_OUTPUT
+      - name: Verify package identities and UI isolation
+        run: |
+          bun run apps:verify && node --test scripts/studio-ui.test.mjs scripts/studio-browser.test.mjs scripts/studio-visual-assets.test.mjs scripts/studio-notes.test.mjs scripts/studio-mail.test.mjs scripts/studio-blog.test.mjs scripts/studio-tools.test.mjs scripts/studio-sources.test.mjs scripts/studio-upgrade.test.mjs scripts/studio-development.test.mjs
+          exit $LASTEXITCODE
+      - name: Build UI and check the combined sources
+        run: |
+          bun run build:frontend && bun run check && bun run typecheck && bun run typecheck:extensions-source
+          exit $LASTEXITCODE
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            .cache/pi-binaries
+            .cache/portable-git
+            .cache/webview2
+            .cache/bun-runtime
+          key: windows-x64-runtimes-${{ hashFiles('scripts/pi-version.json', 'scripts/portable-git-version.json', 'scripts/webview2-version.json', 'scripts/bun-runtime-version.json') }}
+      - name: Prepare bundled runtimes
+        run: |
+          bun run fetch:pi && bun run fetch:portable-git && bun run fetch:webview2 && bun run fetch:bun-runtime && bun run build:extensions && bun run smoke:pi-rpc
+          exit $LASTEXITCODE
+      - name: Test integrated frontend and packaging guards
+        run: bun run test
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> ../target"
+          shared-key: developer-platform-windows-2022-platform
+          save-if: false
+      - name: Package an independent Studio Dev installation
+        env:
+          CARGO_HTTP_MULTIPLEXING: "false"
+          CARGO_NET_RETRY: "5"
+        run: |
+          $manifest = "$env:RUNNER_TEMP/studio-development.json"
+          $config = "$env:RUNNER_TEMP/tauri.development.conf.json"
+          node scripts/studio-development.mjs configure $manifest $config &&
+            bun run tauri build --bundles nsis --features studio-development --config $config &&
+            node scripts/studio-development.mjs verify $manifest $config
+          exit $LASTEXITCODE
+      - name: Verify install, startup, profile, shared models and uninstall
+        id: install
+        env:
+          STUDIO_RUNNER: ${{ runner.environment }}
+        run: ./scripts/test-development-installer.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: studio-dev-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/studio-dev-assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Publish verified development assets
+    needs: build
+    if: github.repository == 'ax2/zicode-studio-desktop' && github.ref == 'refs/heads/stable'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: studio-dev-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified
+      - name: Check both digests and publish a prerelease without moving Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_SHA256: ${{ needs.build.outputs.manifest }}
+          INSTALLER_SHA256: ${{ needs.build.outputs.installer }}
+        run: node scripts/publish-development.mjs "$env:RUNNER_TEMP/verified"

@@ -52,9 +52,10 @@ try {
     if ([IO.Path]::GetDirectoryName($installer) -ine [IO.Path]::GetFullPath($handoff.updatesDir) -or
         [IO.Path]::GetFileName($installer) -notmatch '^candidate-[0-9a-f-]{36}\.exe$' -or
         $handoff.expectedSha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid update candidate' }
-    $registered = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZiCode Studio Desktop' -ErrorAction SilentlyContinue
+    $product = if ($handoff.development -eq $true) { 'ZiCode Studio Dev' } else { 'ZiCode Studio Desktop' }
+    $registered = Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product" -ErrorAction SilentlyContinue
     if (!$registered.InstallLocation -or [IO.Path]::GetFullPath($registered.InstallLocation.Trim('"')).TrimEnd('\') -ine $target.TrimEnd('\')) {
-        throw 'Start the installed copy of ZiCode Studio Desktop to update it'
+        throw "Start the installed copy of $product to update it"
     }
     $parent = [Diagnostics.Process]::GetProcessById($handoff.pid)
     if ($parent.MainModule.FileName -ine $executable) { throw 'Studio process identity changed' }

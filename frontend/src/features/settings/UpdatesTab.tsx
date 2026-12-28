@@ -3,13 +3,17 @@ import { t } from "../../shared/i18n";
 import { SettingsToggle } from "./SettingsToggle";
 import type { SettingsStore } from "./store";
 import type { SettingsWidgetsStore } from "./settingsWidgetsStore";
-import { desktopUpdateDownloadDirectory, useAppUpdaterStore } from "./updaterStore";
+import { desktopUpdateDownloadDirectory, useAppUpdaterStore, windowsChannel } from "./updaterStore";
 import { ReleaseNotes } from "./ReleaseNotes";
 
 export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: SettingsWidgetsStore }) {
   const piVersion = store(state => state.piVersion), appVersion = store(state => state.appVersion);
   const toggles = widgets(state => state.toggles);
   const updater = useAppUpdaterStore();
+  const channel = windowsChannel();
+  const development = channel === "development";
+  const releases = "https://github.com/ax2/zicode-studio-desktop/releases";
+  const releaseUrl = development ? releases + "?q=dev-" : releases + "/latest";
   const [downloadDirectory, setDownloadDirectory] = useState<string | null>(null);
   const [directoryError, setDirectoryError] = useState(false);
   useEffect(() => {
@@ -29,6 +33,15 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
   return <>
       <div className="settings-section" id="setting-updater-section">
         <div className="settings-section-title">{t("Software updates")}</div>
+        {channel && <div className="settings-row" id="studio-release-channel">
+          <span className="settings-label settings-label-stack">
+            <span className="settings-label-main">{t("Update channel")}</span>
+            <span className="settings-label-sub">{development
+              ? t("Uses the desktop stable branch and the main branches of the SDK and six apps. Data is separate.")
+              : t("Only published stable updates are installed. Studio Dev is a separate download.")}</span>
+          </span>
+          <span className="settings-static-value">{development ? t("Development") : t("Stable release")}</span>
+        </div>}
         <div className="settings-row" id="setting-pi-version">
           <span className="settings-label">{t("Pi version")}</span>
           <span className="settings-static-value" id="setting-pi-version-value">
@@ -64,9 +77,8 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
                 if (!updater.enabled) {
                   // Signed auto-updates are disabled; open the manual
                   // installer list advertised by this button.
-                  const url = "https://github.com/ax2/zicode-studio-desktop/releases/latest";
                   const anchor = document.createElement("a");
-                  anchor.href = url;
+                  anchor.href = releaseUrl;
                   anchor.target = "_blank";
                   anchor.rel = "noopener noreferrer";
                   document.body.append(anchor);
@@ -111,11 +123,12 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
           }}>
             <option value="manual">{t("Check manually")}</option>
             <option value="notify">{t("Notify me about new versions")}</option>
-            <option value="download">{t("Automatically install stable updates when I quit Studio")}</option>
+            <option value="download">{development ? t("Automatically install development updates when I quit Studio")
+              : t("Automatically install stable updates when I quit Studio")}</option>
           </select>
         </div>}
         {updater.modeError && <p role="status">{updater.modeError}</p>}
-        <div className={`settings-row${updater.enabled ? "" : " hidden"}`}>
+        {!channel && <div className={`settings-row${updater.enabled ? "" : " hidden"}`}>
           <span className="settings-label settings-label-stack">
             <span className="settings-label-main">{t("Beta updates")}</span>
             <span className="settings-label-sub">{t("Receive prerelease desktop builds")}</span>
@@ -127,12 +140,13 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
             ariaLabel={t("Receive prerelease desktop builds")}
             onChange={() => widgets.getState().toggle("beta-updates")}
           />
-        </div>
+        </div>}
       </div>
     {updater.lastInstallResult && <p role="status">{updater.lastInstallResult}</p>}
     {updater.update?.body && <details className="ui-card"><summary>{t("Release notes")}</summary><ReleaseNotes body={updater.update.body} /></details>}
     {!updater.enabled && <p className="ui-muted">{t("Check the latest version, release notes and Windows installer on GitHub.")}</p>}
-    {updater.enabled && <a href="https://github.com/ax2/zicode-studio-desktop/releases/latest" target="_blank" rel="noopener noreferrer">{t("View releases on GitHub")}</a>}
+    {updater.enabled && <a href={releaseUrl} target="_blank" rel="noopener noreferrer">{t("View releases on GitHub")}</a>}
+    {channel === "stable" && <p><a href={releases + "?q=dev-"} target="_blank" rel="noopener noreferrer">{t("Download Studio Dev separately")}</a></p>}
     {updater.update?.fullInstaller
       ? updater.installerReady && <p className="ui-muted">{t("Save your work, then choose Install and exit. Closing the window keeps Studio running in the tray.")}</p>
       : (updater.canInstall || updater.installing) && <p className="ui-muted">{t("Installing an update will restart Studio. Save your work first.")}</p>}

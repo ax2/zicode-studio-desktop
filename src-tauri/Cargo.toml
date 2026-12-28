@@ -6,6 +6,9 @@ authors = ["Alex Xiang and contributors"]
 edition = "2021"
 default-run = "zicode-studio-desktop"
 
+[features]
+studio-development = []
+
 [[bin]]
 name = "zicode-studio-desktop"
 path = "src/main.rs"

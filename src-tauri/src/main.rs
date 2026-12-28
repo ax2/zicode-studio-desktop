@@ -712,6 +712,16 @@ fn main() {
         std::process::exit(plugin_worker::run_stdio());
     }
     workspace_mode::initialize_desktop();
+    // These early CLI paths run before profile selection. A development
+    // installation must not attach to the personal background worker.
+    if cfg!(feature = "studio-development")
+        && matches!(
+            std::env::args().nth(1).as_deref(),
+            Some("--zicode-automation-worker" | "--zicode-automation-worker-stop")
+        )
+    {
+        std::process::exit(2);
+    }
     if std::env::args().nth(1).as_deref() == Some("--zicode-automation-worker") {
         let arguments: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
         if let Err(error) = automation_worker::run(&arguments) {

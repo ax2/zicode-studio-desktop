@@ -88,7 +88,16 @@ function formatProgress(downloadedBytes: number, totalBytes: number): string {
   return t("Downloading {percent}%…").replace("{percent}", String(percent));
 }
 
+export function windowsChannel(): "development" | "stable" | null {
+  const channel = document.querySelector<HTMLMetaElement>('meta[name="studio-release-channel"]')?.content;
+  if (channel === "development") return channel;
+  return channel === "stable" && navigator.platform.startsWith("Win") ? "stable" : null;
+}
+
 export function betaUpdatesEnabled(): boolean {
+  // Installed Windows channels are separate applications, including on an
+  // upgrade from a profile which still has the old beta preference set.
+  if (windowsChannel()) return false;
   try {
     return localStorage.getItem(BETA_SETTINGS_KEY) === "true";
   } catch {
@@ -133,7 +142,7 @@ export const useAppUpdaterStore = create<AppUpdaterState>()((set, get) => ({
     if (!state.enabled || state.modeBusy || state.mode === "manual" || state.checking || state.installing || state.installerReady) return;
     const found = await state.checkNow({ silent: true });
     const latest = get();
-    // Only stage an explicitly selected stable full installer. Restart remains a user action.
+    // Only stage an explicitly selected full installer for this channel.
     if (latest.mode === "download" && found && latest.update === found && latest.update.fullInstaller &&
         !betaUpdatesEnabled() && !latest.installerReady && !latest.installing) await latest.installUpdate();
   },
@@ -225,7 +234,7 @@ export const useAppUpdaterStore = create<AppUpdaterState>()((set, get) => ({
       const invoke = tauri?.core?.invoke;
       const native = typeof invoke === "function";
       if (native) result = await invoke("check_desktop_update", { beta });
-      else if (!beta && typeof tauri?.updater?.check === "function") result = await tauri.updater.check();
+      else if (!beta && windowsChannel() !== "development" && typeof tauri?.updater?.check === "function") result = await tauri.updater.check();
       else throw new Error("Desktop updater is unavailable");
       if (!current()) return null;
       const update = result ? native ? {

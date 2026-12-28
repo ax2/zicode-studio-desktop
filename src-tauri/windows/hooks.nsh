@@ -1,3 +1,18 @@
+; Keep both default and user-selected installation directories separate.
+!macro NSIS_HOOK_PREINSTALL
+  !if "${MAINBINARYNAME}" == "zicode-studio-dev"
+    IfFileExists "$INSTDIR\zicode-studio-desktop.exe" channel_conflict channel_ok
+  !else
+    IfFileExists "$INSTDIR\zicode-studio-dev.exe" channel_conflict channel_ok
+  !endif
+  channel_conflict:
+    IfSilent +2
+    MessageBox MB_ICONSTOP "Choose a different folder. This one contains another ZiCode Studio channel."
+    SetErrorLevel 43
+    Quit
+  channel_ok:
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   ; WebView2 is shared by Windows applications. Install the pinned offline
   ; runtime only when neither a machine-wide nor per-user runtime is present.
@@ -21,6 +36,7 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  !if "${MAINBINARYNAME}" == "zicode-studio-desktop"
   ; Only remove HKCU integration entries owned by this exact installation path.
   ; A newer Studio install at another path must keep its registrations.
   IfFileExists "$INSTDIR\zicode-studio-desktop.exe" 0 explorer_cleanup_done
@@ -28,6 +44,7 @@
   StrCmp $0 "0" explorer_cleanup_done
   DetailPrint "ZiCode Studio Windows file integration cleanup was skipped or failed (code $0)."
   explorer_cleanup_done:
+  !endif
 !macroend
 
 ; Never terminate another process. Check again immediately before file changes.
