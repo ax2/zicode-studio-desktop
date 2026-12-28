@@ -39,7 +39,7 @@ foreach ($entry in @($default, $target, $key, $stable, $devHome, $dailySelector,
 
 function Invoke-StudioSetup([string]$File, [string]$Options, [int]$Expected) {
     $program = Start-Process -FilePath $File -ArgumentList $Options -WindowStyle Hidden -PassThru -Wait
-    if ($program.ExitCode -ne $Expected) { throw "$File exited with $($program.ExitCode), expected $Expected" }
+    if ($program.ExitCode -ne $Expected) { throw "$File $Options exited with $($program.ExitCode), expected $Expected" }
 }
 
 function Assert-DevInstallation([string]$Directory) {

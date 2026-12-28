@@ -52,7 +52,7 @@ function readTree(dir, revision) {
   const archive = unzipSync(git(dir, "archive", "--format=zip", revision));
   const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   return new Map(Object.entries(archive)
-    .filter(([k]) => !k.endsWith("/") && /^(?:index\.html|package\.json|studio-sdk\.lock\.json|core\/|shared\/|src\/|dev\/.*\.[jt]sx?$|public\/native\/browser\/|public\/locales\/zh-CN\/browser\.js|src-tauri\/src\/browser\/|[^/]+\.(css|js)|native\/)/.test(k))
+    .filter(([k]) => !k.endsWith("/") && /^(?:index\.html|package\.json|studio-sdk\.lock\.json|standalone\/ui\/.*\.(?:html|css|[jt]sx?)$|core\/|shared\/|src\/|dev\/.*\.[jt]sx?$|public\/native\/browser\/|public\/locales\/zh-CN\/browser\.js|src-tauri\/src\/browser\/|[^/]+\.(css|js)|native\/)/.test(k))
     .map(([k, v]) => [k, decode.decode(v).replaceAll("\r\n", "\n")]));
 }
 

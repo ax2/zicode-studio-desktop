@@ -79,6 +79,7 @@ test("Dev checks the destination before copying and the installation before savi
   const source = read("src-tauri/windows/installer-safe.nsi") + "\n" + hooks;
   const early = source.slice(source.indexOf("Section EarlyChecks"), source.indexOf("Section Install"));
   const install = source.slice(source.indexOf("Section Install"), source.indexOf("Function .onInstSuccess"));
+  assert.match(source, /PLACEHOLDER_INSTALL_DIR\}"[\s\S]*GetCommandLineW[\s\S]* \/D=[\s\S]*SetErrorLevel 44\s+Quit[\s\S]*Call RestorePreviousInstallLocation/);
   assert.match(early, /ZiCodeRequireStopped[\s\S]*!insertmacro ZiCodeDevPreflight/);
   assert.match(hooks, /!macro ZiCodeDevPreflight[\s\S]*Call DevCheckFolder[\s\S]*SetErrorLevel 44/);
   assert.match(source, /!if "\${MAINBINARYNAME}" == "zicode-studio-dev"[\s\S]*AllowSkipFiles off/);

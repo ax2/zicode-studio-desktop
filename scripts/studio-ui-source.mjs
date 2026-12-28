@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { transformSync } from "esbuild";
 import { strFromU8, unzipSync } from "fflate";
 import { appNames, sourceApp } from "./studio-app.mjs";
 import { checkStyles, inspectModule, links } from "./studio-ui.mjs";
@@ -27,6 +28,42 @@ function graph(entry, read) {
   return visited;
 }
 
+// The Blog product runs a different HTML entry from the SDK preview. Following
+// useBlogWorkspace alone would pass even if Studio rendered its own editor.
+function checkBlogProduct(read, sources) {
+  const shell = "standalone/ui/";
+  const page = read(shell + "index.html");
+  assert.ok(page, "Missing Blog standalone product HTML");
+  const { modules } = links(page);
+  assert.deepEqual(modules, ["main.tsx"], "Unexpected Blog standalone product entry");
+  const product = graph(shell + modules[0], read);
+  const component = "src/BlogWorkbench.tsx";
+  assert.ok(product.has(shell + "Studio.tsx") && sources[component], "Missing shared BlogWorkbench");
+  for (const file of [shell + "Studio.tsx", "src/index.tsx"]) {
+    const source = read(file);
+    // Check the JSX owner itself, not just the transitive import graph.
+    const { code } = transformSync(source, { loader: "tsx", jsxFactory: "studioElement", legalComments: "none" });
+    assert.ok(inspectModule(file, source).imports.includes("src/BlogWorkbench") &&
+      /\bstudioElement\(BlogWorkbench,/.test(code), `${file} must render the shared BlogWorkbench`);
+  }
+  const content = graph(component, path => sources[path]);
+  for (const file of ["src/BlogLibrary.tsx", "src/BlogWriting.tsx"]) {
+    assert.ok(content.has(file), `BlogWorkbench must use ${file}`);
+  }
+  const style = shell + "studio.css";
+  assert.ok(product.has(style), "Blog standalone must load studio.css");
+  const css = transformSync(read(style), { loader: "css", legalComments: "none" });
+  assert.match(css.code, /@import\s+"\.\.\/\.\.\/blog\.css";/, "Blog standalone must import blog.css");
+}
+
+const sharedViews = {
+  browser: ["public/native/browser/browser-address-editor.js", "public/native/browser/browser-document-content.js"],
+  mail: ["src/MailWorkspaceActions.tsx", "src/MailListActions.tsx"],
+  notes: ["src/NotesApp.tsx", "src/NotesSyncTab.tsx"],
+  tools: ["src/ToolCenterApp.tsx"],
+  "visual-assets": ["src/VisualAssetsApp.tsx"],
+};
+
 export function comparePreview(name, files, read) {
   const app = sourceApp(name);
   const sources = {};
@@ -39,10 +76,14 @@ export function comparePreview(name, files, read) {
   const mains = modules.filter(path => /^dev\/main\.[jt]sx?$/.test(path));
   assert.equal(mains.length, 1, `${app.repo} needs one preview entry`);
   const entry = name === "browser" ? app.destination(app.entry) : app.entry;
-  const view = { notes: "src/NotesApp.tsx", tools: "src/ToolCenterApp.tsx" }[name] ?? entry;
   const preview = graph(mains[0], read);
-  assert.ok(sources[view] && preview.has(view) && (entry === view || graph(entry, path => sources[path]).has(view)),
-    `${app.repo} preview and desktop must use the published ${view}`);
+  const desktop = graph(entry, path => sources[path]);
+  const required = ["browser", "mail", "visual-assets"].includes(name) ? [entry, ...sharedViews[name]] : sharedViews[name] ?? [entry];
+  for (const view of required) {
+    assert.ok(sources[view] && preview.has(view) && desktop.has(view),
+      app.repo + " preview and desktop must use the published " + view);
+  }
+  if (name === "blog") checkBlogProduct(read, sources);
   return checkStyles(name, sources, [...styles, ...preview]);
 }
 
@@ -51,7 +92,8 @@ function checkCommit(name, app, repo) {
   const bytes = execFileSync("git", ["-C", repo, "archive", "--format=zip", revision], { maxBuffer: 32 * 1024 * 1024 });
   const paths = new Set(Object.keys(files).map(key => name === "browser" ? app.destination(key) : key));
   const archive = unzipSync(bytes, {
-    filter: file => paths.has(file.name) || file.name === "index.html" || /^dev\/.*\.[jt]sx?$/.test(file.name),
+    filter: file => paths.has(file.name) || file.name === "index.html" ||
+      /^standalone\/ui\/.*\.(html|css|[jt]sx?)$/.test(file.name) || /^dev\/.*\.[jt]sx?$/.test(file.name),
   });
   const text = Object.fromEntries(Object.entries(archive).map(([path, data]) =>
     [path, strFromU8(data).replaceAll("\r\n", "\n")]));
