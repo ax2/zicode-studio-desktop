@@ -2,6 +2,8 @@
 
 浏览器、博客、邮件、备忘、视觉中心和工具中心的应用源码与测试由六个公开仓库分别维护。[Studio SDK](https://github.com/ax2/zicode-studio-sdk) 维护公共接口和组件。桌面仓库跟踪六份应用锁、[SDK 锁](../studio-sdk.lock.json)、[SDK 文件映射](../studio-sdk.files.json)、加载器、平台代码和集成测试。版本历史仍包含迁移时的快照。
 
+独立产品、开发预览和桌面嵌入遵循[共用界面与集成验收](studio-ui-contract.md)。在应用仓维护两端业务界面及应用专属设置。桌面提供外壳、能力适配和集成回归。运行 `node --test scripts/studio-ui.test.mjs` 检查已恢复的入口、模块引用和样式隔离。
+
 ## 本地构建
 
 安装 Node 22、Bun、Git 和 curl 后运行 `bun install --frozen-lockfile`。安装钩子和 `bun run build:frontend` 会从固定仓库的 GitHub Release 下载源码，按锁文件校验摘要、应用、SDK、提交、版本和清单。首次安装需要联网。已验证的包按 SHA-256 分别缓存在 `.cache/studio-apps` 和 `.cache/studio-sdk` 中，重复恢复可离线运行。切换分支或直接运行 Cargo 前运行 `bun run apps:restore`，用 `bun run apps:verify` 复核本地文件。

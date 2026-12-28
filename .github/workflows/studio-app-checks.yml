@@ -8,6 +8,14 @@ on:
       - 'studio-*.lock.json'
       - 'studio-sdk.files.json'
       - 'package.json'
+      - 'bun.lock'
+      - 'public/index.html'
+      - 'public/bootstrap-entry.js'
+      - 'public/style.css'
+      - 'public/native/app.js'
+      - 'scripts/react-feature-entries.cjs'
+      - 'scripts/build-react.js'
+      - 'scripts/bundle-css.js'
       - 'frontend/src/features/artifacts/**'
       - 'frontend/src/shared/**'
       - 'frontend/src/plain-js-modules.d.ts'
@@ -73,6 +81,12 @@ jobs:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
       - run: bun run apps:verify
+      - name: Check desktop entries, imports and app styles
+        run: node --test scripts/studio-ui.test.mjs
+      - name: Compare changed app releases with the independent preview at the locked commit
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/studio-ui-source.mjs --changed
       - name: Check restored sources against desktop lint rules
         run: bun run lint
       - run: node --test scripts/studio-browser.test.mjs scripts/studio-visual-assets.test.mjs scripts/studio-notes.test.mjs scripts/studio-mail.test.mjs scripts/studio-blog.test.mjs scripts/studio-tools.test.mjs scripts/studio-sources.test.mjs scripts/studio-upgrade.test.mjs

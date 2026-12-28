@@ -232,7 +232,7 @@ export function sourceApp(name) {
       catch (error) { writeFileSync(resolve(root, lock), previous); throw error; }
     }
   }
-  return { main, verify, decode, latest, repo, lock, pins, downloadPinned, destination, ui, fixed };
+  return { main, verify, decode, latest, repo, lock, pins, downloadPinned, destination, ui, fixed, entry };
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, target, ...args] = process.argv.slice(2);
