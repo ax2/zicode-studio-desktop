@@ -9,7 +9,7 @@ $manifest = Join-Path $env:RUNNER_TEMP 'studio-development.json'
 $doc = Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
 if ($doc.channel -cne 'development' -or $doc.desktop.revision -cne $env:GITHUB_SHA -or
     $doc.version -cnotmatch '^\d+\.\d+\.\d+-dev\.[1-9]\d*$' -or
-    $doc.installer -cne "ZiCode.Studio.Dev_$($doc.version)_x64-setup.exe") {
+    $doc.installer -cne "ZiCode.Studio.Desktop_$($doc.version)_x64-setup.exe") {
     throw 'Unexpected installer identity'
 }
 $files = @(Get-ChildItem -File -LiteralPath "$env:CARGO_TARGET_DIR/release/bundle/nsis" -Filter '*-setup.exe')
@@ -20,20 +20,18 @@ Copy-Item -LiteralPath $files[0].FullName -Destination $setup
 Copy-Item -LiteralPath $manifest -Destination $out.FullName
 $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
-$key = Join-Path $uninstallKey 'ZiCode Studio Dev'
-$stable = Join-Path $uninstallKey 'ZiCode Studio Desktop'
-$default = Join-Path $env:LOCALAPPDATA 'ZiCode Studio Dev'
-$target = Join-Path $env:RUNNER_TEMP 'apps\ZiCode Studio Dev'
-$binary = Join-Path $target 'zicode-studio-dev.exe'
+$key = Join-Path $uninstallKey 'ZiCode Studio Desktop'
+$legacy = Join-Path $uninstallKey 'ZiCode Studio Dev'
+$default = Join-Path $env:LOCALAPPDATA 'ZiCode Studio Desktop'
+$target = Join-Path $env:RUNNER_TEMP 'apps\ZiCode Studio Desktop'
+$binary = Join-Path $target 'zicode-studio-desktop.exe'
 $devHome = Join-Path $env:LOCALAPPDATA 'zicode-studio-dev'
-$devProfile = Join-Path $devHome 'profile'
-$choice = Join-Path $devHome 'data-source'
 $dailySelector = Join-Path $env:LOCALAPPDATA 'zicode\desktop-profile.json'
 $personal = Join-Path $env:RUNNER_TEMP 'synthetic daily profile'
 $isolated = Join-Path $env:RUNNER_TEMP 'explicit test profile'
-$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'ZiCode Studio Dev.lnk'
+$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'ZiCode Studio Desktop.lnk'
 if ($env:ZICODE_STUDIO_DEV_HOME) { throw 'Unexpected Dev data override' }
-foreach ($entry in @($default, $target, $key, $stable, $devHome, $dailySelector, $personal, $isolated, $menu)) {
+foreach ($entry in @($default, $target, $key, $legacy, $devHome, $dailySelector, $personal, $isolated, $menu)) {
     if (Test-Path -LiteralPath $entry) { throw "Expected clean Windows runner at $entry" }
 }
 
@@ -44,12 +42,12 @@ function Invoke-StudioSetup([string]$File, [string]$Options, [int]$Expected) {
 
 function Assert-DevInstallation([string]$Directory) {
     $reg = Get-ItemProperty -LiteralPath $key
-    $program = Join-Path $Directory 'zicode-studio-dev.exe'
+    $program = Join-Path $Directory 'zicode-studio-desktop.exe'
     $uninstaller = Join-Path $Directory 'uninstall.exe'
     if ($reg.DisplayVersion -cne $doc.version -or $reg.InstallLocation.Trim('"') -ne $Directory -or
-        $reg.MainBinaryName -cne 'zicode-studio-dev.exe' -or $reg.UninstallString.Trim('"') -ne $uninstaller -or
-        !(Test-Path -LiteralPath $uninstaller) -or (Test-Path -LiteralPath $stable) -or
-        (Test-Path -LiteralPath "$Directory/zicode-studio-desktop.exe")) {
+        $reg.MainBinaryName -cne 'zicode-studio-desktop.exe' -or $reg.UninstallString.Trim('"') -ne $uninstaller -or
+        !(Test-Path -LiteralPath $uninstaller) -or (Test-Path -LiteralPath $legacy) -or
+        (Test-Path -LiteralPath "$Directory/zicode-studio-dev.exe")) {
         throw 'Incorrect channel registration or installation directory'
     }
     $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($program).ProductVersion
@@ -57,11 +55,21 @@ function Assert-DevInstallation([string]$Directory) {
     if ((Get-Content -Raw -LiteralPath "$Directory/public/index.html") -cnotmatch 'name="studio-release-channel" content="development"') {
         throw 'Missing development channel in installed UI'
     }
+    foreach ($asset in @('plugins/blog-app.css', 'react/blog.js', 'react/mail.js', 'react/notes.js', 'react/tool-center.js', 'react/visual-assets.js', 'browser/browser-app.js')) {
+        $expected = (Get-FileHash -LiteralPath "public/native/$asset" -Algorithm SHA256).Hash
+        if ((Get-FileHash -LiteralPath "$Directory/public/native/$asset" -Algorithm SHA256).Hash -cne $expected) {
+            throw "Installed application differs from the verified build: $asset"
+        }
+    }
+    foreach ($file in @('blog', 'mail', 'notes', 'browser', 'visual-assets', 'tools')) {
+        $lock = Get-Content -Raw -LiteralPath "studio-$file.lock.json" -ErrorAction Stop | ConvertFrom-Json
+        if ($lock.revision -cne ($doc.sources | Where-Object id -eq "com.zicode.$file").revision) { throw "Wrong application revision for $file" }
+    }
     $shell = New-Object -ComObject WScript.Shell
     if (!(Test-Path -LiteralPath $menu) -or $shell.CreateShortcut($menu).TargetPath -ne $program) {
         throw 'Missing or incorrect Start menu shortcut'
     }
-    Write-Output "Verified ZiCode Studio Dev $version installed in $Directory"
+    Write-Output "Verified ZiCode Studio Desktop $version installed in $Directory"
 }
 
 function Get-StartupLog([string]$ProfileDir) {
@@ -105,12 +113,12 @@ function Assert-DevStartup([string]$ProfileDir, [string]$Options = '--tools-only
     }
 }
 
-# Do not install over a different channel, even if the user selects it manually.
-$conflict = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/Studio stable fixture"
-$sentinel = Join-Path $conflict.FullName 'zicode-studio-desktop.exe'
-[IO.File]::WriteAllText($sentinel, 'stable fixture')
+# Reject the obsolete side-by-side Dev folder. Current channels use the same executable.
+$conflict = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/legacy Dev fixture"
+$sentinel = Join-Path $conflict.FullName 'zicode-studio-dev.exe'
+[IO.File]::WriteAllText($sentinel, 'legacy Dev fixture')
 Invoke-StudioSetup $setup "/S /NS /D=$($conflict.FullName)" 43
-if ([IO.File]::ReadAllText($sentinel) -cne 'stable fixture' -or
+if ([IO.File]::ReadAllText($sentinel) -cne 'legacy Dev fixture' -or
     (Get-ChildItem -Force -LiteralPath $conflict.FullName | Measure-Object).Count -ne 1) {
     throw 'Other channel directory changed'
 }
@@ -120,7 +128,7 @@ $blocked = Join-Path $env:RUNNER_TEMP 'not a folder'
 [IO.File]::WriteAllText($blocked, 'blocked')
 Invoke-StudioSetup $setup "/S /NS /D=$blocked\Dev" 44
 $locked = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/locked destination"
-$old = Join-Path $locked.FullName 'zicode-studio-dev.exe'
+$old = Join-Path $locked.FullName 'zicode-studio-desktop.exe'
 [IO.File]::WriteAllText($old, 'previous version')
 $handle = [IO.File]::Open($old, 'Open', 'Read', 'None')
 try { Invoke-StudioSetup $setup "/S /NS /D=$($locked.FullName)" 44 } finally { $handle.Dispose() }
@@ -145,30 +153,26 @@ $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $dailySelector))
 $selector = @{ schemaVersion = 1; profileRoot = $personal } | ConvertTo-Json -Compress
 if (Test-Path -LiteralPath $dailySelector) { throw 'Refusing to replace an existing daily profile' }
 [IO.File]::WriteAllText($dailySelector, $selector)
-Assert-DevStartup $devProfile
-if ((Test-Path -LiteralPath $choice) -or (Test-Path -LiteralPath "$personal/profile.lock")) { throw 'Dev shared without consent' }
-[IO.File]::WriteAllText("$devProfile/dev-only.txt", 'preserve')
-[IO.File]::WriteAllText($choice, 'daily')
-Invoke-StudioSetup $setup '/S /NS /UPDATE' 0
-Assert-DevInstallation $target
-if ([IO.File]::ReadAllText($choice) -cne 'daily') { throw 'Update changed selection' }
+# Explicit test isolation still takes precedence. A normal launch must follow
+# exactly the same saved profile selector as the installed stable build.
 Assert-DevStartup $isolated ('--tools-only --isolated-profile "' + $isolated + '"')
 if (Test-Path -LiteralPath "$personal/profile.lock") { throw 'Explicit isolation ignored' }
 Assert-DevStartup $personal
-[IO.File]::WriteAllText($choice, 'separate')
-Assert-DevStartup $devProfile
-if ([IO.File]::ReadAllText($dailySelector) -cne $selector -or (Test-Path -LiteralPath "$personal/dev-only.txt")) {
-    throw 'Daily selector was overwritten or data was copied'
+[IO.File]::WriteAllText("$personal/keep.txt", 'preserve')
+Invoke-StudioSetup $setup '/S /NS /UPDATE' 0
+Assert-DevInstallation $target
+Assert-DevStartup $personal
+if ((Test-Path -LiteralPath $devHome) -or [IO.File]::ReadAllText($dailySelector) -cne $selector) {
+    throw 'Installation created a separate Dev profile or changed Desktop configuration'
 }
 
 Invoke-StudioSetup "$target/uninstall.exe" '/S' 0
-if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $stable) -or
-    (Test-Path -LiteralPath $menu) -or [IO.File]::ReadAllText("$devProfile/dev-only.txt") -cne 'preserve' -or
-    !(Test-Path -LiteralPath "$devProfile/system/metadata/picot.sqlite3") -or
+if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $legacy) -or
+    (Test-Path -LiteralPath $menu) -or [IO.File]::ReadAllText("$personal/keep.txt") -cne 'preserve' -or
     !(Test-Path -LiteralPath "$personal/system/metadata/picot.sqlite3") -or
-    [IO.File]::ReadAllText($dailySelector) -cne $selector -or [IO.File]::ReadAllText($choice) -cne 'separate') {
-    throw 'Uninstall did not preserve the profiles or remove the correct program'
+    [IO.File]::ReadAllText($dailySelector) -cne $selector) {
+    throw 'Uninstall did not preserve the profile or remove the correct program'
 }
 if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $hash) { throw 'Tested bytes changed' }
 "installer_sha=$hash" >> $env:GITHUB_OUTPUT
-Write-Output "Verified blocked paths, first install, update, models and chat, separate, explicit and shared profiles, switch back and uninstall. SHA256 $hash"
+Write-Output "Verified blocked paths, first install, update, models and chat, explicit isolation, shared Desktop profile and uninstall. SHA256 $hash"

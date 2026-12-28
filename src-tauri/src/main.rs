@@ -43,7 +43,6 @@ mod credential_broker;
 mod desktop_scene_credentials;
 mod desktop_models;
 use desktop_models::desktop_model_config;
-use desktop_profile::desktop_development_data;
 use desktop_scene_credentials::{delete_scene_credential, scene_credential_status, store_scene_credential};
 mod desktop_automation;
 use desktop_automation::{
@@ -713,16 +712,6 @@ fn main() {
         std::process::exit(plugin_worker::run_stdio());
     }
     workspace_mode::initialize_desktop();
-    // These early CLI paths run before profile selection. A development
-    // installation must not attach to the personal background worker.
-    if cfg!(feature = "studio-development")
-        && matches!(
-            std::env::args().nth(1).as_deref(),
-            Some("--zicode-automation-worker" | "--zicode-automation-worker-stop")
-        )
-    {
-        std::process::exit(2);
-    }
     if std::env::args().nth(1).as_deref() == Some("--zicode-automation-worker") {
         let arguments: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
         if let Err(error) = automation_worker::run(&arguments) {
@@ -743,10 +732,6 @@ fn main() {
     desktop_startup_timing::begin();
     if let Err(error) = desktop_profile::initialize(std::env::args_os().skip(1)) {
         eprintln!("[desktop-profile] {error}");
-        #[cfg(all(windows, feature = "studio-development"))]
-        if std::env::args_os().len() == 1 {
-            desktop_profile::show_development_error(&error);
-        }
         std::process::exit(1);
     }
     let explorer_action = match explorer_entry::configure(std::env::args_os().skip(1)) {
@@ -885,7 +870,6 @@ fn main() {
             delete_scene_credential,
             scene_credential_status,
             desktop_model_config,
-            desktop_development_data,
             desktop_model_proxy_get,
             desktop_model_proxy_set,
             send_desktop_notification,

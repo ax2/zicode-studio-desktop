@@ -19,7 +19,7 @@ export function developmentBuild(base, run, attempt) {
   const version = next + "-dev." + serial;
   return {
     tag: "dev-" + next + "." + serial, version,
-    installer: "ZiCode.Studio.Dev_" + version + "_x64-setup.exe",
+    installer: "ZiCode.Studio.Desktop_" + version + "_x64-setup.exe",
   };
 }
 

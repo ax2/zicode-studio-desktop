@@ -87,7 +87,7 @@ jobs:
           workspaces: "src-tauri -> ../target"
           shared-key: developer-platform-windows-2022-platform
           save-if: false
-      - name: Package an independent Studio Dev installation
+      - name: Package the Desktop development build with the standard Windows identity
         env:
           CARGO_HTTP_MULTIPLEXING: "false"
           CARGO_NET_RETRY: "5"
