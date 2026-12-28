@@ -1,6 +1,6 @@
 # 固定数据目录与版本升级
 
-数据目录不属于安装目录、Cargo target 或版本编号。测试构建和正式构建使用同一套路径规则。
+数据目录独立于安装目录、Cargo target 和版本编号。下面介绍日常版资料。[开发版](windows-development.md)默认有自己的资料，也可在安装或设置时明确选择沿用日常版。切换只影响下一次启动，不迁移或删除资料。
 
 默认规则保持 `%LOCALAPPDATA%\zicode`（运行资料）与 `%USERPROFILE%\.zicode`（系统资料）。本机若已有需要长期沿用的独立配置，可以在 `%LOCALAPPDATA%\zicode\desktop-profile.json` 保存：
 

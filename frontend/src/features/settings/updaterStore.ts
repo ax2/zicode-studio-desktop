@@ -48,6 +48,20 @@ type TauriGlobal = {
   __TAURI__?: TauriUpdater;
 };
 
+type DataSource = "separate" | "daily";
+export type DevDataChoice = { current: DataSource; next: DataSource };
+
+export async function developmentDataChoice(select?: DataSource, expected?: DataSource): Promise<DevDataChoice | null> {
+  const invoke = (globalThis as unknown as TauriGlobal).__TAURI__?.core?.invoke;
+  if (!invoke || windowsChannel() !== "development") return null;
+  const result = await invoke("desktop_development_data", { select, expected });
+  if (result == null) return null;
+  const source = (value: unknown): value is DataSource => value === "separate" || value === "daily";
+  if (typeof result !== "object" || !("current" in result) || !("next" in result) ||
+      !source(result.current) || !source(result.next)) throw new Error("Invalid development profile response");
+  return { current: result.current, next: result.next };
+}
+
 export interface AppUpdaterState {
   mode: UpdateMode;
   modeBusy: boolean;

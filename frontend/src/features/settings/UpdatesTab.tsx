@@ -4,6 +4,7 @@ import { SettingsToggle } from "./SettingsToggle";
 import type { SettingsStore } from "./store";
 import type { SettingsWidgetsStore } from "./settingsWidgetsStore";
 import { desktopUpdateDownloadDirectory, useAppUpdaterStore, windowsChannel } from "./updaterStore";
+import { DevelopmentData } from "./DevelopmentData";
 import { ReleaseNotes } from "./ReleaseNotes";
 
 export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: SettingsWidgetsStore }) {
@@ -12,6 +13,7 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
   const updater = useAppUpdaterStore();
   const channel = windowsChannel();
   const development = channel === "development";
+  const active = store(state => state.activeTab === "updates");
   const releases = "https://github.com/ax2/zicode-studio-desktop/releases";
   const releaseUrl = development ? releases + "?q=dev-" : releases + "/latest";
   const [downloadDirectory, setDownloadDirectory] = useState<string | null>(null);
@@ -37,11 +39,12 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
           <span className="settings-label settings-label-stack">
             <span className="settings-label-main">{t("Update channel")}</span>
             <span className="settings-label-sub">{development
-              ? t("Uses the desktop stable branch and the main branches of the SDK and six apps. Data is separate.")
+              ? t("Uses the desktop stable branch and the main branches of the SDK and six apps.")
               : t("Only published stable updates are installed. Studio Dev is a separate download.")}</span>
           </span>
           <span className="settings-static-value">{development ? t("Development") : t("Stable release")}</span>
         </div>}
+        {development && active && <DevelopmentData />}
         <div className="settings-row" id="setting-pi-version">
           <span className="settings-label">{t("Pi version")}</span>
           <span className="settings-static-value" id="setting-pi-version-value">
@@ -117,14 +120,14 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
         </div>}
         {updater.enabled && <div className="settings-row">
           <label className="settings-label" htmlFor="desktop-update-mode">{t("Automatic updates")}</label>
-          <select id="desktop-update-mode" disabled={updater.modeBusy} value={updater.mode} onChange={event => {
+          <select className="ui-select" id="desktop-update-mode" disabled={updater.modeBusy} value={updater.mode} onChange={event => {
             const mode = event.target.value;
             if (mode === "manual" || mode === "notify" || mode === "download") updater.setMode(mode);
           }}>
             <option value="manual">{t("Check manually")}</option>
             <option value="notify">{t("Notify me about new versions")}</option>
-            <option value="download">{development ? t("Automatically install development updates when I quit Studio")
-              : t("Automatically install stable updates when I quit Studio")}</option>
+            <option value="download">{development ? t("Download Dev updates and install on exit")
+              : t("Download stable updates and install on exit")}</option>
           </select>
         </div>}
         {updater.modeError && <p role="status">{updater.modeError}</p>}

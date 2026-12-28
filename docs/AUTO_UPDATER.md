@@ -3,7 +3,7 @@
 在 Windows x64 上打开「设置 → 软件更新」，查看 Studio、内嵌 Pi 版本和更新选项。支持双通道的版本还会显示当前通道。
 
 - **正式版**检查公开的稳定发行。可从[正式版下载页](https://github.com/ax2/zicode-studio-desktop/releases/latest)获取完整安装包。
-- **开发版**只检查标签为 `dev-X.Y.Z.N` 的公开预发布。安装[开发版](https://github.com/ax2/zicode-studio-desktop/releases?q=dev-)后，设置、模型密钥和历史记录单独保存。两个程序可以并存，操作方法见[双通道说明](windows-development.md)。
+- **开发版**只检查标签为 `dev-X.Y.Z.N` 的公开预发布。安装[开发版](https://github.com/ax2/zicode-studio-desktop/releases?q=dev-)后默认使用独立资料。可[与日常版共用资料和配置](windows-development.md)，两个版本的更新偏好和安装包仍分开保存。自动升级会保留资料选择。
 
 安装目录和更新通道由安装包决定。旧版的测试更新偏好不会切换这两个 Windows 通道。
 

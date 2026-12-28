@@ -74,6 +74,19 @@ Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
 
+!if "${MAINBINARYNAME}" == "zicode-studio-dev"
+  !include nsDialogs.nsh
+  ; A user can retry or stop an incomplete installation, never skip the executable.
+  AllowSkipFiles off
+  Var DevSeparateOption
+  Var DevDaily
+  Var DevOriginal
+  Var DevNext
+  Var DevError
+  !define DEV_FOLDER "$LOCALAPPDATA\zicode-studio-dev"
+  !define DEV_SOURCE "${DEV_FOLDER}\data-source"
+!endif
+
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
 OutFile "${OUTFILE}"
@@ -232,7 +245,14 @@ FunctionEnd
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!if "${MAINBINARYNAME}" == "zicode-studio-dev"
+  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE DevDirectoryLeave
+!endif
 !insertmacro MUI_PAGE_DIRECTORY
+
+!if "${MAINBINARYNAME}" == "zicode-studio-dev"
+  Page custom DevSourcePage DevSourceLeave
+!endif
 
 ; 6. Start menu shortcut page
 Var AppStartMenuFolder
@@ -320,6 +340,10 @@ FunctionEnd
   !include "{{this}}"
 {{/each}}
 
+!if "${MAINBINARYNAME}" == "zicode-studio-dev"
+  !insertmacro ZiCodeDevFunctions
+!endif
+
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
@@ -374,6 +398,9 @@ Section EarlyChecks
   ; Check before WebView2 installation or any other side effects.
   !insertmacro ZiCodeRejectLegacyMsi
   !insertmacro ZiCodeRequireStopped "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !if "${MAINBINARYNAME}" == "zicode-studio-dev"
+    !insertmacro ZiCodeDevPreflight
+  !endif
   ; Abort silent installer if downgrades is disabled
   !if "${ALLOWDOWNGRADES}" == "false"
   ${If} ${Silent}
@@ -579,6 +606,10 @@ Section Install
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
+  !endif
+
+  !if "${MAINBINARYNAME}" == "zicode-studio-dev"
+    !insertmacro ZiCodeDevVerifyInstall
   !endif
 
   ; Auto close this page for passive mode

@@ -344,8 +344,10 @@ For work that needs a desktop binary, combine the changes for the batch and veri
 ## Auto-updater
 
 Windows x64 uses verified full installers from the installed channel. Studio Dev
-and Studio Desktop have separate application identities, profiles and release
-feeds. Keep signed Tauri updater artifacts disabled until release signing and
+and Studio Desktop have separate installations and release feeds. Studio Dev
+uses separate data by default. Only explicit opt-in may select the daily profile
+and its single-instance identity. Keep test profiles isolated and never test
+against a user's actual profile. Keep signed Tauri updater artifacts disabled until release signing and
 verification are configured. See [software updates](docs/AUTO_UPDATER.md).
 
 ## Tests

@@ -324,7 +324,7 @@ pub(super) async fn check(
     }
 }
 pub(super) fn directory() -> Result<PathBuf, String> {
-    Ok(crate::app_paths::data_root()?.join("desktop-updates"))
+    Ok(crate::desktop_profile::update_root()?.join("desktop-updates"))
 }
 async fn download(
     window: &WebviewWindow,

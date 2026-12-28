@@ -1,10 +1,14 @@
-//! Explicit isolated desktop profile for native acceptance and disposable work.
+//! Select the installed, development or explicit test profile before starting a Host.
 //! This redirects Studio state; it is not an OS sandbox for user-selected tools.
 
 mod arguments;
+mod development;
 mod persistent_profile;
 
 use arguments::parse;
+pub(crate) use development::{desktop_development_data, uses_daily_data};
+#[cfg(all(windows, feature = "studio-development"))]
+pub(crate) use development::show_development_error;
 
 use fs2::FileExt;
 use std::ffi::OsString;
@@ -28,11 +32,13 @@ pub fn root() -> Option<&'static Path> {
 }
 
 pub fn is_isolated() -> bool {
-    root().is_some()
+    // A shared default profile uses the daily data paths (no explicit root).
+    // Sharing data must never enable OS integration or background workers in Dev.
+    root().is_some() || uses_daily_data()
 }
 
-/// Development builds use their own profile-scoped vault. Only an explicitly
-/// opted-in personal or named test profile may use its vault in isolation.
+/// Development defaults to its own profile-scoped vault. A shared profile uses
+/// the daily profile's existing permission and namespace.
 /// Ordinary command-line isolation never inherits personal vault permission.
 pub fn system_credentials_enabled() -> bool {
     PROFILE
@@ -109,7 +115,7 @@ pub fn initialize(arguments: impl IntoIterator<Item = OsString>) -> Result<(), S
                 .map(PathBuf::from)
                 .or_else(dirs::data_local_dir)
                 .ok_or("Missing development profile location")?;
-            return development_profile(&base).map(Some);
+            return development::select(&base, persistent_profile::selected);
         }
         persistent_profile::selected()
     })
@@ -119,8 +125,14 @@ fn development_profile(base: &Path) -> Result<(PathBuf, bool), String> {
     if !base.is_absolute() {
         return Err("Expected an absolute development data directory".into());
     }
-    // Never read or write the personal profile selector, including at first launch.
     Ok((base.join("zicode-studio-dev").join("profile"), true))
+}
+
+pub(crate) fn update_root() -> Result<PathBuf, String> {
+    match development::update_root() {
+        Some(root) => Ok(root),
+        None => crate::app_paths::data_root(),
+    }
 }
 
 fn initialize_with_selection(
