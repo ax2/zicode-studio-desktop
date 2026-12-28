@@ -30,14 +30,15 @@ test("desktop startup loads all six app modules, including lazy imports through 
   }
 });
 
-test("the upgrade gate runs both checks and covers changes to the desktop entrypoints", () => {
+test("the upgrade gate runs UI and localization checks and covers changes to the desktop entrypoints", () => {
   const workflow = parse(read(".github/workflows/studio-app-checks.yml"));
   for (const path of ["public/style.css", "public/index.html", "public/bootstrap-entry.js", "public/native/app.js",
     "scripts/react-feature-entries.cjs", "scripts/build-react.js", "scripts/bundle-css.js", "bun.lock"]) {
     assert.ok(workflow.on.pull_request.paths.includes(path), path);
   }
   const steps = workflow.jobs.validate.steps;
-  for (const run of ["node --test scripts/studio-ui.test.mjs", "node scripts/studio-ui-source.mjs --changed", "bun run check:design"]) {
+  for (const run of ["node --test scripts/studio-ui.test.mjs", "node scripts/studio-ui-source.mjs --changed", "bun run check:design",
+    "node node_modules/vitest/vitest.mjs run public/i18n-coverage.test.js"]) {
     const step = steps.find(step => step.run === run);
     assert.ok(step && !step.if && !step["continue-on-error"], run);
   }

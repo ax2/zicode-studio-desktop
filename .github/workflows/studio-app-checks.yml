@@ -99,6 +99,8 @@ jobs:
       - run: node --test scripts/studio-browser.test.mjs scripts/studio-visual-assets.test.mjs scripts/studio-notes.test.mjs scripts/studio-mail.test.mjs scripts/studio-blog.test.mjs scripts/studio-tools.test.mjs scripts/studio-sources.test.mjs scripts/studio-upgrade.test.mjs
       - run: bun run typecheck
       - run: node scripts/check-i18n-coverage.mjs
+      - name: Check restored UI labels and translation coverage
+        run: node node_modules/vitest/vitest.mjs run public/i18n-coverage.test.js
       - name: Exercise restored apps and desktop integration
         run: node node_modules/vitest/vitest.mjs run public/native/browser/ frontend/src/features/blog/ frontend/src/features/mail/ frontend/src/features/notes/ frontend/src/features/visualAssets/ frontend/src/features/toolCenter/ frontend/src/features/commandPalette/ public/native/plugins/notes-gateway.test.js public/native/visual-assets/visual-assets-loader.test.js public/native/plugins/plugin-shell.test.js
       - name: Compare locked native sources with base
