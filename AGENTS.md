@@ -343,9 +343,10 @@ For work that needs a desktop binary, combine the changes for the batch and veri
 
 ## Auto-updater
 
-ZiCode Studio Desktop includes the Tauri v2 updater plugin. The repository is
-public; updater artifacts remain disabled until release signing and verification
-are configured. Install public releases manually. See `docs/AUTO_UPDATER.md`.
+Windows x64 uses verified full installers from the installed channel. Studio Dev
+and Studio Desktop have separate application identities, profiles and release
+feeds. Keep signed Tauri updater artifacts disabled until release signing and
+verification are configured. See [software updates](docs/AUTO_UPDATER.md).
 
 ## Tests
 

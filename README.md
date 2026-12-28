@@ -6,11 +6,16 @@ ZiCode Studio Desktop 是一款以 Windows 为首要交付平台的本地优先�
 
 ## 下载与安装
 
-在 [GitHub Releases](https://github.com/ax2/zicode-studio-desktop/releases/latest) 下载 Windows 10/11 x64 的 NSIS `.exe` 安装包。默认只构建和发布 Windows；只有明确要求时才构建其它平台。历史 macOS/Linux 包可从 [全部 Releases](https://github.com/ax2/zicode-studio-desktop/releases) 查找，不代表具备当前源码的全部功能。
+Windows 10/11 x64 用户可以选择两个通道，下载安装包后运行 `.exe`。
 
-Windows 安装包内置 Pi、Bun、PortableGit（Git 与 Bash）和 WebView2 离线安装器。无需另行安装 Pi。已发布功能及限制见所安装版本的发布说明，日常安装使用公开版。Windows 测试候选可按批在线构建，下载后核对回执并使用独立资料目录验收。[候选构建与回执核对](docs/windows-packaging.md#候选构建与回执核对)
+- [正式版 ZiCode Studio Desktop](https://github.com/ax2/zicode-studio-desktop/releases/latest) 适合日常工作，使用已发布并验证的 SDK 和六个应用源包。
+- [开发版 ZiCode Studio Dev](https://github.com/ax2/zicode-studio-desktop/releases?q=dev-) 适合试用桌面 `stable` 与七个子仓 `main` 的组合。与正式版分开安装、存储资料和检查更新。首次使用可直接打开[设置 → 模型](docs/studio-models.md)，无需先打开对话。
 
-Windows x64 用户可在「设置 → 软件更新」检查稳定版、查看发行说明并下载完整安装包。校验通过后，保存工作并点击「安装并退出」覆盖升级，继续使用原资料目录。v0.5.3 等旧版可从 [GitHub Releases](https://github.com/ax2/zicode-studio-desktop/releases/latest) 手动安装一次。详见[升级说明](docs/AUTO_UPDATER.md)。
+[查看两种安装方式和资料路径](docs/windows-development.md)。默认只构建和发布 Windows。历史 macOS/Linux 包可从[全部 Releases](https://github.com/ax2/zicode-studio-desktop/releases) 查找。
+
+Windows 安装包内置 Pi、Bun、PortableGit（Git 与 Bash）和 WebView2 离线安装器。已发布功能及限制见对应版本的发布说明。正式版候选包的内部验收流程见[候选构建与回执核对](docs/windows-packaging.md#候选构建与回执核对)。
+
+在「设置 → 软件更新」查看当前通道的发行说明并下载完整安装包。校验通过后，保存工作并点击「安装并退出」完成同通道升级，继续使用原资料目录。旧版如缺少此入口，可按[升级说明](docs/AUTO_UPDATER.md)手动安装。
 
 在 Studio 的「设置 → 软件更新」中可查看当前安装的 **Pi 版本**和 **Studio 版本**。
 
