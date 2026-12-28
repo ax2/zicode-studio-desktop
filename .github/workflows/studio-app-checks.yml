@@ -88,10 +88,12 @@ jobs:
         run: node --test scripts/studio-development.test.mjs
       - name: Check desktop entries, imports and app styles
         run: node --test scripts/studio-ui.test.mjs
-      - name: Compare changed app releases with the independent preview at the locked commit
+      - name: Compare standalone product, preview and desktop at the locked commit
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: node scripts/studio-ui-source.mjs --changed
+      - name: Check restored app styles against desktop design tokens
+        run: bun run check:design
       - name: Check restored sources against desktop lint rules
         run: bun run lint
       - run: node --test scripts/studio-browser.test.mjs scripts/studio-visual-assets.test.mjs scripts/studio-notes.test.mjs scripts/studio-mail.test.mjs scripts/studio-blog.test.mjs scripts/studio-tools.test.mjs scripts/studio-sources.test.mjs scripts/studio-upgrade.test.mjs

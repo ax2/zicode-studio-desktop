@@ -37,7 +37,7 @@ test("the upgrade gate runs both checks and covers changes to the desktop entryp
     assert.ok(workflow.on.pull_request.paths.includes(path), path);
   }
   const steps = workflow.jobs.validate.steps;
-  for (const run of ["node --test scripts/studio-ui.test.mjs", "node scripts/studio-ui-source.mjs --changed"]) {
+  for (const run of ["node --test scripts/studio-ui.test.mjs", "node scripts/studio-ui-source.mjs --changed", "bun run check:design"]) {
     const step = steps.find(step => step.run === run);
     assert.ok(step && !step.if && !step["continue-on-error"], run);
   }
@@ -95,7 +95,8 @@ test("a lightweight adapter can share the real view without importing the deskto
   const files = {
     "src/index.ts": 'export { setupNotesApp } from "./notes-view";',
     "src/notes-view.ts": 'export { setupNotesApp } from "./NotesApp";',
-    "src/NotesApp.tsx": "export function setupNotesApp() {}",
+    "src/NotesApp.tsx": 'export function setupNotesApp() { return import("./NotesSyncTab"); }',
+    "src/NotesSyncTab.tsx": "export function NotesSyncTab() {}",
     "notes-app.css": ".notes-editor {}",
   };
   const preview = {
@@ -104,19 +105,35 @@ test("a lightweight adapter can share the real view without importing the deskto
     "dev/main.ts": 'import { setupNotesApp } from "../src/notes-view"; setupNotesApp();',
   };
   assert.equal(comparePreview("notes", files, path => preview[path]), 1);
+  const detached = { ...files, "src/NotesApp.tsx": "export function setupNotesApp() {}" };
+  assert.throws(() => comparePreview("notes", detached, path => detached[path] ?? preview[path]), /NotesSyncTab/);
   files["src/index.ts"] = "export function setupNotesApp() {}";
   assert.throws(() => comparePreview("notes", files, path => files[path] ?? preview[path]), /published/);
 });
 
 test("an independent shell cannot replace the published module or omit its stylesheet", () => {
-  const files = { "src/index.tsx": "export function setupBlogApp() {}", "blog.css": ".blog-view {}" };
+  const files = {
+    "src/index.tsx": 'import { BlogWorkbench } from "./BlogWorkbench"; export function setupBlogApp() { return <BlogWorkbench />; }',
+    "src/BlogWorkbench.tsx": 'import "./BlogLibrary"; import "./BlogWriting"; export function BlogWorkbench() {}',
+    "src/BlogLibrary.tsx": "export function Library() {}",
+    "src/BlogWriting.tsx": "export function Editor() {}",
+    "blog.css": ".blog-view {}",
+  };
   const preview = {
     ...files,
+    "standalone/ui/index.html": '<script type="module" src="./main.tsx"></script>',
+    "standalone/ui/main.tsx": 'import "./Studio"; import "./studio.css";',
+    "standalone/ui/Studio.tsx": 'import { BlogWorkbench } from "../../src/BlogWorkbench"; export function Studio() { return <BlogWorkbench />; }',
+    "standalone/ui/studio.css": '@import "../../blog.css";',
     "index.html": '<script type="module" src="/dev/main.ts"></script>',
     "dev/main.ts": 'import "../blog.css"; import { setupBlogApp } from "../src"; setupBlogApp();',
   };
   const check = overrides => comparePreview("blog", files, path => ({ ...preview, ...overrides })[path]);
   assert.equal(check({}), 1);
+  assert.throws(() => check({ "standalone/ui/index.html": "" }), /product HTML/);
+  assert.throws(() => check({ "standalone/ui/Studio.tsx":
+    'import "../../src"; export function Studio() { return <textarea />; }' }), /render the shared/);
+  assert.throws(() => check({ "standalone/ui/studio.css": '/* @import "../../blog.css"; */' }), /import blog.css/);
   assert.equal(check({
     "dev/main.ts": 'import "./adapter";',
     "dev/adapter.ts": `${preview["dev/main.ts"]}import "./main";`,

@@ -367,6 +367,17 @@ Function .onInit
   !insertmacro SetContext
 
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
+    !if "${MAINBINARYNAME}" == "zicode-studio-dev"
+      ; NSIS strips /D= from $CMDLINE even when it rejects the requested
+      ; directory. Do not silently install at the default or previous path.
+      System::Call 'kernel32::GetCommandLineW() w.r9'
+      ${StrLoc} $8 $9 " /D=" ">"
+      ${If} $8 != ""
+        MessageBox MB_ICONSTOP "Invalid Studio Dev installation path (/D=)." /SD IDOK
+        SetErrorLevel 44
+        Quit
+      ${EndIf}
+    !endif
     ; Set default install location
     !if "${INSTALLMODE}" == "perMachine"
       ${If} ${RunningX64}
