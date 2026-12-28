@@ -5,6 +5,9 @@ on:
     paths:
       - '.gitignore'
       - '.github/workflows/studio-*.yml'
+      - '.github/workflows/development.yml'
+      - 'scripts/publish-development.mjs'
+      - 'scripts/test-development-installer.ps1'
       - 'studio-*.lock.json'
       - 'studio-sdk.files.json'
       - 'package.json'
@@ -81,6 +84,8 @@ jobs:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
       - run: bun run apps:verify
+      - name: Check channel selection and development release safeguards
+        run: node --test scripts/studio-development.test.mjs
       - name: Check desktop entries, imports and app styles
         run: node --test scripts/studio-ui.test.mjs
       - name: Compare changed app releases with the independent preview at the locked commit

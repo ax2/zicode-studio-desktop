@@ -31,7 +31,8 @@ pub fn is_isolated() -> bool {
     root().is_some()
 }
 
-/// Only an explicitly opted-in personal or named test profile may use its vault.
+/// Development builds use their own profile-scoped vault. Only an explicitly
+/// opted-in personal or named test profile may use its vault in isolation.
 /// Ordinary command-line isolation never inherits personal vault permission.
 pub fn system_credentials_enabled() -> bool {
     PROFILE
@@ -102,7 +103,24 @@ pub fn configure_pi_child(command: &mut std::process::Command) {
 }
 
 pub fn initialize(arguments: impl IntoIterator<Item = OsString>) -> Result<(), String> {
-    initialize_with_selection(arguments, persistent_profile::selected)
+    initialize_with_selection(arguments, || {
+        if cfg!(feature = "studio-development") {
+            let base = std::env::var_os("ZICODE_STUDIO_DEV_HOME")
+                .map(PathBuf::from)
+                .or_else(dirs::data_local_dir)
+                .ok_or("Missing development profile location")?;
+            return development_profile(&base).map(Some);
+        }
+        persistent_profile::selected()
+    })
+}
+
+fn development_profile(base: &Path) -> Result<(PathBuf, bool), String> {
+    if !base.is_absolute() {
+        return Err("Expected an absolute development data directory".into());
+    }
+    // Never read or write the personal profile selector, including at first launch.
+    Ok((base.join("zicode-studio-dev").join("profile"), true))
 }
 
 fn initialize_with_selection(
@@ -205,6 +223,16 @@ fn prepare(path: &Path) -> Result<Profile, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn development_data_is_separate_from_the_installer_and_personal_selection() {
+        let base = std::env::temp_dir();
+        let (profile, vault) = super::development_profile(&base).unwrap();
+        assert!(vault);
+        assert_eq!(profile, base.join("zicode-studio-dev/profile"));
+        assert!(!profile.starts_with(base.join("zicode")));
+        assert!(super::development_profile(std::path::Path::new("relative")).is_err());
+    }
+
     use super::*;
 
     pub(super) struct Fixture(PathBuf);

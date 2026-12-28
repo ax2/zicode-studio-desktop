@@ -19,7 +19,12 @@ after desktop planning changes. The default scope is the desktop repository.
 Use `--all-repositories` only for an explicit shared board audit. The planning
 target is informational. New desktop releases have no theme or issue quota.
 
-From v0.8.27, integrate each of the six apps and the SDK at its latest published
+For [Windows development releases](docs/windows-development.md), dispatch
+`development.yml` only from a reviewed desktop `stable` commit. Freeze all seven
+upstream `main` heads inside the disposable build. Never commit those temporary
+pins, advance a release version on main or publish a development tag as Latest.
+
+For formal releases from v0.8.27, integrate each of the six apps and the SDK at its latest published
 stable GitHub Release. Before freezing, run `bun run release:sync-sources`,
 `bun run apps:restore`, `bun run apps:verify` and `bun run release:check-sources`.
 Review and commit verified lock changes before building the Windows candidate.

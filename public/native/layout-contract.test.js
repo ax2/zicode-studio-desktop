@@ -456,9 +456,16 @@ describe("desktop three-region layout contract", () => {
     );
   });
 
-  it("keeps the mobile note editor actions scrollable instead of clipped", () => {
-    expect(notesCss).toMatch(
-      /@media \(max-width: 768px\), \(max-height: 520px\) and \(pointer: coarse\)[\s\S]*?\.notes-editor-actions\s*\{[\s\S]*?overflow-x:\s*auto[\s\S]*?scrollbar-width:\s*none/,
+  it("scrolls the complete mobile Notes toolbar, keeping both button groups intact", () => {
+    const header = readFileSync(join(process.cwd(), "public/native/workspace/compact-header.css"), "utf8");
+    expect(readFileSync(join(process.cwd(), "public/style.css"), "utf8")).toContain("native/workspace/compact-header.css");
+    const toolbar = header.match(/#page-header-actions \.notes-editor-toolbar\s*\{([^}]*)\}/)?.[1];
+    expect(toolbar).toMatch(/min-width:\s*0;/);
+    expect(toolbar).toMatch(/flex-wrap:\s*nowrap;/);
+    expect(toolbar).toMatch(/overflow-x:\s*auto;/);
+    expect(header).toMatch(/#page-header-actions \.notes-editor-actions\s*\{[^}]*flex:\s*0 0 auto;[^}]*flex-wrap:\s*nowrap;/);
+    expect(header).toMatch(
+      /@media \(max-width: 768px\), \(max-height: 520px\) and \(pointer: coarse\)\s*\{[^@]*#page-header-actions \.notes-editor-toolbar\s*\{[^}]*scrollbar-width:\s*none;/,
     );
   });
 

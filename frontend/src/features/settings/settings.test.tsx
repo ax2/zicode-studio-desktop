@@ -16,6 +16,7 @@ import { createRemoteAccessStore } from "./remoteAccessStore";
 import { SettingsApp, type SettingsController } from "./SettingsPanelApp";
 import { createSettingsWidgetsStore } from "./settingsWidgetsStore";
 import { createSettingsStore, type SettingsStore } from "./store";
+import { BETA_SETTINGS_KEY, betaUpdatesEnabled, windowsChannel } from "./updaterStore";
 
 function controllerStub(): SettingsController {
   return {
@@ -342,6 +343,31 @@ describe("settings React panel", () => {
     act(() => controller.widgetsStore.getState().setTarget({ runtimeMode: "ai" }));
     expect(models.querySelector("#provider-channel-add")).toBeTruthy();
     expect(models.querySelector("#settings-api-keys")).toBeTruthy();
+  });
+
+  it.each(["stable", "development"])("keeps Windows %s updates in the installed channel", channel => {
+    const marker = document.createElement("meta");
+    marker.name = "studio-release-channel";
+    marker.content = channel;
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const preference = localStorage.getItem(BETA_SETTINGS_KEY);
+    document.head.append(marker);
+    try {
+      localStorage.setItem(BETA_SETTINGS_KEY, "true");
+      renderApp();
+      expect(windowsChannel()).toBe(channel);
+      expect(betaUpdatesEnabled()).toBe(false);
+      expect(document.getElementById("toggle-beta-updates")).toBeNull();
+      expect(document.getElementById("studio-release-channel")?.textContent)
+        .toContain(t(channel === "stable" ? "Stable release" : "Development"));
+      if (channel === "stable") expect(document.querySelector('a[href$="/releases?q=dev-"]')).toBeTruthy();
+      if (channel === "development") expect(document.querySelector('a[href$="/releases/latest"]')).toBeNull();
+    } finally {
+      marker.remove();
+      platform.mockRestore();
+      if (preference === null) localStorage.removeItem(BETA_SETTINGS_KEY);
+      else localStorage.setItem(BETA_SETTINGS_KEY, preference);
+    }
   });
 
   it("keeps all vanilla sub-panel mount points and widget ids in the DOM", () => {

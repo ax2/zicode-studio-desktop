@@ -1,3 +1,9 @@
+pub(crate) const PRODUCT: &str = if cfg!(feature = "studio-development") {
+    "ZiCode Studio Dev"
+} else {
+    "ZiCode Studio Desktop"
+};
+
 /// Expand the context macro once per binary: macOS emits an embedded Info.plist
 /// symbol at each expansion, including calls used by the headless worker.
 pub(crate) fn create() -> tauri::Context<tauri::Wry> {
@@ -11,6 +17,13 @@ pub(crate) fn create_desktop() -> tauri::Context<tauri::Wry> {
 
     let mut context = create();
     let mut identifier = context.config().identifier.clone();
+    if !cfg!(debug_assertions) {
+        assert_eq!(
+            identifier == "com.zicode.studio.desktop.development",
+            cfg!(feature = "studio-development"),
+            "Mismatched Studio channel and application identifier"
+        );
+    }
     if cfg!(debug_assertions) && !crate::desktop_profile::is_isolated() {
         identifier.push_str(".dev");
     }

@@ -122,7 +122,7 @@ pub(super) fn open_native_workspace_window_named(
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
         .initialization_script(desktop_init)
         .data_directory(app_paths::webview_root()?)
-        .title("ZiCode Studio Desktop")
+        .title(crate::application_context::PRODUCT)
         .enable_clipboard_access()
         .inner_size(1440.0, 900.0)
         .min_inner_size(f64::from(MIN_WINDOW_WIDTH), f64::from(MIN_WINDOW_HEIGHT))
@@ -165,7 +165,7 @@ pub(super) fn open_bootstrap_window(app: &AppHandle, startup_error: &str) -> Res
     let url = format!("bootstrap.html?startupError={encoded_error}");
     let builder = WebviewWindowBuilder::new(app, "bootstrap", WebviewUrl::App(url.into()))
         .data_directory(app_paths::webview_root()?)
-        .title("ZiCode Studio Desktop")
+        .title(crate::application_context::PRODUCT)
         .inner_size(900.0, 640.0)
         .min_inner_size(700.0, 480.0)
         .icon(icon)
