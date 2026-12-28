@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { desktop as repository, releaseRepositories, independentReleases, desktopIssues, assertReleaseIssueScope,
   issueKey, issueLink, migratedKey, parseKey, validIssueKey, displayKey, deliveryExclusion, ISSUE_MINIMUM,
-  publishedCompletionIssues } from "./release-issue-policy.mjs";
+  appRepository, issueProjects, publishedCompletionIssues } from "./release-issue-policy.mjs";
 
 const compareIds = (a, b) => String(a).localeCompare(String(b), "en", { numeric: true });
 
@@ -92,6 +92,33 @@ function applyNotesReview(notes, plan, byId, completed, known, knownNotes, tag, 
   return notes;
 }
 
+// Only accept a repository from the dedicated routing block. Arbitrary links in
+// repro steps, comments or release prose must not move a host issue to an app.
+function relatedProject(line) {
+  return Object.keys(issueProjects).find(project => {
+    const repo = appRepository(project);
+    return line?.startsWith(`- 关联仓库 [${repo}](https://github.com/ax2/${repo})`);
+  });
+}
+
+export function formatKnownIssues(rows) {
+  const groups = new Map(Object.keys(issueProjects).map(project => [project, []]));
+  for (const { number, title, project, related } of rows) {
+    const host = typeof number === "number";
+    const area = host ? project ?? relatedProject(related) ?? "desktop" : number.split("#")[0];
+    const key = host ? `desktop#${number}` : number;
+    const line = `- [${key}](${issueLink(number)}) ${title.replace(/[\r\n]/g, " ")}`;
+    groups.get(area).push({ host, number, line });
+  }
+  const sections = [];
+  for (const [area, group] of groups) {
+    if (!group.length) continue;
+    group.sort((a, b) => Number(a.host) - Number(b.host) || compareIds(a.number, b.number));
+    sections.push(`### ${issueProjects[area]}\n\n${group.map(row => row.line).join("\n")}`);
+  }
+  return sections.join("\n\n");
+}
+
 export function render(notes, plan, issues, tag, { publish = false, releases = [], review, frozenSource } = {}) {
   assertBaseNotes(notes);
   if (!Array.isArray(plan.milestones) || !plan.milestones.length || !Array.isArray(plan.known)
@@ -132,14 +159,17 @@ export function render(notes, plan, issues, tag, { publish = false, releases = [
       && !plan.extraCompleted.includes(id) && !plan.milestones.includes(milestone)
       && isLaterMilestone(milestone, tag);
     if (issue?.state !== "open" && !fixedLater) throw Error(`Review stale known issue: ${id}`);
-    return { ...issue, title: note || issue.title };
+    return { ...issue, title: note || issue.title, project: plan.knownProjects?.[id] };
   });
+  for (const [number, title] of Object.entries(plan.componentKnownNotes ?? {}))
+    knownRows.push({ number, title });
   const lines = rows => rows.sort((a,b)=>compareIds(a.number,b.number)).map(i=>`- [${displayKey(i.number)}](${issueLink(i.number)}) ${i.title.replace(/[\r\n]/g," ")}`).join("\n");
   const body = notes.replace(
     /^# ZiCode Studio Desktop (v\S+)[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*/,
     (heading, version) => version === tag ? "" : heading,
   ).trimEnd();
-  return (body ? body+"\n\n" : "")+"## 已完成 Issue\n\n"+(lines(completed)||"本次无。")+"\n\n## 已知问题\n\n"+(lines(knownRows)||"本次未登记已知问题。")+"\n";
+  const knownText = isLaterMilestone(tag, "v0.8.25") ? formatKnownIssues(knownRows) : lines(knownRows);
+  return (body ? body+"\n\n" : "")+"## 已完成 Issue\n\n"+(lines(completed)||"本次无。")+"\n\n## 已知问题\n\n"+(knownText||"本次未登记已知问题。")+"\n";
 }
 
 function readGitHubRows(endpoint, projection, sourceRepo = repository) {
@@ -167,7 +197,10 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const plan=JSON.parse(readFileSync("docs/releases/"+tag+".issues.json","utf8"));
   if(!plan.milestones.includes(tag))throw Error("Release milestone missing");
   const issues = releaseRepositories(tag).flatMap(repo => readGitHubRows("issues?state=all&per_page=100",
-    ".[] | select(.pull_request == null) | {number, title, state, state_reason, milestone: {title: .milestone.title}, labels: [.labels[] | {name}]} | @json", repo)
+    `.[] | select(.pull_request == null) | {number, title, state, state_reason,
+      milestone: {title: .milestone.title}, labels: [.labels[] | {name}],
+      related: ((.body // "" | split("<!-- studio-code-repos -->")[1] // "") |
+        split("\\n") | map(select(startswith("- 关联仓库 ["))) | .[0] // "" | .[0:160])} | @json`, repo)
     .map(issue => ({ ...issue, number: issueKey(repo, issue.number) })));
   const releases = isLaterMilestone(tag, "v0.8.18")
     ? readGitHubRows("releases?per_page=100", ".[] | select(.draft == false) | {tag_name, published_at, body} | @json")

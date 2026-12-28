@@ -111,6 +111,25 @@
     "browser#5",
     1684
   ],
+  "knownProjects": {
+    "8": "browser",
+    "20": "browser",
+    "25": "notes",
+    "26": "tools",
+    "45": "visual-assets",
+    "49": "visual-assets",
+    "59": "visual-assets",
+    "116": "mail",
+    "566": "browser",
+    "779": "blog",
+    "803": "tools",
+    "1086": "browser",
+    "1465": "blog",
+    "1466": "blog",
+    "1482": "notes",
+    "1592": "notes",
+    "1684": "browser"
+  },
   "knownNotes": {
     "8": "网页、框架与专用 Worker 的桥接隔离已有 Windows 证据，逐站授权与其余隔离边界继续跟踪。",
     "20": "浏览器扩展默认关闭。自有扩展已通过独立引擎测试，第三方扩展的权限隔离仍待验证。",
