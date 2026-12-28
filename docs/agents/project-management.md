@@ -23,7 +23,15 @@
 
 应用事项在子仓库建单，版本与日期由本仓确定。旧的同名编号保留原始记录。宿主或 SDK 接口缺口用独立 Issue 记录契约、责任范围与验证方式。使用完整链接和 GitHub 的 blocked by 关系，不重复登记同一需求。所有 `gh` 命令都指定实际仓库。
 
-[37 条迁移对照表](studio-issue-transfers.md)保留旧编号。v0.8.26 及以前的桌面发行清单可按原来的跨仓规则复核。从 v0.8.27 起，桌面发行说明只从桌面仓提取 Issue，独立应用和 SDK 从冻结的七份锁文件列出已发布版本与代码提交。
+[迁移对照表](studio-issue-transfers.md)记录了两批共 153 条 Issue 的新旧地址。后续转移应核对原看板条目、里程碑、依赖、评论链接和关闭状态，同时把真实的新旧编号写入 `scripts/release-issue-policy.mjs`。同一仓库的 PR 和 Issue 共用编号，不能按顺序推算。v0.8.26 及以前的桌面发行清单仍按原跨仓范围复核。
+
+### 发行说明中的已知问题
+
+v0.8.26 起按受影响项目分组，链接中的前缀表示实际跟踪仓库。例如邮件组里的 `desktop#116` 是宿主提供的 Gmail 授权与收发，`mail#1` 是邮件应用本身。只调整分组时保留原始问题描述和验收版本。
+
+- 在 `docs/releases/<版本>.issues.json` 的 `known`、`knownNotes` 记录桌面编号与该版本的限制。已有「代码仓库」标记时自动识别关联应用。可用 `"knownProjects": {"1592": "notes"}` 固定影响范围，未关联应用的桌面事项归到桌面平台。
+- 从 v0.8.27 起只查询桌面仓的开发事项。独立应用和 SDK 的版本与代码提交来自七份冻结的锁。若安装包确有应用或 SDK 限制，在 `componentKnownNotes` 明确写入仓库编号与已核实的说明，例如 `{"mail#1": "真实账号的跨账号搜索仍待复核。" }`。可用前缀为 `blog`、`browser`、`mail`、`notes`、`visual-assets`、`tools` 和 `sdk`。这类说明不读取应用待办、不累计桌面交付数，也不阻塞桌面发版。
+- 生成前核对每项所指版本与实际限制，禁止把独立工作区或未发布分支的状态写成已随桌面交付。运行 `node --test scripts/check-release-notes-inputs.test.mjs scripts/render-release-issues.test.mjs`。
 
 ### 新 Issue 同步
 

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { assertPublicationMilestone, render } from "./render-release-issues.mjs";
+import { assertPublicationMilestone, migratePlan, render } from "./render-release-issues.mjs";
 
 const plan = { milestones: ["v1.1.0"], extraCompleted: [6], known: [8], exclude: { 2: "Provider-only fix" } };
 const issue = (number, overrides = {}) => ({
@@ -72,7 +72,7 @@ test("keeps a frozen limitation when a later numbered release closes its issue",
   const later = issue(8, { milestone: { title: "v1.10.0" } });
   const expected = render("Original.", current, [before], tag);
   assert.equal(render("Original.", current, [later], tag), expected);
-  assert.match(expected, /## 已知问题\n\n- \[#8\].*Still present in these installer bytes/);
+  assert.match(expected, /## 已知问题\n\n### 桌面平台\n\n- \[desktop#8\].*Still present in these installer bytes/);
 });
 
 test("still requires review when proof does not establish a fix in a later version", () => {
@@ -183,16 +183,17 @@ test("reconciles a counted same-candidate completion and adds the later fix as a
 
 test("keeps the frozen prose when only an Issue needs reconciliation", () => {
   const review = { ...frozenReview, addKnown: {}, completeKnown: { 1281: [] } };
-  const plan = { ...projectedPlan, known: [1281], knownNotes: { 1281: "Previously awaiting review." } };
-  const rows = [...accepted, item(1281), releaseTracking];
+  // The candidate review used the desktop number before this issue was transferred.
+  const plan = migratePlan({ ...projectedPlan, known: [1281], knownNotes: { 1281: "Previously awaiting review." } });
+  const rows = [...accepted, item("mail#137"), releaseTracking];
   const text = "The mail account controls use the same layout.";
   const context = { publish: true, frozenSource: review.sourceCommit, review };
-  assert.throws(() => render(text, plan, rows, review.version, { publish: true }), /Review stale known issue: 1281/);
+  assert.throws(() => render(text, plan, rows, review.version, { publish: true }), /Review stale known issue: mail#137/);
   const result = render(text, plan, rows, review.version, context);
   const [done, known] = result.split("## 已知问题");
   assert.ok(result.startsWith(text));
-  assert.match(done, /^- \[#1281\]/m);
-  assert.doesNotMatch(known, /\[#1281\]/);
+  assert.match(done, /^- \[mail#137\]/m);
+  assert.doesNotMatch(known, /\[(?:mail#137|#1281)\]/);
 });
 
 test("review cannot bypass open Issue, completion, version or ten-delivery gates", () => {
@@ -243,7 +244,7 @@ test("normal publication cannot opt into the candidate review command", () => {
 });
 
 test("native transfers keep historic plan IDs, distinct child IDs and publication gates", async () => {
-  const {migratePlan} = await import("./render-release-issues.mjs");
+  assert.deepEqual(migratePlan({known:[1374,1457],extraCompleted:[1534],exclude:{}}).known, ["tools#13","mail#128"]);
   const {issueKey, desktop, publishedCompletionIssues} = await import("./release-issue-policy.mjs");
   const rows = [issue(1), issue("mail#1"), issue("notes#1"), issue("browser#1"),
     issue("blog#1"), issue("visual-assets#1"), issue("tools#1")];
@@ -265,6 +266,62 @@ test("native transfers keep historic plan IDs, distinct child IDs and publicatio
   assert.throws(()=>render("Notes",migrated,rows,"v0.8.26",{publish:true}), /open milestone issues mail#1/);
   const completed = publishedCompletionIssues([{published_at:"2026",body}],desktop);
   assert.deepEqual(completed,new Set([1,"notes#1","blog#1","visual-assets#1","tools#1"]));
+});
+
+test("every documented transfer resolves to a unique issue and counts only once", async () => {
+  const { desktop, issueLink, migratedKey, publishedCompletionIssues } = await import("./release-issue-policy.mjs");
+  const index = readFileSync(new URL("../docs/agents/studio-issue-transfers.md", import.meta.url), "utf8");
+  const old = new Set(), targets = new Set();
+  for (const row of index.split(/\r?\n/).filter(line => line.startsWith("| [#"))) {
+    const [, number, before, key, after] = row.match(/^\| \[#(\d+)\]\(([^)]+)\) \| \[([a-z-]+#\d+)\]\(([^)]+)\)/);
+    const id = Number(number);
+    assert(!old.has(id) && !targets.has(key));
+    old.add(id);
+    targets.add(key);
+    assert.equal(issueLink(id), before);
+    assert.equal(migratedKey(id), key);
+    assert.equal(migratedKey(key), key);
+    assert.equal(issueLink(key), after);
+    const release = { published_at:"2026", body:"## 已完成 Issue\n- [#"+id+"]("+before+") Delivery" };
+    assert.deepEqual(publishedCompletionIssues([release], desktop), new Set([id, key]));
+  }
+  assert.ok(old.size >= 153);
+  assert.equal(migratedKey(116), 116);
+});
+
+test("known issues separate the affected project from the repository that owns each link", () => {
+  const tag = "v0.8.26";
+  const related = "- 关联仓库 [zicode-tools](https://github.com/ax2/zicode-tools) · [应用源码](...)";
+  const rows = [issue(8, {state:"open", related}), issue("tools#8", {state:"open"}),
+    issue("browser#8", {state:"open"}), issue(20, {state:"open", related}),
+    issue(31, {state:"open", related:"- 关联仓库 [zicode-tools](https://example.org/zicode-tools)"})];
+  const input = { milestones:[tag], known:[31, 20, 8, "tools#8", "browser#8"], extraCompleted:[],
+    knownNotes:{20:"Frozen browser limitation."}, knownProjects:{20:"browser"}, exclude:{} };
+  const notes = render("Notes", input, rows, tag).split("## 已知问题\n\n")[1];
+  assert.equal(notes, [
+    "### 桌面平台", "", "- [desktop#31](https://github.com/ax2/zicode-studio-desktop/issues/31) Item 31",
+    "", "### 浏览器", "", "- [browser#8](https://github.com/ax2/zicode-studio-browser/issues/8) Item browser#8",
+    "- [desktop#20](https://github.com/ax2/zicode-studio-desktop/issues/20) Frozen browser limitation.",
+    "", "### 工具中心", "", "- [tools#8](https://github.com/ax2/zicode-tools/issues/8) Item tools#8",
+    "- [desktop#8](https://github.com/ax2/zicode-studio-desktop/issues/8) Item 8", "",
+  ].join("\n"));
+  for (const knownProjects of [{20:"other"}, {44:"mail"}, {"tools#8":"blog"}, null, []])
+    assert.throws(() => render("", {...input,knownProjects}, rows, tag), /Invalid/);
+});
+
+test("a frozen app or SDK limitation is informational and independent of its repository's backlog", () => {
+  const tag = "v0.8.27";
+  const base = {milestones:[tag], known:[], extraCompleted:[], exclude:{}};
+  const emit = componentKnownNotes => render("Notes", {...base,componentKnownNotes},
+    [issue("mail#7", {state:"open",milestone:{title:tag}})], tag, {publish:true});
+  const text = emit({"mail#7":"Tested package only.", "sdk#7":"Host adapter limitation."});
+  assert.match(text, /## 已完成 Issue\n\n本次无。/);
+  assert.match(text, /### 邮件\n\n- \[mail#7\]\(https:\/\/github.com\/ax2\/zicode-studio-mail\/issues\/7\) Tested package only\./);
+  assert.match(text, /### Studio SDK\n\n- \[sdk#7\]\(https:\/\/github.com\/ax2\/zicode-studio-sdk\/issues\/7\)/);
+  assert.doesNotMatch(text, /Item mail#7/);
+  for (const wrong of [{"desktop#8":"text"}, {8:"text"}, {"other#1":"text"}, {"mail#0":"text"},
+    {"mail#7":"  "}, {"notes#2":{}}, []]) assert.throws(() => emit(wrong), /Invalid/);
+  assert.throws(() => render("", {...base,componentKnownNotes:{"mail#7":"text"}}, [], "v0.8.25"), /Invalid/);
 });
 
 test("desktop releases use their own issue list even when app milestones have the same title", async () => {
