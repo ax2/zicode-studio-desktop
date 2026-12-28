@@ -23,17 +23,8 @@ const git = (cwd, ...args) => execFileSync("git", args, {
 const rev = (dir, ref) => git(dir, "rev-parse", "--verify", ref + "^{commit}").toString().trim();
 
 export function developmentConfig(version) {
-  return {
-    productName: "ZiCode Studio Dev",
-    identifier: "com.zicode.studio.desktop.development",
-    mainBinaryName: "zicode-studio-dev",
-    version,
-    bundle: {
-      createUpdaterArtifacts: false,
-      windows: { nsis: { languages: ["English", "SimpChinese"] } },
-    },
-    plugins: { updater: { endpoints: [] } },
-  };
+  // Inherit the complete Desktop identity, installer and updater configuration.
+  return { version };
 }
 
 export function developmentPage(page) {
@@ -41,8 +32,7 @@ export function developmentPage(page) {
   const marker = '<meta name="studio-release-channel" content="stable" />';
   assert.equal(page.split(title).length, 2);
   assert.equal(page.split(marker).length, 2);
-  return page.replace(title, "<title>ZiCode Studio Dev</title>")
-    .replace(marker, marker.replace("stable", "development"));
+  return page.replace(marker, marker.replace("stable", "development"));
 }
 
 function readTree(dir, revision) {

@@ -19,7 +19,6 @@ const NOT_READY: &str = "Windows update helper did not become ready";
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Handoff<'a> {
-    development: bool,
     pid: u32,
     executable: &'a Path,
     installer: &'a Path,
@@ -59,7 +58,6 @@ pub(crate) fn start(
     }
     let arguments = restart_arguments(std::env::args_os().any(|arg| arg == "--tools-only"))?;
     let data = Handoff {
-        development: cfg!(feature = "studio-development"),
         pid: std::process::id(),
         executable: &executable,
         installer,

@@ -28,12 +28,10 @@ export function notes(doc, digest) {
     "",
     "用于体验 SDK 和六个应用主干的最新集成。功能可能仍有变化。日常使用可下载[正式版](" + url + "/releases/latest)。",
     "",
-    "- 运行 `" + doc.installer + "`，可与正式版并存。软件更新仅检查开发版。",
-    "- 请选择单独的可写程序目录。遇到主程序写入失败，请完全退出开发版（含托盘）再重试。安装器会核对程序和卸载登记。",
-    "- 默认使用开发版独立资料。安装时可选「与日常版共用资料和配置」，也可以在「设置 → 软件更新 → 下次启动使用的资料」中切换。",
-    "- 共用会直接读写日常版的对话、配置和模型凭据，修改或删除会影响两个版本。请先备份，完全退出两个版本后再启动其中一个。[查看切换和恢复方法](" + url + "/blob/" + doc.desktop.revision + "/docs/windows-development.md)。",
+    "- 运行 `" + doc.installer + "` 将原位替换当前桌面程序。请先备份重要资料并从托盘完全退出 Studio。",
+    "- 与正式版共用安装目录、数据和设置，包括对话、模型配置和凭据权限。开发版中的修改和删除会直接影响日常资料。",
+    "- 旧版 ZiCode Studio Dev 的独立资料不会自动迁移。切回正式版时请核对数据兼容性。[安装和恢复说明](" + url + "/blob/" + doc.desktop.revision + "/docs/windows-development.md)。",
     "- 直接在「设置 → 模型」添加服务商即可开始对话，支持[为各应用单独选模型](" + url + "/blob/" + doc.desktop.revision + "/docs/studio-models.md)。",
-    "- 开发版不接管正式版的开机启动、资源管理器菜单和自动化后台进程。手动打开的工作区仍会使用原文件。",
     "",
     "## 构建来源",
     "",
@@ -95,7 +93,7 @@ async function publish(dir, env) {
   const attributes = { prerelease: true, make_latest: "false" };
   const draft = api("releases", "POST", {
     ...attributes, draft: true, tag_name: doc.tag, target_commitish: head,
-    name: "ZiCode Studio Dev " + doc.version + " · Windows x64 开发版",
+    name: "ZiCode Studio Desktop " + doc.version + " · Windows x64 开发版",
     body: notes(doc, installer.sha256),
   });
   verifyRelease(draft, doc, [], true);

@@ -34,7 +34,7 @@ fn preference_at(path: &std::path::Path, mode: Option<UpdateMode>) -> Result<Upd
 
 pub(crate) fn update_mode(mode: Option<UpdateMode>) -> Result<UpdateMode, String> {
     preference_at(
-        &crate::desktop_profile::update_root()?.join("desktop-update-mode.json"),
+        &crate::app_paths::data_root()?.join("desktop-update-mode.json"),
         mode,
     )
 }

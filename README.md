@@ -9,7 +9,7 @@ ZiCode Studio Desktop 是一款以 Windows 为首要交付平台的本地优先�
 Windows 10/11 x64 用户可以选择两个通道，下载安装包后运行 `.exe`。
 
 - [正式版 ZiCode Studio Desktop](https://github.com/ax2/zicode-studio-desktop/releases/latest) 适合日常工作，使用已发布并验证的 SDK 和六个应用源包。
-- [开发版 ZiCode Studio Dev](https://github.com/ax2/zicode-studio-desktop/releases?q=dev-) 适合试用桌面 `stable` 与七个子仓 `main` 的组合。与正式版分开安装和更新。默认使用独立资料，也可[选择与日常版共用](docs/windows-development.md)。首次使用可直接打开[设置 → 模型](docs/studio-models.md)，无需先打开对话。
+- [开发版](https://github.com/ax2/zicode-studio-desktop/releases?q=dev-) 用于试用桌面 stable 与七个子仓 main 的组合。[安装开发版](docs/windows-development.md)会原位替换桌面程序，沿用日常数据与配置。请先备份重要资料。
 
 [查看两种安装方式和资料路径](docs/windows-development.md)。默认只构建和发布 Windows。历史 macOS/Linux 包可从[全部 Releases](https://github.com/ax2/zicode-studio-desktop/releases) 查找。
 

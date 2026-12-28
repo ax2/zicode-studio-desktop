@@ -4,7 +4,6 @@ import { SettingsToggle } from "./SettingsToggle";
 import type { SettingsStore } from "./store";
 import type { SettingsWidgetsStore } from "./settingsWidgetsStore";
 import { desktopUpdateDownloadDirectory, useAppUpdaterStore, windowsChannel } from "./updaterStore";
-import { DevelopmentData } from "./DevelopmentData";
 import { ReleaseNotes } from "./ReleaseNotes";
 
 export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: SettingsWidgetsStore }) {
@@ -13,7 +12,6 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
   const updater = useAppUpdaterStore();
   const channel = windowsChannel();
   const development = channel === "development";
-  const active = store(state => state.activeTab === "updates");
   const releases = "https://github.com/ax2/zicode-studio-desktop/releases";
   const releaseUrl = development ? releases + "?q=dev-" : releases + "/latest";
   const [downloadDirectory, setDownloadDirectory] = useState<string | null>(null);
@@ -39,12 +37,11 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
           <span className="settings-label settings-label-stack">
             <span className="settings-label-main">{t("Update channel")}</span>
             <span className="settings-label-sub">{development
-              ? t("Uses the desktop stable branch and the main branches of the SDK and six apps.")
-              : t("Only published stable updates are installed. Studio Dev is a separate download.")}</span>
+              ? t("Development builds use the same installation, data and settings as stable builds.")
+              : t("Only stable updates are installed automatically. Installing a development build replaces this app and uses the same data.")}</span>
           </span>
           <span className="settings-static-value">{development ? t("Development") : t("Stable release")}</span>
         </div>}
-        {development && active && <DevelopmentData />}
         <div className="settings-row" id="setting-pi-version">
           <span className="settings-label">{t("Pi version")}</span>
           <span className="settings-static-value" id="setting-pi-version-value">
@@ -149,7 +146,7 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
     {updater.update?.body && <details className="ui-card"><summary>{t("Release notes")}</summary><ReleaseNotes body={updater.update.body} /></details>}
     {!updater.enabled && <p className="ui-muted">{t("Check the latest version, release notes and Windows installer on GitHub.")}</p>}
     {updater.enabled && <a href={releaseUrl} target="_blank" rel="noopener noreferrer">{t("View releases on GitHub")}</a>}
-    {channel === "stable" && <p><a href={releases + "?q=dev-"} target="_blank" rel="noopener noreferrer">{t("Download Studio Dev separately")}</a></p>}
+    {channel === "stable" && <p><a href={releases + "?q=dev-"} target="_blank" rel="noopener noreferrer">{t("View development builds")}</a></p>}
     {updater.update?.fullInstaller
       ? updater.installerReady && <p className="ui-muted">{t("Save your work, then choose Install and exit. Closing the window keeps Studio running in the tray.")}</p>
       : (updater.canInstall || updater.installing) && <p className="ui-muted">{t("Installing an update will restart Studio. Save your work first.")}</p>}

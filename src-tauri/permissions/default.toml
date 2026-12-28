@@ -544,7 +544,6 @@ permissions = [
   "allow-stop-system-temperature-monitor",
   "allow-check-desktop-update",
   "allow-desktop-update-preference",
-  "allow-desktop-development-data",
   "allow-desktop-update-download-directory",
   "allow-install-desktop-update",
   "allow-restart-desktop-after-update",
@@ -650,11 +649,6 @@ commands.allow = ["desktop_update_download_directory"]
 identifier = "allow-desktop-update-preference"
 description = "Read or set the trusted workspace's update preference in its active profile."
 commands.allow = ["desktop_update_preference"]
-
-[[permission]]
-identifier = "allow-desktop-development-data"
-description = "Allow workspace settings to choose the next Studio Dev profile. Sharing requires native confirmation."
-commands.allow = ["desktop_development_data"]
 
 [[permission]]
 identifier = "allow-install-desktop-update"

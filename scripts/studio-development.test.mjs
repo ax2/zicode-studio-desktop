@@ -19,7 +19,7 @@ const validate = (doc, environment = env) => validateManifest(doc, environment, 
 
 test("builds get unique development tags, including a full rerun", () => {
   assert.deepEqual(developmentBuild("0.8.26", 1, 1), {
-    version: "0.8.27-dev.1", tag: "dev-0.8.27.1", installer: "ZiCode.Studio.Dev_0.8.27-dev.1_x64-setup.exe",
+    version: "0.8.27-dev.1", tag: "dev-0.8.27.1", installer: "ZiCode.Studio.Desktop_0.8.27-dev.1_x64-setup.exe",
   });
   assert.equal(developmentBuild("0.8.26", 1, 2).tag, "dev-0.8.27.2");
   assert.equal(developmentBuild("0.8.26", 2, 1).tag, "dev-0.8.27.11");
@@ -51,52 +51,43 @@ test("requires stable plus every main revision and digest, no foreign metadata o
   }
 });
 
-test("development identity covers install, browser view, Rust feature and updater", () => {
+test("development only overrides the build version and the update feed marker", () => {
   const doc = make();
-  const config = developmentConfig(doc.version);
-  assert.equal(config.identifier, "com.zicode.studio.desktop.development");
-  assert.equal(config.mainBinaryName, "zicode-studio-dev");
-  assert.equal(config.productName, "ZiCode Studio Dev");
-  assert.equal(config.version, doc.version);
-  assert.equal(config.bundle.createUpdaterArtifacts, false);
-  assert.deepEqual(config.bundle.windows.nsis.languages, ["English", "SimpChinese"]);
-  assert.deepEqual(config.plugins.updater.endpoints, []);
-  const html = developmentPage(read("public/index.html"));
-  assert(html.includes('name="studio-release-channel" content="development"'));
-  assert(html.includes("<title>ZiCode Studio Dev</title>"));
-  assert.throws(() => developmentPage(html));
-  assert(read("src-tauri/src/application_context.rs").includes(config.identifier));
-  const hooks = read("src-tauri/windows/hooks.nsh");
-  assert(hooks.includes(config.mainBinaryName + ".exe") && hooks.includes("zicode-studio-desktop.exe"));
+  assert.deepEqual(developmentConfig(doc.version), { version: doc.version });
+  const desktop = JSON.parse(read("src-tauri/tauri.conf.json"));
+  assert.equal(desktop.productName, "ZiCode Studio Desktop");
+  assert.equal(desktop.identifier, "com.zicode.studio.desktop");
+  assert.equal(desktop.mainBinaryName ?? "zicode-studio-desktop", "zicode-studio-desktop");
+  const html = read("public/index.html");
+  const dev = developmentPage(html);
+  assert.equal(dev.replace('content="development"', 'content="stable"'), html);
+  assert.throws(() => developmentPage(dev));
+  const profile = read("src-tauri/src/desktop_profile.rs");
+  assert.match(profile, /initialize_with_selection\(arguments, persistent_profile::selected\)/);
+  assert.doesNotMatch(profile, /studio-development|ZICODE_STUDIO_DEV_HOME/);
+  assert.doesNotMatch(read("src-tauri/src/application_context.rs"), /studio-development|desktop\.development/);
   const body = notes(doc, "b".repeat(64));
-  assert.match(body, /默认.*独立资料/);
-  assert.match(body, /下次启动使用的资料/);
+  assert.match(body, /原位替换/);
+  assert.match(body, /共用安装目录、数据和设置/);
   for (const entry of [doc.desktop, ...doc.sources]) assert(body.includes(entry.repository + "/commit/" + entry.revision));
 });
 
-test("Dev checks the destination before copying and the installation before saving a choice", () => {
+test("both channels validate the same installation before and after copying", () => {
   const hooks = read("src-tauri/windows/hooks.nsh");
-  const source = read("src-tauri/windows/installer-safe.nsi") + "\n" + hooks;
+  const source = read("src-tauri/windows/installer-safe.nsi");
   const early = source.slice(source.indexOf("Section EarlyChecks"), source.indexOf("Section Install"));
   const install = source.slice(source.indexOf("Section Install"), source.indexOf("Function .onInstSuccess"));
   assert.match(source, /PLACEHOLDER_INSTALL_DIR\}"[\s\S]*GetCommandLineW[\s\S]* \/D=[\s\S]*SetErrorLevel 44\s+Quit[\s\S]*Call RestorePreviousInstallLocation/);
-  assert.match(early, /ZiCodeRequireStopped[\s\S]*!insertmacro ZiCodeDevPreflight/);
-  assert.match(hooks, /!macro ZiCodeDevPreflight[\s\S]*Call DevCheckFolder[\s\S]*SetErrorLevel 44/);
-  assert.match(source, /!if "\${MAINBINARYNAME}" == "zicode-studio-dev"[\s\S]*AllowSkipFiles off/);
-  assert.match(install, /WriteUninstaller[\s\S]*!insertmacro ZiCodeDevVerifyInstall/);
-  assert.match(hooks, /!macro ZiCodeDevVerifyInstall[\s\S]*ReadRegStr .*"InstallLocation"[\s\S]*ReadRegStr .*"UninstallString"[\s\S]*Call DevSaveChoice/);
-  const page = source.slice(source.indexOf("Function DevSourcePage"), source.indexOf("Function DevSourceLeave"));
-  assert.match(page, /Silent[\s\S]*PassiveMode[\s\S]*UpdateMode[\s\S]*Abort/);
-  assert.match(page, /StrCpy \$DevOriginal "separate"/);
-  assert.match(source, /FileWrite \$1 "\$DevNext"[\s\S]*MoveFileExW/);
-  assert(!source.includes("desktop-profile.json"));
-  const native = read("src-tauri/src/desktop_profile/development.rs");
-  for (const mode of ["daily", "separate"]) {
-    assert(source.includes('StrCpy $DevNext "' + mode + '"'));
-    assert(native.includes('Ok(b"' + mode + '")'));
-  }
-  assert(source.includes('!define DEV_SOURCE "${DEV_FOLDER}\\data-source"'));
-  assert(native.includes('const SOURCE: &str = "data-source";'));
+  assert.match(early, /ZiCodeRequireStopped[\s\S]*!insertmacro ZiCodeStudioPreflight/);
+  assert.match(hooks, /!macro ZiCodeStudioPreflight[\s\S]*Call StudioCheckFolder[\s\S]*SetErrorLevel 44/);
+  assert.match(source, /AllowSkipFiles off/);
+  assert.doesNotMatch(source + hooks, /DevSourcePage|DevSaveChoice|DEV_SOURCE/);
+  assert.match(install, /WriteUninstaller[\s\S]*!insertmacro ZiCodeStudioVerifyInstall/);
+  assert.match(hooks, /!macro ZiCodeStudioVerifyInstall[\s\S]*ReadRegStr .*"InstallLocation"[\s\S]*ReadRegStr .*"UninstallString"/);
+  const smoke = read("scripts/test-development-installer.ps1");
+  assert.ok(smoke.includes("Assert-DevStartup $personal"));
+  assert.ok(smoke.includes("zicode-studio-desktop.exe"));
+  assert.ok(smoke.includes("Installed application differs"));
 });
 
 test("a partial, altered or stable release cannot pass development publication checks", () => {

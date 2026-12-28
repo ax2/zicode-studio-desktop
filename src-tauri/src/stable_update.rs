@@ -198,7 +198,7 @@ fn development_installable(
     let Some((version, release)) = newest else {
         return Ok(None);
     };
-    let candidate = verified_installer(&release, &version, "ZiCode.Studio.Dev")?;
+    let candidate = verified_installer(&release, &version, "ZiCode.Studio.Desktop")?;
     Ok(Some((release, candidate)))
 }
 fn installable(
@@ -324,7 +324,7 @@ pub(super) async fn check(
     }
 }
 pub(super) fn directory() -> Result<PathBuf, String> {
-    Ok(crate::desktop_profile::update_root()?.join("desktop-updates"))
+    Ok(crate::app_paths::data_root()?.join("desktop-updates"))
 }
 async fn download(
     window: &WebviewWindow,
@@ -674,7 +674,7 @@ mod tests {
             r.prerelease = true;
             r.published_at = Some("2026-12-28T00:00:00Z".into());
             let asset = &mut r.assets[0];
-            asset.name = format!("ZiCode.Studio.Dev_0.8.27-dev.{n}_x64-setup.exe");
+            asset.name = format!("ZiCode.Studio.Desktop_0.8.27-dev.{n}_x64-setup.exe");
             asset.browser_download_url = format!("{DOWNLOAD}/{}/{}", r.tag_name, asset.name);
             r
         }

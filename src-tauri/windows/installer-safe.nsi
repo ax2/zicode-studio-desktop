@@ -74,18 +74,9 @@ Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
 
-!if "${MAINBINARYNAME}" == "zicode-studio-dev"
-  !include nsDialogs.nsh
-  ; A user can retry or stop an incomplete installation, never skip the executable.
-  AllowSkipFiles off
-  Var DevSeparateOption
-  Var DevDaily
-  Var DevOriginal
-  Var DevNext
-  Var DevError
-  !define DEV_FOLDER "$LOCALAPPDATA\zicode-studio-dev"
-  !define DEV_SOURCE "${DEV_FOLDER}\data-source"
-!endif
+; Both release channels update the same installation. Never skip an executable.
+AllowSkipFiles off
+Var StudioError
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
@@ -245,14 +236,8 @@ FunctionEnd
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
-!if "${MAINBINARYNAME}" == "zicode-studio-dev"
-  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE DevDirectoryLeave
-!endif
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE StudioDirectoryLeave
 !insertmacro MUI_PAGE_DIRECTORY
-
-!if "${MAINBINARYNAME}" == "zicode-studio-dev"
-  Page custom DevSourcePage DevSourceLeave
-!endif
 
 ; 6. Start menu shortcut page
 Var AppStartMenuFolder
@@ -340,9 +325,7 @@ FunctionEnd
   !include "{{this}}"
 {{/each}}
 
-!if "${MAINBINARYNAME}" == "zicode-studio-dev"
-  !insertmacro ZiCodeDevFunctions
-!endif
+!insertmacro ZiCodeStudioFunctions
 
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -367,17 +350,15 @@ Function .onInit
   !insertmacro SetContext
 
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
-    !if "${MAINBINARYNAME}" == "zicode-studio-dev"
-      ; NSIS strips /D= from $CMDLINE even when it rejects the requested
-      ; directory. Do not silently install at the default or previous path.
-      System::Call 'kernel32::GetCommandLineW() w.r9'
-      ${StrLoc} $8 $9 " /D=" ">"
-      ${If} $8 != ""
-        MessageBox MB_ICONSTOP "Invalid Studio Dev installation path (/D=)." /SD IDOK
-        SetErrorLevel 44
-        Quit
-      ${EndIf}
-    !endif
+    ; NSIS strips /D= from $CMDLINE even when it rejects the requested
+    ; directory. Do not silently install at the default or previous path.
+    System::Call 'kernel32::GetCommandLineW() w.r9'
+    ${StrLoc} $8 $9 " /D=" ">"
+    ${If} $8 != ""
+      MessageBox MB_ICONSTOP "Invalid Studio installation path (/D=)." /SD IDOK
+      SetErrorLevel 44
+      Quit
+    ${EndIf}
     ; Set default install location
     !if "${INSTALLMODE}" == "perMachine"
       ${If} ${RunningX64}
@@ -409,9 +390,7 @@ Section EarlyChecks
   ; Check before WebView2 installation or any other side effects.
   !insertmacro ZiCodeRejectLegacyMsi
   !insertmacro ZiCodeRequireStopped "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
-  !if "${MAINBINARYNAME}" == "zicode-studio-dev"
-    !insertmacro ZiCodeDevPreflight
-  !endif
+  !insertmacro ZiCodeStudioPreflight
   ; Abort silent installer if downgrades is disabled
   !if "${ALLOWDOWNGRADES}" == "false"
   ${If} ${Silent}
@@ -619,9 +598,7 @@ Section Install
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
 
-  !if "${MAINBINARYNAME}" == "zicode-studio-dev"
-    !insertmacro ZiCodeDevVerifyInstall
-  !endif
+  !insertmacro ZiCodeStudioVerifyInstall
 
   ; Auto close this page for passive mode
   ${If} $PassiveMode = 1
