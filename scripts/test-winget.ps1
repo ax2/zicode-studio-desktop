@@ -35,8 +35,18 @@ if ($Phase -eq 'validate' -and (!(Get-Command winget.exe -ErrorAction SilentlyCo
 }
 
 function Invoke-StudioWinGet {
-    & winget.exe @args
-    if ($LASTEXITCODE -ne 0) { throw "winget $args failed ($LASTEXITCODE)" }
+    $command = Start-Process -FilePath winget.exe -ArgumentList $args -NoNewWindow -PassThru
+    if (!$command.WaitForExit(150000)) {
+        Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(winget|uninstall|ZiCode.*|smartscreen|consent)\.exe$' } |
+            Select-Object ProcessId,ParentProcessId,Name,CommandLine | Format-List | Out-Host
+        Get-Process | Where-Object { $_.MainWindowTitle -match 'ZiCode|WinGet|Installer|Setup' } |
+            Select-Object Id,MainWindowTitle | Format-Table | Out-Host
+        $logs = "$env:LOCALAPPDATA/Packages/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe/LocalState/DiagOutputDir"
+        Get-ChildItem "$logs/*.log" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 |
+            ForEach-Object { Get-Content $_.FullName -Tail 30 | Select-String 'Installer|Execute|uninstall|error|failed' }
+        throw "Timeout running winget $args"
+    }
+    if ($command.ExitCode -ne 0) { throw "winget $args failed ($($command.ExitCode))" }
 }
 function Assert-StudioVersion([string]$Version) {
     $arp = Get-ItemProperty -LiteralPath $key

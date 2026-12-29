@@ -53,7 +53,7 @@ test("a repeated, conflicting or mismatched submission never pushes", () => {
     p.includes("/pulls?") ? [] : p.startsWith("search/") ? {total_count: 1} : fake(p,d)), /competing/);
 });
 test("only successful stable publication triggers submission and never exposes cross-repo credentials to the installer", () => {
-  const workflow = file => readFileSync(new URL("../.github/workflows/" + file + ".yml", import.meta.url), "utf8");
+  const workflow = file => readFileSync(new URL("../.github/workflows/" + file + ".yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   assert.match(workflow("release"), /needs: \[prepare-release, publish-release\]\s+uses: .\/\.github\/workflows\/winget.yml/);
   assert(!workflow("development").includes("winget.yml"));
   const [verify, send] = workflow("winget").split("\n  submit:\n");
