@@ -20,7 +20,9 @@ if ($Phase -eq 'validate' -and (!(Get-Command winget.exe -ErrorAction SilentlyCo
     $source = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
     $bundle = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
     $deps = 'DesktopAppInstaller_Dependencies.zip'
+    $license = 'e53e159d00e04f729cc2180cffd1c02e_License1.xml'
     $pins = @{
+        $license = 'bcb15118ec47df24e3e6013a7006147c3a15b3a8104ed660fe87c8b4ed01f485'
         $bundle = 'b2e5161a4e767b18965712a709ddb1b9c01e277a315deb0e125637fa2e627a3c'
         $deps = '30201a7a84d2204ec2f22729794f86f726cde5c6f33437d1e54a2bc113b500a0'
     }
@@ -32,7 +34,8 @@ if ($Phase -eq 'validate' -and (!(Get-Command winget.exe -ErrorAction SilentlyCo
     }
     Expand-Archive "$env:RUNNER_TEMP/$deps" "$env:RUNNER_TEMP/wg-deps"
     $x64 = @(Get-ChildItem "$env:RUNNER_TEMP/wg-deps/x64" -File -Include *.appx,*.msix -Recurse | ForEach-Object FullName)
-    Add-AppxPackage -Path "$env:RUNNER_TEMP/$bundle" -DependencyPath $x64 -ForceApplicationShutdown
+    Add-AppxProvisionedPackage -Online -PackagePath "$env:RUNNER_TEMP/$bundle" -DependencyPackagePath $x64 -LicensePath "$env:RUNNER_TEMP/$license"
+    Add-AppxPackage -Path "$env:RUNNER_TEMP/$bundle" -DependencyPath $x64
     $env:Path += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
     "$env:LOCALAPPDATA\Microsoft\WindowsApps" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 }
