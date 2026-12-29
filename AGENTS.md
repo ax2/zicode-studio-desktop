@@ -19,10 +19,13 @@ after desktop planning changes. The default scope is the desktop repository.
 Use `--all-repositories` only for an explicit shared board audit. The planning
 target is informational. New desktop releases have no theme or issue quota.
 
-For [Windows development releases](docs/windows-development.md), dispatch
-`development.yml` only from a reviewed desktop `stable` commit. Freeze all seven
-upstream `main` heads inside the disposable build. Never commit those temporary
-pins, advance a release version on main or publish a development tag as Latest.
+Before each [Windows development release](docs/windows-development.md), including
+retries, first push an annotated `studio-dev-X.Y.Z.N` tag at the remote `main`
+head of the SDK and each of the six apps. Name the target Studio Dev version in
+the annotation. Verify all seven remote tags before dispatching `development.yml`
+from a reviewed desktop `stable` commit. Check the frozen SHAs against the tagged
+commits before packaging. Stop on any mismatch and use a fresh build number.
+Never move a tag, commit temporary pins, bump main or mark a Dev build Latest.
 
 For formal releases from v0.8.27, integrate each of the six apps and the SDK at its latest published
 stable GitHub Release. Before freezing, run `bun run release:sync-sources`,
