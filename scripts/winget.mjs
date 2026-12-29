@@ -13,13 +13,18 @@ const name = "ZiCode Studio Desktop";
 const publisher = "Alex Xiang and contributors";
 const stable = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
-export function api(path, data) {
+export function api(path, data, optional = false) {
   const args = ["api", path];
   if (data) args.push("--method", "POST", "--input", "-");
-  return JSON.parse(execFileSync("gh", args, {
-    input: data && JSON.stringify(data), encoding: "utf8", timeout: 90000,
-    maxBuffer: 24 * 1024 * 1024, windowsHide: true,
-  }));
+  try {
+    return JSON.parse(execFileSync("gh", args, {
+      input: data && JSON.stringify(data), encoding: "utf8", timeout: 90000,
+      maxBuffer: 24 * 1024 * 1024, windowsHide: true, stdio: "pipe",
+    }));
+  } catch (error) {
+    if (optional && !data && /HTTP 404\b/.test(error.stderr)) return null;
+    throw error;
+  }
 }
 
 export function windowsRelease(release) {

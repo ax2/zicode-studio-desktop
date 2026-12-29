@@ -42,18 +42,66 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            .github/workflows
       - uses: actions/setup-node@v6
         with:
           node-version: 22
           package-manager-cache: false
-      - name: Generate official release and rollback baseline manifests
+      - run: node --test scripts/winget.test.mjs
+      - name: Generate current and previous stable manifests
         id: generate
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event_name == 'pull_request' && 'latest' || inputs.tag }}
         run: node scripts/winget.mjs "$env:TAG" "$env:RUNNER_TEMP/manifests"
-      - name: Validate, clean install, upgrade, launch and uninstall on a disposable VM
+      - name: Select the hosted acceptance environment
         env:
           STUDIO_RUNNER: ${{ runner.environment }}
-        run: ./scripts/test-winget.ps1 -Previous '${{ steps.generate.outputs.previous }}' -Current '${{ steps.generate.outputs.current }}'
+        run: |
+          "STUDIO_RUNNER=$env:STUDIO_RUNNER" >> $env:GITHUB_ENV
+          "PREVIOUS_VERSION=${{ steps.generate.outputs.previous }}" >> $env:GITHUB_ENV
+          "CURRENT_VERSION=${{ steps.generate.outputs.current }}" >> $env:GITHUB_ENV
+      - name: Prepare WinGet and validate both manifests
+        run: ./scripts/test-winget.ps1 validate
+      - name: Clean install through WinGet
+        run: ./scripts/test-winget.ps1 install
+      - name: Uninstall through WinGet
+        timeout-minutes: 3
+        run: ./scripts/test-winget.ps1 remove
+      - name: Upgrade the previous stable version through WinGet
+        run: ./scripts/test-winget.ps1 upgrade
+      - name: Launch, remove and verify data retention
+        timeout-minutes: 5
+        run: ./scripts/test-winget.ps1 verify
+
+  submit:
+    if: >-
+      github.repository == 'ax2/zicode-studio-desktop' && inputs.submit &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency: studio-winget-submit
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Reproduce verified files and submit only these manifests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          EXPECTED: ${{ needs.verify.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::warning::WinGet validated but not submitted. Configure WINGET_TOKEN and dispatch winget.yml on main."
+            echo "WinGet **not submitted**. Configure WINGET_TOKEN or submit the verified manifest from a trusted checkout." >> "$GITHUB_STEP_SUMMARY"
+            echo "\`node scripts/winget-submit.mjs $TAG $EXPECTED\`" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node scripts/winget-submit.mjs "$TAG" "$EXPECTED" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,5 +1,9 @@
 # Only enable local manifests and install/uninstall on a clean GitHub-hosted VM.
-param([Parameter(Mandatory)][string]$Previous, [Parameter(Mandatory)][string]$Current)
+param(
+    [Parameter(Mandatory)][ValidateSet('validate','install','remove','upgrade','verify')][string]$Phase,
+    [string]$Previous = $env:PREVIOUS_VERSION,
+    [string]$Current = $env:CURRENT_VERSION
+)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($env:STUDIO_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true' -or
@@ -10,8 +14,8 @@ $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$name"
 $dir = Join-Path $env:LOCALAPPDATA $name
 $exe = Join-Path $dir 'zicode-studio-desktop.exe'
 $profileRoot = Join-Path $env:RUNNER_TEMP 'winget acceptance profile'
-if ((Test-Path $key) -or (Test-Path $dir) -or (Test-Path $profileRoot)) { throw 'Expected a clean machine' }
-if (!(Get-Command winget.exe -ErrorAction SilentlyContinue) -or [version]((winget.exe --version).TrimStart('v')) -lt [version]'1.28.0') {
+if ($Phase -eq 'validate' -and ((Test-Path $key) -or (Test-Path $dir) -or (Test-Path $profileRoot))) { throw 'Expected a clean machine' }
+if ($Phase -eq 'validate' -and (!(Get-Command winget.exe -ErrorAction SilentlyContinue) -or [version]((winget.exe --version).TrimStart('v')) -lt [version]'1.28.0')) {
     # Older hosted images cannot validate schema 1.28. Upgrade the runner only.
     $source = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
     $bundle = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
@@ -66,21 +70,34 @@ function Test-StudioWindow {
     }
 }
 
-Invoke-StudioWinGet --version
-Invoke-StudioWinGet settings --enable LocalManifestFiles
 $old = Join-Path $env:RUNNER_TEMP "manifests/$Previous"
 $new = Join-Path $env:RUNNER_TEMP "manifests/$Current"
-foreach ($path in @($old,$new)) { Invoke-StudioWinGet validate --manifest $path }
-Invoke-StudioWinGet install --manifest $new --silent --disable-interactivity --accept-source-agreements
-Assert-StudioVersion $Current
-Remove-TestInstall $new
-Write-Host "Fresh installation and removal of $Current passed"
-Invoke-StudioWinGet install --manifest $old --silent --disable-interactivity --accept-source-agreements
-Assert-StudioVersion $Previous
-$null = New-Item -ItemType Directory -Path $profileRoot
-[IO.File]::WriteAllText("$profileRoot/profile.json", '{"schemaVersion":1,"kind":"zicode-isolated-desktop"}')
-Set-Content -LiteralPath "$profileRoot/keep.txt" -Value 'preserve' -NoNewline
-Invoke-StudioWinGet upgrade --manifest $new --silent --disable-interactivity --accept-source-agreements
+if ($Phase -eq 'validate') {
+    Invoke-StudioWinGet --version
+    Invoke-StudioWinGet settings --enable LocalManifestFiles
+    foreach ($path in @($old,$new)) { Invoke-StudioWinGet validate --manifest $path }
+    return
+}
+if ($Phase -eq 'install') {
+    Invoke-StudioWinGet install --manifest $new --silent --disable-interactivity --accept-source-agreements
+    Assert-StudioVersion $Current
+    return
+}
+if ($Phase -eq 'remove') {
+    Assert-StudioVersion $Current
+    Remove-TestInstall $new
+    return
+}
+if ($Phase -eq 'upgrade') {
+    Invoke-StudioWinGet install --manifest $old --silent --disable-interactivity --accept-source-agreements
+    Assert-StudioVersion $Previous
+    $null = New-Item -ItemType Directory -Path $profileRoot
+    [IO.File]::WriteAllText("$profileRoot/profile.json", '{"schemaVersion":1,"kind":"zicode-isolated-desktop"}')
+    Set-Content -LiteralPath "$profileRoot/keep.txt" -Value 'preserve' -NoNewline
+    Invoke-StudioWinGet upgrade --manifest $new --silent --disable-interactivity --accept-source-agreements
+    Assert-StudioVersion $Current
+    return
+}
 Assert-StudioVersion $Current
 $env:ZICODE_STUDIO_STARTUP_TIMING = '1'
 Test-StudioWindow
