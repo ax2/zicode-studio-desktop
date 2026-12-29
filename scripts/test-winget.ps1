@@ -91,6 +91,15 @@ function Remove-TestInstall([string]$Manifest) {
     # Older releases register only UninstallString. NSIS then opens a separate
     # confirmation after WinGet reports success. Only confirm this VM's own app.
     Add-Type -AssemblyName UIAutomationTypes,UIAutomationClient
+    # NSIS exposes the button's HWND, but not the UI Automation Invoke pattern.
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class StudioUninstallDialog {
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+}
+'@
     $tree = [Windows.Automation.TreeScope]
     $all = [Windows.Automation.Condition]::TrueCondition
     $root = [Windows.Automation.AutomationElement]::RootElement
@@ -103,10 +112,13 @@ function Remove-TestInstall([string]$Manifest) {
             if (!$owner -or $owner.Name -ne 'Un.exe' -or
                 !$owner.CommandLine.TrimEnd('\').EndsWith("_?=$dir", [StringComparison]::OrdinalIgnoreCase)) { continue }
             foreach ($element in $window.FindAll($tree::Descendants, $all)) {
-                if ($i -eq 2 -and $element.Current.ClassName -eq 'Button') { Write-Host "NSIS $($element.Current.AutomationId) $($element.Current.Name)" }
-                if ($element.Current.AutomationId -eq '1' -and $element.Current.Name.Replace('&','') -eq 'Uninstall' -and $element.Current.IsEnabled) {
+                if ($element.Current.NativeWindowHandle -and $element.Current.AutomationId -eq '1' -and
+                    $element.Current.Name.Replace('&','') -eq 'Uninstall' -and $element.Current.IsEnabled) {
                     Write-Host 'Confirming the legacy NSIS uninstall, keeping the default data retention choice'
-                    $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    $button = [IntPtr]$element.Current.NativeWindowHandle
+                    if (![StudioUninstallDialog]::PostMessage($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) {
+                        throw 'Could not confirm the NSIS uninstall'
+                    }
                     break
                 }
             }
