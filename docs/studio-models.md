@@ -15,6 +15,16 @@
 - 六个第一方应用通过入口参数接收可选的 [StudioModels](https://github.com/ax2/zicode-studio-sdk/blob/main/README.md) 能力。独立预览可使用内存样例，兼容未提供该能力的旧宿主。应用只接收模型名称、标识、能力、选择版本及请求结果。渠道配置和凭据由桌面统一管理。浏览器兼容已有的单独模型选择文件。
 - 应用调用 `models.load()`，以 `models.select(choice, revision)` 修改本应用选择。发送前展示实际模型和将发送的内容，用户确认后传入 `prompt`、`confirmed: true`、`revision`、`fingerprint`，可附带 `AbortSignal`。工作区、配置或实际模型变动时重新读取并重新确认，不自动重发。接入共享配置不会自动给每个应用添加推理功能。
 
+## 本地开发与独立运行
+
+桌面打开工作区后，以及在该场景修改模型、主题或语言时，向用户配置目录下的 `scenes/<场景键>/standalone-settings.json` 原子发布只读资料。场景键与现有 agent 目录相同。模型目录由同一个离线模型服务计算。记录界面语言、主题、默认可用模型、各应用选择和可用模型的公开字段。不会导出密钥、认证头、服务地址、聊天历史或项目文件。刷新失败时模型目录失效。
+
+六个应用从 SDK 1.0.2 起在本地 Vite 开发、原生调试和预览入口提供「Studio 设置」，博客独立工作台从「设置 → Studio 共享设置」进入。打开面板重新读取，主题和语言在刷新页面后生效。显式语言参数和博客工作台本地偏好优先。默认场景为 `programming`。启动时设置 `ZICODE_STUDIO_SCENE` 可指定其他已在桌面打开的场景。隔离测试用 `ZICODE_STUDIO_SETTINGS_ROOT` 指定对应的 system 目录。
+
+接口仅接受回环地址同源的空 POST，应用由服务端固定。每个应用只看到自己的绑定。旧桌面仅提供已保存的默认模型和本应用引用，无法确认可用性。无配置或无法读取时保留离线功能。指定模型不可用时不会改用其他模型。独立进程不会写入主配置或通过该接口执行推理。内嵌应用保留原有确认与授权机制。
+
+在可信的六个子仓安装依赖、恢复 SDK 并准备原生调试程序之后，运行 `node scripts/check-standalone-settings.mjs <子仓父目录> [原生调试程序所在仓库的父目录]`。该检查使用临时资料启动各入口，验证模型按应用隔离、外观信息、字段过滤和跨源拒绝。
+
 ## 验收
 
 在仓库根目录准备 `bun run fetch:pi`、`bun run fetch:bun-runtime` 和 `bun run build:extensions` 后执行 `node scripts/verify-studio-models.mjs`。也可传入两个路径参数，分别指向含 `bun`、`pi` 的资源目录和含两个打包模块的 `extensions` 目录。

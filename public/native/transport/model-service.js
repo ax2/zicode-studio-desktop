@@ -36,7 +36,11 @@ export function createDesktopModelService(invoke) {
   return async (op, params = {}, sceneId) => {
     const send = (operation, args) => invoke("desktop_model_config", { op: operation, params: args, sceneId });
     if (!reads.has(op) && !(op === "list_studio_models" && params.module === "studio")) {
-      return send(op, params);
+      const result = await send(op, params);
+      if (result?.ok && /^(set_|remove_|save_|write_|configure_|sync_)/.test(op) && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("zicode:model-settings-changed", { detail: { sceneId } }));
+      }
+      return result;
     }
     // Only group synchronous reads of the same scene. There is no persistent
     // cache across edits, scene changes, other windows or credential rotation.
