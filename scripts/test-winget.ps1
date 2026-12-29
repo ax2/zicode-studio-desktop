@@ -129,6 +129,10 @@ public static class StudioUninstallDialog {
     throw 'Incomplete uninstall'
 }
 function Test-StudioWindow {
+    $before = (Get-Content "$profileRoot/data/logs/*.log" -ErrorAction SilentlyContinue) -join "`n"
+    $ready = [regex]::Matches($before, 'phase=event_loop_ready').Count
+    $windows = [regex]::Matches($before, 'phase=workspace_windows_created').Count
+    $env:ZICODE_STUDIO_STARTUP_TIMING = '1'
     $app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru -ArgumentList ('--tools-only --isolated-profile "' + $profileRoot + '"')
     try {
         for ($i = 0; $i -lt 90; $i++) {
@@ -136,8 +140,12 @@ function Test-StudioWindow {
             if ($app.HasExited) { throw "Startup failed: $($app.ExitCode)" }
             $log = (Get-Content "$profileRoot/data/logs/*.log" -ErrorAction SilentlyContinue) -join "`n"
             if ($log -match 'phase=startup_failed') { throw 'Native startup failed' }
-            if ($log -match 'phase=event_loop_ready' -and $log -match 'phase=workspace_windows_created' -and
-                (Test-Path "$profileRoot/system/metadata/picot.sqlite3")) { return }
+            if ([regex]::Matches($log, 'phase=event_loop_ready').Count -gt $ready -and
+                [regex]::Matches($log, 'phase=workspace_windows_created').Count -gt $windows -and
+                (Test-Path "$profileRoot/system/metadata/picot.sqlite3")) {
+                Write-Host 'Desktop window and profile database ready'
+                return
+            }
         }
         throw 'Window not ready'
     } finally {
@@ -166,15 +174,14 @@ if ($Phase -eq 'remove') {
 if ($Phase -eq 'upgrade') {
     Install-ManifestPackage $old
     Assert-StudioVersion $Previous
-    $null = New-Item -ItemType Directory -Path $profileRoot
-    [IO.File]::WriteAllText("$profileRoot/profile.json", '{"schemaVersion":1,"kind":"zicode-isolated-desktop"}')
+    # Let the previous installed build initialize a real, empty isolated profile.
+    Test-StudioWindow
     Set-Content -LiteralPath "$profileRoot/keep.txt" -Value 'preserve' -NoNewline
     Install-ManifestPackage $new -Upgrade
     Assert-StudioVersion $Current
     return
 }
 Assert-StudioVersion $Current
-$env:ZICODE_STUDIO_STARTUP_TIMING = '1'
 Test-StudioWindow
 Remove-TestInstall $new
 if ((Get-Content -LiteralPath "$profileRoot/keep.txt" -Raw) -cne 'preserve' -or
