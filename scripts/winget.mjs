@@ -10,7 +10,8 @@ export const id = "ZiCode.Studio";
 const home = "https://github.com/" + repository;
 const schema = "1.10.0";
 const name = "ZiCode Studio Desktop";
-const publisher = "Alex Xiang and contributors";
+// Match NSIS's Publisher in Windows Apps & Features (from the bundle identifier).
+const publisher = "zicode";
 const stable = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 export function api(path, data, optional = false) {
