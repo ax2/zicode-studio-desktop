@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 export const repository = "ax2/zicode-studio-desktop";
 export const id = "ZiCode.Studio";
 const home = "https://github.com/" + repository;
-const schema = "1.28.0";
+const schema = "1.10.0";
 const name = "ZiCode Studio Desktop";
 const publisher = "Alex Xiang and contributors";
 const stable = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;

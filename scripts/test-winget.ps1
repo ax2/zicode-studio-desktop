@@ -15,7 +15,7 @@ $dir = Join-Path $env:LOCALAPPDATA $name
 $exe = Join-Path $dir 'zicode-studio-desktop.exe'
 $profileRoot = Join-Path $env:RUNNER_TEMP 'winget acceptance profile'
 if ($Phase -eq 'validate' -and ((Test-Path $key) -or (Test-Path $dir) -or (Test-Path $profileRoot))) { throw 'Expected a clean machine' }
-if ($Phase -eq 'validate' -and (!(Get-Command winget.exe -ErrorAction SilentlyContinue) -or [version]((winget.exe --version).TrimStart('v')) -lt [version]'1.28.0')) {
+if ($Phase -eq 'validate' -and !(Get-Command winget.exe -ErrorAction SilentlyContinue)) {
     # Older hosted images cannot validate schema 1.28. Upgrade the runner only.
     $source = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
     $bundle = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
@@ -56,7 +56,7 @@ function Invoke-StudioWinGet {
         $all = [Windows.Automation.Condition]::TrueCondition
         foreach ($window in $root.FindAll($children, $all)) {
             $title = $window.Current.Name
-            if ($window.Current.ProcessId -eq $command.Id -or $title -match 'ZiCode|WinGet|Installer|Setup|Security|SmartScreen') {
+            if ($window.Current.ProcessId -eq $command.Id -or $title -match 'ZiCode|WinGet|Installer|Setup|Security|SmartScreen|open with|application') {
                 Write-Host "Test VM window $($window.Current.ProcessId) $title"
                 $window.FindAll($children,$all) | ForEach-Object { Write-Host $_.Current.Name }
             }
