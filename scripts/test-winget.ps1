@@ -12,8 +12,22 @@ $exe = Join-Path $dir 'zicode-studio-desktop.exe'
 $profileRoot = Join-Path $env:RUNNER_TEMP 'winget acceptance profile'
 if ((Test-Path $key) -or (Test-Path $dir) -or (Test-Path $profileRoot)) { throw 'Expected a clean machine' }
 if (!(Get-Command winget.exe -ErrorAction SilentlyContinue) -or [version]((winget.exe --version).TrimStart('v')) -lt [version]'1.28.0') {
-    Install-Module Microsoft.WinGet.Client -Scope CurrentUser -Repository PSGallery -Force
-    Repair-WinGetPackageManager -AllUsers -Latest
+    # Older hosted images cannot validate schema 1.28. Upgrade the runner only.
+    $source = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
+    $bundle = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
+    $deps = 'DesktopAppInstaller_Dependencies.zip'
+    $pins = @{
+        $bundle = 'b2e5161a4e767b18965712a709ddb1b9c01e277a315deb0e125637fa2e627a3c'
+        $deps = '30201a7a84d2204ec2f22729794f86f726cde5c6f33437d1e54a2bc113b500a0'
+    }
+    foreach ($file in $pins.Keys) {
+        $path = Join-Path $env:RUNNER_TEMP $file
+        Invoke-WebRequest "$source/$file" -OutFile $path -MaximumRetryCount 2
+        if ((Get-FileHash $path).Hash -ne $pins[$file]) { throw "Digest mismatch for $file" }
+    }
+    Expand-Archive "$env:RUNNER_TEMP/$deps" "$env:RUNNER_TEMP/wg-deps"
+    $x64 = @(Get-ChildItem "$env:RUNNER_TEMP/wg-deps/x64" -File -Include *.appx,*.msix -Recurse | ForEach-Object FullName)
+    Add-AppxPackage -Path "$env:RUNNER_TEMP/$bundle" -DependencyPath $x64 -ForceApplicationShutdown
 }
 
 function Invoke-StudioWinGet {
