@@ -36,11 +36,21 @@ if ($Phase -eq 'validate' -and (!(Get-Command winget.exe -ErrorAction SilentlyCo
 
 function Invoke-StudioWinGet {
     $command = Start-Process -FilePath winget.exe -ArgumentList $args -NoNewWindow -PassThru
-    if (!$command.WaitForExit(150000)) {
-        Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(winget|uninstall|ZiCode.*|smartscreen|consent)\.exe$' } |
+    if (!$command.WaitForExit(90000)) {
+        Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(winget|uninstall|ZiCode.*|smartscreen|consent|setup|AppInstaller|OpenWith|rundll32)\.exe$' -or $_.ParentProcessId -eq $command.Id } |
             Select-Object ProcessId,ParentProcessId,Name,CommandLine | Format-List | Out-Host
-        Get-Process | Where-Object { $_.MainWindowTitle -match 'ZiCode|WinGet|Installer|Setup' } |
-            Select-Object Id,MainWindowTitle | Format-Table | Out-Host
+        Add-Type -AssemblyName UIAutomationClient
+        $root = [Windows.Automation.AutomationElement]::RootElement
+        $children = [Windows.Automation.TreeScope]::Children
+        $all = [Windows.Automation.Condition]::TrueCondition
+        foreach ($window in $root.FindAll($children, $all)) {
+            $title = $window.Current.Name
+            if ($window.Current.ProcessId -eq $command.Id -or $title -match 'ZiCode|WinGet|Installer|Setup|Security|SmartScreen') {
+                Write-Host "Test VM window $($window.Current.ProcessId) $title"
+                $window.FindAll($children,$all) | ForEach-Object { Write-Host $_.Current.Name }
+            }
+        }
+        if (Test-Path $key) { Write-Host (Get-ItemProperty $key).DisplayVersion }
         $logs = "$env:LOCALAPPDATA/Packages/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe/LocalState/DiagOutputDir"
         Get-ChildItem "$logs/*.log" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 |
             ForEach-Object { Get-Content $_.FullName -Tail 30 | Select-String 'Installer|Execute|uninstall|error|failed' }
