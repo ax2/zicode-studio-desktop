@@ -61,7 +61,8 @@ export function submit(tag, expected, request = api) {
   assert.deepEqual(latest(tag, request), release);
   const body = [
     "Add the official [ZiCode Studio Desktop " + version + "](https://github.com/" + repository + "/releases/tag/" + tag + ") x64 per-user NSIS installer.",
-    "Verified the SHA-256 against the GitHub release asset. Validated the manifest with WinGet and tested clean install, upgrade from the previous stable release, startup, and silent uninstall on a disposable Windows runner.",
+    "Validated both manifests with WinGet, downloaded using winget download --manifest, and verified each SHA-256. Tested the declared NSIS switches for clean install and upgrade from the previous stable release, startup, and removal on a disposable Windows runner.",
+    "On hosted Windows, winget install --manifest stalled before launching the installer after hash verification. Please confirm installation with the repository validation service.",
     "Only one package version is included. No development builds.",
     process.env.GITHUB_ACTIONS === "true" ? "Verification: https://github.com/" + repository + "/actions/runs/" + process.env.GITHUB_RUN_ID : "",
   ].filter(Boolean).join("\n\n");

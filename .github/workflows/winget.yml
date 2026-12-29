@@ -16,6 +16,10 @@ on:
         description: Submit verified manifests to microsoft/winget-pkgs
         type: boolean
         default: false
+      catalog:
+        description: Test install and upgrade from the public WinGet source after indexing (never submit)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       tag:
@@ -59,8 +63,10 @@ jobs:
       - name: Select the hosted acceptance environment
         env:
           STUDIO_RUNNER: ${{ runner.environment }}
+          USE_CATALOG: ${{ inputs.catalog == true }}
         run: |
           "STUDIO_RUNNER=$env:STUDIO_RUNNER" >> $env:GITHUB_ENV
+          "USE_CATALOG=$env:USE_CATALOG" >> $env:GITHUB_ENV
           "PREVIOUS_VERSION=${{ steps.generate.outputs.previous }}" >> $env:GITHUB_ENV
           "CURRENT_VERSION=${{ steps.generate.outputs.current }}" >> $env:GITHUB_ENV
       - name: Prepare WinGet and validate both manifests
@@ -81,7 +87,7 @@ jobs:
 
   submit:
     if: >-
-      github.repository == 'ax2/zicode-studio-desktop' && inputs.submit &&
+      github.repository == 'ax2/zicode-studio-desktop' && inputs.submit && !inputs.catalog &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
     needs: verify

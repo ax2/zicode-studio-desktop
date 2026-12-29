@@ -47,6 +47,11 @@ function Invoke-StudioWinGet {
 # Before Microsoft publishes the version there is no catalog entry to install.
 # Fetch through WinGet and execute the exact NSIS switches from the validated YAML.
 function Install-ManifestPackage([string]$Manifest, [switch]$Upgrade) {
+    if ($env:USE_CATALOG -eq 'true' -and $Manifest -eq $new) {
+        $verb = if ($Upgrade) { 'upgrade' } else { 'install' }
+        Invoke-StudioWinGet $verb --id ZiCode.Studio --exact --source winget --version $Current --silent --disable-interactivity --accept-source-agreements
+        return
+    }
     $yaml = Get-Content -LiteralPath "$Manifest/ZiCode.Studio.installer.yaml" -Raw
     $hash = [regex]::Match($yaml,'(?m)^  InstallerSha256: ([A-F0-9]{64})\r?$').Groups[1].Value
     $silent = [regex]::Match($yaml,'(?m)^  Silent: (/S)\r?$').Groups[1].Value
@@ -60,7 +65,9 @@ function Install-ManifestPackage([string]$Manifest, [switch]$Upgrade) {
     $files = @(Get-ChildItem -LiteralPath $dest -Recurse -File -Filter '*.exe')
     if ($files.Count -ne 1 -or (Get-FileHash $files[0].FullName).Hash -cne $hash) { throw 'Wrong WinGet payload' }
     $options = if ($Upgrade) { "$silent $update" } else { $silent }
-    $setup = Start-Process -FilePath $files[0].FullName -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
+    Write-Host "Testing WinGet package $hash with NSIS $options"
+    $setup = Start-Process -FilePath $files[0].FullName -ArgumentList $options -NoNewWindow -PassThru
+    if (!$setup.WaitForExit(150000)) { throw 'NSIS installation timed out' }
     if ($setup.ExitCode -ne 0) { throw "Setup failed ($($setup.ExitCode))" }
 }
 function Assert-StudioVersion([string]$Version) {
@@ -74,7 +81,11 @@ function Assert-StudioVersion([string]$Version) {
     if ("Publisher: $($arp.Publisher)" -cnotin (Get-Content -LiteralPath $manifest)) { throw 'Publisher mismatch' }
 }
 function Remove-TestInstall([string]$Manifest) {
-    Invoke-StudioWinGet uninstall --manifest $Manifest --silent --disable-interactivity --accept-source-agreements
+    if ($env:USE_CATALOG -eq 'true') {
+        Invoke-StudioWinGet uninstall --id ZiCode.Studio --exact --source winget --silent --disable-interactivity --accept-source-agreements
+    } else {
+        Invoke-StudioWinGet uninstall --manifest $Manifest --silent --disable-interactivity --accept-source-agreements
+    }
     for ($i = 0; $i -lt 30 -and ((Test-Path $key) -or (Test-Path $exe)); $i++) { Start-Sleep 1 }
     if ((Test-Path $key) -or (Test-Path $exe)) { throw 'Incomplete uninstall' }
 }
