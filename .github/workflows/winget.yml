@@ -1,0 +1,59 @@
+name: WinGet stable distribution
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/winget.yml'
+      - 'scripts/winget*.mjs'
+      - 'scripts/test-winget.ps1'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Current stable release (vX.Y.Z)
+        required: true
+        type: string
+      submit:
+        description: Submit verified manifests to microsoft/winget-pkgs
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      submit:
+        required: true
+        type: boolean
+    secrets:
+      WINGET_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.generate.outputs.current }}
+      fingerprint: ${{ steps.generate.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Generate official release and rollback baseline manifests
+        id: generate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'pull_request' && 'latest' || inputs.tag }}
+        run: node scripts/winget.mjs "$env:TAG" "$env:RUNNER_TEMP/manifests"
+      - name: Validate, clean install, upgrade, launch and uninstall on a disposable VM
+        env:
+          STUDIO_RUNNER: ${{ runner.environment }}
+        run: ./scripts/test-winget.ps1 -Previous '${{ steps.generate.outputs.previous }}' -Current '${{ steps.generate.outputs.current }}'
