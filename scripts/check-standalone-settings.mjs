@@ -40,24 +40,25 @@ async function inspect(app, origin, mode) {
 }
 try {
   for (const app of apps) {
-    const dir = join(root, app === "tools" ? "zicode-tools" : "zicode-studio-" + app);
+    const repository = app === "tools" ? "zicode-tools" : `zicode-studio-${app}`;
+    const dir = join(root, repository);
     const load = file => import(pathToFileURL(join(dir, file)).href);
     const { createServer, preview } = await load("node_modules/vite/dist/node/index.js");
     const config = { root: dir, logLevel: "error", configFile: join(dir, "vite.config.mjs") };
-    process.env.CARGO_TARGET_DIR = join(binaries, app === "tools" ? "zicode-tools" : "zicode-studio-" + app, "native/target");
-    process.env["STUDIO_" + app.replace("-", "_").toUpperCase() + "_DEV_DIR"] = join(home, app);
+    process.env.CARGO_TARGET_DIR = join(binaries, repository, "native/target");
+    process.env[`STUDIO_${app.replace("-", "_").toUpperCase()}_DEV_DIR`] = join(home, app);
     for (const mode of ["development", "native"]) {
       const server = await createServer({ ...config, mode, server: { hmr: false, open: false },
         optimizeDeps: { noDiscovery: true, include: [] } });
       try {
         server.httpServer.listen(0, "127.0.0.1");
         await once(server.httpServer, "listening");
-        await inspect(app, "http://127.0.0.1:" + server.httpServer.address().port, mode);
+        await inspect(app, `http://127.0.0.1:${server.httpServer.address().port}`, mode);
       } finally { await server.close(); }
     }
     const built = await preview({ ...config, preview: { host: "127.0.0.1", open: false, port: 0 } });
     try {
-      await inspect(app, "http://127.0.0.1:" + built.httpServer.address().port, "preview");
+      await inspect(app, `http://127.0.0.1:${built.httpServer.address().port}`, "preview");
     } finally { await built.close(); }
     if (app === "blog") {
       const { host } = await load("standalone/host.mjs");

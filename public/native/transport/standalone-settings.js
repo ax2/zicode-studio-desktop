@@ -22,7 +22,7 @@ export function shareStandaloneSettings({ invoke, getScene, getLocale }) {
     observer.disconnect();
     window.removeEventListener("zicode:locale-changed", changed);
     window.removeEventListener("zicode:model-settings-changed", changed);
-    pending.forEach(timer => clearTimeout(timer));
+    for (const timer of pending.values()) clearTimeout(timer);
     pending.clear();
   }, { once: true });
   return refresh;
