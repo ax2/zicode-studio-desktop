@@ -31,6 +31,7 @@ if ($Phase -eq 'validate' -and (!(Get-Command winget.exe -ErrorAction SilentlyCo
     }
     Expand-Archive "$env:RUNNER_TEMP/$deps" "$env:RUNNER_TEMP/wg-deps"
     $x64 = @(Get-ChildItem "$env:RUNNER_TEMP/wg-deps/x64" -File -Include *.appx,*.msix -Recurse | ForEach-Object FullName)
+    Import-Module Appx -UseWindowsPowerShell
     Add-AppxPackage -Path "$env:RUNNER_TEMP/$bundle" -DependencyPath $x64 -ForceApplicationShutdown
     $env:Path += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
     "$env:LOCALAPPDATA\Microsoft\WindowsApps" >> $env:GITHUB_PATH
