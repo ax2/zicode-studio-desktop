@@ -41,6 +41,11 @@ if ($Phase -eq 'validate' -and (!(Get-Command winget.exe -ErrorAction SilentlyCo
 }
 
 function Invoke-StudioWinGet {
+    if ($Phase -eq 'validate') {
+        & winget.exe @args
+        if ($LASTEXITCODE -ne 0) { throw "winget $args failed ($LASTEXITCODE)" }
+        return
+    }
     $command = Start-Process -FilePath winget.exe -ArgumentList $args -NoNewWindow -PassThru
     if (!$command.WaitForExit(90000)) {
         Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(winget|uninstall|ZiCode.*|smartscreen|consent|setup|AppInstaller|OpenWith|rundll32)\.exe$' -or $_.ParentProcessId -eq $command.Id } |
