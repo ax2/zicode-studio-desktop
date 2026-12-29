@@ -70,7 +70,6 @@ jobs:
           "PREVIOUS_VERSION=${{ steps.generate.outputs.previous }}" >> $env:GITHUB_ENV
           "CURRENT_VERSION=${{ steps.generate.outputs.current }}" >> $env:GITHUB_ENV
       - name: Prepare WinGet and validate both manifests
-        shell: powershell
         run: ./scripts/test-winget.ps1 validate
       - name: Clean install from a verified WinGet download
         timeout-minutes: 5

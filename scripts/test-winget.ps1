@@ -15,6 +15,25 @@ $dir = Join-Path $env:LOCALAPPDATA $name
 $exe = Join-Path $dir 'zicode-studio-desktop.exe'
 $profileRoot = Join-Path $env:RUNNER_TEMP 'winget acceptance profile'
 if ($Phase -eq 'validate' -and ((Test-Path $key) -or (Test-Path $dir) -or (Test-Path $profileRoot))) { throw 'Expected a clean machine' }
+if ($Phase -eq 'validate' -and (!(Get-Command winget.exe -ErrorAction SilentlyContinue) -or [version]((winget.exe --version).TrimStart('v')) -lt [version]'1.28.0')) {
+    # Older hosted images cannot validate schema 1.28. Upgrade the runner only.
+    $source = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
+    $bundle = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
+    $deps = 'DesktopAppInstaller_Dependencies.zip'
+    $pins = @{
+        $bundle = 'b2e5161a4e767b18965712a709ddb1b9c01e277a315deb0e125637fa2e627a3c'
+        $deps = '30201a7a84d2204ec2f22729794f86f726cde5c6f33437d1e54a2bc113b500a0'
+    }
+    foreach ($file in $pins.Keys) {
+        $path = Join-Path $env:RUNNER_TEMP $file
+        Invoke-WebRequest "$source/$file" -OutFile $path -MaximumRetryCount 2
+        if ((Get-FileHash $path).Hash -ne $pins[$file]) { throw "Digest mismatch for $file" }
+    }
+    Expand-Archive "$env:RUNNER_TEMP/$deps" "$env:RUNNER_TEMP/wg-deps"
+    $x64 = @(Get-ChildItem "$env:RUNNER_TEMP/wg-deps/x64" -File -Include *.appx,*.msix -Recurse | ForEach-Object FullName)
+    Add-AppxPackage -Path "$env:RUNNER_TEMP/$bundle" -DependencyPath $x64
+}
+
 function Invoke-StudioWinGet {
     if ($Phase -eq 'validate') {
         & winget.exe @args
@@ -86,8 +105,31 @@ function Remove-TestInstall([string]$Manifest) {
     } else {
         Invoke-StudioWinGet uninstall --manifest $Manifest --silent --disable-interactivity --accept-source-agreements
     }
-    for ($i = 0; $i -lt 30 -and ((Test-Path $key) -or (Test-Path $exe)); $i++) { Start-Sleep 1 }
-    if ((Test-Path $key) -or (Test-Path $exe)) { throw 'Incomplete uninstall' }
+    # Older releases register only UninstallString. NSIS then opens a separate
+    # confirmation after WinGet reports success. Only confirm this VM's own app.
+    Add-Type -AssemblyName UIAutomationClient
+    $tree = [Windows.Automation.TreeScope]
+    $all = [Windows.Automation.Condition]::TrueCondition
+    $root = [Windows.Automation.AutomationElement]::RootElement
+    for ($i = 0; $i -lt 60; $i++) {
+        if (!(Test-Path $key) -and !(Test-Path $exe)) { return }
+        Start-Sleep 1
+        foreach ($window in $root.FindAll($tree::Children, $all)) {
+            if ($window.Current.Name -notlike "$name*Uninstall*") { continue }
+            $owner = Get-CimInstance Win32_Process -Filter "ProcessId = $($window.Current.ProcessId)"
+            if (!$owner.CommandLine.EndsWith("_?=$dir", [StringComparison]::OrdinalIgnoreCase)) { continue }
+            foreach ($element in $window.FindAll($tree::Descendants, $all)) {
+                if ($element.Current.AutomationId -eq '1' -and $element.Current.Name.Replace('&','') -eq 'Uninstall' -and $element.Current.IsEnabled) {
+                    Write-Host 'Confirming the legacy NSIS uninstall, keeping the default data retention choice'
+                    $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    break
+                }
+            }
+        }
+    }
+    Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*_?=$dir*" } | Select-Object Name,CommandLine
+    $root.FindAll($tree::Children,$all) | ForEach-Object { if ($_.Current.Name -like "*$name*") { Write-Host $_.Current.Name } }
+    throw 'Incomplete uninstall'
 }
 function Test-StudioWindow {
     $app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru -ArgumentList ('--tools-only --isolated-profile "' + $profileRoot + '"')
