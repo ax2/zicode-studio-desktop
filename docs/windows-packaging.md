@@ -8,6 +8,33 @@
 `bun run dev` 等待生成任务完成再启动开发窗口，Windows 安装包也使用这一生成入口。
 Windows 发布工作流使用 Bun `1.3.14`，依赖版本由 `bun.lock` 锁定。
 
+## WinGet 正式版分发
+
+包 ID 为 `ZiCode.Studio`。只提交已公开且为 Latest 的正式版，复用同一个 x64 用户级 NSIS 安装包、安装目录与卸载项。开发版与正式版共用程序和资料，使用 Dev 的用户应避免通过 WinGet 切换通道。切换前请备份资料并从托盘退出程序。
+
+1. [正式版工作流](../.github/workflows/release.yml)在 `publish-release` 成功后调用 [WinGet 工作流](../.github/workflows/winget.yml)。候选包、草稿和开发版不会触发提交。
+2. 在 GitHub 托管 Windows 环境为当前和上一个正式版生成清单。入库前，使用 `winget validate` 和 `winget download --manifest` 校验清单、下载并复核哈希，按清单参数调用 NSIS 实测安装及升级，通过 WinGet 卸载。测试核对程序、卸载登记、启动窗口和资料保留。旧安装包仅登记了交互卸载命令，测试机需要确认卸载窗口。新版还登记 `QuietUninstallString`。禁止在日常电脑运行这个实装脚本。
+3. 独立提交任务从同一版本重新生成清单，与 Windows 测试过的摘要核对后，向 `ax2/winget-pkgs` 的专用分支写入单个版本的清单，向 `microsoft/winget-pkgs:master` 创建 PR。遇到版本漂移、冲突或已关闭的提交，先检查现有 PR，禁止覆盖分支或替换已发布附件。微软审核和公共源同步独立进行。
+
+### 凭据、补交与核对
+
+在桌面仓 Actions Secrets 配置 `WINGET_TOKEN`。按[微软的令牌说明](https://github.com/microsoft/winget-create/blob/main/doc/token.md)使用受控账号的经典 PAT，仅授予 `public_repo`，账号须能推送上述 fork 和向微软开 PR。不要上传日常登录令牌、把凭据写入仓库或传到安装任务。
+
+未配置时运行结果摘要会标出未提交，并提供使用已登录 GitHub CLI 的本地补交命令。配置后也可在主仓 `main` 手动运行 WinGet 工作流，填写当前 `vX.Y.Z` 并勾选 `submit`。默认只验证。补交无需重新发布桌面版。
+
+### 微软收录后的公共源验收
+
+确认微软 PR 合并且公共源已同步后，在主仓 `main` 运行同一个 WinGet 工作流，填写当前 `vX.Y.Z` 并勾选 `catalog`。此模式禁止提交。它会按包 ID 从公共源执行 `winget install`、`upgrade` 和 `uninstall`，只用前一版的正式附件建立旧版安装基线。初次收录前，单靠本地清单验证不能证明公共源可用。也可在干净的 Windows 环境执行以下命令核对。
+
+```powershell
+winget source update --name winget
+winget show --id ZiCode.Studio --exact --source winget
+winget install --id ZiCode.Studio --exact --source winget
+# 已安装旧正式版且源中已有更新时
+winget upgrade --id ZiCode.Studio --exact --source winget
+winget uninstall --id ZiCode.Studio --exact
+```
+
 ```powershell
 bun install --frozen-lockfile
 bun run build:frontend

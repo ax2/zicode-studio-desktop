@@ -46,6 +46,7 @@ function Assert-DevInstallation([string]$Directory) {
     $uninstaller = Join-Path $Directory 'uninstall.exe'
     if ($reg.DisplayVersion -cne $doc.version -or $reg.InstallLocation.Trim('"') -ne $Directory -or
         $reg.MainBinaryName -cne 'zicode-studio-desktop.exe' -or $reg.UninstallString.Trim('"') -ne $uninstaller -or
+        $reg.QuietUninstallString -ne ('"' + $uninstaller + '" /S') -or
         !(Test-Path -LiteralPath $uninstaller) -or (Test-Path -LiteralPath $legacy) -or
         (Test-Path -LiteralPath "$Directory/zicode-studio-dev.exe")) {
         throw 'Incorrect channel registration or installation directory'

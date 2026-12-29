@@ -909,3 +909,12 @@ jobs:
           node scripts/studio-release-sources.mjs notes "$RELEASE_TAG" "$RELEASE_SHA" >> "$RUNNER_TEMP/base-notes.md"
           node scripts/render-release-issues.mjs "$RELEASE_TAG" "$RUNNER_TEMP/base-notes.md" "$RUNNER_TEMP/release-notes.md" --publish "${review_args[@]}"
           node scripts/publish-verified-release.mjs "$RUNNER_TEMP/publish" "$RUNNER_TEMP/verified-inventory.json" "$RUNNER_TEMP/release-notes.md" "$RUNNER_TEMP/verified-candidate/verified-candidate-reuse.json"
+
+  winget:
+    needs: [prepare-release, publish-release]
+    uses: ./.github/workflows/winget.yml
+    with:
+      tag: v${{ needs.prepare-release.outputs.app_version }}
+      submit: true
+    secrets:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
