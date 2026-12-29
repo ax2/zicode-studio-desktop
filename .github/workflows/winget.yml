@@ -66,12 +66,14 @@ jobs:
       - name: Prepare WinGet and validate both manifests
         shell: powershell
         run: ./scripts/test-winget.ps1 validate
-      - name: Clean install through WinGet
+      - name: Clean install from a verified WinGet download
+        timeout-minutes: 5
         run: ./scripts/test-winget.ps1 install
       - name: Uninstall through WinGet
         timeout-minutes: 3
         run: ./scripts/test-winget.ps1 remove
-      - name: Upgrade the previous stable version through WinGet
+      - name: Exercise the manifest upgrade switches against the previous stable version
+        timeout-minutes: 7
         run: ./scripts/test-winget.ps1 upgrade
       - name: Launch, remove and verify data retention
         timeout-minutes: 5

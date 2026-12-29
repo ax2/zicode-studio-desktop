@@ -15,31 +15,6 @@ $dir = Join-Path $env:LOCALAPPDATA $name
 $exe = Join-Path $dir 'zicode-studio-desktop.exe'
 $profileRoot = Join-Path $env:RUNNER_TEMP 'winget acceptance profile'
 if ($Phase -eq 'validate' -and ((Test-Path $key) -or (Test-Path $dir) -or (Test-Path $profileRoot))) { throw 'Expected a clean machine' }
-if ($Phase -eq 'validate' -and !(Get-Command winget.exe -ErrorAction SilentlyContinue)) {
-    # Older hosted images cannot validate schema 1.28. Upgrade the runner only.
-    $source = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
-    $bundle = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
-    $deps = 'DesktopAppInstaller_Dependencies.zip'
-    $license = 'e53e159d00e04f729cc2180cffd1c02e_License1.xml'
-    $pins = @{
-        $license = 'bcb15118ec47df24e3e6013a7006147c3a15b3a8104ed660fe87c8b4ed01f485'
-        $bundle = 'b2e5161a4e767b18965712a709ddb1b9c01e277a315deb0e125637fa2e627a3c'
-        $deps = '30201a7a84d2204ec2f22729794f86f726cde5c6f33437d1e54a2bc113b500a0'
-    }
-    foreach ($file in $pins.Keys) {
-        $path = Join-Path $env:RUNNER_TEMP $file
-        curl.exe -fLsS --retry 2 "$source/$file" -o $path
-        if ($LASTEXITCODE) { throw "Failed to retrieve $file" }
-        if ((Get-FileHash $path).Hash -ne $pins[$file]) { throw "Digest mismatch for $file" }
-    }
-    Expand-Archive "$env:RUNNER_TEMP/$deps" "$env:RUNNER_TEMP/wg-deps"
-    $x64 = @(Get-ChildItem "$env:RUNNER_TEMP/wg-deps/x64" -File -Include *.appx,*.msix -Recurse | ForEach-Object FullName)
-    Add-AppxProvisionedPackage -Online -PackagePath "$env:RUNNER_TEMP/$bundle" -DependencyPackagePath $x64 -LicensePath "$env:RUNNER_TEMP/$license"
-    Add-AppxPackage -Path "$env:RUNNER_TEMP/$bundle" -DependencyPath $x64
-    $env:Path += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
-    "$env:LOCALAPPDATA\Microsoft\WindowsApps" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-}
-
 function Invoke-StudioWinGet {
     if ($Phase -eq 'validate') {
         & winget.exe @args
@@ -68,6 +43,25 @@ function Invoke-StudioWinGet {
         throw "Timeout running winget $args"
     }
     if ($command.ExitCode -ne 0) { throw "winget $args failed ($($command.ExitCode))" }
+}
+# Before Microsoft publishes the version there is no catalog entry to install.
+# Fetch through WinGet and execute the exact NSIS switches from the validated YAML.
+function Install-ManifestPackage([string]$Manifest, [switch]$Upgrade) {
+    $yaml = Get-Content -LiteralPath "$Manifest/ZiCode.Studio.installer.yaml" -Raw
+    $hash = [regex]::Match($yaml,'(?m)^  InstallerSha256: ([A-F0-9]{64})\r?$').Groups[1].Value
+    $silent = [regex]::Match($yaml,'(?m)^  Silent: (/S)\r?$').Groups[1].Value
+    $update = [regex]::Match($yaml,'(?m)^  Upgrade: (/UPDATE)\r?$').Groups[1].Value
+    if (!$hash -or !$silent -or !$update) { throw 'Unrecognized Studio manifest' }
+    $dest = Join-Path $env:RUNNER_TEMP "downloads/$hash"
+    if (!(Test-Path $dest)) {
+        $null = New-Item -ItemType Directory -Path $dest -Force
+        Invoke-StudioWinGet download --manifest $Manifest --download-directory $dest --disable-interactivity --accept-source-agreements
+    }
+    $files = @(Get-ChildItem -LiteralPath $dest -Recurse -File -Filter '*.exe')
+    if ($files.Count -ne 1 -or (Get-FileHash $files[0].FullName).Hash -cne $hash) { throw 'Wrong WinGet payload' }
+    $options = if ($Upgrade) { "$silent $update" } else { $silent }
+    $setup = Start-Process -FilePath $files[0].FullName -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
+    if ($setup.ExitCode -ne 0) { throw "Setup failed ($($setup.ExitCode))" }
 }
 function Assert-StudioVersion([string]$Version) {
     $arp = Get-ItemProperty -LiteralPath $key
@@ -110,7 +104,7 @@ if ($Phase -eq 'validate') {
     return
 }
 if ($Phase -eq 'install') {
-    Invoke-StudioWinGet install --manifest $new --silent --disable-interactivity --accept-source-agreements
+    Install-ManifestPackage $new
     Assert-StudioVersion $Current
     return
 }
@@ -120,12 +114,12 @@ if ($Phase -eq 'remove') {
     return
 }
 if ($Phase -eq 'upgrade') {
-    Invoke-StudioWinGet install --manifest $old --silent --disable-interactivity --accept-source-agreements
+    Install-ManifestPackage $old
     Assert-StudioVersion $Previous
     $null = New-Item -ItemType Directory -Path $profileRoot
     [IO.File]::WriteAllText("$profileRoot/profile.json", '{"schemaVersion":1,"kind":"zicode-isolated-desktop"}')
     Set-Content -LiteralPath "$profileRoot/keep.txt" -Value 'preserve' -NoNewline
-    Invoke-StudioWinGet upgrade --manifest $new --silent --disable-interactivity --accept-source-agreements
+    Install-ManifestPackage $new -Upgrade
     Assert-StudioVersion $Current
     return
 }
