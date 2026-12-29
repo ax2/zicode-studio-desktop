@@ -42,23 +42,6 @@ function Invoke-StudioWinGet {
     }
     $command = Start-Process -FilePath winget.exe -ArgumentList $args -NoNewWindow -PassThru
     if (!$command.WaitForExit(90000)) {
-        Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(winget|uninstall|ZiCode.*|smartscreen|consent|setup|AppInstaller|OpenWith|rundll32)\.exe$' -or $_.ParentProcessId -eq $command.Id } |
-            Select-Object ProcessId,ParentProcessId,Name,CommandLine | Format-List | Out-Host
-        Add-Type -AssemblyName UIAutomationClient
-        $root = [Windows.Automation.AutomationElement]::RootElement
-        $children = [Windows.Automation.TreeScope]::Children
-        $all = [Windows.Automation.Condition]::TrueCondition
-        foreach ($window in $root.FindAll($children, $all)) {
-            $title = $window.Current.Name
-            if ($window.Current.ProcessId -eq $command.Id -or $title -match 'ZiCode|WinGet|Installer|Setup|Security|SmartScreen|open with|application') {
-                Write-Host "Test VM window $($window.Current.ProcessId) $title"
-                $window.FindAll($children,$all) | ForEach-Object { Write-Host $_.Current.Name }
-            }
-        }
-        if (Test-Path $key) { Write-Host (Get-ItemProperty $key).DisplayVersion }
-        $logs = "$env:LOCALAPPDATA/Packages/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe/LocalState/DiagOutputDir"
-        Get-ChildItem "$logs/*.log" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 |
-            ForEach-Object { Get-Content $_.FullName -Tail 30 | Select-String 'Installer|Execute|uninstall|error|failed' }
         throw "Timeout running winget $args"
     }
     if ($command.ExitCode -ne 0) { throw "winget $args failed ($($command.ExitCode))" }
@@ -107,7 +90,7 @@ function Remove-TestInstall([string]$Manifest) {
     }
     # Older releases register only UninstallString. NSIS then opens a separate
     # confirmation after WinGet reports success. Only confirm this VM's own app.
-    Add-Type -AssemblyName UIAutomationClient
+    Add-Type -AssemblyName UIAutomationTypes,UIAutomationClient
     $tree = [Windows.Automation.TreeScope]
     $all = [Windows.Automation.Condition]::TrueCondition
     $root = [Windows.Automation.AutomationElement]::RootElement
@@ -127,7 +110,7 @@ function Remove-TestInstall([string]$Manifest) {
             }
         }
     }
-    Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*_?=$dir*" } | Select-Object Name,CommandLine
+    Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*_?=$dir*" } | Select-Object Name,CommandLine | Format-List | Out-Host
     $root.FindAll($tree::Children,$all) | ForEach-Object { if ($_.Current.Name -like "*$name*") { Write-Host $_.Current.Name } }
     throw 'Incomplete uninstall'
 }
