@@ -44,6 +44,7 @@ import { composerSessionKey, createComposerSubmitFeedback, dispatchComposerReque
 import { ExtensionUiHost } from "./extensions/extension-ui-host.js";
 import { createChatDraftHandoff } from "./features/chat-draft-handoff.js";
 import { createChatSessionGate, isToolSession, runtimeTarget } from "./transport/chat-session.js";
+import { shareStandaloneSettings } from "./transport/standalone-settings.js";
 import { createAppModels, createBrowserModelAdapter } from "./transport/app-models.js";
 import { setupDesktopTrayLocale } from "./features/desktop-tray-locale.js";
 import { setupMobileDraftRecovery } from "./features/mobile-draft-recovery.js";
@@ -473,6 +474,10 @@ const runtime = new RuntimeGateway(adapter);
 const data = new HostDataGateway(adapter, { fetchImpl: hostFetch });
 const control = new HostControlGateway(adapter);
 const remoteAccessGateway = new RemoteAccessGateway(adapter);
+const refreshStandaloneSettings = shareStandaloneSettings({
+  invoke: remoteAuth.clientType === "desktop" ? globalThis.__TAURI__?.core?.invoke : undefined,
+  getScene: () => target.sceneId, getLocale,
+});
 const config = new ConfigGateway({
   runtime, getTarget: () => target,
   invoke: remoteAuth.clientType === "desktop" ? globalThis.__TAURI__?.core?.invoke : undefined,
@@ -1693,6 +1698,7 @@ try {
 
   await hydrateSnapshot();
   finishInitialTarget(true);
+  refreshStandaloneSettings();
   if (target.runtimeMode === "tools" && globalThis.__TAURI__?.core?.invoke) {
     const openWidgetNote = async () => {
       const action = await globalThis.__TAURI__.core.invoke("take_notes_widget_action");
@@ -2904,6 +2910,7 @@ async function adoptTarget(nextTarget, { updateRoute = true, waitForDraft = fals
   }
   composerFeedback.targetChanged(nextTarget);
   target = nextTarget;
+  if (previousTarget.sceneId !== target.sceneId) refreshStandaloneSettings();
   if (
     sessionChanged &&
     previousTarget.workspaceId === nextTarget.workspaceId &&
