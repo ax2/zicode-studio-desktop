@@ -11,7 +11,7 @@ $dir = Join-Path $env:LOCALAPPDATA $name
 $exe = Join-Path $dir 'zicode-studio-desktop.exe'
 $profileRoot = Join-Path $env:RUNNER_TEMP 'winget acceptance profile'
 if ((Test-Path $key) -or (Test-Path $dir) -or (Test-Path $profileRoot)) { throw 'Expected a clean machine' }
-if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+if (!(Get-Command winget.exe -ErrorAction SilentlyContinue) -or [version]((winget.exe --version).TrimStart('v')) -lt [version]'1.28.0') {
     Install-Module Microsoft.WinGet.Client -Scope CurrentUser -Repository PSGallery -Force
     Repair-WinGetPackageManager -AllUsers -Latest
 }
