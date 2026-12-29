@@ -100,8 +100,10 @@ function Remove-TestInstall([string]$Manifest) {
         foreach ($window in $root.FindAll($tree::Children, $all)) {
             if ($window.Current.Name -notlike "$name*Uninstall*") { continue }
             $owner = Get-CimInstance Win32_Process -Filter "ProcessId = $($window.Current.ProcessId)"
-            if (!$owner.CommandLine.EndsWith("_?=$dir", [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (!$owner -or $owner.Name -ne 'Un.exe' -or
+                !$owner.CommandLine.TrimEnd('\').EndsWith("_?=$dir", [StringComparison]::OrdinalIgnoreCase)) { continue }
             foreach ($element in $window.FindAll($tree::Descendants, $all)) {
+                if ($i -eq 2 -and $element.Current.ClassName -eq 'Button') { Write-Host "NSIS $($element.Current.AutomationId) $($element.Current.Name)" }
                 if ($element.Current.AutomationId -eq '1' -and $element.Current.Name.Replace('&','') -eq 'Uninstall' -and $element.Current.IsEnabled) {
                     Write-Host 'Confirming the legacy NSIS uninstall, keeping the default data retention choice'
                     $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
