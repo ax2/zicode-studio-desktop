@@ -1,4 +1,5 @@
 //! Blog sites are selected through a native directory picker and remain local to the profile.
+mod artwork;
 mod assets;
 #[cfg(windows)]
 mod astro_build;
@@ -93,6 +94,8 @@ fn listing(root: Option<&Path>) -> Result<Value, String> {
         "collection": layout.collection(),
         "catalog": catalog,
         "defaultHomepage": homepage::inspect(root, layout),
+        "imageImport": true,
+        "generatedImages": true,
         "localPublishing": cfg!(windows),
         "homepagePicks": site::resolve(root, "@homepagePicks", false).is_ok(),
         "changedPaths": state.as_ref().map(|s| &s.changed).cloned().unwrap_or_default(),
@@ -110,6 +113,7 @@ pub(crate) async fn blog_workspace(
     window: WebviewWindow,
     action: String,
     site: Option<String>,
+    collection: Option<String>,
     path: Option<String>,
     text: Option<String>,
     expected: Option<String>,
@@ -238,6 +242,18 @@ pub(crate) async fn blog_workspace(
             return Err("blog_site_changed".into());
         }
         match action.as_str() {
+            "importImage" | "readGeneratedImage" => {
+                let layout = site::Layout::at(&root)?;
+                if collection.as_deref() != Some(layout.collection()) {
+                    return Err("blog_site_changed".into());
+                }
+                let result = if action == "importImage" {
+                    artwork::import(&root, layout, text.as_deref().ok_or("blog_image_invalid")?)
+                } else {
+                    artwork::read(&root, layout, path.as_deref().ok_or("blog_image_invalid")?)
+                };
+                result.map(Value::String)
+            }
             "imageUsage" => image_usage::scan(&root),
             #[cfg(windows)]
             "prepareHugoBuild" => {

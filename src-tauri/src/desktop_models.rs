@@ -1,5 +1,7 @@
 //! Profile-scoped model settings and explicitly confirmed app requests.
 //! The worker has no conversation, project path, user extensions or ambient keys.
+#[cfg(windows)]
+mod blog_art;
 pub(crate) mod standalone;
 use crate::process_command::{new_command, working_directory};
 use serde_json::{json, Value};
