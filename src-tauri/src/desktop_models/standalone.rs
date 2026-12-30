@@ -105,7 +105,10 @@ pub(crate) async fn publish_studio_settings(
         &theme,
         &locale,
         response,
-    )
+    )?;
+    #[cfg(windows)]
+    let _ = super::blog_art::publish(window, agent.parent().ok_or(UNAVAILABLE)?, scene_id);
+    Ok(())
 }
 
 #[cfg(test)]
