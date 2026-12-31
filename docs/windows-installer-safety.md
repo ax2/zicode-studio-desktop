@@ -17,6 +17,27 @@ its uninstaller is not invoked. These checks do not grant permission to close
 any user process, and process detection is not a substitute for testing data
 retention or the installer with the exact release artifact.
 
+## File and registration checks
+
+Both Windows channels probe the existing application and uninstaller without
+truncating them. An unavailable destination returns 44 before extraction.
+If the uninstaller cannot be written, the installer stops before publishing
+the new uninstall registration. At completion it requires readable, nonempty
+application, uninstaller, HTML entry, Pi bridge, Pi and Bun files. It also
+checks the registered installation path, version, binary and both uninstall
+commands. NSIS requires uppercase `/S` for silent operation. Failure at this
+stage returns 45. Retry the full installer in the same directory. These checks
+do not roll back an interrupted installation or authenticate file contents.
+
+Run `pwsh -NoProfile -File scripts/test-windows-install-completeness.ps1`
+with the cached Tauri NSIS compiler. Supply `-NsisRoot` for a different NSIS
+location. The probe compiles the production macros, uses an isolated HKCU key
+and temporary fixture files, and removes them on exit. The development workflow
+also locks each executable in turn and checks that the actual setup leaves
+both originals, shortcuts and uninstall registration untouched.
+
+## Running-process and legacy MSI checks
+
 On Windows, after Tauri has installed its NSIS toolchain, run the reproducible
 macro test with an unused, project-owned ASCII scratch directory:
 

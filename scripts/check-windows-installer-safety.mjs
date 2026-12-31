@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 // The template is based on the CLI's internal template; upgrading the CLI
 // requires reapplying and validating the safety changes against the new source.
 const expectedCli = "2.11.2";
-const expectedTemplateSha256 = "dd3f837e9d37793ca57f24f843730701a5ab3bef307bd0dc38fac7943fe83e1c";
-const expectedHooksSha256 = "43bbd48ebe5e4ec7fdebef85945751a1944a696844fa937ece11134b76c676c5";
+const expectedTemplateSha256 = "7a449782ba3c5198c8fb0d494a32d56e06ea9ab3f9bf2d3e03c3b4c383b8885d";
+const expectedHooksSha256 = "9b6610ccc0ad87b3beeba13b363e1add3a8166ed71ff1bf70e87195ff1892945";
 const lock = readFileSync("bun.lock", "utf8");
 const match = lock.match(/"@tauri-apps\/cli":\s*\["@tauri-apps\/cli@([^\"]+)"/);
 if (match?.[1] !== expectedCli) {

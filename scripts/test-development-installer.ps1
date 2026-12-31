@@ -46,7 +46,7 @@ function Assert-DevInstallation([string]$Directory) {
     $uninstaller = Join-Path $Directory 'uninstall.exe'
     if ($reg.DisplayVersion -cne $doc.version -or $reg.InstallLocation.Trim('"') -ne $Directory -or
         $reg.MainBinaryName -cne 'zicode-studio-desktop.exe' -or $reg.UninstallString.Trim('"') -ne $uninstaller -or
-        $reg.QuietUninstallString -ne ('"' + $uninstaller + '" /S') -or
+        $reg.QuietUninstallString -cne ('"' + $uninstaller + '" /S') -or
         !(Test-Path -LiteralPath $uninstaller) -or (Test-Path -LiteralPath $legacy) -or
         (Test-Path -LiteralPath "$Directory/zicode-studio-dev.exe")) {
         throw 'Incorrect channel registration or installation directory'
@@ -124,17 +124,26 @@ if ([IO.File]::ReadAllText($sentinel) -cne 'legacy Dev fixture' -or
     throw 'Other channel directory changed'
 }
 
-# The directory cannot be created, or only the executable is locked.
+# The directory cannot be created, or an existing executable is locked.
 $blocked = Join-Path $env:RUNNER_TEMP 'not a folder'
 [IO.File]::WriteAllText($blocked, 'blocked')
 Invoke-StudioSetup $setup "/S /NS /D=$blocked\Dev" 44
 $locked = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/locked destination"
 $old = Join-Path $locked.FullName 'zicode-studio-desktop.exe'
 [IO.File]::WriteAllText($old, 'previous version')
-$handle = [IO.File]::Open($old, 'Open', 'Read', 'None')
-try { Invoke-StudioSetup $setup "/S /NS /D=$($locked.FullName)" 44 } finally { $handle.Dispose() }
-if ([IO.File]::ReadAllText($old) -cne 'previous version' -or [IO.File]::ReadAllText($blocked) -cne 'blocked' -or
-    (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $menu)) { throw 'Rejected installation changed files or registration' }
+$oldUninstaller = Join-Path $locked.FullName 'uninstall.exe'
+[IO.File]::WriteAllText($oldUninstaller, 'previous uninstaller')
+foreach ($file in @($old, $oldUninstaller)) {
+    $handle = [IO.File]::Open($file, 'Open', 'Read', 'None')
+    try { Invoke-StudioSetup $setup "/S /NS /D=$($locked.FullName)" 44 } finally { $handle.Dispose() }
+    if ([IO.File]::ReadAllText($old) -cne 'previous version' -or
+        [IO.File]::ReadAllText($oldUninstaller) -cne 'previous uninstaller' -or
+        (Get-ChildItem -Force -LiteralPath $locked.FullName | Measure-Object).Count -ne 2 -or
+        [IO.File]::ReadAllText($blocked) -cne 'blocked' -or
+        (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $menu)) {
+        throw 'Rejected installation changed files or registration'
+    }
+}
 
 Invoke-StudioSetup $setup '/S' 0
 Assert-DevInstallation $default

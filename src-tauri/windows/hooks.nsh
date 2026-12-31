@@ -115,11 +115,8 @@ Function StudioCheckFolder
   IfErrors studio_write_denied
   ; Opening in append mode does not truncate an existing executable. Report
   ; sharing violations and read-only files while the user can still go back.
-  IfFileExists "$INSTDIR\${MAINBINARYNAME}.exe" 0 studio_folder_ready
-  FileOpen $R9 "$INSTDIR\${MAINBINARYNAME}.exe" a
-  IfErrors studio_write_denied
-  FileClose $R9
-  studio_folder_ready:
+  !insertmacro ZiCodeCheckExistingFile "${MAINBINARYNAME}.exe"
+  !insertmacro ZiCodeCheckExistingFile "uninstall.exe"
   Return
   studio_conflict:
     StrCpy $StudioError "$(StudioConflict)"
@@ -138,6 +135,14 @@ FunctionEnd
 
 !macroend
 
+!macro ZiCodeCheckExistingFile file
+  ${If} ${FileExists} "$INSTDIR\${file}"
+    FileOpen $R9 "$INSTDIR\${file}" a
+    IfErrors studio_write_denied
+    FileClose $R9
+  ${EndIf}
+!macroend
+
 !macro ZiCodeStudioPreflight
   Call StudioCheckFolder
   ${If} $StudioError != ""
@@ -154,16 +159,39 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; An old uninstaller may still be present after a failed write.
+!macro ZiCodeWriteUninstaller
+  ClearErrors
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  IfErrors studio_incomplete
+!macroend
+
+; Existence alone would accept a directory or a zero-byte file.
+!macro ZiCodeRequireInstalledFile file
+  ClearErrors
+  FileOpen $R9 "$INSTDIR\${file}" r
+  IfErrors studio_incomplete
+  FileReadByte $R9 $R8
+  FileClose $R9
+  IfErrors studio_incomplete
+!macroend
+
 !macro ZiCodeStudioVerifyInstall
+  !insertmacro ZiCodeRequireInstalledFile "${MAINBINARYNAME}.exe"
+  !insertmacro ZiCodeRequireInstalledFile "uninstall.exe"
+  !insertmacro ZiCodeRequireInstalledFile "public\index.html"
+  !insertmacro ZiCodeRequireInstalledFile "extensions\picot-bridge.mjs"
+  !insertmacro ZiCodeRequireInstalledFile "pi\pi.exe"
+  !insertmacro ZiCodeRequireInstalledFile "bun\bun.exe"
   ; NSIS can otherwise return success after a failed registry write.
-  IfFileExists "$INSTDIR\${MAINBINARYNAME}.exe" 0 studio_incomplete
-  IfFileExists "$INSTDIR\uninstall.exe" 0 studio_incomplete
   ReadRegStr $0 SHCTX "${UNINSTKEY}" "InstallLocation"
   StrCmp $0 '$\"$INSTDIR$\"' 0 studio_incomplete
   ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
   StrCmp $0 "${VERSION}" 0 studio_incomplete
   ReadRegStr $0 SHCTX "${UNINSTKEY}" "UninstallString"
   StrCmp $0 '$\"$INSTDIR\uninstall.exe$\"' 0 studio_incomplete
+  ReadRegStr $0 SHCTX "${UNINSTKEY}" "QuietUninstallString"
+  StrCmpS $0 '$\"$INSTDIR\uninstall.exe$\" /S' 0 studio_incomplete
   ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""
   StrCmp $0 "$INSTDIR" 0 studio_incomplete
   ReadRegStr $0 SHCTX "${UNINSTKEY}" "MainBinaryName"
