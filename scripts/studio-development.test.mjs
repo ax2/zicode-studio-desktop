@@ -82,12 +82,14 @@ test("both channels validate the same installation before and after copying", ()
   assert.match(hooks, /!macro ZiCodeStudioPreflight[\s\S]*Call StudioCheckFolder[\s\S]*SetErrorLevel 44/);
   assert.match(source, /AllowSkipFiles off/);
   assert.doesNotMatch(source + hooks, /DevSourcePage|DevSaveChoice|DEV_SOURCE/);
-  assert.match(install, /WriteUninstaller[\s\S]*!insertmacro ZiCodeStudioVerifyInstall/);
+  assert.match(install, /!insertmacro ZiCodeWriteUninstaller[\s\S]*WriteRegStr .*"DisplayVersion"/);
+  assert.match(install, /WriteRegStr .*"QuietUninstallString"[\s\S]*!insertmacro ZiCodeStudioVerifyInstall/);
   assert.match(hooks, /!macro ZiCodeStudioVerifyInstall[\s\S]*ReadRegStr .*"InstallLocation"[\s\S]*ReadRegStr .*"UninstallString"/);
   const smoke = read("scripts/test-development-installer.ps1");
   assert.ok(smoke.includes("Assert-DevStartup $personal"));
   assert.ok(smoke.includes("zicode-studio-desktop.exe"));
   assert.ok(smoke.includes("Installed application differs"));
+  assert.ok(smoke.includes("foreach ($file in @($old, $oldUninstaller))"));
 });
 
 test("a partial, altered or stable release cannot pass development publication checks", () => {
