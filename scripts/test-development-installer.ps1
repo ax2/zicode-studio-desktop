@@ -5,6 +5,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:STUDIO_RUNNER -ne 'github-hosted' -o
     $env:GITHUB_REPOSITORY -ne 'ax2/zicode-studio-desktop' -or $env:GITHUB_REF -ne 'refs/heads/stable') {
     throw 'Use the dedicated development workflow on a hosted Windows runner'
 }
+. "$PSScriptRoot/development-profile-fixture.ps1"
 $manifest = Join-Path $env:RUNNER_TEMP 'studio-development.json'
 $doc = Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
 if ($doc.channel -cne 'development' -or $doc.desktop.revision -cne $env:GITHUB_SHA -or
@@ -101,7 +102,8 @@ function Assert-DevStartup([string]$ProfileDir, [string]$Options = '--tools-only
             !(Test-Path -LiteralPath "$ProfileDir/system/metadata/picot.sqlite3")) {
             throw "No ready desktop window and database at $ProfileDir"
         }
-        Write-Output "Verified Dev startup with $ProfileDir"
+        Assert-DevProfileLock $ProfileDir $true
+        Write-Output "Verified Dev startup and exclusive profile lock with $ProfileDir"
     } catch {
         (Get-StartupLog $ProfileDir) -split "`n" | Select-Object -Last 30
         throw
@@ -112,6 +114,7 @@ function Assert-DevStartup([string]$ProfileDir, [string]$Options = '--tools-only
             $instance.WaitForExit()
         }
     }
+    Assert-DevProfileLock $ProfileDir $false
 }
 
 # Reject the obsolete side-by-side Dev folder. Current channels use the same executable.
@@ -148,30 +151,27 @@ if ($LASTEXITCODE -ne 0) { throw 'Installed model and chat smoke check failed' }
 
 # Only ever simulate daily data on this clean, disposable hosted runner.
 $env:ZICODE_STUDIO_STARTUP_TIMING = '1'
-$null = New-Item -ItemType Directory -Path $personal
-[IO.File]::WriteAllText("$personal/profile.json", '{"schemaVersion":1,"kind":"zicode-isolated-desktop"}' + [char]10)
-$null = [IO.Directory]::CreateDirectory((Split-Path -Parent $dailySelector))
-$selector = @{ schemaVersion = 1; profileRoot = $personal } | ConvertTo-Json -Compress
-if (Test-Path -LiteralPath $dailySelector) { throw 'Refusing to replace an existing daily profile' }
-[IO.File]::WriteAllText($dailySelector, $selector)
+$fixture = New-DevProfileFixture $personal $dailySelector
 # Explicit test isolation still takes precedence. A normal launch must follow
 # exactly the same saved profile selector as the installed stable build.
 Assert-DevStartup $isolated ('--tools-only --isolated-profile "' + $isolated + '"')
 if (Test-Path -LiteralPath "$personal/profile.lock") { throw 'Explicit isolation ignored' }
+Assert-DevProfilePreserved $fixture $isolated 'explicit isolation'
 Assert-DevStartup $personal
+Assert-DevProfilePreserved $fixture $isolated 'first daily launch'
 [IO.File]::WriteAllText("$personal/keep.txt", 'preserve')
 Invoke-StudioSetup $setup '/S /NS /UPDATE' 0
 Assert-DevInstallation $target
+Assert-DevProfilePreserved $fixture $isolated 'in-place update'
 Assert-DevStartup $personal
-if ((Test-Path -LiteralPath $devHome) -or [IO.File]::ReadAllText($dailySelector) -cne $selector) {
-    throw 'Installation created a separate Dev profile or changed Desktop configuration'
-}
+Assert-DevProfilePreserved $fixture $isolated 'updated daily launch'
+if (Test-Path -LiteralPath $devHome) { throw 'Installation created a separate Dev profile' }
 
 Invoke-StudioSetup "$target/uninstall.exe" '/S' 0
+Assert-DevProfilePreserved $fixture $isolated 'uninstall'
 if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $legacy) -or
     (Test-Path -LiteralPath $menu) -or [IO.File]::ReadAllText("$personal/keep.txt") -cne 'preserve' -or
-    !(Test-Path -LiteralPath "$personal/system/metadata/picot.sqlite3") -or
-    [IO.File]::ReadAllText($dailySelector) -cne $selector) {
+    !(Test-Path -LiteralPath "$personal/system/metadata/picot.sqlite3")) {
     throw 'Uninstall did not preserve the profile or remove the correct program'
 }
 if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $hash) { throw 'Tested bytes changed' }
