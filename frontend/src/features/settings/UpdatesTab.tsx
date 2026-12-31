@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { t } from "../../shared/i18n";
 import { SettingsToggle } from "./SettingsToggle";
 import type { SettingsStore } from "./store";
@@ -14,6 +14,7 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
   const development = channel === "development";
   const releases = "https://github.com/ax2/zicode-studio-desktop/releases";
   const releaseUrl = development ? releases + "?q=dev-" : releases + "/latest";
+  const directoryId = useId();
   const [downloadDirectory, setDownloadDirectory] = useState<string | null>(null);
   const [directoryError, setDirectoryError] = useState(false);
   useEffect(() => {
@@ -105,15 +106,18 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
               </button>}
           </span>
         </div>
-        {updater.enabled && downloadDirectory && <div className="settings-row">
+        {updater.enabled && downloadDirectory && <div className="settings-row settings-update-location">
           <span className="settings-label">{t("Download folder")}</span>
-          <div className="settings-update-controls">
-            <code className="settings-update-directory">{downloadDirectory}</code>
-            <button type="button" className="ui-button ui-button--secondary" onClick={() => void openDownloadDirectory()}>
-              {t("Open download folder")}
-            </button>
-            {directoryError && <span role="status">{t("Could not open the download folder.")}</span>}
-          </div>
+          <code className="settings-update-directory" id={directoryId}>{downloadDirectory}</code>
+          <button
+            type="button"
+            className="ui-button ui-button--secondary"
+            aria-describedby={directoryId}
+            onClick={() => void openDownloadDirectory()}
+          >
+            {t("Open download folder")}
+          </button>
+          {directoryError && <span className="settings-error" role="status">{t("Could not open the download folder.")}</span>}
         </div>}
         {updater.enabled && <div className="settings-row">
           <label className="settings-label" htmlFor="desktop-update-mode">{t("Automatic updates")}</label>
