@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 // requires reapplying and validating the safety changes against the new source.
 const expectedCli = "2.11.2";
 const expectedTemplateSha256 = "7a449782ba3c5198c8fb0d494a32d56e06ea9ab3f9bf2d3e03c3b4c383b8885d";
-const expectedHooksSha256 = "9b6610ccc0ad87b3beeba13b363e1add3a8166ed71ff1bf70e87195ff1892945";
+const expectedHooksSha256 = "83211c46bed5aa15f52d1f81ecd2740c59e6a060cc31f75e95a9abb8dd176f50";
 const lock = readFileSync("bun.lock", "utf8");
 const match = lock.match(/"@tauri-apps\/cli":\s*\["@tauri-apps\/cli@([^\"]+)"/);
 if (match?.[1] !== expectedCli) {
