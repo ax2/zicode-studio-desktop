@@ -52,4 +52,8 @@ bun run apps:verify
 
 ## 发布时
 
+本轮 Windows x64 集成记录见 [v0.8.27 发布单](https://github.com/ax2/zicode-studio-desktop/issues/1786) 及[版本说明](releases/v0.8.27.md)。使用 [GitHub Latest](https://github.com/ax2/zicode-studio-desktop/releases/latest) 确认已公开的安装包和对应源码。上表保留 12 月 27 日首次交接的版本。SDK 的当前版本以 `studio-sdk.lock.json` 为准。
+
+后续开发版使用包含 #1778 和 #1780 的已审核桌面基线。由 [#1760](https://github.com/ax2/zicode-studio-desktop/issues/1760) 追踪卸载器占用与重试，由 [#1761](https://github.com/ax2/zicode-studio-desktop/issues/1761) 追踪共用资料的五阶段实包验收。两项均需新的开发版安装记录。PDF 正文接收外部拖放的真实窗口检查仍见 [#1684](https://github.com/ax2/zicode-studio-desktop/issues/1684)。
+
 按[正式源包集成步骤](studio-apps.md#发布与集成)执行。桌面只选择已发布的最新稳定包。版本号相同而摘要或提交变化、缺包、协议不兼容都要停止并调查。锁变更必须先评审、提交，再构建 Windows 候选。同一提交通过安装和启动验收后才能发布。构建期间若已有新稳定包，重新核对与构建，保留旧候选证据。发布后按源包清单、正式安装器和 Issue 记录交接。
