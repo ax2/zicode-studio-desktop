@@ -112,6 +112,7 @@ fn serve_inline_pdf(pdf: Vec<u8>, publish_html: Arc<AtomicBool>) -> String {
                     ("application/pdf", &pdf)
                 }
                 Some(DOCUMENT | "/page.pdf") => ("text/html", html),
+                Some("/drop-input") => ("text/html", native_pdf_drop_probe::UPLOAD_PAGE),
                 Some("/nested-pdf") => ("application/pdf", &pdf),
                 Some("/slow-navigation") => {
                     // Allow the test to stop a real pending request before any document commits.
@@ -299,3 +300,6 @@ fn native_pdf_viewer_classifies_only_the_current_committed_top_document() {
 
 #[path = "native_pdf_toolbar_zoom_probe.rs"]
 mod native_pdf_toolbar_zoom_probe;
+
+#[path = "native_pdf_drop_probe.rs"]
+mod native_pdf_drop_probe;

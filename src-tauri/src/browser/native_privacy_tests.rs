@@ -126,6 +126,7 @@ fn hidden_webview_general_autofill_is_disabled_without_disabling_form_editing() 
         .create(&owner, first, "about:blank", bounds, 1.0, false)
         .unwrap();
     let initial = read_flags(engine.view(first).unwrap());
+    assert!(engine.pdf_drop_targets(first).is_empty());
     println!("initial privacy flags: {initial}");
     assert_eq!(
         initial,

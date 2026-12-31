@@ -12,6 +12,8 @@ mod event_lifetime;
 pub(super) mod local_pdf;
 #[path = "pdf_drop.rs"]
 pub(super) mod pdf_drop;
+#[path = "pdf_drop_surface.rs"]
+pub(super) mod pdf_drop_surface;
 #[path = "native_view.rs"]
 mod native_view;
 #[path = "native_profile_lifecycle.rs"]
@@ -344,20 +346,6 @@ impl NativeBrowserEngine {
             None => builder,
         };
         let builder = if let Some(environment) = environment { builder.with_environment(environment) } else { builder };
-        // Local PDFs own a separate child HWND. Never intercept ordinary website uploads.
-        let drops = std::rc::Rc::new(pdf_drop::Pending::default());
-        let builder = if local_pdf.is_some() {
-            let pending = drops.clone();
-            let emit = tab_emit.clone();
-            let tab = tab.to_owned();
-            builder.with_drag_drop_handler(move |event| {
-                if let wry::DragDropEvent::Drop { paths, .. } = event {
-                    let (files, unreadable) = pending.insert(paths);
-                    emit(EngineEvent::DocumentsDropped { tab: tab.clone(), files, unreadable });
-                }
-                true
-            })
-        } else { builder };
         let view = builder
             .with_incognito(self.private)
             .with_bounds(initial_bounds)
@@ -417,6 +405,12 @@ impl NativeBrowserEngine {
             Some(native_profile_lifecycle::ViewLease::attach(profile, &view)
                 .map_err(|error| startup_error("profile lifecycle observer", &error))?)
         };
+        // The PDF controller owns a separate subtree. Leave normal web uploads untouched.
+        let drops = std::rc::Rc::new(pdf_drop::Pending::default());
+        let drop_surface = local_pdf.and_then(|_| {
+            pdf_drop_surface::Surface::attach(&view, tab, drops.clone(), events.live_check(), tab_emit.clone())
+                .map_err(|e| log::warn!("Local PDF drops unavailable: {}", e.code())).ok()
+        });
         let view = NativeView {
             suspension: native_suspension::Suspension::new(&view, &events),
             favicon,
@@ -424,6 +418,7 @@ impl NativeBrowserEngine {
             opener,
             local_pdf_bytes,
             drops,
+            drop_surface,
             closing: Default::default(),
             navigation: Default::default(),
             profile_lease,

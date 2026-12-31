@@ -99,6 +99,7 @@ pub(super) struct NativeView {
     pub opener: Option<String>,
     pub local_pdf_bytes: usize,
     pub drops: Rc<super::pdf_drop::Pending>,
+    pub(super) drop_surface: Option<super::pdf_drop_surface::Surface>,
     pub closing: Rc<Cell<bool>>,
     pub navigation: super::super::windows_policy::NavigationState,
     pub suspension: Suspension,
@@ -118,12 +119,18 @@ impl NativeView {
         let _ = self.suspension.wake();
         self.webview.set_visible(true).map_err(|e| e.to_string())?;
         let _ = unsafe { ShowWindow(self.container.0, SW_SHOWNA) };
+        if let Some(surface) = &self.drop_surface {
+            surface.present(true);
+        }
         if focus {
             self.webview.focus().map_err(|e| e.to_string())?;
         }
         Ok(())
     }
     pub fn hide(&self) -> Result<(), String> {
+        if let Some(surface) = &self.drop_surface {
+            surface.present(false);
+        }
         let _ = unsafe { ShowWindow(self.container.0, SW_HIDE) };
         self.webview.set_visible(false).map_err(|e| e.to_string())
     }
