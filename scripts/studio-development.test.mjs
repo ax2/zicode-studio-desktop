@@ -72,6 +72,18 @@ test("development only overrides the build version and the update feed marker", 
   for (const entry of [doc.desktop, ...doc.sources]) assert(body.includes(entry.repository + "/commit/" + entry.revision));
 });
 
+test("the directory page checks for a running desktop without preparing the destination", () => {
+  const hooks = read("src-tauri/windows/hooks.nsh");
+  const source = read("src-tauri/windows/installer-safe.nsi");
+  const leave = hooks.match(/Function StudioDirectoryLeave\b([\s\S]*?)FunctionEnd/)?.[1];
+  const inspection = hooks.match(/Function StudioCheckFolder\b([\s\S]*?)FunctionEnd/)?.[1];
+  assert.ok(leave && inspection);
+  assert.match(source, /MUI_PAGE_CUSTOMFUNCTION_LEAVE StudioDirectoryLeave\s+!insertmacro MUI_PAGE_DIRECTORY/);
+  assert.match(leave, /ZiCodeRequireStopped[\s\S]*Call StudioCheckFolder/);
+  assert.doesNotMatch(leave + inspection, /CreateDirectory|GetTempFileName|Call StudioProbeWritableFolder/);
+  assert.match(hooks, /!macro ZiCodeStudioPreflight\s+Call StudioCheckFolder[\s\S]*Call StudioProbeWritableFolder/);
+});
+
 test("both channels validate the same installation before and after copying", () => {
   const hooks = read("src-tauri/windows/hooks.nsh");
   const source = read("src-tauri/windows/installer-safe.nsi");

@@ -19,8 +19,12 @@ retention or the installer with the exact release artifact.
 
 ## File and registration checks
 
-Both Windows channels probe the existing application and uninstaller without
-truncating them. An unavailable destination returns 44 before extraction.
+In both Windows channels the directory page checks for running processes
+before probing the existing application and uninstaller with `OPEN_EXISTING`.
+Going to the next page leaves missing directories and files absent. Only
+after the legacy MSI and running-process checks in `EarlyChecks` does setup
+create the destination and test a temporary write there. An unavailable
+destination returns 44 before extraction.
 If the uninstaller cannot be written, the installer stops before publishing
 the new uninstall registration. At completion it requires readable, nonempty
 application, uninstaller, HTML entry, Pi bridge, Pi and Bun files. It also

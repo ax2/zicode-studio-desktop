@@ -5,6 +5,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $compiler = (Resolve-Path -LiteralPath (Join-Path $NsisRoot 'makensis.exe')).Path
+$pluginDir = (Resolve-Path -LiteralPath (Join-Path $NsisRoot 'Plugins/x86-unicode/additional')).Path
 $hooks = (Resolve-Path -LiteralPath "$PSScriptRoot/../src-tauri/windows/hooks.nsh").Path
 $id = [guid]::NewGuid().ToString('N')
 $base = [IO.Directory]::CreateDirectory("$PSScriptRoot/../.cache/task-scratch").FullName
@@ -35,6 +36,7 @@ Name "Studio install verification fixture"
 OutFile "probe.exe"
 RequestExecutionLevel user
 SilentInstall silent
+!addplugindir "@PLUGIN@"
 !include LogicLib.nsh
 !define PRODUCTNAME "Studio fixture"
 !define MAINBINARYNAME "studio-fixture"
@@ -46,6 +48,7 @@ Var NoShortcutMode
 Var UpdateMode
 Var PassiveMode
 Var StudioError
+LangString appRunning 1033 "{{product_name}} is running. Close it and try again."
 !include "@HOOKS@"
 !insertmacro ZiCodeStudioFunctions
 Section
@@ -54,6 +57,11 @@ Section
   StrCpy $NoShortcutMode 1
   StrCpy $UpdateMode 0
   StrCpy $PassiveMode 0
+  IfFileExists "$EXEDIR\wizard" 0 preflight
+    Call StudioDirectoryLeave
+    SetErrorLevel 0
+    Quit
+  preflight:
   !insertmacro ZiCodeStudioPreflight
   ; Simulate a destination becoming unavailable after the folder check.
   IfFileExists "$EXEDIR\write" 0 verify_files
@@ -73,11 +81,20 @@ SectionEnd
 '@
 
 try {
-  $source = $source.Replace('@KEY@', $key).Replace('@HOOKS@', $hooks)
+  $source = $source.Replace('@KEY@', $key).Replace('@HOOKS@', $hooks).Replace('@PLUGIN@', $pluginDir)
   $path = Join-Path $test 'probe.nsi'
   [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($true))
   & $compiler /V1 $path
   if ($LASTEXITCODE -ne 0) { throw 'Failed to compile production NSIS checks' }
+  $marker = Join-Path $test 'wizard'
+  [IO.File]::WriteAllText($marker, 'directory page only')
+  Test-InstallProbe 'wizard without destination' 0
+  if (Test-Path -LiteralPath $folder) { throw 'Directory page created the destination before guarded preflight' }
+  [IO.File]::Delete($marker)
+  Test-InstallProbe 'preflight without destination' 45
+  if (!(Test-Path -LiteralPath $folder -PathType Container) -or (Get-ChildItem -LiteralPath $folder -Force)) {
+    throw 'Preflight did not prepare a clean writable directory'
+  }
   if ($null -ne $hive.OpenSubKey($key)) { throw 'Unexpected existing fixture key' }
   $reg = $hive.CreateSubKey($key)
   $reg.SetValue('', $folder)

@@ -105,16 +105,6 @@ LangString StudioIncomplete 1033 "Studio Desktop files or uninstall information 
 Function StudioCheckFolder
   StrCpy $StudioError ""
   IfFileExists "$INSTDIR\zicode-studio-dev.exe" studio_conflict
-  ClearErrors
-  CreateDirectory "$INSTDIR"
-  IfErrors studio_write_denied
-  ; Check the chosen folder itself (including a missing parent) before extraction.
-  GetTempFileName $R9 "$INSTDIR"
-  IfErrors studio_write_denied
-  Delete "$R9"
-  IfErrors studio_write_denied
-  ; Opening in append mode does not truncate an existing executable. Report
-  ; sharing violations and read-only files while the user can still go back.
   !insertmacro ZiCodeCheckExistingFile "${MAINBINARYNAME}.exe"
   !insertmacro ZiCodeCheckExistingFile "uninstall.exe"
   Return
@@ -125,7 +115,23 @@ Function StudioCheckFolder
     StrCpy $StudioError "$(StudioCannotWrite)"
 FunctionEnd
 
+; Only EarlyChecks may prepare a missing directory or write a temporary file.
+Function StudioProbeWritableFolder
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  IfErrors studio_write_denied
+  GetTempFileName $R9 "$INSTDIR"
+  IfErrors studio_write_denied
+  Delete "$R9"
+  IfErrors studio_write_denied
+  Return
+  studio_write_denied:
+    StrCpy $StudioError "$(StudioCannotWrite)"
+FunctionEnd
+
 Function StudioDirectoryLeave
+  ; Studio can start while the wizard is waiting for a directory choice.
+  !insertmacro ZiCodeRequireStopped "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   Call StudioCheckFolder
   ${If} $StudioError != ""
     MessageBox MB_ICONSTOP "$StudioError"
@@ -137,14 +143,20 @@ FunctionEnd
 
 !macro ZiCodeCheckExistingFile file
   ${If} ${FileExists} "$INSTDIR\${file}"
-    FileOpen $R9 "$INSTDIR\${file}" a
-    IfErrors studio_write_denied
-    FileClose $R9
+    ; GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING. Never recreate a file
+    ; that disappeared since the existence check, even on the directory page.
+    StrCpy $R9 "$INSTDIR\${file}"
+    System::Call 'kernel32::CreateFileW(w R9, i 0x40000000, i 1, p 0, i 3, i 0, p 0) p .R9'
+    IntCmp $R9 -1 studio_write_denied
+    System::Call 'kernel32::CloseHandle(p R9)'
   ${EndIf}
 !macroend
 
 !macro ZiCodeStudioPreflight
   Call StudioCheckFolder
+  ${If} $StudioError == ""
+    Call StudioProbeWritableFolder
+  ${EndIf}
   ${If} $StudioError != ""
     ${IfNot} ${Silent}
     ${AndIf} $PassiveMode != 1
