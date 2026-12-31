@@ -7,6 +7,8 @@ on:
       - '.github/workflows/studio-*.yml'
       - '.github/workflows/development.yml'
       - 'scripts/publish-development.mjs'
+      - 'scripts/development-profile-fixture.ps1'
+      - 'scripts/test-development-profile.ps1'
       - 'scripts/test-development-installer.ps1'
       - 'studio-*.lock.json'
       - 'studio-sdk.files.json'
@@ -86,6 +88,8 @@ jobs:
       - run: bun run apps:verify
       - name: Check channel selection and development release safeguards
         run: node --test scripts/studio-development.test.mjs
+      - name: Check synthetic profile isolation and lock detection
+        run: ./scripts/test-development-profile.ps1
       - name: Check desktop entries, imports and app styles
         run: node --test scripts/studio-ui.test.mjs
       - name: Compare standalone product, preview and desktop at the locked commit
