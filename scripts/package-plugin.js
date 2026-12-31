@@ -1,7 +1,7 @@
 import { createHash, createPrivateKey, createPublicKey, sign as signPayload } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, relative, resolve, sep } from "node:path";
-import { zipSync } from "fflate";
+import { deflateSync, zipSync } from "fflate";
 
 const MAX_FILES = 2048;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -61,8 +61,15 @@ const packageManifest = {
 const archiveEntries = {
   "package.json": new TextEncoder().encode(JSON.stringify(packageManifest, null, 2)),
 };
+// Match the per-entry limit in plugin_package.rs, including package.json.
 for (const entry of entries) archiveEntries[entry.path] = entry.bytes;
-const archive = zipSync(archiveEntries, { level: 9 });
+const level = 9;
+for (const [name, bytes] of Object.entries(archiveEntries)) {
+  if (bytes.length > 200 && bytes.length > 200 * deflateSync(bytes, { level }).length) {
+    archiveEntries[name] = [bytes, { level: 0 }];
+  }
+}
+const archive = zipSync(archiveEntries, { level });
 if (archive.length > MAX_PACKAGE_BYTES) throw new Error("Compressed package exceeds 50 MiB");
 writeFileSync(output, archive);
 console.log(`Created ${output}`);
