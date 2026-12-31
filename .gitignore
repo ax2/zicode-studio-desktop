@@ -122,6 +122,9 @@ src-tauri/resources/shell/
 /frontend/src/studio-tools/images.ts
 /frontend/src/studio-tools/index.ts
 /frontend/src/studio-tools/runner.ts
+/packages/studio-sdk/app-models.js
+/packages/studio-sdk/app-models.d.ts
+/packages/studio-sdk/app-model-preferences.ts
 /packages/studio-sdk/index.ts
 /packages/studio-sdk/package.json
 /public/i18n-content-policy.js

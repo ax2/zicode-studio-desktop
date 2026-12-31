@@ -49,6 +49,8 @@ struct Request {
     raster: bool,
     #[serde(default)]
     writing: bool,
+    #[serde(default)]
+    app: Option<String>,
 }
 
 fn request(line: &[u8], client: &str) -> Result<Request, String> {
@@ -58,9 +60,17 @@ fn request(line: &[u8], client: &str) -> Result<Request, String> {
         || req.fingerprint.len() != 64
         || !req.fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
         || req.prompt.trim().is_empty()
+        || (req.app.is_some()
+            && ((req.raster && req.app.as_deref() != Some("visual-assets"))
+                || req.writing
+                || !matches!(
+                    req.app.as_deref(),
+                    Some("browser" | "mail" | "notes" | "visual-assets" | "tools")
+                )))
         || (req.writing
             && (req.raster || !req.prompt.starts_with("Write a blog draft in Markdown.")))
-        || (!req.raster
+        || (req.app.is_none()
+            && !req.raster
             && !req.writing
             && !req.prompt.starts_with(
                 "Return only JSON for an original 1600x900 editorial vector illustration.",
@@ -96,7 +106,8 @@ async fn render(window: WebviewWindow, scene: String, req: Request) -> Result<St
     if crate::explorer_entry::desktop_entry_mode(window.clone())? != "regular" {
         return Err(UNAVAILABLE.into());
     }
-    let mut params = json!({"module":"blog"});
+    let module = req.app.as_deref().unwrap_or("blog");
+    let mut params = json!({"module":module});
     if req.raster {
         params["purpose"] = json!("image");
     }
@@ -116,13 +127,17 @@ async fn render(window: WebviewWindow, scene: String, req: Request) -> Result<St
     let revision = list["data"]["revision"].as_str().ok_or(INVALID)?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let prompt = req.prompt;
-    let (title, purpose) = if req.writing {
+    let (title, purpose) = if req.app.is_some() && req.raster {
+        ("视觉中心", "生成一张图片")
+    } else if req.app.is_some() {
+        ("独立应用", "生成文本")
+    } else if req.writing {
         ("博客写作", "撰写一篇文章草稿")
     } else {
         ("博客配图", "绘制一张插画")
     };
     window.dialog().message(format!(
-        "独立博客请求{purpose}，可能产生费用。仅在你刚才发起此请求时允许。\nSend this prompt once? Model fees may apply.\n\n{scene} · {provider} / {name}\n\n{prompt}"
+        "独立应用 {module} 请求{purpose}，可能产生费用。仅在你刚才发起此请求时允许。\nSend this prompt once? Model fees may apply.\n\n{scene} · {provider} / {name}\n\n{prompt}"
     )).title(format!("ZiCode Studio · {title}")).parent(&window)
         .buttons(MessageDialogButtons::OkCancel)
         .show(move |ok| { let _ = tx.send(ok); });
@@ -153,7 +168,7 @@ async fn render(window: WebviewWindow, scene: String, req: Request) -> Result<St
         }
         return Ok(text.to_owned());
     }
-    if req.writing {
+    if req.writing || req.app.is_some() {
         if text.trim().is_empty() || text.len() > 64000 {
             return Err("module_model_response_invalid".into());
         }
@@ -240,7 +255,7 @@ pub(super) fn publish(window: WebviewWindow, dir: &Path, scene: String) -> Resul
     let name = format!(r"\\.\pipe\zicode-blog-art-{id}");
     let mut pipe = listener(&name, true).map_err(|_| UNAVAILABLE)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|_| UNAVAILABLE)?;
-    let data = json!({"scene":scene,"id":id,"proof":proof,"client":client,"writing":true});
+    let data = json!({"scene":scene,"id":id,"proof":proof,"client":client,"writing":true,"appTextV1":true,"visualImageV1":true});
     tmp.write_all(data.to_string().as_bytes())
         .map_err(|_| UNAVAILABLE)?;
     tmp.persist(dir.join("blog-art-v1.json"))
@@ -289,6 +304,21 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use tokio::net::windows::named_pipe::ClientOptions;
+    #[test]
+    fn standalone_text_requires_a_known_app_and_excludes_art_flags() {
+        let mut data = json!({"client":"peer","prompt":"Summarize","fingerprint":"a".repeat(64),"app":"notes"});
+        assert!(request(data.to_string().as_bytes(), "peer").is_ok());
+        data["app"] = json!("other");
+        assert!(request(data.to_string().as_bytes(), "peer").is_err());
+        data["app"] = json!("tools");
+        data["raster"] = json!(true);
+        assert!(request(data.to_string().as_bytes(), "peer").is_err());
+        data["app"] = json!("visual-assets");
+        assert!(request(data.to_string().as_bytes(), "peer").is_ok());
+        data["writing"] = json!(true);
+        assert!(request(data.to_string().as_bytes(), "peer").is_err());
+    }
+
     #[test]
     fn blog_art_rejects_unscoped_messages_and_filters_reply() {
         assert!(request(b"{}", "test").is_err());

@@ -2,6 +2,8 @@
 // prompts, workspace loading, extension discovery, shell tools or chat history.
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createHash } from "node:crypto";
+import { aliasDirectory, appPreferences, describeModels, resolveModel, localCompletion, modelKinds, type Kind } from "../packages/studio-sdk/app-models.js";
 import { imageRoute, imageOperation } from "./studio-images";
 import { join } from "node:path";
 import operations from "../contracts/studio-model-operations.json";
@@ -54,10 +56,6 @@ async function routing(op: string, params: Record<string, unknown>, modelRegistr
   const module = browser ? "browser" : params.module;
   const app = studioApps.find(id => id === module);
   if (!app && !(module === "studio" && op !== "studio_model_request")) return unavailable;
-  if (params.purpose === "image") {
-    if (!studio || app !== "blog") return unavailable;
-    return imageOperation(root, app, op, params, () => modelRegistry.getApiKeyForProvider("openai-studio"));
-  }
   const settings = SettingsManager.create(root, root);
   if (settings.drainErrors().length) return { ok: false, error: "module_model_config_invalid" };
   const visible = sharedModelFilter();
@@ -71,33 +69,111 @@ async function routing(op: string, params: Record<string, unknown>, modelRegistr
     join(root, id === "browser" ? "module-models.json" : `module-models-${id}.json`), id,
   );
   try {
-    if (op === "save_studio_model" && module === "studio") {
+    const isSave = op === "save_studio_model" || op === "save_module_model";
+    const isRequest = op === "studio_model_request" || op === "browser_model_request";
+    const image = params.purpose === "image";
+    if (image && (!app || !studio)) return unavailable;
+    const store = storeFor(app ?? "browser");
+    const getList = async () => await moduleModelOperation("get_module_models", {},
+      { modelRegistry, model:current() }, store, enabled) as Record<string, unknown>;
+    if (isSave && !app && !params.directory) {
       const selected = params.selection as { provider?: unknown; modelId?: unknown } | undefined;
-      if (params.expectedRevision !== JSON.stringify(defaults())) return { ok: false, error: "module_model_config_changed" };
+      if (params.expectedRevision !== JSON.stringify(defaults())) return { ok:false, error:"module_model_config_changed" };
       const model = available.find(item => item.provider === selected?.provider && item.id === selected?.modelId);
-      if (!model) return { ok: false, error: "module_model_selection_unavailable" };
+      if (!model) return { ok:false, error:"module_model_selection_unavailable" };
       settings.setDefaultModelAndProvider(model.provider, model.id);
       await settings.flush();
-      if (settings.drainErrors().length) return { ok: false, error: "module_model_config_unavailable" };
+      if (settings.drainErrors().length) return { ok:false, error:"module_model_config_unavailable" };
     }
-    const operation = op === "studio_model_request" ? "browser_model_request"
-      : op === "save_studio_model" && app ? "save_module_model"
-      : studio ? "get_module_models" : op;
-    const data = await moduleModelOperation(
-      operation, params, { modelRegistry, model: current() }, storeFor(app ?? "browser"), enabled,
-    ) as Record<string, unknown>;
-    if (!studio || op === "studio_model_request") return { ok: true, data };
-    if (app) return { ok: true, data: {
-      models: data.models, revision: data.revision, selection: data[app],
-      effective: app === "browser" ? data.effectiveBrowserModel : data.effectiveModel,
-    } };
-    const bindings = Object.fromEntries(studioApps.map(id => {
-      const { document, revision } = storeFor(id).read();
-      return [id, { selection: document[id], revision }];
-    }));
-    return { ok: true, data: {
-      models: data.models, revision: JSON.stringify(defaults()), effective: data.currentPiModel, bindings, blogImage: imageRoute(root, "blog"),
-    } };
+    const data = await getList();
+    const images = imageRoute(root, app ?? "blog");
+    const edit = isSave && !app ? params.directory as ReturnType<typeof aliasDirectory> | undefined : undefined;
+    if (edit) {
+      const previous = aliasDirectory(root);
+      const visibleText = describeModels(data.models, []);
+      for (const row of edit.entries) {
+        const matches = (m: {provider:string; modelId:string}) =>
+          m.provider === row.provider && m.modelId === row.modelId;
+        // A hidden row may remain until removed. Never assign it a new role.
+        const prior = previous.entries.find(matches);
+        if (prior && prior.alias === row.alias && prior.kind === row.kind &&
+            (prior.primary || !row.primary)) continue;
+        if (!(row.kind === "image" ? images.models : visibleText).some(matches))
+          return {ok:false,error:"module_model_selection_unavailable"};
+      }
+    }
+    const directory = aliasDirectory(root, edit);
+    const textModels = describeModels(data.models, directory.entries);
+    const imageModels = describeModels(images.models, directory.entries, true);
+    const models = [...textModels,...imageModels];
+    if (!app) {
+      const bindings = Object.fromEntries(studioApps.map(id => {
+        const { document, revision } = storeFor(id).read();
+        return [id, { selection: document[id], revision }];
+      }));
+      return { ok:true, data:{ models:textModels, directory, revision:JSON.stringify(defaults()),
+        effective:data.currentPiModel, bindings, blogImage:{...images,models:imageModels} } };
+    }
+    const kind = image ? "image" : "text";
+    let preferences = appPreferences(root, app);
+    const choice = preferences.choices[kind];
+    const legacy = image ? images.selection : data[app];
+    const candidates = (image ? imageModels : textModels).filter(m => m.kind === kind || (!image && m.kind === "multimodal"));
+    const effective = resolveModel(kind, candidates, choice, image ? null : data.currentPiModel, legacy);
+    const selection = choice?.mode === "studio" ? {provider:choice.provider,modelId:choice.modelId}
+      : choice?.mode === "local" ? {provider:"app-local",modelId:choice.modelId}
+      : !choice && legacy ? legacy : image && effective ? {provider:effective.provider,modelId:effective.modelId} : null;
+    const baseRevision = image ? images.revision : data.revision as string;
+    const revision = !choice && !directory.entries.length ? baseRevision :
+      createHash("sha256").update(JSON.stringify([baseRevision,preferences.revision,directory.revision,kind])).digest("hex");
+    if (params.preferences && !isRequest) {
+      if (isSave) {
+        const change = params.preferences as {kind:Kind;choice:Parameters<typeof resolveModel>[2]};
+        if (change.choice?.mode === "studio" && !resolveModel(change.kind, models, change.choice)) return unavailable;
+        preferences = appPreferences(root,app,change);
+      }
+      const resolved = Object.fromEntries(modelKinds.map(k => [k,resolveModel(k, models, preferences.choices[k],
+        k === "text" ? data.currentPiModel : null,k === "text" ? data[app] : k === "image" ? images.selection : null)]));
+      return {ok:true,data:{app,scene:process.env.PI_DESKTOP_SCENE_ID || "programming", status:"shared",
+        models,preferences,resolved,selection:data[app],imageSelection:images.selection,defaultModel:data.currentPiModel}};
+    }
+    if (isSave || isRequest) {
+      if (params.expectedRevision !== revision) return {ok:false,error:"module_model_config_changed"};
+      if (isSave) {
+        const selected = params.selection as {provider:string;modelId:string}|null;
+        if (selected !== null && !candidates.some(m=>m.provider===selected?.provider && m.modelId===selected?.modelId))
+          return {ok:false,error:"module_model_selection_unavailable"};
+        if (choice) {
+          appPreferences(root,app,{revision:preferences.revision,kind,choice:selected?{...selected,mode:"studio"}:{mode:"default"}});
+        } else if (image) {
+          const saved = await imageOperation(root,app,op,{...params,expectedRevision:baseRevision},async()=>undefined);
+          if (!saved.ok) return saved;
+        } else store.save(baseRevision,selected);
+        return routing(browser?"get_module_models":"list_studio_models",{module,...(image&&{purpose:"image"})},modelRegistry,root);
+      }
+      if (params.confirmed !== true) return {ok:false,error:"module_model_confirmation_required"};
+      if (!effective || effective.fingerprint !== params.expectedModelFingerprint)
+        return {ok:false,error:"module_model_config_changed"};
+      if (choice?.mode === "local") {
+        const result = await localCompletion(choice,kind,params,params.sessionKey);
+        if (appPreferences(root,app).revision !== preferences.revision) return unavailable;
+        return {ok:true,data:result};
+      }
+      if (image) {
+        const result = await imageOperation(root,app,op,{...params,expectedRevision:baseRevision},
+          () => modelRegistry.getApiKeyForProvider("openai-studio"), effective.modelId);
+        if (appPreferences(root,app).revision !== preferences.revision || aliasDirectory(root).revision !== directory.revision) return unavailable;
+        return result;
+      }
+      const actual = available.find(m=>m.provider===effective.provider && m.id===effective.modelId);
+      if (!actual) return unavailable;
+      const result = await moduleModelOperation("browser_model_request",{...params,expectedRevision:baseRevision},
+        {modelRegistry,model:actual, override:actual},store,enabled);
+      if (appPreferences(root,app).revision !== preferences.revision || aliasDirectory(root).revision !== directory.revision) return unavailable;
+      return {ok:true,data:result};
+    }
+    if (browser) return {ok:true,data:{...data,models:candidates,browser:selection,revision,effectiveBrowserModel:effective}};
+    return {ok:true,data:{models:candidates,revision,selection,effective}};
   } catch (reason) {
     return { ok: false, error: moduleModelErrorCode(reason) };
   }

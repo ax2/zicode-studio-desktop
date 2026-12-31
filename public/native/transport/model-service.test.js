@@ -2,7 +2,21 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { createAppModels, createBrowserModelAdapter } from "./app-models.js";
 import { ConfigGateway } from "./config-gateway.js";
-import { modelOperations } from "./model-service.js";
+import { modelOperations, createDesktopModelService } from "./model-service.js";
+
+it("scopes session-only keys by scene, app, purpose and exact destination", async () => {
+  const invoke=vi.fn(async()=>ok({resolved:{text:{provider:"app-local",fingerprint:"dest"}}}));
+  const service=createDesktopModelService(invoke);
+  await service("save_studio_model",{module:"notes",preferences:{kind:"text",choice:{mode:"local"},key:"fixture-secret"}},"writing");
+  expect(JSON.stringify(invoke.mock.calls)).not.toContain("fixture-secret");
+  for (const [scene,module,purpose,id] of [["other","notes","text","dest"],["writing","mail","text","dest"],
+    ["writing","notes","image","dest"],["writing","notes","text","other"]]) {
+    await service("studio_model_request",{module,purpose,expectedModelFingerprint:id},scene);
+  }
+  expect(JSON.stringify(invoke.mock.calls)).not.toContain("fixture-secret");
+  await service("studio_model_request",{module:"notes",expectedModelFingerprint:"dest"},"writing");
+  expect(invoke.mock.lastCall[1].params.sessionKey).toBe("fixture-secret");
+});
 
 const tools = { workspaceId: "w", sessionId: "tools-a", instanceId: "i", sceneId: "writing" };
 const ok = data => ({ ok: true, data });
@@ -66,6 +80,11 @@ describe("application model capability", () => {
   it("keeps text and image selections separate for blog", async () => {
     const { gateway, call, app } = setup();
     expect(app.imageV1).toBeUndefined();
+    const visual = createAppModels("visual-assets", {gateway,getTarget:()=>tools,isActive:()=>true});
+    await visual.imageV1.load();
+    await visual.imageV1.request(request);
+    expect(call).toHaveBeenLastCalledWith("studio_model_request",
+      expect.objectContaining({module:"visual-assets",purpose:"image",prompt:"ok"}),{target:tools});
     const blog = createAppModels("blog", { gateway, getTarget: () => tools, isActive: () => true });
     await blog.imageV1.load();
     await blog.imageV1.request(request);

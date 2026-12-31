@@ -20,6 +20,12 @@ struct Model {
     name: String,
     supports_images: bool,
     fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alias: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(default)]
+    primary: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -29,6 +35,8 @@ struct Binding {
 
 #[derive(Deserialize, Serialize)]
 struct ImageBinding {
+    #[serde(default)]
+    models: Vec<Model>,
     selection: Option<ModelRef>,
     effective: Option<Model>,
 }

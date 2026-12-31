@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import { Select } from "../../shared/Select";
 import { manualModelSuggestions, modelChannelPresets, type ModelChannelPresetId } from "../../../../contracts/model-channel-presets";
@@ -12,6 +12,7 @@ import type {
 import { ModelProxySettings, modelProxyInvoke } from "./ModelProxySettings";
 
 export function ConfigTab({ store }: { store: ConfigStore }) {
+  const directoryKey = store(state => JSON.stringify([state.sceneName, state.routes?.directory?.revision]));
   const advanced = useRef<HTMLDetailsElement>(null);
   const configEditor = store((state) => state.configEditor);
   const modelsEditor = store((state) => state.modelsEditor);
@@ -39,7 +40,7 @@ export function ConfigTab({ store }: { store: ConfigStore }) {
           advanced.current.querySelector<HTMLInputElement>("#model-proxy-address")?.focus();
           advanced.current.querySelector("summary")?.scrollIntoView?.({ block: "center" });
         } : undefined} />
-        <SharedModels store={store} />
+        <SharedModels key={directoryKey} store={store} />
         <div className="provider-channel-list" id="provider-channel-list">
           <ProviderChannelsPanel store={store} />
         </div>
@@ -98,75 +99,93 @@ export function ConfigTab({ store }: { store: ConfigStore }) {
   );
 }
 
-const appLabels = {
-  browser: "Browser", mail: "Mail", notes: "Notes", blog: "Blog", "visual-assets": "Visual assets", tools: "Tools",
-};
+const modelTypes = [
+  ["text", "Text"], ["image", "Image generation"], ["multimodal", "Multimodal"], ["video", "Video"],
+  ["embedding", "Embeddings"], ["audio", "Audio"], ["rerank", "Reranking"],
+];
+const modelKey = (m:ModelChoice) => JSON.stringify([m.provider,m.modelId]);
 
-function SharedModels({ store }: { store: ConfigStore }) {
+function SharedModels({ store }: { store:ConfigStore }) {
   const routes = store(state => state.routes);
+  const scene = store(state => state.sceneName);
   const error = store(state => state.routeError);
   const saving = store(state => state.routeSaving);
-  const providers = store(state => state.providers);
-  const scene = store(state => state.sceneName);
-  if (error) return (
-    <div className="settings-config-actions" role="alert">
-      {error}
-      <button type="button" className="ui-button" onClick={() => void store.getState().loadRoutes()}>{t("Retry")}</button>
-    </div>
-  );
-  if (!routes || (!routes.models.length && !routes.blogImage)) return null;
-  const key = (model: ModelChoice) => JSON.stringify([model.provider, model.modelId]);
-  const names = new Map(providers.map(provider => [provider.provider, provider.displayName || provider.provider]));
-  function picker(module: string, label: string, choice?: ModelChoice | null, purpose?: "image") {
-    const models = purpose ? routes!.blogImage!.models : routes!.models;
-    const options = models.map(model => ({
-      value: key(model),
-      label: `${names.get(model.provider) ?? model.provider} · ${model.name || model.modelId}`,
-    }));
-    const inherit = module !== "studio";
-    const value = choice ? key(choice) : "";
-    const choices = [...options];
-    if (inherit || !value) choices.unshift({ value: "", label: purpose ? t("Vector illustration with the text model") : inherit ? t("Use Studio default") : t("Choose a default model") });
-    if (choice && !options.some(item => item.value === value)) {
-      choices.unshift({ value, label: t("Unavailable") + " · " + choice.modelId });
-    }
-    return (
-      <div className="studio-model-choice" key={module}>
-        <span className="settings-label">{label}</span>
-        <Select
-          id={`studio-model-${module}${purpose ? "-image" : ""}`} label={label} value={value} options={choices}
-          onChange={next => {
-            if (next === value || saving) return;
-            const model = models.find(candidate => key(candidate) === next);
-            if (model || (!next && inherit)) {
-              void store.getState().selectModel(module, model ? { provider: model.provider, modelId: model.modelId } : null, purpose);
-            }
-          }}
-        />
-      </div>
-    );
+  const [editing,setEditing] = useState("");
+  const [alias,setAlias] = useState("");
+  const [kind,setKind] = useState("text");
+  const [primary,setPrimary] = useState(false);
+  if (error) return <div role="alert">{error} <button className="ui-button" type="button" onClick={()=>void store.getState().loadRoutes()}>{t("Retry")}</button></div>;
+  if (!routes) return null;
+  const images = routes.blogImage?.models ?? [];
+  const rows = routes.directory?.entries ?? [];
+  const all = [...routes.models,...images];
+  const textModels = routes.models.filter(m=>!m.kind || m.kind==="text" || m.kind==="multimodal");
+  const key = (m:ModelChoice)=>modelKey(m);
+  const display = (m:ModelChoice & {name?:string}) => (m.name || m.modelId)+" · "+m.provider+" / "+m.modelId;
+  const chosen = all.find(m=>key(m)===editing);
+  const image = images.some(m=>key(m)===editing);
+  const duplicate = rows.some(m=>key(m)!==editing && m.alias.normalize("NFKC").toLowerCase()===alias.trim().normalize("NFKC").toLowerCase());
+  function edit(value:string) {
+    const row=rows.find(m=>key(m)===value);
+    setEditing(value);
+    setAlias(row?.alias ?? "");
+    setKind(row?.kind ?? all.find(m=>key(m)===value)?.kind ?? "text");
+    setPrimary(row?.primary ?? false);
   }
-  return (
-    <fieldset className="studio-models" disabled={saving} aria-busy={saving}>
-      <legend>{t("Shared models for {scene}").replace("{scene}", () => t(scene))}</legend>
-      {picker("studio", t("Studio default"), routes.effective)}
-      <details className="model-disclosure">
-        <summary>{t("Choose different models for individual apps")}</summary>
-        {Object.entries(appLabels).map(([id, label]) => id === "blog" && routes.blogImage ? (
-          <div key={id}>
-            {picker(id, t("Blog text"), routes.bindings[id]?.selection)}
-            {picker(id, t("Blog images"), routes.blogImage.selection, "image")}
-            <div className="settings-config-actions">
-              <button type="button" className="ui-button" onClick={() => void store.getState().refreshImageModels()}>
-                {t("Refresh OpenAI image models")}
-              </button>
-              {!routes.blogImage.models.length && <span className="settings-help">{t("No image models found. Save the OpenAI channel and refresh.")}</span>}
-            </div>
-          </div>
-        ) : picker(id, t(label), routes.bindings[id]?.selection))}
-      </details>
-    </fieldset>
-  );
+  return <fieldset className="studio-models" disabled={saving} aria-busy={saving}>
+    <legend>{t("Shared models for {scene}").replace("{scene}",()=>t(scene))}</legend>
+    <div className="studio-model-choice">
+      <span className="settings-label">{t("Studio default")}</span>
+      <Select id="studio-model-studio" label={t("Studio default")} value={routes.effective?key(routes.effective):""}
+        options={[...(!routes.effective?[{value:"",label:t("Choose a default model")}]:[]),
+          ...textModels.map(m=>({value:key(m),label:display(m)}))]}
+        onChange={value=>{
+          const m=textModels.find(x=>key(x)===value);
+          if(m && !saving)void store.getState().selectModel("studio",{provider:m.provider,modelId:m.modelId});
+        }}/>
+    </div>
+    {routes.directory && <>
+      <p className="settings-help">{t("Apps choose an alias in their own settings. Renaming keeps existing selections.")}</p>
+      {modelTypes.map(([id,label])=>{
+        const matches=rows.filter(m=>m.kind===id);
+        if(!matches.length)return null;
+        return <section key={id}><strong>{t(label)}</strong>
+          {matches.map(m=><div className="settings-config-actions" key={key(m)}>
+            <button type="button" className="ui-button" onClick={()=>edit(key(m))}>{m.alias}{m.primary?" ★":""}</button>
+            <span className="settings-help">{m.provider} / {m.modelId} {!all.some(x=>key(x)===key(m))&&t("Unavailable")}</span>
+            <button type="button" className="ui-button" onClick={()=>void store.getState().saveAliases(rows.filter(x=>key(x)!==key(m)))}>{t("Remove alias")}</button>
+          </div>)}
+        </section>;
+      })}
+      <div className="studio-model-choice">
+        <span className="settings-label">{t("Model alias")}</span>
+        <Select id="studio-alias-model" label={t("Model alias")} value={editing}
+          options={[{value:"",label:t("Select a model to name")},...all.map(m=>({value:key(m),label:display(m)}))]} onChange={edit}/>
+      </div>
+      {chosen && <>
+        <div className="studio-model-choice">
+          <input className="ui-input" placeholder={t("Model alias")} aria-label={t("Model alias")} maxLength={64}
+            value={alias} onChange={e=>setAlias(e.currentTarget.value)}/>
+          <Select id="studio-alias-type" label={t("Model type")} value={kind}
+            options={modelTypes.filter(([id])=>image?id==="image":id!=="image").map(([value,label])=>({value,label:t(label)}))}
+            onChange={value=>{setKind(value);setPrimary(false);}}/>
+        </div>
+        {duplicate&&<span role="alert">{t("Choose a unique alias")}</span>}
+        <div className="settings-config-actions">
+          <label><input type="checkbox" checked={primary} onChange={e=>setPrimary(e.currentTarget.checked)}/>{t("Default for this type")}</label>
+          <button className="ui-button" type="button" disabled={!alias.trim()||duplicate} onClick={()=>{
+            const next=rows.filter(m=>key(m)!==editing).map(m=>primary&&m.kind===kind?{...m,primary:false}:m);
+            next.push({provider:chosen.provider,modelId:chosen.modelId,alias:alias.trim(),kind,primary});
+            void store.getState().saveAliases(next);
+          }}>{t("Save alias")}</button>
+        </div>
+      </>}
+    </>}
+    {routes.blogImage&&<div className="settings-config-actions">
+      <button type="button" className="ui-button" onClick={()=>void store.getState().refreshImageModels()}>{t("Refresh OpenAI image models")}</button>
+      {!images.length && <span className="settings-help">{t("No image models found. Save the OpenAI channel and refresh.")}</span>}
+    </div>}
+  </fieldset>;
 }
 
 function inlinePath(editor: { path: string; loading: boolean }): string {

@@ -81,7 +81,8 @@ export function sourceApp(name) {
         "Unexpected browser path: " + path);
       return ui + "/" + path.slice(4);
     }
-    assert(/^src\/[a-zA-Z][\w-]*(?:\.test)?\.tsx?$/.test(path), "Unexpected " + name + " path: " + path);
+    const notesFixture = name === "notes" && /^src\/notes-sync-[a-z-]+\.fixture\.ts$/.test(path);
+    assert(notesFixture || /^src\/[a-zA-Z][\w-]*(?:\.test)?\.tsx?$/.test(path), "Unexpected " + name + " path: " + path);
     return ui + "/" + path.slice(4);
   }
   function checkVersion(version) {

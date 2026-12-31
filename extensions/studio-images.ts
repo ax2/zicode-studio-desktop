@@ -22,8 +22,13 @@ export function imageRoute(root: string, app: StudioApp) {
 }
 
 export async function imageOperation(root: string, app: StudioApp, op: string, params: Record<string, unknown>,
-  getKey: () => Promise<string | undefined>) {
-  const state = imageRoute(root, app);
+  getKey: () => Promise<string | undefined>, selectedId?:string) {
+  const read = () => {
+    const route = imageRoute(root,app);
+    if (selectedId) route.effective = route.models.find(m=>m.modelId===selectedId) ?? null;
+    return route;
+  };
+  const state = read();
   if (op === "list_studio_models") return { ok: true as const, data: state };
   if (params.expectedRevision !== state.revision) return failed(changed);
   if (op === "save_studio_model") {
@@ -66,7 +71,7 @@ export async function imageOperation(root: string, app: StudioApp, op: string, p
     const data = JSON.parse(Buffer.concat(chunks).toString("utf8")).data;
     const b64 = Array.isArray(data) && data.length === 1 && data[0]?.b64_json;
     if (typeof b64 !== "string" || !b64.startsWith("iVBORw0KGgo") || Buffer.from(b64, "base64").toString("base64") !== b64) return failed(invalid);
-    const latest = imageRoute(root, app);
+    const latest = read();
     if (latest.revision !== state.revision || latest.effective?.fingerprint !== model.fingerprint) return failed(changed);
     return { ok: true as const, data: { text: "data:image/png;base64," + b64, model, inherited: false } };
   } catch (e) {

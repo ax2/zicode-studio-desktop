@@ -79,11 +79,13 @@ export interface ConfigGatewayLike {
 }
 
 export type ModelChoice = { provider: string; modelId: string };
+type Alias = ModelChoice & { kind:string; alias:string; primary:boolean };
 type ModelRoutes = {
-  blogImage?: { revision: string; selection: ModelChoice | null; models: (ModelChoice & { name: string })[] };
+  directory?: { revision:string; entries:Alias[] };
+  blogImage?: { revision: string; selection: ModelChoice | null; models: (ModelChoice & { name: string;kind?:string })[] };
   revision: string;
   effective: ModelChoice | null;
-  models: (ModelChoice & { name: string })[];
+  models: (ModelChoice & { name: string; kind?:string })[];
   bindings: Record<string, { selection: ModelChoice | null; revision: string }>;
 };
 
@@ -127,6 +129,7 @@ interface ConfigState {
   routeError: string | null;
   routeSaving: boolean;
   loadRoutes(): Promise<void>;
+  saveAliases(entries:Alias[]):Promise<void>;
   refreshImageModels(): Promise<void>;
   selectModel(module: string, selection: ModelChoice | null, purpose?: "image"): Promise<void>;
   providers: ConfigProvider[];
@@ -410,6 +413,18 @@ export function createConfigStore(options: ConfigStoreOptions) {
       if (result?.ok) await Promise.all([getState().loadRoutes(), getState().loadChannels()]);
       if (!isCurrentScene(scene, generation)) return;
       set({ routeSaving: false, ...(!result?.ok && { routeError: t("Could not refresh image models. Check the OpenAI channel and model proxy.") }) });
+    },
+
+    async saveAliases(entries) {
+      const {routes,routeSaving}=getState();
+      if (!routes?.directory || routeSaving) return;
+      const scene=activeSceneId(), generation=sceneGeneration;
+      set({routeSaving:true,routeError:null});
+      const result=await call("save_studio_model",{module:"studio",directory:{revision:routes.directory.revision,entries}},
+        {target:modelTarget()}).catch(()=>null);
+      if(!isCurrentScene(scene,generation))return;
+      await getState().loadRoutes();
+      if(isCurrentScene(scene,generation))set({routeSaving:false,...(!result?.ok && {routeError:t("Model selection was not saved. Review available models and try again.")})});
     },
 
     async selectModel(module, selection, purpose) {

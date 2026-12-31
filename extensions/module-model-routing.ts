@@ -11,6 +11,7 @@ type RoutingDocument = { schemaVersion: 1 } & Partial<Record<StudioApp, ModelRef
 export type ModuleRoutingContext = {
   modelRegistry: Pick<ModelRegistry, "getAll" | "getAvailable" | "streamSimple">;
   model?: Model<Api>;
+  override?: Model<Api>;
 };
 const MAX_IMAGE_BASE64 = 800_000;
 const MAX_IMAGE_SIDE = 384;
@@ -140,7 +141,7 @@ export async function moduleModelOperation(
   const state = () => {
     const { document, revision } = store.read();
     const selected = document[store.module] ?? null;
-    const effective = resolve(models, selected, context.model);
+    const effective = context.override ?? resolve(models, selected, context.model);
     return { selected, revision, effective };
   };
   if (operation === "save_module_model") {
