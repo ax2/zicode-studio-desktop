@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { sourceApp } from "./studio-app.mjs";
-import { decode, download } from "./studio-sdk.mjs";
+import { decode } from "./studio-sdk.mjs";
+import { downloadPinnedSource } from "./studio-pinned-source.mjs";
 
 function verifyPackage({name, next}) {
-  if (name === "sdk") decode(next, download(next));
+  if (name === "sdk") decode(next, downloadPinnedSource(name, next));
   else sourceApp(name).downloadPinned(next);
 }
 

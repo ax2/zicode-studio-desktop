@@ -41,7 +41,7 @@ bun run apps:restore
 bun run apps:verify
 ```
 
-首次安装从公开的 GitHub Releases 恢复已锁定的 SDK 和应用源包。安装前无须克隆其他仓库。恢复失败时核对网络、锁文件和报错的缓存摘要，保留本机改动。主仓生成目录禁止直接开发应用。需要运行时执行 `bun run dev`，需要单份本地调试程序时执行 `bun run build:local`。磁盘预算、设计规范与检查命令见 [AGENTS.md](../AGENTS.md)。
+首次安装从公开的 GitHub Releases 恢复已锁定的 SDK 和应用源包。安装前无须克隆其他仓库。直连超时会自动核对同一版本的公开附件。若仍失败，按[源包恢复与离线缓存说明](studio-apps.md#本地构建)检查网络、锁文件和报错的缓存摘要，保留本机改动。主仓生成目录禁止直接开发应用。需要运行时执行 `bun run dev`，需要单份本地调试程序时执行 `bun run build:local`。磁盘预算、设计规范与检查命令见 [AGENTS.md](../AGENTS.md)。
 
 ## 工作交接
 

@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import semver from "semver";
+import { downloadPinnedSource } from "./studio-pinned-source.mjs";
 
 const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
 function read(path) {
@@ -160,11 +161,7 @@ export function sourceApp(name) {
     const { sha256, version } = pin;
     const path = blob(sha256);
     const cached = existsSync(path);
-    const bytes = cached ? readFileSync(path) : execFileSync(process.platform === "win32" ? "curl.exe" : "curl", [
-      "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
-      "--max-time", "90", "--retry", "2", "--max-filesize", "8388608",
-      "https://github.com/" + repo + "/releases/download/v" + version + "/studio-" + name + ".json",
-    ], { maxBuffer: 8 * 1024 * 1024 });
+    const bytes = cached ? readFileSync(path) : downloadPinnedSource(name, pin);
     const app = decode(bytes, sha256);
     assert(app.version === version && app.revision === pin.revision, "Lock does not match release: " + name);
     if (!cached) {
