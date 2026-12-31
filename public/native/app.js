@@ -115,7 +115,7 @@ import {
 import { setupSceneIndicator } from "./react/scene-indicator.js";
 import { setupSessionSearchDialog } from "./react/session-search-dialog.js";
 import { SessionSidebar } from "./react/session-sidebar.js";
-import { getSelectedSceneId, setupAppUpdater, setupSettingsPanel } from "./react/settings.js";
+import { getSelectedSceneId, setupAppUpdater, setupSettingsPanel, openModelPreferences } from "./react/settings.js";
 import {
   createRuntimeConnectionFeedback,
   isRuntimeProcessClosedError,
@@ -892,10 +892,22 @@ const sceneIndicator = setupSceneIndicator({
   openSettings: showSceneSettings,
   onWelcomeScene: (profile) => messageRenderer.setWelcomeScene(profile),
 });
-const openModelSettings = () => settingsPanel?.openSettings("configuration");
+function openAppModels(module) {
+  const owner = target;
+  const scene = owner.sceneId || "programming";
+  async function send(change) {
+    if ((target.sceneId || "programming") !== scene || (change && change.scene !== scene)) throw Error("module_model_config_changed");
+    const result = await config.call(change ? "save_studio_model" : "list_studio_models",
+      { module, preferences: change || true }, { target:owner });
+    if (!result?.ok || (target.sceneId || "programming") !== scene) throw Error("module_model_unavailable");
+    return result.data;
+  }
+  openModelPreferences({ load:()=>send(), save:send });
+}
+const openModelSettings = () => openAppModels("browser");
 function modelsFor(module) {
   return createAppModels(module, {
-    gateway: config, getTarget: () => target, openSettings: openModelSettings,
+    gateway: config, getTarget: () => target, openSettings: () => openAppModels(module),
     isActive: () => pluginShell?.getActivePluginId() === (module === "tools" ? "core.tools" : `com.zicode.${module}`),
   });
 }

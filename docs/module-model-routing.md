@@ -2,6 +2,16 @@
 
 Tracked in [#79](https://github.com/ax2/zicode-studio-desktop/issues/79), v0.6.5.
 
+## Studio SDK 1.1
+
+In Settings → Models, connect a provider, choose a model and give it a unique alias. Use a primary alias to set a default for a category. Text, image, video, multimodal, embeddings, audio and reranking each accept multiple entries. A primary text alias takes priority over the default chat model for apps. Chat keeps its own default.
+
+Open model settings in Blog, Browser, Mail, Notes, Visual assets or Tools to follow the default, pin a Studio alias or use an independent service. Selections belong to the application and scene. They are shared between desktop and local workbenches using that profile. A pinned selection follows its provider and model ID through renames. Hiding the model blocks the request. Old explicit selections remain until replaced. Choosing a different option replaces any local configuration for that category.
+
+A local service uses an OpenAI-compatible base URL over HTTPS or loopback HTTP. Keep secrets out of the URL. A local key lasts only for this window or server session. Re-enter it after restarting or saving that configuration again. The app can use its own service with Studio closed. Accessing a shared provider from standalone Windows requires the matching desktop scene and explicit approval for each request.
+
+The directory alone does not grant inference permissions. Blog routes writing and illustrations separately. Browser and Notes support reviewed text. Mail never sends messages automatically. Visual assets uses the image alias for prompt-only generation. Specialized image jobs and tool permissions retain their own service contracts.
+
 ## Browser
 
 Configure providers and several model IDs in the existing model-channel settings. Open Browser, read the current page, then use **Browser model** in the page assistant. **Follow Pi** is the default; selecting another available provider/model changes only the browser. In tools-only mode, **Load Pi models** explicitly opens the existing Pi conversation before loading metadata. Opening Browser alone does not start Pi or send page contents.

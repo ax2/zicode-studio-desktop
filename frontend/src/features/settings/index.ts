@@ -1,3 +1,4 @@
+export { openModelPreferences } from "./app-model-preferences";
 import { createElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";

@@ -34,6 +34,19 @@ async function inspect(app, origin, mode) {
   assert.equal(settings.effective.modelId, app);
   assert.equal(settings.defaultModel.modelId, "blog");
   assert.doesNotMatch(JSON.stringify(settings), /PRIVATE|bindings/);
+  const update = change => fetch(new URL("/__studio/model-preferences", origin), {
+    ...options, headers:{...options.headers,"Content-Type":"application/json"},
+    body: JSON.stringify({action:"save", scene:"programming",kind:"text",...change}),
+  });
+  assert.equal(settings.app, app);
+  const candidate = models[(apps.indexOf(app)+1)%apps.length];
+  const selection = {mode:"studio",provider:candidate.provider,modelId:candidate.modelId};
+  const saved = await (await update({choice:selection,revision:settings.preferences.revision})).json();
+  assert.equal(saved.effective.modelId,candidate.modelId);
+  assert.equal((await update({choice:{mode:"default"},revision:settings.preferences.revision})).ok,false);
+  const reset = await (await update({choice:{mode:"default"},revision:saved.preferences.revision})).json();
+  assert.equal(reset.effective.modelId,"blog");
+  await update({choice:{mode:"studio",provider:"fixture",modelId:app},revision:reset.preferences.revision});
   options.headers.origin = "http://example.invalid";
   assert.equal((await fetch(url, options)).status, 403);
   console.log(app, mode, "passed");

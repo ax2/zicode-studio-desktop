@@ -2,7 +2,8 @@ import { randomId } from "../utils/random-id.js";
 
 const reference = model => model == null ? null : { provider: model.provider, modelId: model.modelId };
 const describeModel = model => model == null ? null : {
-  ...reference(model), name: model.name, supportsImages: model.supportsImages, fingerprint: model.fingerprint,
+  ...reference(model), name: model.name, ...(model.alias && { alias:model.alias }),
+  ...(model.kind && { kind:model.kind, primary:model.primary === true }), supportsImages: model.supportsImages, fingerprint: model.fingerprint,
 };
 
 // An app only gets its own model choice and public metadata. Never hand
@@ -34,7 +35,7 @@ export function createAppModels(module, { gateway, getTarget, openSettings, isAc
   };
   return Object.freeze({
     openSettings,
-    ...(module === "blog" && !purpose && {
+    ...((module === "blog" || module === "visual-assets") && !purpose && {
       imageV1: createAppModels(module, { gateway, getTarget, openSettings, isActive }, "image"),
     }),
     load: () => read("list_studio_models"),

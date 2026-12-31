@@ -20,6 +20,7 @@ on:
       - 'scripts/build-react.js'
       - 'scripts/bundle-css.js'
       - 'frontend/src/features/artifacts/**'
+      - 'frontend/src/features/settings/app-model-preferences.ts'
       - 'frontend/src/shared/**'
       - 'frontend/src/plain-js-modules.d.ts'
       - 'public/i18n*.js'

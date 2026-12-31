@@ -180,6 +180,25 @@ try {
   assert.deepEqual(completions[1], { model: selection.modelId, first: false, rotated: true });
   assert.equal(completions.length, 2);
   assert.equal((await worker("list_studio_models", { module: "mail" })).selection.modelId, "fixture-two");
+  const aliases = [{ ...selection, alias:"Draft", kind:"text", primary:true },
+    { ...binding.selection, alias:"Review", kind:"text", primary:false }];
+  assert.equal(await worker("save_studio_model",{module:"studio",
+    directory:{revision:saved.directory.revision,entries:[{...aliases[0],kind:"image"}]}},false),
+    "module_model_selection_unavailable");
+  const listed = await worker("save_studio_model",{module:"studio", directory:{revision:saved.directory.revision, entries:aliases}});
+  for (const module of ["blog","browser","mail","notes","tools","visual-assets"]) {
+    const info=await worker("list_studio_models",{module,preferences:true});
+    assert.equal(info.resolved.text.alias,module==="mail"?"Review":"Draft");
+    assert(!info.bindings && !info.credentials);
+  }
+  const blogState=await worker("list_studio_models",{module:"blog",preferences:true});
+  const preference={revision:blogState.preferences.revision,kind:"text",choice:{mode:"studio",...selection}};
+  await worker("save_studio_model",{module:"blog",preferences:preference});
+  const renamed=await worker("save_studio_model",{module:"studio",directory:{revision:listed.directory.revision,
+    entries:[{...aliases[0],alias:"New name"},aliases[1]]}});
+  assert.equal((await worker("list_studio_models",{module:"blog"})).effective.alias,"New name");
+  assert.equal(renamed.directory.entries.length,2);
+  assert.equal((await worker("list_studio_models",{module:"notes"})).selection,null);
   await worker("set_model_visibility", { ...selection, visible: false });
   const hidden = await worker("list_studio_models", { module: "blog" });
   assert.equal(hidden.effective, null);
