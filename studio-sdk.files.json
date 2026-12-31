@@ -1,7 +1,7 @@
 {
   "packages/studio-sdk/app-models.js": "shared/public/standalone-settings-server.js",
   "packages/studio-sdk/app-models.d.ts": "shared/public/standalone-settings-server.d.ts",
-  "frontend/src/features/settings/app-model-preferences.ts": "shared/frontend/src/standalone-settings.ts",
+  "packages/studio-sdk/app-model-preferences.ts": "shared/frontend/src/standalone-settings.ts",
   "frontend/src/features/artifacts/SavedOutputs.tsx": "shared/frontend/src/features/artifacts/SavedOutputs.tsx",
   "frontend/src/features/artifacts/logic.ts": "shared/frontend/src/features/artifacts/logic.ts",
   "frontend/src/features/artifacts/saved-output-formats.ts": "shared/frontend/src/features/artifacts/saved-output-formats.ts",
