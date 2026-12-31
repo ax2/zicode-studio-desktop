@@ -9,8 +9,12 @@ function readAddress(value: unknown): string {
   throw new Error("model_proxy_unavailable");
 }
 
+export function modelProxyInvoke() {
+  return (globalThis as { __TAURI__?: { core?: { invoke?: Invoke } } }).__TAURI__?.core?.invoke;
+}
+
 export function ModelProxySettings({
-  invoke = (globalThis as { __TAURI__?: { core?: { invoke?: Invoke } } }).__TAURI__?.core?.invoke,
+  invoke = modelProxyInvoke(),
 }: {
   invoke?: Invoke;
 }) {

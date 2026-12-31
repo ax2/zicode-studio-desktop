@@ -9,9 +9,10 @@ import type {
   ModelChoice,
   ProviderChannel,
 } from "./configStore";
-import { ModelProxySettings } from "./ModelProxySettings";
+import { ModelProxySettings, modelProxyInvoke } from "./ModelProxySettings";
 
 export function ConfigTab({ store }: { store: ConfigStore }) {
+  const advanced = useRef<HTMLDetailsElement>(null);
   const configEditor = store((state) => state.configEditor);
   const modelsEditor = store((state) => state.modelsEditor);
   return (
@@ -32,7 +33,12 @@ export function ConfigTab({ store }: { store: ConfigStore }) {
           {t("Choose a provider, enter its API key, then select a model. Keys stay in your system credential vault.")}
         </p>
         <ModelChannelPresets store={store} />
-        <ChannelEditorForm store={store} />
+        <ChannelEditorForm store={store} openProxy={modelProxyInvoke() ? () => {
+          if (!advanced.current) return;
+          advanced.current.open = true;
+          advanced.current.querySelector<HTMLInputElement>("#model-proxy-address")?.focus();
+          advanced.current.querySelector("summary")?.scrollIntoView?.({ block: "center" });
+        } : undefined} />
         <SharedModels store={store} />
         <div className="provider-channel-list" id="provider-channel-list">
           <ProviderChannelsPanel store={store} />
@@ -47,7 +53,7 @@ export function ConfigTab({ store }: { store: ConfigStore }) {
           <ApiKeysPanel store={store} />
         </div>
       </details>
-      <details className="settings-section model-disclosure">
+      <details ref={advanced} className="settings-section model-disclosure">
         <summary>{t("Proxy and advanced configuration")}</summary>
         <ModelProxySettings />
       <div className="settings-section">
@@ -603,7 +609,7 @@ function ModelChannelPresets({ store }: { store: ConfigStore }) {
   );
 }
 
-function ChannelEditorForm({ store }: { store: ConfigStore }) {
+function ChannelEditorForm({ store, openProxy }: { store: ConfigStore; openProxy?: () => void }) {
   const form = store((state) => state.channelEditor);
   const saving = store((state) => state.channelSaving);
   const error = store((state) => state.channelEditorError);
@@ -668,6 +674,10 @@ function ChannelEditorForm({ store }: { store: ConfigStore }) {
           <button type="button" className="ui-button ui-button--secondary" disabled={saving} onClick={close}>
             {t("Cancel")}
           </button>
+          {error && form.catalogNetworkError && openProxy &&
+            <button type="button" className="ui-button ui-button--secondary" disabled={saving} onClick={openProxy}>
+              {t("Check model proxy")}
+            </button>}
           {form.catalogFallback && <button type="button" className="ui-button ui-button--secondary" disabled={saving}
             onClick={() => setForm({ catalogFallback: manual ? "available" : "manual" })}>
             {manual ? t("Back to catalog") : t("Enter model ID manually")}

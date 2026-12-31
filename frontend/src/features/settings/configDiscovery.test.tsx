@@ -299,6 +299,39 @@ it.each(["Model catalog request failed (401).", "Model catalog request failed (4
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it("keeps the OpenAI credential draft while navigating from a timeout to model proxy settings", async () => {
+  const invoke = vi.fn(async () => null);
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
+  let failure = "Model catalog request timed out.";
+  const store = createConfigStore({ configGateway: {
+    call: async op => op === "configure_provider_preset" ? { ok: false, error: failure } : { ok: true, data: { channels: [] } },
+  } });
+  try {
+    await store.getState().loadChannels();
+    store.getState().openChannelPreset("openai-studio");
+    render(<ConfigTab store={store} />);
+    const key = screen.getByLabelText<HTMLInputElement>(new RegExp(t("API key"), "i"));
+    fireEvent.change(key, { target: { value: "synthetic-key" } });
+    const submit = () => fireEvent.click(screen.getByRole("button", { name: t("Save and load models") }));
+    submit();
+    fireEvent.click(await screen.findByRole("button", { name: t("Check model proxy") }));
+    const proxy = screen.getByLabelText(t("HTTP proxy address"));
+    expect(proxy.closest("details")?.open).toBe(true);
+    expect(document.activeElement).toBe(proxy);
+    expect(key.value).toBe("synthetic-key");
+    for (const status of ["401", "403"]) {
+      failure = "Model catalog request failed (" + status + ").";
+      submit();
+      await screen.findByText(new RegExp(status));
+      expect(screen.queryByRole("button", { name: t("Check model proxy") })).toBeNull();
+    }
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("desktop_model_proxy_get");
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("allows replacing an existing preset key and keeps distinct retry errors without writing credentials", async () => {
   const syntheticKey = "synthetic-rejected-key";
   const channel = { provider: "deepseek-studio", baseUrl: "https://api.deepseek.com", api: "openai-completions",

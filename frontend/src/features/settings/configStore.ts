@@ -8,6 +8,9 @@ import { manualModelSuggestions, matchesModelChannelPreset, modelChannelPresets,
 function localizeError(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
   if (!message) return fallback;
+  if (message === "Model catalog request failed (401).") return t("Model catalog authentication failed (401). Check the API key and project access settings.");
+  if (message === "Model catalog request failed (403).") return t("Model catalog access denied (403). Check the key's model permissions.");
+  if (message === "Model catalog request timed out.") return t("The model catalog request timed out. Check the network and Studio model proxy, then retry.");
   return localizeHostError(new Error(message)).message;
 }
 
@@ -111,6 +114,7 @@ export interface ChannelEditorForm {
   expectedRevision: string;
   preset?: ModelChannelPresetId;
   catalogFallback?: "available" | "manual";
+  catalogNetworkError?: boolean;
   copySourceProvider?: string;
   copySourceRevision?: string;
 }
@@ -978,7 +982,12 @@ export function createConfigStore(options: ConfigStoreOptions) {
             ? /^Model catalog request failed \((404|405)\)\.$/.exec(error.message)?.[1] : undefined;
           set({
             channelSaving: false,
-            channelEditor: fallback ? form : { ...form, catalogFallback: status ? "available" : undefined },
+            channelEditor: fallback ? form : {
+              ...form, catalogFallback: status ? "available" : undefined,
+              catalogNetworkError: error instanceof Error && [
+                "Model catalog request failed.", "Model catalog request timed out.", "model_catalog_proxy_unreachable",
+              ].includes(error.message),
+            },
             channelEditorError: status
               ? t("Model catalog unavailable ({status}). Retry or enter a model ID.").replace("{status}", status)
               : localizeError(error, t("Failed to refresh model catalog.")),
