@@ -16,6 +16,27 @@ use uuid::Uuid;
 const INVALID: &str = "blog_image_changed";
 const UNAVAILABLE: &str = "blog_image_unavailable";
 const DENIED: &str = "blog_image_denied";
+const FORMAT: &str = "blog_image_invalid_drawing";
+const FAILED: &str = "module_model_request_failed";
+
+// Never forward messages, credentials or provider bodies to the local client.
+fn public_error(code: &str) -> &'static str {
+    match code {
+        INVALID => INVALID,
+        DENIED => DENIED,
+        FORMAT | "module_model_response_invalid" => FORMAT,
+        "studio_models_vault_unavailable" => "studio_models_vault_unavailable",
+        "module_model_access_denied" => "module_model_access_denied",
+        "module_model_provider_rejected" => "module_model_provider_rejected",
+        "module_model_proxy_unreachable" => "module_model_proxy_unreachable",
+        "module_model_request_timeout" => "module_model_request_timeout",
+        "module_model_output_truncated" => "module_model_output_truncated",
+        "module_model_config_changed" | "module_model_selection_unavailable" => INVALID,
+        FAILED => FAILED,
+        _ => UNAVAILABLE,
+    }
+}
+
 const MAX: u64 = 24 * 1024;
 
 #[derive(Deserialize)]
@@ -94,10 +115,13 @@ async fn render(window: WebviewWindow, scene: String, req: Request) -> Result<St
         "module":"blog", "prompt":prompt, "confirmed":true, "requestId":Uuid::new_v4().to_string(),
         "expectedRevision":revision, "expectedModelFingerprint":req.fingerprint
     })).await?;
-    if result["ok"] != true || result["data"]["model"]["fingerprint"] != req.fingerprint {
+    if result["ok"] != true {
+        return Err(public_error(result["error"].as_str().unwrap_or(FAILED)).into());
+    }
+    if result["data"]["model"]["fingerprint"] != req.fingerprint {
         return Err(INVALID.into());
     }
-    project(result["data"]["text"].as_str().ok_or(INVALID)?)
+    project(result["data"]["text"].as_str().ok_or(FORMAT)?).map_err(|_| FORMAT.into())
 }
 
 async fn exchange<F, Fut>(
@@ -131,9 +155,7 @@ where
     };
     let reply = match result {
         Ok(text) => json!({"text":text}),
-        Err(code) if code == DENIED => json!({"error":DENIED}),
-        Err(code) if code == INVALID => json!({"error":INVALID}),
-        Err(_) => json!({"error":UNAVAILABLE}),
+        Err(code) => json!({"error":public_error(&code)}),
     };
     pipe.write_all(format!("{reply}\n").as_bytes())
         .await
@@ -244,6 +266,26 @@ mod tests {
         )
         .unwrap();
         assert!(!text.contains("filtered"));
+    }
+
+    #[test]
+    fn blog_art_preserves_safe_failure_categories_only() {
+        for code in [
+            FORMAT,
+            "module_model_request_timeout",
+            "module_model_access_denied",
+            "module_model_provider_rejected",
+            "module_model_output_truncated",
+            "module_model_proxy_unreachable",
+        ] {
+            assert_eq!(public_error(code), code);
+        }
+        assert_eq!(public_error("module_model_response_invalid"), FORMAT);
+        assert_eq!(public_error("module_model_config_changed"), INVALID);
+        assert_eq!(
+            public_error("HTTP 403: private provider details"),
+            UNAVAILABLE
+        );
     }
 
     #[tokio::test]
