@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { components, resolveSources, componentNotes, requireCurrent, readLock, run } from "./studio-release-sources.mjs";
@@ -26,6 +27,29 @@ function fixture() {
     check: () => {}, verify: () => {}};
   return {data, files, options, rows: () => resolveSources(data, options.read)};
 }
+
+test("the sync CLI can load the decoders and finish when all seven locks are current", () => {
+  // Run the real entrypoint in a fresh module graph. No network or lock writes.
+  const script = `
+    import childProcess from "node:child_process";
+    import { readFileSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    import { pathToFileURL } from "node:url";
+    import { resolve } from "node:path";
+    childProcess.execFileSync = (command, args) => {
+      if (command !== "gh" || args[0] !== "api" || args[1] !== "graphql") throw Error("Unexpected command");
+      return readFileSync(0, "utf8");
+    };
+    syncBuiltinESMExports();
+    process.argv = [process.execPath, resolve("scripts/studio-release-sources.mjs"), "sync"];
+    await import(pathToFileURL(process.argv[1]).href);
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    input: JSON.stringify({data: fixture().data}), encoding: "utf8", timeout: 15000, windowsHide: true,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.match(/^ax2\//gm)?.length, components.length);
+});
 
 test("six independent apps and SDK appear once, from locked tags and commits only", () => {
   assert.deepEqual(components, [...appNames, "sdk"]);
