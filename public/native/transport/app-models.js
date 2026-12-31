@@ -7,13 +7,13 @@ const describeModel = model => model == null ? null : {
 
 // An app only gets its own model choice and public metadata. Never hand
 // Settings' credential management or general configuration calls to an app.
-export function createAppModels(module, { gateway, getTarget, openSettings, isActive }) {
+export function createAppModels(module, { gateway, getTarget, openSettings, isActive }, purpose) {
   if (!gateway.standaloneModels) return undefined;
   const scope = target => JSON.stringify([target?.sceneId || "programming", target?.workspaceId, target?.instanceId]);
   let snapshot;
   const fail = code => { throw new Error(code); };
   async function call(op, params = {}, target = getTarget()) {
-    const result = await gateway.call(op, { ...params, module }, { target });
+    const result = await gateway.call(op, { ...params, module, ...(purpose && { purpose }) }, { target });
     if (scope(target) !== scope(getTarget())) fail("module_model_config_changed");
     if (!result?.ok) fail(result?.error || "module_model_unavailable");
     return result.data;
@@ -34,6 +34,9 @@ export function createAppModels(module, { gateway, getTarget, openSettings, isAc
   };
   return Object.freeze({
     openSettings,
+    ...(module === "blog" && !purpose && {
+      imageV1: createAppModels(module, { gateway, getTarget, openSettings, isActive }, "image"),
+    }),
     load: () => read("list_studio_models"),
     async select(selection, revision) {
       current(revision);

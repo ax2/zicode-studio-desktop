@@ -8,6 +8,9 @@ import { manualModelSuggestions, matchesModelChannelPreset, modelChannelPresets,
 function localizeError(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
   if (!message) return fallback;
+  if (message === "Model catalog request failed (401).") return t("Model catalog authentication failed (401). Check the API key and project access settings.");
+  if (message === "Model catalog request failed (403).") return t("Model catalog access denied (403). Check the key's model permissions.");
+  if (message === "Model catalog request timed out.") return t("The model catalog request timed out. Check the network and Studio model proxy, then retry.");
   return localizeHostError(new Error(message)).message;
 }
 
@@ -77,6 +80,7 @@ export interface ConfigGatewayLike {
 
 export type ModelChoice = { provider: string; modelId: string };
 type ModelRoutes = {
+  blogImage?: { revision: string; selection: ModelChoice | null; models: (ModelChoice & { name: string })[] };
   revision: string;
   effective: ModelChoice | null;
   models: (ModelChoice & { name: string })[];
@@ -111,6 +115,7 @@ export interface ChannelEditorForm {
   expectedRevision: string;
   preset?: ModelChannelPresetId;
   catalogFallback?: "available" | "manual";
+  catalogNetworkError?: boolean;
   copySourceProvider?: string;
   copySourceRevision?: string;
 }
@@ -122,7 +127,8 @@ interface ConfigState {
   routeError: string | null;
   routeSaving: boolean;
   loadRoutes(): Promise<void>;
-  selectModel(module: string, selection: ModelChoice | null): Promise<void>;
+  refreshImageModels(): Promise<void>;
+  selectModel(module: string, selection: ModelChoice | null, purpose?: "image"): Promise<void>;
   providers: ConfigProvider[];
   apiStatus: "idle" | "loading" | "ready" | "error";
   apiError: string | null;
@@ -393,7 +399,20 @@ export function createConfigStore(options: ConfigStoreOptions) {
       set({ routes: data, routeError: null });
     },
 
-    async selectModel(module, selection) {
+    async refreshImageModels() {
+      if (getState().routeSaving) return;
+      const scene = activeSceneId();
+      const generation = sceneGeneration;
+      set({ routeSaving: true });
+      const result = await call("discover_provider_models", { provider: "openai-studio", imagesOnly: true },
+        { target: modelTarget(), timeoutMs: 30000 }).catch(() => null);
+      if (!isCurrentScene(scene, generation)) return;
+      if (result?.ok) await Promise.all([getState().loadRoutes(), getState().loadChannels()]);
+      if (!isCurrentScene(scene, generation)) return;
+      set({ routeSaving: false, ...(!result?.ok && { routeError: t("Could not refresh image models. Check the OpenAI channel and model proxy.") }) });
+    },
+
+    async selectModel(module, selection, purpose) {
       const { routes, routeSaving } = getState();
       if (!routes || routeSaving) return;
       const editor = getState().configEditor;
@@ -403,10 +422,10 @@ export function createConfigStore(options: ConfigStoreOptions) {
       }
       const scene = activeSceneId();
       const generation = sceneGeneration;
-      const expectedRevision = module === "studio" ? routes.revision : routes.bindings[module]?.revision;
+      const expectedRevision = purpose === "image" ? routes.blogImage?.revision : module === "studio" ? routes.revision : routes.bindings[module]?.revision;
       if (!expectedRevision) return;
       set({ routeSaving: true, routeError: null });
-      const result = await call("save_studio_model", { module, selection, expectedRevision },
+      const result = await call("save_studio_model", { module, selection, expectedRevision, ...(purpose && { purpose }) },
         { target: modelTarget() }).catch(() => null);
       if (!isCurrentScene(scene, generation)) return;
       await getState().loadRoutes();
@@ -978,7 +997,12 @@ export function createConfigStore(options: ConfigStoreOptions) {
             ? /^Model catalog request failed \((404|405)\)\.$/.exec(error.message)?.[1] : undefined;
           set({
             channelSaving: false,
-            channelEditor: fallback ? form : { ...form, catalogFallback: status ? "available" : undefined },
+            channelEditor: fallback ? form : {
+              ...form, catalogFallback: status ? "available" : undefined,
+              catalogNetworkError: error instanceof Error && [
+                "Model catalog request failed.", "Model catalog request timed out.", "model_catalog_proxy_unreachable",
+              ].includes(error.message),
+            },
             channelEditorError: status
               ? t("Model catalog unavailable ({status}). Retry or enter a model ID.").replace("{status}", status)
               : localizeError(error, t("Failed to refresh model catalog.")),

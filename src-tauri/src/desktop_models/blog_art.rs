@@ -16,6 +16,27 @@ use uuid::Uuid;
 const INVALID: &str = "blog_image_changed";
 const UNAVAILABLE: &str = "blog_image_unavailable";
 const DENIED: &str = "blog_image_denied";
+const FORMAT: &str = "blog_image_invalid_drawing";
+const FAILED: &str = "module_model_request_failed";
+
+// Never forward messages, credentials or provider bodies to the local client.
+fn public_error(code: &str) -> &'static str {
+    match code {
+        INVALID => INVALID,
+        DENIED => DENIED,
+        FORMAT | "module_model_response_invalid" => FORMAT,
+        "studio_models_vault_unavailable" => "studio_models_vault_unavailable",
+        "module_model_access_denied" => "module_model_access_denied",
+        "module_model_provider_rejected" => "module_model_provider_rejected",
+        "module_model_proxy_unreachable" => "module_model_proxy_unreachable",
+        "module_model_request_timeout" => "module_model_request_timeout",
+        "module_model_output_truncated" => "module_model_output_truncated",
+        "module_model_config_changed" | "module_model_selection_unavailable" => INVALID,
+        FAILED => FAILED,
+        _ => UNAVAILABLE,
+    }
+}
+
 const MAX: u64 = 24 * 1024;
 
 #[derive(Deserialize)]
@@ -24,6 +45,8 @@ struct Request {
     client: String,
     fingerprint: String,
     prompt: String,
+    #[serde(default)]
+    raster: bool,
 }
 
 fn request(line: &[u8], client: &str) -> Result<Request, String> {
@@ -32,9 +55,11 @@ fn request(line: &[u8], client: &str) -> Result<Request, String> {
         || req.client != client
         || req.fingerprint.len() != 64
         || !req.fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
-        || !req
-            .prompt
-            .starts_with("Return only JSON for an original 1600x900 editorial vector illustration.")
+        || req.prompt.trim().is_empty()
+        || (!req.raster
+            && !req.prompt.starts_with(
+                "Return only JSON for an original 1600x900 editorial vector illustration.",
+            ))
         || req.prompt.chars().count() > 4000
         || req.prompt.contains('\0')
     {
@@ -66,11 +91,15 @@ async fn render(window: WebviewWindow, scene: String, req: Request) -> Result<St
     if crate::explorer_entry::desktop_entry_mode(window.clone())? != "regular" {
         return Err(UNAVAILABLE.into());
     }
+    let mut params = json!({"module":"blog"});
+    if req.raster {
+        params["purpose"] = json!("image");
+    }
     let list = desktop_model_config(
         window.clone(),
         scene.clone(),
         "list_studio_models".into(),
-        json!({"module":"blog"}),
+        params.clone(),
     )
     .await?;
     let model = &list["data"]["effective"];
@@ -90,14 +119,31 @@ async fn render(window: WebviewWindow, scene: String, req: Request) -> Result<St
     if !rx.await.unwrap_or(false) {
         return Err(DENIED.into());
     }
-    let result = desktop_model_config(window, scene, "studio_model_request".into(), json!({
-        "module":"blog", "prompt":prompt, "confirmed":true, "requestId":Uuid::new_v4().to_string(),
-        "expectedRevision":revision, "expectedModelFingerprint":req.fingerprint
-    })).await?;
-    if result["ok"] != true || result["data"]["model"]["fingerprint"] != req.fingerprint {
+    params["prompt"] = json!(prompt);
+    params["confirmed"] = json!(true);
+    params["requestId"] = json!(Uuid::new_v4().to_string());
+    params["expectedRevision"] = json!(revision);
+    params["expectedModelFingerprint"] = json!(req.fingerprint);
+    let result = desktop_model_config(window, scene, "studio_model_request".into(), params).await?;
+    if result["ok"] != true {
+        return Err(public_error(result["error"].as_str().unwrap_or(FAILED)).into());
+    }
+    if result["data"]["model"]["fingerprint"] != req.fingerprint {
         return Err(INVALID.into());
     }
-    project(result["data"]["text"].as_str().ok_or(INVALID)?)
+    let text = result["data"]["text"].as_str().ok_or(FORMAT)?;
+    if req.raster {
+        let png = text.strip_prefix("data:image/png;base64,").ok_or(FORMAT)?;
+        if !png.starts_with("iVBORw0KGgo")
+            || !png
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+        {
+            return Err(FORMAT.into());
+        }
+        return Ok(text.to_owned());
+    }
+    project(text).map_err(|_| FORMAT.into())
 }
 
 async fn exchange<F, Fut>(
@@ -131,9 +177,7 @@ where
     };
     let reply = match result {
         Ok(text) => json!({"text":text}),
-        Err(code) if code == DENIED => json!({"error":DENIED}),
-        Err(code) if code == INVALID => json!({"error":INVALID}),
-        Err(_) => json!({"error":UNAVAILABLE}),
+        Err(code) => json!({"error":public_error(&code)}),
     };
     pipe.write_all(format!("{reply}\n").as_bytes())
         .await
@@ -236,6 +280,14 @@ mod tests {
             "prompt":"Return only JSON for an original 1600x900 editorial vector illustration.\nSky"});
         assert!(request(value.to_string().as_bytes(), "other").is_err());
         assert!(request(value.to_string().as_bytes(), "test").is_ok());
+        value["prompt"] = json!("Lake");
+        assert!(request(value.to_string().as_bytes(), "test").is_err());
+        value["raster"] = json!(true);
+        assert!(
+            request(value.to_string().as_bytes(), "test")
+                .unwrap()
+                .raster
+        );
         value["module"] = json!("other");
         assert!(request(value.to_string().as_bytes(), "test").is_err());
         assert!(project("arbitrary prose").is_err());
@@ -244,6 +296,26 @@ mod tests {
         )
         .unwrap();
         assert!(!text.contains("filtered"));
+    }
+
+    #[test]
+    fn blog_art_preserves_safe_failure_categories_only() {
+        for code in [
+            FORMAT,
+            "module_model_request_timeout",
+            "module_model_access_denied",
+            "module_model_provider_rejected",
+            "module_model_output_truncated",
+            "module_model_proxy_unreachable",
+        ] {
+            assert_eq!(public_error(code), code);
+        }
+        assert_eq!(public_error("module_model_response_invalid"), FORMAT);
+        assert_eq!(public_error("module_model_config_changed"), INVALID);
+        assert_eq!(
+            public_error("HTTP 403: private provider details"),
+            UNAVAILABLE
+        );
     }
 
     #[tokio::test]

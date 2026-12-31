@@ -12,7 +12,7 @@ describe("model settings recovery without legacy scene terminology", () => {
     const invoke = vi.fn(), changed = vi.fn();
     const model = { provider: "fixture", modelId: "one" };
     const routes = { models: [{ ...model, name: "One" }], revision: "default-1",
-      effective: null, bindings: { mail: { selection: null, revision: "mail-1" } } };
+      effective: null, blogImage: { revision: "art-1", selection: null, models: [] }, bindings: { mail: { selection: null, revision: "mail-1" } } };
     const call = vi.fn(async (op: string) => ({
       ok: true, data: op === "list_studio_models" ? routes : { providers: [], channels: [], content: "{}" },
     }));
@@ -33,6 +33,10 @@ describe("model settings recovery without legacy scene terminology", () => {
     await state().selectModel("mail", null);
     expect(call).toHaveBeenCalledWith("save_studio_model",
       { module: "mail", selection: null, expectedRevision: "mail-1" }, { target: { sceneId: "programming" } });
+    expect(changed).not.toHaveBeenCalled();
+    await state().selectModel("blog", model, "image");
+    expect(call).toHaveBeenCalledWith("save_studio_model",
+      { module: "blog", purpose: "image", selection: model, expectedRevision: "art-1" }, { target: { sceneId: "programming" } });
     expect(changed).not.toHaveBeenCalled();
     await state().selectModel("studio", model);
     expect(changed).toHaveBeenCalledWith(model);

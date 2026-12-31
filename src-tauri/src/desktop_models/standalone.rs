@@ -28,7 +28,15 @@ struct Binding {
 }
 
 #[derive(Deserialize, Serialize)]
+struct ImageBinding {
+    selection: Option<ModelRef>,
+    effective: Option<Model>,
+}
+
+#[derive(Deserialize, Serialize)]
 struct Catalog {
+    #[serde(rename = "blogImage", skip_serializing_if = "Option::is_none")]
+    blog_image: Option<ImageBinding>,
     models: Vec<Model>,
     effective: Option<ModelRef>,
     bindings: BTreeMap<String, Binding>,
@@ -122,6 +130,7 @@ mod tests {
         let model = json!({"provider":"test","modelId":"tiny","name":"Tiny","supportsImages":true,
             "fingerprint":"a".repeat(64),"baseUrl":"PRIVATE","apiKey":"PRIVATE"});
         let reply = json!({"ok":true,"data":{"effective":model,"models":[model],
+            "blogImage":{"selection":model,"effective":model,"key":"PRIVATE"},
             "bindings":{"mail":{"selection":model,"credentials":"PRIVATE"}},"headers":"PRIVATE"}});
         let save = |reply| write_snapshot(root.path(), "programming", "sage", "en", reply).unwrap();
         save(Some(reply));
@@ -132,6 +141,7 @@ mod tests {
             data["catalog"]["bindings"]["mail"]["selection"]["modelId"],
             "tiny"
         );
+        assert_eq!(data["catalog"]["blogImage"]["effective"]["modelId"], "tiny");
         save(None);
         let data: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert!(data["catalog"].is_null());
