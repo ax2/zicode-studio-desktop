@@ -232,6 +232,11 @@ pub(crate) async fn desktop_model_config(
         _guard = Some(RequestGuard(key));
     }
     let public = crate::static_dir_for_resource(window.path().resource_dir().ok());
+    let seconds = if op == "studio_model_request" && params["purpose"] == "image" {
+        125
+    } else {
+        60
+    };
     let work = async move {
         let _slot = SLOTS.acquire().await.map_err(|_| UNAVAILABLE)?;
         let prepared =
@@ -243,7 +248,7 @@ pub(crate) async fn desktop_model_config(
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err("module_model_request_cancelled".into()),
-        result = tokio::time::timeout(Duration::from_secs(60), work) => result.map_err(|_| "module_model_request_timeout")?,
+        result = tokio::time::timeout(Duration::from_secs(seconds), work) => result.map_err(|_| "module_model_request_timeout")?,
     }
 }
 

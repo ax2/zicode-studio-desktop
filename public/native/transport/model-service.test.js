@@ -63,6 +63,16 @@ function setup() {
 }
 
 describe("application model capability", () => {
+  it("keeps text and image selections separate for blog", async () => {
+    const { gateway, call, app } = setup();
+    expect(app.imageV1).toBeUndefined();
+    const blog = createAppModels("blog", { gateway, getTarget: () => tools, isActive: () => true });
+    await blog.imageV1.load();
+    await blog.imageV1.request(request);
+    expect(call).toHaveBeenLastCalledWith("studio_model_request",
+      expect.objectContaining({ module: "blog", purpose: "image", prompt: "ok" }), { target: tools });
+    await expect(blog.request(request)).rejects.toThrow("config_changed");
+  });
   it("binds the module, exposes only public data, and strips unknown fields from selections", async () => {
     const { app, call } = setup();
     expect(await app.load()).toEqual(list);

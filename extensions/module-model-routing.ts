@@ -26,7 +26,7 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const identifier = (value: unknown, maximum: number): value is string => typeof value === "string" && value.length > 0 && value.trim() === value && value.length <= maximum && !/[\p{Cc}\p{Cf}]/u.test(value);
 
-function requestFailure(reason: unknown, baseUrl: string, status?: number): string {
+export function requestFailure(reason: unknown, baseUrl: string, status?: number): string {
   const message = reason instanceof Error ? reason.message : typeof reason === "string" ? reason : "";
   const httpStatus = status && status >= 400 ? status : Number(message.match(/^(?:HTTP\s+)?(40[13479]|429)(?:\s|:|$)/i)?.[1]);
   if (httpStatus === 403 && /^https:\/\/tokenhub\.tencentmaas\.com\//i.test(baseUrl) &&

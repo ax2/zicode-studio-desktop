@@ -678,6 +678,15 @@ function readModelsDocument(): {
   return modelChannelDocument(parsed);
 }
 
+export const isOpenAIImage = (id: unknown): id is string =>
+  typeof id === "string" && /^(?:gpt-image-[a-z0-9][a-z0-9.-]*|chatgpt-image-latest)$/.test(id) && id.length <= 128;
+
+export function openAIImageIds(): string[] {
+  const channel = readModelsDocument().providers["openai-studio"];
+  if (!channel || channel.enabled === false || !matchesModelChannelPreset("openai-studio", channel)) return [];
+  return Array.isArray(channel.imageModels) ? channel.imageModels.filter(isOpenAIImage) : [];
+}
+
 export function isModelChannelDisabled(provider: string): boolean {
   return readModelsDocument().providers[provider]?.enabled === false;
 }
@@ -1273,7 +1282,8 @@ export async function handlePicotConfig(
           /^(?:gpt-(?:[0-9]|oss)|chatgpt-|o[1-9])/i.test(id)
           && !/-(?:audio|realtime|transcrib[a-z]*|tts|image|instruct|search-preview)(?:[-_.]|$)/i.test(id)
         ) : found;
-        if (!modelIds.length) throw new Error("Model catalog has no usable model IDs.");
+        const imageModels = provider === "openai-studio" ? found.filter(isOpenAIImage) : [];
+        if (!modelIds.length && !imageModels.length) throw new Error("Model catalog has no usable model IDs.");
         withModelsDocumentLock(() => {
           const document = readModelsDocument();
           const latest = document.providers[provider];
@@ -1287,7 +1297,8 @@ export async function handlePicotConfig(
             ...latest,
             authHeader: true,
             apiKey: providerKeyReference(provider),
-            models: [...existing, ...modelIds.filter((id) => !ids.has(id)).map((id) => ({ id }))],
+            ...(provider === "openai-studio" && { imageModels }),
+            models: [...existing.filter(model => provider !== "openai-studio" || !isOpenAIImage(model?.id)), ...modelIds.filter((id) => !ids.has(id)).map((id) => ({ id }))],
           };
           writeModelsDocument(document);
         });
@@ -1324,8 +1335,21 @@ export async function handlePicotConfig(
         }
         requireEnabledModelChannel(provider);
         const openRouterPreset = provider === "openrouter-studio" && matchesModelChannelPreset(provider, config);
+        const official = provider === "openai-studio" && matchesModelChannelPreset(provider, config);
+        if (params.imagesOnly && !official) throw new Error("Image discovery requires the OpenAI preset.");
         const models = await fetchOpenAIModelIds(baseUrl, apiKey, globalThis.fetch,
-          openRouterPreset ? OPENROUTER_PRESET_CATALOG : undefined);
+          openRouterPreset ? OPENROUTER_PRESET_CATALOG : official ? { redirect: "error" } : undefined);
+        if (params.imagesOnly === true) {
+          const imageModels = models.filter(isOpenAIImage);
+          withModelsDocumentLock(() => {
+            const doc = readModelsDocument();
+            const channel = doc.providers[provider];
+            if (!channel || channelRevision(channel) !== revision) throw new Error("Model channel changed while syncing. Refresh and try again.");
+            channel.imageModels = imageModels;
+            writeModelsDocument(doc);
+          });
+          return { ok: true, data: { provider, count: imageModels.length } };
+        }
         const latest = readModelsDocument().providers[provider];
         if (!latest || channelRevision(latest) !== revision) {
           throw new Error("Model channel changed while syncing. Refresh and try again.");
@@ -1439,6 +1463,11 @@ export async function handlePicotConfig(
           }
           if (authHeader) nextConfig.apiKey = providerKeyReference(provider);
           else delete nextConfig.apiKey;
+          if (provider === "openai-studio" && matchesModelChannelPreset(provider, nextConfig)) {
+            const ids = preservedModels.map(model => model.id).filter(isOpenAIImage);
+            if (ids.length) nextConfig.imageModels = [...new Set(ids)];
+            nextConfig.models = preservedModels.filter(model => !isOpenAIImage(model.id));
+          } else delete nextConfig.imageModels;
           document.providers[provider] = nextConfig;
           writeModelsDocument(document);
           return authHeader;

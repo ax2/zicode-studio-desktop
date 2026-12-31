@@ -45,6 +45,8 @@ struct Request {
     client: String,
     fingerprint: String,
     prompt: String,
+    #[serde(default)]
+    raster: bool,
 }
 
 fn request(line: &[u8], client: &str) -> Result<Request, String> {
@@ -53,9 +55,11 @@ fn request(line: &[u8], client: &str) -> Result<Request, String> {
         || req.client != client
         || req.fingerprint.len() != 64
         || !req.fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
-        || !req
-            .prompt
-            .starts_with("Return only JSON for an original 1600x900 editorial vector illustration.")
+        || req.prompt.trim().is_empty()
+        || (!req.raster
+            && !req.prompt.starts_with(
+                "Return only JSON for an original 1600x900 editorial vector illustration.",
+            ))
         || req.prompt.chars().count() > 4000
         || req.prompt.contains('\0')
     {
@@ -87,11 +91,15 @@ async fn render(window: WebviewWindow, scene: String, req: Request) -> Result<St
     if crate::explorer_entry::desktop_entry_mode(window.clone())? != "regular" {
         return Err(UNAVAILABLE.into());
     }
+    let mut params = json!({"module":"blog"});
+    if req.raster {
+        params["purpose"] = json!("image");
+    }
     let list = desktop_model_config(
         window.clone(),
         scene.clone(),
         "list_studio_models".into(),
-        json!({"module":"blog"}),
+        params.clone(),
     )
     .await?;
     let model = &list["data"]["effective"];
@@ -111,17 +119,31 @@ async fn render(window: WebviewWindow, scene: String, req: Request) -> Result<St
     if !rx.await.unwrap_or(false) {
         return Err(DENIED.into());
     }
-    let result = desktop_model_config(window, scene, "studio_model_request".into(), json!({
-        "module":"blog", "prompt":prompt, "confirmed":true, "requestId":Uuid::new_v4().to_string(),
-        "expectedRevision":revision, "expectedModelFingerprint":req.fingerprint
-    })).await?;
+    params["prompt"] = json!(prompt);
+    params["confirmed"] = json!(true);
+    params["requestId"] = json!(Uuid::new_v4().to_string());
+    params["expectedRevision"] = json!(revision);
+    params["expectedModelFingerprint"] = json!(req.fingerprint);
+    let result = desktop_model_config(window, scene, "studio_model_request".into(), params).await?;
     if result["ok"] != true {
         return Err(public_error(result["error"].as_str().unwrap_or(FAILED)).into());
     }
     if result["data"]["model"]["fingerprint"] != req.fingerprint {
         return Err(INVALID.into());
     }
-    project(result["data"]["text"].as_str().ok_or(FORMAT)?).map_err(|_| FORMAT.into())
+    let text = result["data"]["text"].as_str().ok_or(FORMAT)?;
+    if req.raster {
+        let png = text.strip_prefix("data:image/png;base64,").ok_or(FORMAT)?;
+        if !png.starts_with("iVBORw0KGgo")
+            || !png
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+        {
+            return Err(FORMAT.into());
+        }
+        return Ok(text.to_owned());
+    }
+    project(text).map_err(|_| FORMAT.into())
 }
 
 async fn exchange<F, Fut>(
@@ -258,6 +280,14 @@ mod tests {
             "prompt":"Return only JSON for an original 1600x900 editorial vector illustration.\nSky"});
         assert!(request(value.to_string().as_bytes(), "other").is_err());
         assert!(request(value.to_string().as_bytes(), "test").is_ok());
+        value["prompt"] = json!("Lake");
+        assert!(request(value.to_string().as_bytes(), "test").is_err());
+        value["raster"] = json!(true);
+        assert!(
+            request(value.to_string().as_bytes(), "test")
+                .unwrap()
+                .raster
+        );
         value["module"] = json!("other");
         assert!(request(value.to_string().as_bytes(), "test").is_err());
         assert!(project("arbitrary prose").is_err());

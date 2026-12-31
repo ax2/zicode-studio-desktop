@@ -114,18 +114,19 @@ function SharedModels({ store }: { store: ConfigStore }) {
       <button type="button" className="ui-button" onClick={() => void store.getState().loadRoutes()}>{t("Retry")}</button>
     </div>
   );
-  if (!routes || !routes.models.length) return null;
+  if (!routes || (!routes.models.length && !routes.blogImage)) return null;
   const key = (model: ModelChoice) => JSON.stringify([model.provider, model.modelId]);
   const names = new Map(providers.map(provider => [provider.provider, provider.displayName || provider.provider]));
-  const options = routes.models.map(model => ({
-    value: key(model),
-    label: `${names.get(model.provider) ?? model.provider} · ${model.name || model.modelId}`,
-  }));
-  function picker(module: string, label: string, choice?: ModelChoice | null) {
+  function picker(module: string, label: string, choice?: ModelChoice | null, purpose?: "image") {
+    const models = purpose ? routes!.blogImage!.models : routes!.models;
+    const options = models.map(model => ({
+      value: key(model),
+      label: `${names.get(model.provider) ?? model.provider} · ${model.name || model.modelId}`,
+    }));
     const inherit = module !== "studio";
     const value = choice ? key(choice) : "";
     const choices = [...options];
-    if (inherit || !value) choices.unshift({ value: "", label: inherit ? t("Use Studio default") : t("Choose a default model") });
+    if (inherit || !value) choices.unshift({ value: "", label: purpose ? t("Vector illustration with the text model") : inherit ? t("Use Studio default") : t("Choose a default model") });
     if (choice && !options.some(item => item.value === value)) {
       choices.unshift({ value, label: t("Unavailable") + " · " + choice.modelId });
     }
@@ -133,12 +134,12 @@ function SharedModels({ store }: { store: ConfigStore }) {
       <div className="studio-model-choice" key={module}>
         <span className="settings-label">{label}</span>
         <Select
-          id={`studio-model-${module}`} label={label} value={value} options={choices}
+          id={`studio-model-${module}${purpose ? "-image" : ""}`} label={label} value={value} options={choices}
           onChange={next => {
             if (next === value || saving) return;
-            const model = routes?.models.find(candidate => key(candidate) === next);
+            const model = models.find(candidate => key(candidate) === next);
             if (model || (!next && inherit)) {
-              void store.getState().selectModel(module, model ? { provider: model.provider, modelId: model.modelId } : null);
+              void store.getState().selectModel(module, model ? { provider: model.provider, modelId: model.modelId } : null, purpose);
             }
           }}
         />
@@ -151,7 +152,18 @@ function SharedModels({ store }: { store: ConfigStore }) {
       {picker("studio", t("Studio default"), routes.effective)}
       <details className="model-disclosure">
         <summary>{t("Choose different models for individual apps")}</summary>
-        {Object.entries(appLabels).map(([id, label]) => picker(id, t(label), routes.bindings[id]?.selection))}
+        {Object.entries(appLabels).map(([id, label]) => id === "blog" && routes.blogImage ? (
+          <div key={id}>
+            {picker(id, t("Blog text"), routes.bindings[id]?.selection)}
+            {picker(id, t("Blog images"), routes.blogImage.selection, "image")}
+            <div className="settings-config-actions">
+              <button type="button" className="ui-button" onClick={() => void store.getState().refreshImageModels()}>
+                {t("Refresh OpenAI image models")}
+              </button>
+              {!routes.blogImage.models.length && <span className="settings-help">{t("No image models found. Save the OpenAI channel and refresh.")}</span>}
+            </div>
+          </div>
+        ) : picker(id, t(label), routes.bindings[id]?.selection))}
       </details>
     </fieldset>
   );

@@ -2,6 +2,7 @@
 // prompts, workspace loading, extension discovery, shell tools or chat history.
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { imageRoute, imageOperation } from "./studio-images";
 import { join } from "node:path";
 import operations from "../contracts/studio-model-operations.json";
 import { providerKeyReference } from "./model-channels";
@@ -53,6 +54,10 @@ async function routing(op: string, params: Record<string, unknown>, modelRegistr
   const module = browser ? "browser" : params.module;
   const app = studioApps.find(id => id === module);
   if (!app && !(module === "studio" && op !== "studio_model_request")) return unavailable;
+  if (params.purpose === "image") {
+    if (!studio || app !== "blog") return unavailable;
+    return imageOperation(root, app, op, params, () => modelRegistry.getApiKeyForProvider("openai-studio"));
+  }
   const settings = SettingsManager.create(root, root);
   if (settings.drainErrors().length) return { ok: false, error: "module_model_config_invalid" };
   const visible = sharedModelFilter();
@@ -91,7 +96,7 @@ async function routing(op: string, params: Record<string, unknown>, modelRegistr
       return [id, { selection: document[id], revision }];
     }));
     return { ok: true, data: {
-      models: data.models, revision: JSON.stringify(defaults()), effective: data.currentPiModel, bindings,
+      models: data.models, revision: JSON.stringify(defaults()), effective: data.currentPiModel, bindings, blogImage: imageRoute(root, "blog"),
     } };
   } catch (reason) {
     return { ok: false, error: moduleModelErrorCode(reason) };
