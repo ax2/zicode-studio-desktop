@@ -47,6 +47,8 @@ struct Request {
     prompt: String,
     #[serde(default)]
     raster: bool,
+    #[serde(default)]
+    writing: bool,
 }
 
 fn request(line: &[u8], client: &str) -> Result<Request, String> {
@@ -56,7 +58,10 @@ fn request(line: &[u8], client: &str) -> Result<Request, String> {
         || req.fingerprint.len() != 64
         || !req.fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
         || req.prompt.trim().is_empty()
+        || (req.writing
+            && (req.raster || !req.prompt.starts_with("Write a blog draft in Markdown.")))
         || (!req.raster
+            && !req.writing
             && !req.prompt.starts_with(
                 "Return only JSON for an original 1600x900 editorial vector illustration.",
             ))
@@ -111,9 +116,14 @@ async fn render(window: WebviewWindow, scene: String, req: Request) -> Result<St
     let revision = list["data"]["revision"].as_str().ok_or(INVALID)?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let prompt = req.prompt;
+    let (title, purpose) = if req.writing {
+        ("博客写作", "撰写一篇文章草稿")
+    } else {
+        ("博客配图", "绘制一张插画")
+    };
     window.dialog().message(format!(
-        "独立博客请求绘制一张插画，可能产生费用。仅在你刚才发起配图时允许。\nSend this prompt once? Model fees may apply.\n\n{scene} · {provider} / {name}\n\n{prompt}"
-    )).title("ZiCode Studio · 博客配图").parent(&window)
+        "独立博客请求{purpose}，可能产生费用。仅在你刚才发起此请求时允许。\nSend this prompt once? Model fees may apply.\n\n{scene} · {provider} / {name}\n\n{prompt}"
+    )).title(format!("ZiCode Studio · {title}")).parent(&window)
         .buttons(MessageDialogButtons::OkCancel)
         .show(move |ok| { let _ = tx.send(ok); });
     if !rx.await.unwrap_or(false) {
@@ -140,6 +150,12 @@ async fn render(window: WebviewWindow, scene: String, req: Request) -> Result<St
                 .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
         {
             return Err(FORMAT.into());
+        }
+        return Ok(text.to_owned());
+    }
+    if req.writing {
+        if text.trim().is_empty() || text.len() > 64000 {
+            return Err("module_model_response_invalid".into());
         }
         return Ok(text.to_owned());
     }
@@ -224,7 +240,7 @@ pub(super) fn publish(window: WebviewWindow, dir: &Path, scene: String) -> Resul
     let name = format!(r"\\.\pipe\zicode-blog-art-{id}");
     let mut pipe = listener(&name, true).map_err(|_| UNAVAILABLE)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|_| UNAVAILABLE)?;
-    let data = json!({"scene":scene,"id":id,"proof":proof,"client":client});
+    let data = json!({"scene":scene,"id":id,"proof":proof,"client":client,"writing":true});
     tmp.write_all(data.to_string().as_bytes())
         .map_err(|_| UNAVAILABLE)?;
     tmp.persist(dir.join("blog-art-v1.json"))
@@ -288,6 +304,18 @@ mod tests {
                 .unwrap()
                 .raster
         );
+        value["writing"] = json!(true);
+        value["prompt"] = json!("Write a blog draft in Markdown.\nNotes");
+        assert!(request(value.to_string().as_bytes(), "test").is_err());
+        value["raster"] = json!(false);
+        assert!(
+            request(value.to_string().as_bytes(), "test")
+                .unwrap()
+                .writing
+        );
+        value["prompt"] = json!("not scoped");
+        assert!(request(value.to_string().as_bytes(), "test").is_err());
+        value["prompt"] = json!("Write a blog draft in Markdown.\nNotes");
         value["module"] = json!("other");
         assert!(request(value.to_string().as_bytes(), "test").is_err());
         assert!(project("arbitrary prose").is_err());

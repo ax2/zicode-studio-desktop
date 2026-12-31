@@ -180,6 +180,9 @@ it("routes through real Pi registry authentication with module override, inherit
       ...request, prompt, expectedRevision: blog.read().revision,
       expectedModelFingerprint: inherited.effectiveBrowserModel.fingerprint,
     }, { modelRegistry: registry, model: current }, blog, () => true);
+    await expect(draw("Write a blog draft in Markdown. fixture-truncate"))
+      .rejects.toThrow("module_model_output_truncated");
+    expect(requests.at(-1)?.limit).toBe(2048);
     await draw("ordinary draft");
     expect(requests.at(-1)?.limit).toBe(1024);
     await expect(draw("Return only JSON for an original 1600x900 editorial vector illustration. fixture-truncate"))
