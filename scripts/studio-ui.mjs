@@ -21,6 +21,7 @@ const scopes = {
 const galleryClasses = new Set([
   "visual-import-results", "visual-asset-tag-editor",
   "visual-thumbnail-open", "visual-thumbnail-viewer", "visual-thumbnail-canvas",
+  "visual-search-matches", "visual-search-preview",
 ]);
 
 // Existing shell slots and adjacent status elements. Keep exceptions exact.
@@ -36,6 +37,21 @@ const slots = {
   "visual-assets": [".visual-assets-library-heading+p"],
 };
 
+function appClass(name, part) {
+  return part.type === "ClassSelector" &&
+    (scopes[name].test(part.name) || (name === "visual-assets" && galleryClasses.has(part.name)));
+}
+
+// Only a union of single, app-owned classes can stand in for one class.
+// Never infer containment from :has(), :not(), or an arbitrary subtree.
+function appClassList(name, part) {
+  if (part.type !== "PseudoClassSelector" || part.name.toLowerCase() !== "is") return false;
+  const list = part.children?.first;
+  return list?.type === "SelectorList" && list.children.size > 0 &&
+    [...list.children].every(branch => branch.type === "Selector" && branch.children.size === 1 &&
+      appClass(name, branch.children.first));
+}
+
 function scoped(name, selector) {
   if (slots[name]?.includes(generate(selector))) return true;
   // A class inside :not() / :has() never establishes scope. An adjacent
@@ -45,8 +61,7 @@ function scoped(name, selector) {
   for (const part of selector.children) {
     if (part.type === "TypeSelector" && /^(html|body)$/i.test(part.name)) documentRoot = true;
     if (part.type === "PseudoClassSelector" && part.name.toLowerCase() === "root") documentRoot = true;
-    if (part.type === "ClassSelector" &&
-        (scopes[name].test(part.name) || (name === "visual-assets" && galleryClasses.has(part.name)))) own = true;
+    if (appClass(name, part) || appClassList(name, part)) own = true;
     if (part.type === "Combinator") {
       if (own && !documentRoot && (part.name === " " || part.name === ">")) return true;
       own = false;
@@ -159,6 +174,17 @@ const exportsByApp = {
 const dependencies = Object.keys(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).dependencies);
 const allowedPackages = new Set([...dependencies, "@zicode/studio-sdk"]);
 
+// Only the two generated, self-contained Milkdown bundles are outside Biome.
+// Their text must still match the app package and the locked release commit.
+export function checkEditorBundle(source, output) {
+  assert.match(source, /^\/\/ @ts-nocheck\n\/\/ Generated from editor\/engine\.ts by bun run editor:build\. Do not edit\.\n\/\*!\n@milkdown\/core\n/);
+  const end = source.indexOf("*/");
+  assert.ok(end > 0 && source.slice(0, end).includes("The MIT License (MIT)") &&
+    source.slice(0, end).includes("Copyright (c)"), "Missing editor license");
+  assert.deepEqual(output?.imports, [], "Editor engine must be self-contained");
+  assert.deepEqual(output?.exports, ["mount"], "Unexpected editor entrypoint");
+}
+
 export function checkImport(name, path, target) {
   if (name === "browser" && target === "../studio-browser-sdk.js") return;
   if (/^\.\/[\w-]+(?:\.[jt]sx?)?$/.test(target)) return;
@@ -183,6 +209,12 @@ export function checkDesktopUI(name, files, roots) {
   const modules = Object.values(metafile.outputs);
   for (const output of modules) {
     for (const { path } of output.imports) checkImport(name, output.entryPoint, path);
+  }
+  if (name === "blog" || name === "notes") {
+    const path = app.destination("src/visualEngine.ts");
+    checkEditorBundle(paths[path], modules.find(output => output.entryPoint === path));
+    assert.ok(modules.some(output => output.imports.some(item => item.path === "./visualEngine")),
+      "The writing view must load its published engine");
   }
   const main = modules.find(output => output.entryPoint === entry);
   assert.ok(main?.exports.includes(exportsByApp[name]), `${entry} must export ${exportsByApp[name]}`);

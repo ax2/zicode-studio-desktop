@@ -18,6 +18,8 @@
       "!site",
       "!public/vendor",
       "!public/native/react",
+      "!frontend/src/features/blog/visualEngine.ts",
+      "!frontend/src/features/notes/visualEngine.ts",
       "!tests/fixtures/devtools-*/**"
     ]
   },
