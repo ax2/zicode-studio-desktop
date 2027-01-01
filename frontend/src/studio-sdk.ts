@@ -15,7 +15,6 @@ export { Select } from "./shared/Select";
 export { downloadFile } from "./shared/download-file";
 export { localizeHostError } from "./shared/hostErrors";
 export { notifyNotesSyncLocalChange, watchNotesSyncLocalChanges } from "./shared/notes-sync-refresh";
-export { NotesSyncTab } from "./features/settings/NotesSyncTab";
 // @ts-expect-error Plain JavaScript viewer provided by the desktop shell.
 export * as attachmentViewer from "../../public/ui/attachment-viewer.js";
 // @ts-expect-error Plain JavaScript lightbox provided by the desktop shell.

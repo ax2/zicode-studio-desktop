@@ -6,6 +6,21 @@ import { describe, expect, it } from "vitest";
 import { domains } from "./locales/zh-CN/index.js";
 import { setLocale, t } from "./i18n.js";
 
+// Author-provided Chinese prompt defaults are content. Still inspect every
+// label and message in these same two published components.
+function withoutWritingPrompts(path, source) {
+  const blog = join(process.cwd(), "frontend", "src", "features", "blog");
+  if (path === join(blog, "AuthoringSettings.tsx")) {
+    return source.replace(/export const defaults = \{[^}]*\};/, block =>
+      block.replace(/^\s*(?:writing|cover|body): "(?:[^"\\\r\n]|\\.)*",\s*$/gm, ""));
+  }
+  if (path === join(blog, "WriteDraft.tsx")) {
+    return source.replace(/const prompt = \["Write a blog draft in Markdown\.",[^\]]*\]\.filter\(Boolean\)/,
+      block => block.replace(/"(?:[^"\\\r\n]|\\.)*"/g, ""));
+  }
+  return source;
+}
+
 function javascriptFiles(root) {
   return readdirSync(root).flatMap((name) => {
     const path = join(root, name);
@@ -127,7 +142,7 @@ describe("Chinese translation coverage", () => {
     ];
     for (const path of roots.flatMap((root) => javascriptFiles(root))) {
       if (allowed.has(path)) continue;
-      const source = readFileSync(path, "utf8");
+      const source = withoutWritingPrompts(path, readFileSync(path, "utf8"));
       if (/[\p{Script=Han}]/u.test(source)) offenders.push(path);
     }
     expect(offenders).toEqual([]);

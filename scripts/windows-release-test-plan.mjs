@@ -31,6 +31,12 @@ export const notesFrontendTestFiles = Object.freeze([
   "NotePreviewOutline.test.tsx",
   "NoteSourceDetails.test.tsx",
   "NoteTreeItem.test.tsx",
+  "NotesSyncConflictsReview.test.tsx",
+  "NotesSyncHistory.test.tsx",
+  "NotesSyncLeave.test.tsx",
+  "NotesSyncRunControl.test.tsx",
+  "NotesSyncSchedule.test.tsx",
+  "NotesSyncTab.test.tsx",
   "note-content-i18n.test.tsx",
   "note-markdown-formatting.test.tsx",
   "note-move-shortcuts.test.ts",
@@ -43,10 +49,7 @@ export const notesFrontendTestFiles = Object.freeze([
   "tray-pinned-notes.test.ts",
   "tree-navigation.test.tsx",
 ].map(file => `${notesDirectory}/${file}`).concat([
-  "frontend/src/features/settings/NotesSyncConflictsReview.test.tsx",
-  "frontend/src/features/settings/NotesSyncHistory.test.tsx",
-  "frontend/src/features/settings/NotesSyncRunControl.test.tsx",
-  "frontend/src/features/settings/NotesSyncTab.test.tsx",
+  "frontend/src/features/settings/NotesSyncHost.test.tsx",
 ]));
 const notesPath = /^frontend\/src\/features\/notes\/.+\.[jt]sx?$/;
 const mailDirectory = "frontend/src/features/mail";

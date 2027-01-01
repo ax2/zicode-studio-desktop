@@ -16,24 +16,44 @@ import tasks from "./tasks.js";
 import tools from "./tools.js";
 import visualAssets from "./visual-assets.js";
 
-export const domains = {
+// Standalone apps carry their own copy of common UI labels. Share a key only
+// when its translation is identical. Keep conflicting entries visible to the
+// dictionary checker, with the host as the fallback during local development.
+export function composeDictionaries(desktop, apps) {
+  const domains = { ...desktop };
+  const dictionary = Object.assign(Object.create(null), ...Object.values(desktop));
+  for (const [name, entries] of Object.entries(apps)) {
+    const additions = Object.create(null);
+    for (const [source, text] of Object.entries(entries)) {
+      if (Object.hasOwn(dictionary, source)) {
+        if (dictionary[source] !== text) additions[source] = text;
+        continue;
+      }
+      dictionary[source] = text;
+      additions[source] = text;
+    }
+    domains[name] = additions;
+  }
+  return { domains, zhCN: dictionary };
+}
+
+export const { domains, zhCN } = composeDictionaries({
   shared,
   articles,
   artifacts,
   automation,
-  blog,
-  browser,
   chat,
   documents,
   finance,
   idphoto,
-  mail,
-  notes,
   projects,
   settings,
   tasks,
+}, {
+  blog,
+  browser,
+  mail,
+  notes,
   tools,
   "visual-assets": visualAssets,
-};
-
-export const zhCN = Object.assign(Object.create(null), ...Object.values(domains));
+});

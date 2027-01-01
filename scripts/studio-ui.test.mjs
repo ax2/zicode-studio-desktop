@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 import { appNames, sourceApp } from "./studio-app.mjs";
-import { checkDesktopUI, checkImport, checkStyles, desktopStyles, inspectModule, links } from "./studio-ui.mjs";
+import { checkDesktopUI, checkEditorBundle, checkImport, checkStyles, desktopStyles, inspectModule, links } from "./studio-ui.mjs";
 import { comparePreview } from "./studio-ui-source.mjs";
 
 const read = path => readFileSync(path, "utf8");
@@ -15,6 +15,18 @@ for (const name of appNames) {
     t.diagnostic(`${name} ${release.version} · ${count} stylesheets`);
   });
 }
+
+test("only the identified self-contained editor bundles can use the generated paths", () => {
+  const paths = JSON.parse(read("biome.json")).files.includes.filter(item => item.includes("visualEngine"));
+  assert.deepEqual(paths, ["!frontend/src/features/blog/visualEngine.ts", "!frontend/src/features/notes/visualEngine.ts"]);
+  const source = sourceApp("notes").verify().files["src/visualEngine.ts"];
+  const api = { imports: [], exports: ["mount"] };
+  checkEditorBundle(source, api);
+  assert.throws(() => checkEditorBundle("export function mount() {}", api));
+  assert.throws(() => checkEditorBundle(source.replace("The MIT License (MIT)", "*/"), api), /license/);
+  assert.throws(() => checkEditorBundle(source, { ...api, imports: [{ path: "node:fs" }] }), /self-contained/);
+  assert.throws(() => checkEditorBundle(source, { ...api, exports: ["mount", "init"] }), /entrypoint/);
+});
 
 test("desktop startup loads all six app modules, including lazy imports through the shell", () => {
   const loaded = new Set(links(read("public/index.html")).modules);
@@ -33,15 +45,34 @@ test("desktop startup loads all six app modules, including lazy imports through 
 test("the upgrade gate runs UI and localization checks and covers changes to the desktop entrypoints", () => {
   const workflow = parse(read(".github/workflows/studio-app-checks.yml"));
   for (const path of ["public/style.css", "public/index.html", "public/bootstrap-entry.js", "public/native/app.js",
-    "scripts/react-feature-entries.cjs", "scripts/build-react.js", "scripts/bundle-css.js", "bun.lock"]) {
+    "scripts/react-feature-entries.cjs", "scripts/build-react.js", "scripts/bundle-css.js", "bun.lock",
+    "frontend/src/studio-sdk.ts", "biome.json", "public/locales/zh-CN/index.js",
+    "frontend/src/features/settings/NotesSyncHost.test.tsx"]) {
     assert.ok(workflow.on.pull_request.paths.includes(path), path);
   }
   const steps = workflow.jobs.validate.steps;
   for (const run of ["node --test scripts/studio-ui.test.mjs", "node scripts/studio-ui-source.mjs --changed", "bun run check:design",
-    "node node_modules/vitest/vitest.mjs run public/i18n-coverage.test.js"]) {
+    "node node_modules/vitest/vitest.mjs run public/i18n-coverage.test.js",
+    "node node_modules/vitest/vitest.mjs run frontend/src/features/settings/NotesSyncHost.test.tsx"]) {
     const step = steps.find(step => step.run === run);
     assert.ok(step && !step.if && !step["continue-on-error"], run);
   }
+});
+
+test("an :is() root needs app classes in every branch, and gallery exceptions are exact", () => {
+  const notes = css => checkStyles("notes", { "notes.css": css }, ["notes.css"]);
+  notes(":is(.notes-preview, .notes-writing-body) ol:has(> li.notes-wide-step) {}");
+  for (const selector of [
+    ":is(.notes-preview, .sidebar)", ":is(body.notes-preview, .notes-root)",
+    ":is(.notes-preview, .notes-root + .sidebar)", ":is(.notes-preview, :not(.notes-root))",
+    ":is(.notes-preview, .notes-writing-body) ~ main", "html:is(.notes-preview)",
+    "body:has(:is(.notes-preview, .notes-writing-body))",
+  ]) assert.throws(() => notes(selector + " {}"), /scope/, selector);
+  const gallery = css => checkStyles("visual-assets", { "gallery.css": css }, ["gallery.css"]);
+  gallery(".visual-search-matches li, .visual-search-preview img {}");
+  assert.throws(() => gallery(".visual-search-preview-all {}"), /scope/);
+  assert.throws(() => gallery(".visual-search-matches + .sidebar {}"), /scope/);
+  assert.throws(() => notes(".visual-search-preview {}"), /scope/);
 });
 
 test("a shell selector cannot hide inside a selector list, condition, pseudo-class or sibling", () => {

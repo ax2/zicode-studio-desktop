@@ -60,6 +60,10 @@ node --test scripts/studio-sources.test.mjs scripts/studio-ui.test.mjs
 
 如本机有六个完整仓库，另可运行 `node scripts/studio-ui-source.mjs <六个仓库的父目录>`。脚本读取锁定提交里的 Git 对象，忽略各会话当前分支和未提交修改。调试自己的应用无需克隆桌面或其他应用。
 
+- 各应用为独立运行保留完整词典。桌面合并来源和译文都相同的词条。同一个英文键有不同译法时，集成检查会指出冲突的两个词典。若确实指不同操作，请在应用中用更具体的英文描述，再发布新源包。例如文章封面与图片的裁剪模式需要不同的词条。
+- 样式作用域按有效选择器检查。用 `:is()` 作为根时，每个分支都必须是本应用的单个类。不能通过 `:not()`、`:has()`、相邻选择器或与其他应用混合的分支扩大范围。
+- 博客和备忘各自在应用仓从 `editor/engine.ts` 构建 Milkdown。宿主仅将两份指定路径的 `visualEngine.ts` 当作生成文件，另查生成标记、许可、导出和依赖，保留包摘要、Git 源码及实际写作测试。手写适配器继续执行 Biome 检查。
+
 [现有集成检查](../.github/workflows/studio-app-checks.yml) 对六个恢复包核对桌面构建入口、运行时模块引用、样式可达性和选择器范围。应用锁变更时只获取对应公开仓的固定提交，逐文件比对发布包，并检查实际入口是否引用同一内容视图和样式。博客额外从 standalone/ui/index.html 追踪独立入口，核对两个入口都渲染 BlogWorkbench 和同一份导航、编辑器与样式。其余五个应用的独立和调试入口合一，分别核对浏览器地址栏与文档、邮件操作与列表、备忘编辑与同步、工具目录、视觉中心内容视图。变更产品入口时同步更新 scripts/studio-ui-source.mjs 与回归样例。自动升级还会检查设计变量。开发版冻结来自主干的源包时执行同样的入口检查，失败即停止。读取上游文件时不执行其安装或启动脚本。跨应用测试继续覆盖命令面板、插件外壳和各模块，原生文件变化走现有专项检查。
 
 这些检查能发现文件漂移、缺失入口、漏样式和一部分跨应用污染。实际外观、交互、异步副作用及设备能力仍需上面的同样例验证。升级检查失败时保留已通过验证的锁，在责任仓修复并发布新版本。已合入的问题通过回退锁和重新验证处理，涉及数据迁移时先核对向后兼容。按[发行流程](studio-apps.md)冻结和验证候选，不在已测试安装包中替换组件。
@@ -67,4 +71,4 @@ node --test scripts/studio-sources.test.mjs scripts/studio-ui.test.mjs
 ## 已识别的迁移项
 
 - [博客 #107](https://github.com/ax2/zicode-studio-blog/issues/107) 跟踪独立写作台、预览与桌面工作台共用界面。仅通过开发预览检查不能关闭该项。
-- [备忘 #167](https://github.com/ax2/zicode-studio-notes/issues/167) 跟踪编辑视图、选区、快捷键和重挂载。[备忘 #168](https://github.com/ax2/zicode-studio-notes/issues/168) 提供共用同步视图后，由[桌面 #1752](https://github.com/ax2/zicode-studio-desktop/issues/1752) 接入并清理旧面板。保留已发布版本可用的适配路径，真实 WebDAV 双机验收另行跟踪。
+- [备忘 #167](https://github.com/ax2/zicode-studio-notes/issues/167) 跟踪编辑视图、选区、快捷键和重挂载。[备忘 #168](https://github.com/ax2/zicode-studio-notes/issues/168) 交付共用同步视图，[桌面 #1752](https://github.com/ax2/zicode-studio-desktop/issues/1752) 保留 `#/settings/notes-sync` 旧链接，转入同一备忘面板。宿主通过 `setupNotesApp` 注入工作区、场景和原生服务，切换前等待 `canDeactivate()`。拒绝离开时保留输入。不要从 SDK 反向引入同步面板。回退至备忘 v0.1.6 时需配套恢复原版宿主适配器和样式。真实 WebDAV 双机验收另行跟踪。

@@ -89,8 +89,13 @@ export function comparePreview(name, files, read) {
 
 function checkCommit(name, app, repo) {
   const { files, revision, version } = app.verify();
-  const bytes = execFileSync("git", ["-C", repo, "archive", "--format=zip", revision], { maxBuffer: 32 * 1024 * 1024 });
   const paths = new Set(Object.keys(files).map(key => name === "browser" ? app.destination(key) : key));
+  // Limit Git itself to the published files and the entrypoints we follow.
+  // Filtering only after extraction also buffered every tool's WASM fixtures.
+  const inputs = [...paths, "index.html", "dev"];
+  if (name === "blog") inputs.push("standalone/ui");
+  const bytes = execFileSync("git", ["-C", repo, "--literal-pathspecs", "archive", "--format=zip", revision, "--", ...inputs],
+    { maxBuffer: 32 * 1024 * 1024 });
   const archive = unzipSync(bytes, {
     filter: file => paths.has(file.name) || file.name === "index.html" ||
       /^standalone\/ui\/.*\.(html|css|[jt]sx?)$/.test(file.name) || /^dev\/.*\.[jt]sx?$/.test(file.name),

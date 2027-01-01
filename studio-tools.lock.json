@@ -1,8 +1,8 @@
 {
   "format": 1,
   "id": "com.zicode.tools",
-  "version": "0.1.1",
+  "version": "0.2.1",
   "sdk": "1.0.0",
-  "revision": "2c89ce72740c95dfe0ae551b59a7e1636ad76aac",
-  "sha256": "d9dfc590a10b215d34d1d5887e0e1f8bc6ae3040974b60b79b87453767708873"
+  "revision": "e0b543880df0854d093a0544f03f8374690e0168",
+  "sha256": "2ef1ee44f267c2d0f9f41182d952bf5a9f84fcbc8cc907ca4d7215484505852c"
 }

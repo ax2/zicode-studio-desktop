@@ -52,7 +52,9 @@ bun run apps:verify
 
 ## 发布时
 
-本轮 Windows x64 集成记录见 [v0.8.27 发布单](https://github.com/ax2/zicode-studio-desktop/issues/1786) 及[版本说明](releases/v0.8.27.md)。使用 [GitHub Latest](https://github.com/ax2/zicode-studio-desktop/releases/latest) 确认已公开的安装包和对应源码。上表保留 12 月 27 日首次交接的版本。SDK 的当前版本以 `studio-sdk.lock.json` 为准。
+本轮 Windows x64 集成记录见 [v0.8.28 发布单](https://github.com/ax2/zicode-studio-desktop/issues/1794) 和[版本说明](releases/v0.8.28.md)。请在 [GitHub Latest](https://github.com/ax2/zicode-studio-desktop/releases/latest) 确认已公开的安装包。上一轮记录见 [v0.8.27 发布单](https://github.com/ax2/zicode-studio-desktop/issues/1786)。上表保留 12 月 27 日首次交接的版本。
+
+v0.8.28 锁定博客 0.1.8、浏览器 0.1.6、邮箱 0.1.7、备忘 0.1.9、视觉中心 0.1.7、工具中心 0.2.1 和 Studio SDK 1.1.1。可在「设置 → 软件更新」展开版本清单，与当前标签的七个 `studio-*.lock.json` 逐一核对。备忘的同步面板和样式由备忘仓维护。复核 [#1752](https://github.com/ax2/zicode-studio-desktop/issues/1752) 时，从备忘的「数据管理」和旧链接 `#/settings/notes-sync` 进入，检查未保存内容、隔离资料的只读提示和跨应用返回。
 
 后续开发版使用包含 #1778 和 #1780 的已审核桌面基线。由 [#1760](https://github.com/ax2/zicode-studio-desktop/issues/1760) 追踪卸载器占用与重试，由 [#1761](https://github.com/ax2/zicode-studio-desktop/issues/1761) 追踪共用资料的五阶段实包验收。两项均需新的开发版安装记录。PDF 正文接收外部拖放的真实窗口检查仍见 [#1684](https://github.com/ax2/zicode-studio-desktop/issues/1684)。
 
