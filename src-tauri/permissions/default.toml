@@ -45,6 +45,16 @@ description = "Allow verified workspace and clipboard popup windows to configure
 commands.allow = ["clipboard_translation"]
 
 [[permission]]
+identifier = "allow-desktop-model-config"
+description = "Allow a local workspace to use the profile and scene model service."
+commands.allow = ["desktop_model_config"]
+
+[[permission]]
+identifier = "allow-publish-studio-settings"
+description = "Publish public desktop preferences for independent local apps."
+commands.allow = ["publish_studio_settings"]
+
+[[permission]]
 identifier = "allow-desktop-model-proxy-get"
 description = "Allow trusted local Settings to read and save the profile model proxy."
 commands.allow = ["desktop_model_proxy_get"]
@@ -461,6 +471,8 @@ permissions = [
   "allow-mail-gmail",
   "allow-clipboard-translation",
   "allow-desktop-model-proxy-get",
+    "allow-desktop-model-config",
+    "allow-publish-studio-settings",
   "allow-desktop-model-proxy-set",
   "allow-get-project-resource-entry",
   "allow-get-project-resource-entries",

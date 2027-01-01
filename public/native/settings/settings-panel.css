@@ -1,4 +1,6 @@
 @import url("./notes-sync-conflicts.css");
+@import url("./update-location.css");
+@import url("./bundled-versions.css");
 /* ═══════════════════════════════════════════════════════
    Settings overlay shell — nav, tabs, theme grid, generic
    toggle/label/static-value widgets (public/native/settings-panel.js)
@@ -436,9 +438,19 @@
   min-width: 0;
 }
 
-.settings-update-directory {
+#studio-release-channel .settings-static-value {
+  flex-shrink: 0;
+}
+
+#setting-updater-section .settings-row:has(> .ui-select) {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+#setting-updater-section .ui-select {
+  width: auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 
 .settings-update-row {

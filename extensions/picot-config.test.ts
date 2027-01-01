@@ -120,10 +120,52 @@ describe("standard model channel presets", () => {
     const config = JSON.parse(readFileSync(join(root, "scene-agent", "models.json"), "utf8"));
     expect(config.providers["openai-studio"]).toMatchObject({
       displayName: "My OpenAI", api: "openai-completions", apiKey: "$OPENAI_STUDIO_API_KEY",
+      imageModels: ["gpt-image-1"],
       models: [{ id: "gpt-5.2", contextWindow: 200000 }, { id: "gpt-5.3" }],
     });
     expect(config.providers.separate.models).toEqual([{ id: "other" }]);
     expect(readFileSync(settings, "utf8")).toBe(serialized);
+  });
+
+  it("discovers only image outputs and checks separate consent, selection and channel state", async () => {
+    const { root, handlePicotConfig: handle } = await loadConfigWithIsolatedAgentRoot();
+    const dir = join(root, "scene-agent");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "models.json");
+    const provider = "openai-studio";
+    const channel = { api: "openai-responses", baseUrl: "https://api.openai.com/v1", models: [{ id: "gpt-5.4-mini" }] };
+    writeFileSync(file, JSON.stringify({ providers: { [provider]: channel } }));
+    const modelId = "gpt-image-2.5-flare";
+    const key = async () => "only-a-fixture";
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: [{ id: modelId }, { id: "gpt-5.4-mini" }] }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await handle("discover_provider_models", { provider, imagesOnly: true }, {
+      modelRegistry: { getApiKeyForProvider: key },
+    })).toMatchObject({ ok: true, data: { count: 1 } });
+    const { imageOperation, imageRoute } = await import("./studio-images");
+    const route = imageRoute(dir, "blog");
+    expect(route.models.map(m => m.modelId)).toEqual([modelId]);
+    expect(route.effective).toBeNull();
+    expect((await imageOperation(dir, "blog", "save_studio_model", {
+      expectedRevision: route.revision, selection: { provider, modelId },
+    }, key)).ok).toBe(true);
+    expect(existsSync(join(dir, "module-models-blog.json"))).toBe(false);
+    const selected = imageRoute(dir, "blog");
+    const params = { prompt: "test", expectedRevision: selected.revision, expectedModelFingerprint: selected.effective!.fingerprint };
+    const send = (extra: object) => imageOperation(dir, "blog", "studio_model_request", { ...params, ...extra }, key);
+    expect(await send({})).toMatchObject({ error: "module_model_confirmation_required" });
+    expect(await send({ confirmed: true, expectedRevision: route.revision })).toMatchObject({ error: "module_model_config_changed" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSQ0AAAAASUVORK5CYII=";
+    fetch.mockResolvedValueOnce(Response.json({ data: [{ b64_json: png }] }));
+    expect(await send({ confirmed: true })).toMatchObject({ ok: true, data: { text: "data:image/png;base64," + png } });
+    expect(fetch.mock.calls[1][0]).toBe("https://api.openai.com/v1/images/generations");
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({ model: modelId, prompt: "test", n: 1 });
+    fetch.mockResolvedValueOnce(Response.json({ data: [{ url: "https://invalid.local/" }] }));
+    expect(await send({ confirmed: true })).toMatchObject({ error: "module_model_response_invalid" });
+    writeFileSync(file, JSON.stringify({ providers: { [provider]: { ...channel, enabled: false } } }));
+    expect(await send({ confirmed: true })).toMatchObject({ error: "module_model_config_changed" });
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it.each([

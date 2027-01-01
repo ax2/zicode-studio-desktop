@@ -95,7 +95,7 @@ jobs:
 
       - name: Preserve fixed matrix tool
         shell: bash
-        run: cp scripts/release-build-matrix.mjs scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs scripts/release-issue-policy.mjs "$RUNNER_TEMP/"
+        run: cp scripts/release-build-matrix.mjs scripts/check-release-notes-inputs.mjs scripts/render-release-issues.mjs scripts/release-issue-policy.mjs scripts/studio-release-sources.mjs "$RUNNER_TEMP/"
 
       - name: Preserve pinned Windows release observer
         if: ${{ (inputs.platform || 'windows') != 'macos-intel' }}
@@ -132,6 +132,12 @@ jobs:
           RELEASE_PLATFORM: ${{ inputs.platform || 'windows' }}
           PUBLISHING: ${{ github.event_name == 'push' || inputs.publish == true }}
         run: node "$RUNNER_TEMP/check-release-notes-inputs.mjs" "$RELEASE_TAG" "$RELEASE_PLATFORM" "$PUBLISHING"
+
+      - name: Verify stable Studio releases in the selected source
+        if: github.event_name == 'push' || inputs.publish == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/studio-release-sources.mjs" check "$RELEASE_TAG"
 
       - name: Validate Notes replay scope
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.notes_replay && inputs.platform != 'windows' }}
@@ -433,6 +439,10 @@ jobs:
 
       - name: Build bundled extensions
         run: bun run build:extensions
+
+      - name: Verify shared models and live Chat with the bundled runtimes
+        if: runner.os == 'Windows'
+        run: node scripts/verify-studio-models.mjs
 
       - name: Verify bundled bridge registration with embedded Pi
         run: bun scripts/smoke-finance-extension.js
@@ -895,5 +905,16 @@ jobs:
           if [[ "$RELEASE_CREATE_CANDIDATE_TAG" == true && -f "$review" ]]; then
             review_args=(--review "$review" "$RELEASE_SHA")
           fi
+          # Recheck the exact frozen locks. Never silently swap tested packages.
+          node scripts/studio-release-sources.mjs notes "$RELEASE_TAG" "$RELEASE_SHA" >> "$RUNNER_TEMP/base-notes.md"
           node scripts/render-release-issues.mjs "$RELEASE_TAG" "$RUNNER_TEMP/base-notes.md" "$RUNNER_TEMP/release-notes.md" --publish "${review_args[@]}"
           node scripts/publish-verified-release.mjs "$RUNNER_TEMP/publish" "$RUNNER_TEMP/verified-inventory.json" "$RUNNER_TEMP/release-notes.md" "$RUNNER_TEMP/verified-candidate/verified-candidate-reuse.json"
+
+  winget:
+    needs: [prepare-release, publish-release]
+    uses: ./.github/workflows/winget.yml
+    with:
+      tag: v${{ needs.prepare-release.outputs.app_version }}
+      submit: true
+    secrets:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}

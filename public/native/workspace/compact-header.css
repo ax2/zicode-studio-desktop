@@ -50,7 +50,7 @@
   .session-header.header { min-height: var(--control-height-md); padding: var(--space-1) var(--space-2); background: var(--header-bg); }
   .session-header .header-left > .sidebar-toggle { width: var(--control-height-sm); height: var(--control-height-sm); padding: var(--space-1); }
   #page-header-actions .notes-editor-tabs .notes-btn-label { display: none; }
-  #page-header-actions .notes-editor-toolbar { min-height: 0; }
+  #page-header-actions .notes-editor-toolbar { min-height: 0; scrollbar-width: none; }
   #page-header-actions .notes-editor-tabs .ui-button, #page-header-actions .notes-editor-actions .ui-button { width: var(--control-height-sm); min-width: var(--control-height-sm); height: var(--control-height-sm); min-height: var(--control-height-sm); }
 }
 

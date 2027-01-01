@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import semver from "semver";
+import { downloadPinnedSource } from "./studio-pinned-source.mjs";
 
 const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
 function read(path) {
@@ -81,7 +82,8 @@ export function sourceApp(name) {
         "Unexpected browser path: " + path);
       return ui + "/" + path.slice(4);
     }
-    assert(/^src\/[a-zA-Z][\w-]*(?:\.test)?\.tsx?$/.test(path), "Unexpected " + name + " path: " + path);
+    const notesFixture = name === "notes" && /^src\/notes-sync-[a-z-]+\.fixture\.ts$/.test(path);
+    assert(notesFixture || /^src\/[a-zA-Z][\w-]*(?:\.test)?\.tsx?$/.test(path), "Unexpected " + name + " path: " + path);
     return ui + "/" + path.slice(4);
   }
   function checkVersion(version) {
@@ -160,11 +162,7 @@ export function sourceApp(name) {
     const { sha256, version } = pin;
     const path = blob(sha256);
     const cached = existsSync(path);
-    const bytes = cached ? readFileSync(path) : execFileSync(process.platform === "win32" ? "curl.exe" : "curl", [
-      "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
-      "--max-time", "90", "--retry", "2", "--max-filesize", "8388608",
-      "https://github.com/" + repo + "/releases/download/v" + version + "/studio-" + name + ".json",
-    ], { maxBuffer: 8 * 1024 * 1024 });
+    const bytes = cached ? readFileSync(path) : downloadPinnedSource(name, pin);
     const app = decode(bytes, sha256);
     assert(app.version === version && app.revision === pin.revision, "Lock does not match release: " + name);
     if (!cached) {
@@ -232,7 +230,7 @@ export function sourceApp(name) {
       catch (error) { writeFileSync(resolve(root, lock), previous); throw error; }
     }
   }
-  return { main, verify, decode, latest, repo, lock, pins, downloadPinned, destination, ui, fixed };
+  return { main, verify, decode, latest, repo, lock, pins, downloadPinned, destination, ui, fixed, entry };
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, target, ...args] = process.argv.slice(2);

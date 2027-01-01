@@ -76,6 +76,7 @@
 @import url("components/chat-settings-panel.css");
 @import url("native/settings/settings-panel.css");
 @import url("native/settings/settings-config.css");
+@import url("native/settings/model-aliases.css");
 @import url("native/settings/remote-access-settings.css");
 @import url("native/mobile.css");
 @import url("native/features/studio-simple.css");

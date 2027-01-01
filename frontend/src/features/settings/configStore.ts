@@ -8,6 +8,9 @@ import { manualModelSuggestions, matchesModelChannelPreset, modelChannelPresets,
 function localizeError(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
   if (!message) return fallback;
+  if (message === "Model catalog request failed (401).") return t("Model catalog authentication failed (401). Check the API key and project access settings.");
+  if (message === "Model catalog request failed (403).") return t("Model catalog access denied (403). Check the key's model permissions.");
+  if (message === "Model catalog request timed out.") return t("The model catalog request timed out. Check the network and Studio model proxy, then retry.");
   return localizeHostError(new Error(message)).message;
 }
 
@@ -50,7 +53,9 @@ export interface ConfigGatewayResult {
     channels?: ProviderChannel[];
     channel?: ProviderChannel;
     connection?: { status?: string; method?: string; modelCount?: number; latencyMs?: number; error?: string };
-    models?: string[];
+    models?: string[] | ModelRoutes["models"];
+    bindings?: ModelRoutes["bindings"];
+    effective?: ModelChoice | null;
     revision?: string;
     provider?: string;
     credentialPending?: boolean;
@@ -69,13 +74,25 @@ export interface ConfigGatewayResult {
 }
 
 export interface ConfigGatewayLike {
+  readonly standaloneModels?: boolean;
   call(op: string, params?: unknown, options?: { timeoutMs?: number; target?: unknown }): Promise<ConfigGatewayResult>;
 }
+
+export type ModelChoice = { provider: string; modelId: string };
+type Alias = ModelChoice & { kind:string; alias:string; primary:boolean };
+type ModelRoutes = {
+  directory?: { revision:string; entries:Alias[] };
+  blogImage?: { revision: string; selection: ModelChoice | null; models: (ModelChoice & { name: string;kind?:string })[] };
+  revision: string;
+  effective: ModelChoice | null;
+  models: (ModelChoice & { name: string; kind?:string })[];
+  bindings: Record<string, { selection: ModelChoice | null; revision: string }>;
+};
 
 export interface ConfigStoreOptions {
   configGateway: ConfigGatewayLike;
   getTarget?: () => { sceneId?: string } | null;
-  onModelConfigurationChanged?: () => void | Promise<void>;
+  onModelConfigurationChanged?: (model?: ModelChoice) => void | Promise<void>;
   invoke?: (command: string, params?: Record<string, unknown>) => Promise<unknown>;
   confirmImpl?: (message: string) => boolean | Promise<boolean>;
 }
@@ -100,6 +117,7 @@ export interface ChannelEditorForm {
   expectedRevision: string;
   preset?: ModelChannelPresetId;
   catalogFallback?: "available" | "manual";
+  catalogNetworkError?: boolean;
   copySourceProvider?: string;
   copySourceRevision?: string;
 }
@@ -107,6 +125,13 @@ export interface ChannelEditorForm {
 interface ConfigState {
   sceneId: string;
   sceneName: string;
+  routes: ModelRoutes | null;
+  routeError: string | null;
+  routeSaving: boolean;
+  loadRoutes(): Promise<void>;
+  saveAliases(entries:Alias[]):Promise<void>;
+  refreshImageModels(): Promise<void>;
+  selectModel(module: string, selection: ModelChoice | null, purpose?: "image"): Promise<void>;
   providers: ConfigProvider[];
   apiStatus: "idle" | "loading" | "ready" | "error";
   apiError: string | null;
@@ -193,6 +218,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
   const invoke = options.invoke;
   const confirmImpl = options.confirmImpl ?? ((message: string) => globalThis.confirm(message));
   let sceneGeneration = 0;
+  let loadedConfig = "";
   let editorRequest: { discovery: boolean } | undefined;
 
   // A new editor supersedes a read-only discovery, including a pending
@@ -228,6 +254,12 @@ export function createConfigStore(options: ConfigStoreOptions) {
   function activeSceneId(): string {
     const sceneId = options.getTarget?.()?.sceneId;
     return typeof sceneId === "string" && sceneId.trim() ? sceneId.trim() : "programming";
+  }
+
+  // A conversation can disappear while Settings remains open. The local
+  // service is addressed by scene, even on the very first launch.
+  function modelTarget() {
+    return options.getTarget?.() ?? (options.configGateway.standaloneModels ? { sceneId: activeSceneId() } : undefined);
   }
 
   async function storeSystemCredential(sceneId: string, provider: string, secret: string): Promise<void> {
@@ -267,6 +299,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
       get().loadApiKeys({ preserveUi: true }),
       get().loadChannels(),
       get().loadModelsEditor(),
+      get().loadRoutes(),
     ]);
     void options.onModelConfigurationChanged?.();
   }
@@ -274,6 +307,9 @@ export function createConfigStore(options: ConfigStoreOptions) {
   const get = () => store.getState();
   const store = create<ConfigState>()((set, getState) => ({
     sceneId: activeSceneId(),
+    routes: null,
+    routeError: null,
+    routeSaving: false,
     sceneName: sceneNameFor(activeSceneId()),
     providers: [],
     apiStatus: "idle",
@@ -308,10 +344,14 @@ export function createConfigStore(options: ConfigStoreOptions) {
           : "programming";
       if (sceneId === getState().sceneId) return;
       sceneGeneration += 1;
+      loadedConfig = "";
       editorRequest = undefined;
       set({
         sceneId,
         sceneName: sceneNameFor(sceneId),
+        routes: null,
+        routeError: null,
+        routeSaving: false,
         providers: [],
         channels: [],
         apiStatus: "idle",
@@ -344,7 +384,76 @@ export function createConfigStore(options: ConfigStoreOptions) {
         getState().loadChannels(),
         getState().loadConfigEditor(),
         getState().loadModelsEditor(),
+        getState().loadRoutes(),
       ]);
+    },
+
+    async loadRoutes() {
+      if (!options.configGateway.standaloneModels) return;
+      const scene = activeSceneId();
+      const generation = sceneGeneration;
+      const response = await call("list_studio_models", { module: "studio" }, { target: modelTarget() }).catch(() => null);
+      if (!isCurrentScene(scene, generation)) return;
+      const data = response?.data as ModelRoutes | undefined;
+      if (!response?.ok || !Array.isArray(data?.models) || !data.bindings) {
+        set({ routes: null, routeError: t("Could not load shared models. Retry or check the configuration files.") });
+        return;
+      }
+      set({ routes: data, routeError: null });
+    },
+
+    async refreshImageModels() {
+      if (getState().routeSaving) return;
+      const scene = activeSceneId();
+      const generation = sceneGeneration;
+      set({ routeSaving: true });
+      const result = await call("discover_provider_models", { provider: "openai-studio", imagesOnly: true },
+        { target: modelTarget(), timeoutMs: 30000 }).catch(() => null);
+      if (!isCurrentScene(scene, generation)) return;
+      if (result?.ok) await Promise.all([getState().loadRoutes(), getState().loadChannels()]);
+      if (!isCurrentScene(scene, generation)) return;
+      set({ routeSaving: false, ...(!result?.ok && { routeError: t("Could not refresh image models. Check the OpenAI channel and model proxy.") }) });
+    },
+
+    async saveAliases(entries) {
+      const {routes,routeSaving}=getState();
+      if (!routes?.directory || routeSaving) return;
+      const scene=activeSceneId(), generation=sceneGeneration;
+      set({routeSaving:true,routeError:null});
+      const result=await call("save_studio_model",{module:"studio",directory:{revision:routes.directory.revision,entries}},
+        {target:modelTarget()}).catch(()=>null);
+      if(!isCurrentScene(scene,generation))return;
+      await getState().loadRoutes();
+      if(isCurrentScene(scene,generation))set({routeSaving:false,...(!result?.ok && {routeError:t("Model selection was not saved. Review available models and try again.")})});
+    },
+
+    async selectModel(module, selection, purpose) {
+      const { routes, routeSaving } = getState();
+      if (!routes || routeSaving) return;
+      const editor = getState().configEditor;
+      if (module === "studio" && (editor.saving || editor.loading || editor.content !== loadedConfig)) {
+        set({ routeError: t("Save your changes to the advanced settings file before choosing a default model.") });
+        return;
+      }
+      const scene = activeSceneId();
+      const generation = sceneGeneration;
+      const expectedRevision = purpose === "image" ? routes.blogImage?.revision : module === "studio" ? routes.revision : routes.bindings[module]?.revision;
+      if (!expectedRevision) return;
+      set({ routeSaving: true, routeError: null });
+      const result = await call("save_studio_model", { module, selection, expectedRevision, ...(purpose && { purpose }) },
+        { target: modelTarget() }).catch(() => null);
+      if (!isCurrentScene(scene, generation)) return;
+      await getState().loadRoutes();
+      if (!isCurrentScene(scene, generation)) return;
+      set({ routeSaving: false });
+      if (!result?.ok) {
+        set({ routeError: t("Model selection was not saved. Review available models and try again.") });
+        return;
+      }
+      if (module === "studio" && selection) {
+        void options.onModelConfigurationChanged?.(selection);
+        await getState().loadConfigEditor();
+      }
     },
 
     async loadApiKeys({ preserveUi = false } = {}) {
@@ -405,12 +514,12 @@ export function createConfigStore(options: ConfigStoreOptions) {
     async saveApiKey() {
       const sceneId = activeSceneId();
       const generation = sceneGeneration;
-      const target = options.getTarget?.() ?? undefined;
+      const target = modelTarget();
       const provider = getState().editingProvider;
       const key = getState().apiKeyInput.trim();
       if (!provider) return;
       if (options.getTarget && !target) {
-        set({ apiKeyError: t("Open a conversation before changing model settings.") });
+        set({ apiKeyError: t("Model settings are unavailable on this device. Try again in Studio Desktop.") });
         return;
       }
       if (!key) {
@@ -436,16 +545,16 @@ export function createConfigStore(options: ConfigStoreOptions) {
         });
         return;
       }
-      set({ editingProvider: null, apiKeySaving: false });
+      set({ editingProvider: null, apiKeyInput: "", apiKeySaving: false });
       await refreshEverything();
     },
 
     async removeApiKey(provider) {
       const sceneId = activeSceneId();
       const generation = sceneGeneration;
-      const target = options.getTarget?.() ?? undefined;
+      const target = modelTarget();
       if (options.getTarget && !target) {
-        set({ apiError: t("Open a conversation before changing model settings.") });
+        set({ apiError: t("Model settings are unavailable on this device. Try again in Studio Desktop.") });
         return;
       }
       const ok = await confirmImpl(
@@ -534,7 +643,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
         set({ visibilitySaving: false });
         return;
       }
-      await getState().loadApiKeys({ preserveUi: true });
+      await Promise.all([getState().loadApiKeys({ preserveUi: true }), getState().loadRoutes()]);
       if (!isCurrentScene(sceneId, generation)) return;
       set({ visibilitySaving: false });
       void options.onModelConfigurationChanged?.();
@@ -561,7 +670,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
           return;
         }
       }
-      await getState().loadApiKeys({ preserveUi: true });
+      await Promise.all([getState().loadApiKeys({ preserveUi: true }), getState().loadRoutes()]);
       if (!isCurrentScene(sceneId, generation)) return;
       set({ visibilitySaving: false });
       void options.onModelConfigurationChanged?.();
@@ -594,9 +703,9 @@ export function createConfigStore(options: ConfigStoreOptions) {
     async setChannelEnabled(channel, enabled) {
       const sceneId = activeSceneId();
       const generation = sceneGeneration;
-      const target = options.getTarget?.() ?? undefined;
+      const target = modelTarget();
       if (options.getTarget && !target) {
-        set({ channelError: t("Open a conversation before changing model settings.") });
+        set({ channelError: t("Model settings are unavailable on this device. Try again in Studio Desktop.") });
         return;
       }
       const state = getState();
@@ -665,9 +774,9 @@ export function createConfigStore(options: ConfigStoreOptions) {
     async testChannelConnection(channel) {
       const sceneId = activeSceneId();
       const generation = sceneGeneration;
-      const target = options.getTarget?.() ?? undefined;
+      const target = modelTarget();
       if (options.getTarget && !target) {
-        set({ channelError: t("Open a conversation before changing model settings.") });
+        set({ channelError: t("Model settings are unavailable on this device. Try again in Studio Desktop.") });
         return;
       }
       if (!channel.provider || channel.enabled === false || getState().channelStatus !== "ready" || getState().testingChannel || getState().togglingChannel) return;
@@ -710,7 +819,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
         const snapshot = response.data?.channel;
         if (
           !Array.isArray(found) ||
-          !found.every((id) => typeof id === "string") ||
+          !found.every((id): id is string => typeof id === "string") ||
           !revision ||
           !snapshot ||
           snapshot.provider !== channel.provider ||
@@ -845,9 +954,9 @@ export function createConfigStore(options: ConfigStoreOptions) {
       const form = getState().channelEditor;
       if (!form) return;
       const generation = sceneGeneration;
-      const target = options.getTarget?.() ?? undefined;
+      const target = modelTarget();
       if (options.getTarget && !target) {
-        set({ channelEditorError: t("Open a conversation before changing model settings.") });
+        set({ channelEditorError: t("Model settings are unavailable on this device. Try again in Studio Desktop.") });
         return;
       }
       if (form.sceneId !== activeSceneId()) {
@@ -903,7 +1012,12 @@ export function createConfigStore(options: ConfigStoreOptions) {
             ? /^Model catalog request failed \((404|405)\)\.$/.exec(error.message)?.[1] : undefined;
           set({
             channelSaving: false,
-            channelEditor: fallback ? form : { ...form, catalogFallback: status ? "available" : undefined },
+            channelEditor: fallback ? form : {
+              ...form, catalogFallback: status ? "available" : undefined,
+              catalogNetworkError: error instanceof Error && [
+                "Model catalog request failed.", "Model catalog request timed out.", "model_catalog_proxy_unreachable",
+              ].includes(error.message),
+            },
             channelEditorError: status
               ? t("Model catalog unavailable ({status}). Retry or enter a model ID.").replace("{status}", status)
               : localizeError(error, t("Failed to refresh model catalog.")),
@@ -998,9 +1112,9 @@ export function createConfigStore(options: ConfigStoreOptions) {
     async removeChannel(channel) {
       const sceneId = activeSceneId();
       const generation = sceneGeneration;
-      const target = options.getTarget?.() ?? undefined;
+      const target = modelTarget();
       if (options.getTarget && !target) {
-        set({ channelError: t("Open a conversation before changing model settings.") });
+        set({ channelError: t("Model settings are unavailable on this device. Try again in Studio Desktop.") });
         return;
       }
       if (!channel.revision) {
@@ -1046,6 +1160,7 @@ export function createConfigStore(options: ConfigStoreOptions) {
         } catch {
           // Keep raw content when it is not valid JSON.
         }
+        loadedConfig = content;
         set({ configEditor: { content, path: data.data?.path || "", loading: false, message: null, saving: false } });
       } catch (error) {
         if (!isCurrentScene(sceneId, generation)) return;
@@ -1097,6 +1212,8 @@ export function createConfigStore(options: ConfigStoreOptions) {
         const data = await call("write_agent_config", { content });
         if (!isCurrentScene(sceneId, generation)) return;
         if (!data?.ok) throw new Error(data?.error || t("Failed to save config"));
+        loadedConfig = content;
+        void getState().loadRoutes();
         set({
           configEditor: {
             ...getState().configEditor,

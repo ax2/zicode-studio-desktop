@@ -135,8 +135,14 @@ fn wait_for_process(handle: HANDLE, deadline: Instant) -> Result<(), &'static st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
     use std::process::{Child, Stdio};
+    use std::sync::mpsc;
     use std::time::Duration;
+    use windows_sys::Win32::System::Threading::GetProcessId;
+
+    const MEMBER: &str = "ZICODE_TERMINAL_JOB_TEST_MEMBER";
+    const TEST: &str = "project_terminal::process_members::tests::retains_exit_witnesses_and_rejects_an_unobserved_member";
 
     struct FixtureChild(Child);
     impl Drop for FixtureChild {
@@ -146,36 +152,59 @@ mod tests {
         }
     }
 
+    // Assign only after startup. A console host created after assignment can join
+    // the job, and a shell waiting for input can exit before we take its snapshot.
+    fn launch(job: HANDLE) -> FixtureChild {
+        let mut child = FixtureChild(
+            crate::process_command::new_command(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--nocapture"])
+                .env(MEMBER, "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut pipe = child.0.stderr.take().unwrap();
+        let (send, receive) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut message = [0; 5];
+            let _ = send.send(pipe.read_exact(&mut message).is_ok() && &message == b"ready");
+        });
+        assert_eq!(receive.recv_timeout(Duration::from_secs(3)), Ok(true));
+        reader.join().unwrap();
+        assert_ne!(
+            unsafe { AssignProcessToJobObject(job, child.0.as_raw_handle()) },
+            0
+        );
+        child
+    }
+
     #[test]
     fn retains_exit_witnesses_and_rejects_an_unobserved_member() {
+        if std::env::var(MEMBER).as_deref() == Ok("1") {
+            std::io::stderr().write_all(b"ready").unwrap();
+            // The parent keeps stdin open until it terminates the entire Job.
+            let _ = std::io::stdin().read_exact(&mut [0]);
+            panic!("Job member lost its parent before termination");
+        }
         let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         assert!(!raw.is_null());
         let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-        let launch = || {
-            let shell = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
-                .join("System32/cmd.exe");
-            let child = FixtureChild(
-                crate::process_command::new_command(shell)
-                    .args(["/d", "/q", "/c", "set /p fixture="])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .unwrap(),
-            );
-            assert_ne!(
-                unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.0.as_raw_handle()) },
-                0
-            );
-            child
-        };
-        let first = launch();
+        let first = launch(job.as_raw_handle());
         let partial = Members::capture(raw).unwrap();
+        assert_eq!(partial.active_processes(raw), Ok(1));
         assert_eq!(partial.wait(Instant::now()), Err(TIMEOUT));
-        let second = launch();
+        let second = launch(job.as_raw_handle());
         assert!(partial.active_processes(raw).is_err());
         let both = Members::capture(raw).unwrap();
         assert_eq!(both.handles.len(), 2);
+        assert_eq!(both.active_processes(raw), Ok(2));
+        for child in [&first, &second] {
+            assert!(both.handles.iter().any(|handle| {
+                (unsafe { GetProcessId(handle.as_raw_handle()) }) == child.0.id()
+            }));
+        }
         assert_ne!(unsafe { TerminateJobObject(raw, 1) }, 0);
         let deadline = Instant::now() + Duration::from_secs(3);
         both.wait(deadline).unwrap();

@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 it("shows the managed folder and reveals it only after the user clicks", async () => {
   setLocale("en");
   useAppUpdaterStore.getState().configure(true);
-  const path = "C:\\Synthetic Profile\\data\\desktop-updates";
+  const path = `C:\\Synthetic Profile\\${"资料与设置-".repeat(24)}\\desktop-updates`;
   let blocked = false;
   const invoke = vi.fn(async (command: string, request: { reveal: boolean }) => {
     expect(command).toBe("desktop_update_download_directory");
@@ -20,15 +20,23 @@ it("shows the managed folder and reveals it only after the user clicks", async (
   });
   vi.stubGlobal("__TAURI__", { core: { invoke } });
   const view = render(<UpdatesTab store={createSettingsStore()} widgets={createSettingsWidgetsStore()} />);
-  expect(await view.findByText(path)).toBeTruthy();
+  const directory = await view.findByText(path);
   expect(invoke.mock.calls).toEqual([["desktop_update_download_directory", { reveal: false }]]);
   const button = view.getByRole("button", { name: "Open download folder" });
+  expect(directory.id).toBeTruthy();
+  expect(button.getAttribute("aria-describedby")).toBe(directory.id);
   await act(async () => { fireEvent.click(button); });
   expect(invoke.mock.lastCall).toEqual(["desktop_update_download_directory", { reveal: true }]);
   blocked = true;
   await act(async () => { fireEvent.click(button); });
-  expect(view.getByText("Could not open the download folder.")).toBeTruthy();
-  expect(view.getByText(path)).toBeTruthy();
+  const error = "Could not open the download folder.";
+  expect(view.getByText(error).getAttribute("role")).toBe("status");
+  expect(view.getByText(path)).toBe(directory);
+  blocked = false;
+  await act(async () => { fireEvent.click(button); });
+  expect(view.queryByText(error)).toBeNull();
+  expect(view.getByText(path)).toBe(directory);
+  expect(button.getAttribute("aria-describedby")).toBe(directory.id);
 });
 
 it("renders release Markdown formatting and only web links without embedded content", () => {

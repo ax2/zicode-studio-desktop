@@ -19,9 +19,17 @@ test("rejects corrupted, mismatched and incomplete publications", () => {
     assert.throws(() => check({ ...app, ...override }));
   }
 });
+test("allows flat notes sync test fixtures without accepting arbitrary dotted paths", () => {
+  for (const name of ["task","conflicts"]) {
+    const path = "src/notes-sync-" + name + ".fixture.ts";
+    const files = { ...app.files, [path]: "export {};" };
+    const sorted = Object.fromEntries(Object.keys(files).sort().map(key => [key,files[key]]));
+    assert.equal(check({ ...app, files:sorted }).files[path],"export {};");
+  }
+});
 test("never maps incoming source to arbitrary Host files or case aliases", () => {
   for (const key of ["../package.json", "src/../main.ts", "src/INDEX.ts",
-    "src/config.js", "native/src/main.rs", "native/src/site.rs", "blog.css", "src/test.ts:other"]) {
+    "src/notes-sync-task.fixture.js", "src/notes-sync-../main.fixture.ts", "src/config.js", "native/src/main.rs", "native/src/site.rs", "blog.css", "src/test.ts:other"]) {
     assert.throws(() => check({ ...app, files: { ...app.files, [key]: "invalid" } }),
       /Unexpected notes path|Duplicate path/);
   }

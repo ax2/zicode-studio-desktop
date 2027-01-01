@@ -1,6 +1,6 @@
 # 固定数据目录与版本升级
 
-数据目录不属于安装目录、Cargo target 或版本编号。测试构建和正式构建使用同一套路径规则。
+数据目录独立于安装目录、Cargo target 和版本编号。正式版和[开发版](windows-development.md)共用资料选择、配置和凭据权限。切换通道前请备份重要资料。
 
 默认规则保持 `%LOCALAPPDATA%\zicode`（运行资料）与 `%USERPROFILE%\.zicode`（系统资料）。本机若已有需要长期沿用的独立配置，可以在 `%LOCALAPPDATA%\zicode\desktop-profile.json` 保存：
 
@@ -16,7 +16,13 @@
 
 启动清理只删除完全空的实例目录树。有任意文件或链接的实例一律保留，不能用“没有聊天 session”推断“没有用户数据”。正常构建、安装和更换 EXE 不删除上述数据。用户主动删除和回收站清理仍遵循各功能的确认规则。
 
-本机固定位置：
+## 共用资料的 Windows 验收
+
+在仓库根目录运行 `pwsh -NoProfile -File scripts/test-development-profile.ps1`。它在项目临时目录中创建合成资料，验证选择文件已存在时拒绝覆盖、文件内容变化可检测、隔离资料不能混入合成模型、锁被占用和释放能够区分。该命令不启动日常程序。
+
+开发版安装验收只在干净的托管 Windows 环境中执行。测试在显式隔离启动、正常启动、原位更新、更新后启动和卸载后核对选择文件、资料标记、模型配置、凭据权限和软件更新偏好的 SHA-256。应用就绪时必须持有排他锁，退出后应可重新取得锁。测试关闭系统凭据访问，不使用真实账号。只有完整安装包的验收结果能说明对应构建是否通过。
+
+## 本机固定位置
 
 - 当前配置：`D:\work\local-state\zicode-studio-desktop`
 - 当前默认工作区笔记：`D:\work\local-state\zicode-studio-desktop\system\.zicode\notes`

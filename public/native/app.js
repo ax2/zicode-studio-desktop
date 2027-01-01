@@ -43,6 +43,9 @@ import { buildCommandCatalog, resolveComposerInput } from "./composer/slash-comm
 import { composerSessionKey, createComposerSubmitFeedback, dispatchComposerRequest } from "./composer/submit-feedback.js";
 import { ExtensionUiHost } from "./extensions/extension-ui-host.js";
 import { createChatDraftHandoff } from "./features/chat-draft-handoff.js";
+import { createChatSessionGate, isToolSession, runtimeTarget } from "./transport/chat-session.js";
+import { shareStandaloneSettings } from "./transport/standalone-settings.js";
+import { createAppModels, createBrowserModelAdapter } from "./transport/app-models.js";
 import { setupDesktopTrayLocale } from "./features/desktop-tray-locale.js";
 import { setupMobileDraftRecovery } from "./features/mobile-draft-recovery.js";
 import { consumeMobileShareTarget } from "./features/mobile-share-target.js";
@@ -112,7 +115,7 @@ import {
 import { setupSceneIndicator } from "./react/scene-indicator.js";
 import { setupSessionSearchDialog } from "./react/session-search-dialog.js";
 import { SessionSidebar } from "./react/session-sidebar.js";
-import { getSelectedSceneId, setupAppUpdater, setupSettingsPanel } from "./react/settings.js";
+import { getSelectedSceneId, setupAppUpdater, setupSettingsPanel, openModelPreferences } from "./react/settings.js";
 import {
   createRuntimeConnectionFeedback,
   isRuntimeProcessClosedError,
@@ -272,6 +275,7 @@ const todoMirrorPanel = new RpivTodoMirrorPanel({
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"];
 let currentThinkingLevel = "off";
 let currentModelId = null;
+let currentModelProvider = null;
 let currentModelContextWindow = 0;
 let availableModels = [];
 let modelsLoading = false;
@@ -288,6 +292,8 @@ const WORK_MODE_PROMPTS = {
 };
 let modelLoadError = "";
 let modelLoadPromise = null;
+let modelLoadRevision = 0;
+let modelRefresh = null;
 const modelDropdownFeed = createModelDropdownFeed(
   /** @type {HTMLElement} */ (modelDropdownMenu),
   () => ({
@@ -323,7 +329,7 @@ const modelDropdownFeed = createModelDropdownFeed(
     },
   },
 );
-let target = provisionalTargetFromRoute(route);
+let target = runtimeTarget(provisionalTargetFromRoute(route));
 let currentProjectInfo = null;
 let configGatewayTargetReady = false;
 let store = createSessionStore(target);
@@ -468,7 +474,14 @@ const runtime = new RuntimeGateway(adapter);
 const data = new HostDataGateway(adapter, { fetchImpl: hostFetch });
 const control = new HostControlGateway(adapter);
 const remoteAccessGateway = new RemoteAccessGateway(adapter);
-const config = new ConfigGateway({ runtime, getTarget: () => target });
+const refreshStandaloneSettings = shareStandaloneSettings({
+  invoke: remoteAuth.clientType === "desktop" ? globalThis.__TAURI__?.core?.invoke : undefined,
+  getScene: () => target.sceneId, getLocale,
+});
+const config = new ConfigGateway({
+  runtime, getTarget: () => target,
+  invoke: remoteAuth.clientType === "desktop" ? globalThis.__TAURI__?.core?.invoke : undefined,
+});
 window.__picotConfigCall = (op, params, options) => config.call(op, params, options);
 
 let memoryCache = { enabled: true, entries: [] };
@@ -863,7 +876,7 @@ const settingsPanel = setupSettingsPanel({
   remoteAccessGateway,
   getWorkspaceId: () => target.workspaceId,
   configGateway: config,
-  onModelConfigurationChanged: () => loadAvailableModels(),
+  onModelConfigurationChanged: refreshChatModels,
   onThinkingChanged: renderComposerThinking,
   runtime,
   getTarget: () => target,
@@ -879,6 +892,25 @@ const sceneIndicator = setupSceneIndicator({
   openSettings: showSceneSettings,
   onWelcomeScene: (profile) => messageRenderer.setWelcomeScene(profile),
 });
+function openAppModels(module) {
+  const owner = target;
+  const scene = owner.sceneId || "programming";
+  async function send(change) {
+    if ((target.sceneId || "programming") !== scene || (change && change.scene !== scene)) throw Error("module_model_config_changed");
+    const result = await config.call(change ? "save_studio_model" : "list_studio_models",
+      { module, preferences: change || true }, { target:owner });
+    if (!result?.ok || (target.sceneId || "programming") !== scene) throw Error("module_model_unavailable");
+    return result.data;
+  }
+  openModelPreferences({ load:()=>send(), save:send });
+}
+const openModelSettings = () => openAppModels("browser");
+function modelsFor(module) {
+  return createAppModels(module, {
+    gateway: config, getTarget: () => target, openSettings: () => openAppModels(module),
+    isActive: () => pluginShell?.getActivePluginId() === (module === "tools" ? "core.tools" : `com.zicode.${module}`),
+  });
+}
 const artifactGateway = new ArtifactGateway({
   fetchImpl: hostFetch,
   location: window.location,
@@ -964,6 +996,7 @@ const openBrowserSource = remoteAuth.clientType === "desktop" && globalThis.__TA
   : undefined;
 let pinnedNotesTrayReady = false;
 const notesApp = setupNotesApp({
+  models: modelsFor("notes"),
   gateway: notesGateway,
   getTarget: () => target,
   getProject: () => currentProjectInfo,
@@ -1254,23 +1287,44 @@ async function canOpenBrowserDraftConversation() {
     (await invoke("desktop_entry_mode").catch(() => null)) === "regular";
 }
 
+let finishInitialTarget;
+const initialTargetReady = new Promise(resolve => { finishInitialTarget = resolve; });
+const activateChatSession = createChatSessionGate({
+  getTarget: () => target,
+  getNavigation: () => navigationGeneration,
+  permitted: canOpenBrowserDraftConversation,
+  spawn: (workspaceId, sceneId) => spawnSessionViaHost(workspaceId, sceneId, hostFetch),
+  switchTo: session => switchSession(session.sessionId, { waitForDraft: true, spawned: session }),
+});
+
+async function ensureChatSession(isCurrent) {
+  if (target.instanceId === "pending-bootstrap" && !await initialTargetReady) return false;
+  return activateChatSession(isCurrent);
+}
+
 async function openBrowserDraftConversation({ target: source, isCurrent }) {
-  const changed = () => new Error(t("Page or conversation changed. Read the page again."));
-  if (!await canOpenBrowserDraftConversation() || !isCurrent()) throw changed();
-  const sceneId = source.sceneId || "programming";
-  const session = await spawnSessionViaHost(source.workspaceId, sceneId, hostFetch);
-  if (!isCurrent() || session.workspaceId !== source.workspaceId) throw changed();
-  await switchSession(session.sessionId, { waitForDraft: true });
-  // Pi can bind the temporary route to its durable session ID while booting.
-  if (target.instanceId !== session.instanceId || target.workspaceId !== source.workspaceId) throw changed();
-  configGatewayTargetReady = true;
-  signalConfigGatewayReady();
-  void loadCommands().then(() => slashMenu.update()).catch(showError);
-  void loadAvailableModels().catch(showError);
+  if (source.workspaceId !== target.workspaceId || !await ensureChatSession(isCurrent)) {
+    throw new Error(t("Page or conversation changed. Read the page again."));
+  }
+}
+
+async function prepareChat() {
+  try {
+    if (await ensureChatSession()) return true;
+  } catch {
+    // Keep the previous app and any draft available on startup failure.
+  }
+  notifications.notify({
+    type: "warning",
+    message: t("Chat could not start here. Open a new conversation in the main window or retry."),
+    action: { label: t("Open model settings"), run: () => settingsPanel?.openSettings("configuration") },
+  });
+  return false;
 }
 
 const browserApp = setupBrowserApp({
-  modelGateway: config,
+  models: modelsFor("browser"),
+  modelGateway: createBrowserModelAdapter(config, openModelSettings),
   onOpenCommandPalette: options => commandPaletteHandle.open(options),
   notify: notifications.notify, getTarget: () => target, onPrepareDraft: projectChatDraftHandoff,
   canOpenDraftConversation: canOpenBrowserDraftConversation, openDraftConversation: openBrowserDraftConversation,
@@ -1278,6 +1332,8 @@ const browserApp = setupBrowserApp({
 });
 pluginShell = setupPluginShell({
   registry: pluginRegistry,
+  prepareChat,
+  toolModels: modelsFor("tools"),
   toolAccessStore,
   canManagePlugins: remoteAuth.clientType === "desktop",
   capabilityGateway: pluginCapabilityGateway,
@@ -1293,7 +1349,7 @@ pluginShell = setupPluginShell({
   artifactApp,
   builtinApps: {
     "com.zicode.browser": browserApp,
-    "com.zicode.visual-assets": setupVisualAssetsApp({ invoke: globalThis.__TAURI__?.core?.invoke, getTarget: () => target }),
+    "com.zicode.visual-assets": setupVisualAssetsApp({ invoke: globalThis.__TAURI__?.core?.invoke, getTarget: () => target, models: modelsFor("visual-assets") }),
     "com.zicode.projects": projectWorkspaceApp,
     "com.zicode.tasks": taskCenterApp,
     "com.zicode.automation": automationApp,
@@ -1306,7 +1362,7 @@ pluginShell = setupPluginShell({
       commandId: "blog.open",
       load: () => import("./react/blog.js"),
       setup: ({ setupBlogApp }) =>
-        setupBlogApp(request => globalThis.__TAURI__.core.invoke("blog_workspace", request), () => target.sceneId),
+        setupBlogApp(request => globalThis.__TAURI__.core.invoke("blog_workspace", request), () => target.sceneId, { models: modelsFor("blog") }),
     }),
     "com.zicode.mail": setupLazyBuiltinContent({
       commandId: "mail.open",
@@ -1326,6 +1382,7 @@ pluginShell = setupPluginShell({
           const workspaceId = target?.workspaceId;
           await openBrowserSource(url, { workspaceId, isCurrent: () => target?.workspaceId === workspaceId });
         }),
+        { models: modelsFor("mail") },
       ),
     }),
     "com.zicode.habits": habitsApp,
@@ -1576,11 +1633,17 @@ window.addEventListener("zicode:extract-memory", () => {
 window.addEventListener("zicode:open-session", (event) => {
   const { sessionId, workspaceId, projectPath } = event.detail ?? {};
   if (!sessionId) return;
-  pluginShell?.activate("core.chat");
   if (workspaceId && workspaceId !== target.workspaceId) {
     openSessionInProject({ id: sessionId, workspaceId, projectPath }).catch(showError);
   } else {
-    switchSession(sessionId).catch(showError);
+    // A history entry already names its own session. Activate only after
+    // adopting it, so the Chat gate never spawns a competing empty one.
+    const owner = target.workspaceId;
+    switchSession(sessionId).then(() => {
+      if (target.workspaceId === owner && target.sessionId === sessionId && !isToolSession(target)) {
+        return pluginShell?.activate("core.chat");
+      }
+    }).catch(showError);
   }
 });
 window.addEventListener("zicode:open-files", (event) => {
@@ -1646,6 +1709,8 @@ try {
   }
 
   await hydrateSnapshot();
+  finishInitialTarget(true);
+  refreshStandaloneSettings();
   if (target.runtimeMode === "tools" && globalThis.__TAURI__?.core?.invoke) {
     const openWidgetNote = async () => {
       const action = await globalThis.__TAURI__.core.invoke("take_notes_widget_action");
@@ -1695,6 +1760,7 @@ try {
   ]);
   markStartupPhase("follow-up-tasks-settled");
 } catch (error) {
+  finishInitialTarget(false);
   markStartupPhase("bootstrap-failed");
   showError(error);
   reportStartupPresentation();
@@ -1827,7 +1893,7 @@ function setupSessionSidebar() {
   });
 }
 
-async function switchSession(sessionId, { updateHistory = true, waitForDraft = false } = {}) {
+async function switchSession(sessionId, { updateHistory = true, waitForDraft = false, spawned = null } = {}) {
   if (!sessionId || sessionId === target.sessionId) return;
   const generation = ++navigationGeneration;
 
@@ -1838,7 +1904,7 @@ async function switchSession(sessionId, { updateHistory = true, waitForDraft = f
   // Phase 1: fire bootstrap (spawns Pi if needed) and fast disk message read
   // in parallel. The disk read returns messages without waiting for Pi to start.
   const workspaceId = target.workspaceId;
-  const [nextTarget, diskResult] = await Promise.all([
+  const [nextTarget, diskResult] = spawned ? [spawned, null] : await Promise.all([
     loadBootstrapTarget({ name: "session", workspaceId, sessionId }),
     data.readSessionMessages(workspaceId, sessionId).catch(() => null),
   ]);
@@ -1888,6 +1954,12 @@ async function switchSession(sessionId, { updateHistory = true, waitForDraft = f
     const snapshot = await runtime.snapshot(target.sessionId);
     if (generation !== navigationGeneration) return;
     await hydrateFromSnapshot(snapshot);
+    if (generation !== navigationGeneration || isToolSession(target)) return;
+    configGatewayTargetReady = true;
+    signalConfigGatewayReady();
+    void loadCommands().then(() => slashMenu.update()).catch(showError);
+    void loadAvailableModels().catch(showError);
+    void refreshMemoryCache();
   } catch (error) {
     if (generation !== navigationGeneration) return;
     // Pi snapshot failed but disk messages are already showing — degrade
@@ -2486,6 +2558,12 @@ async function sendComposerInput({ altKey }, isCurrent) {
   if (!isCurrent()) return;
   const images = imageAttachments.getImages();
   if (!value.trim() && images.length === 0) return;
+  // A history navigation can restore a tool route under the Chat view. Do not
+  // send or replay its draft across a runtime transition.
+  if (isToolSession(target)) {
+    if (await prepareChat()) input.focus();
+    return;
+  }
   if (remoteAuth.clientType === "remote" && !mobileSendLater?.isConnected()) {
     const queued = await mobileSendLater?.queueCurrent();
     if (!isCurrent()) return;
@@ -2506,6 +2584,23 @@ async function sendComposerInput({ altKey }, isCurrent) {
   if (intent.kind === "builtin") {
     runBuiltin(intent.action);
     return;
+  }
+  if (intent.command.type === "prompt" && !intent.command.message?.startsWith("/") && config.standaloneModels) {
+    // A save can be in flight while the user comes back from model settings.
+    // Do not clear the draft or guess a new provider if none is usable.
+    await modelRefresh;
+    await modelLoadPromise;
+    if (!isCurrent() || value !== input.value) return;
+    if (!modelLoadError && !availableModels.some(model => model.id === currentModelId &&
+      (!currentModelProvider || model.provider === currentModelProvider))) {
+      if (availableModels.length) openModelDropdown();
+      notifications.notify({
+        type: "warning",
+        message: t("Choose a model before sending. Your draft is saved here."),
+        action: { label: t("Open model settings"), run: () => settingsPanel?.openSettings("configuration") },
+      });
+      return;
+    }
   }
   const mode = document.getElementById("composer-mode")?.value;
   const modePrompt = WORK_MODE_PROMPTS[mode];
@@ -2799,15 +2894,24 @@ function upsertActiveSessionFromUserMessage(message = null) {
 }
 
 async function adoptTarget(nextTarget, { updateRoute = true, waitForDraft = false } = {}) {
+  nextTarget = runtimeTarget(nextTarget);
   const previousTarget = target;
   const sessionChanged = nextTarget.sessionId !== previousTarget.sessionId;
-  const targetChanged =
-    sessionChanged ||
+  const runtimeChanged =
     nextTarget.workspaceId !== previousTarget.workspaceId ||
     nextTarget.instanceId !== previousTarget.instanceId ||
-    nextTarget.sceneId !== previousTarget.sceneId;
-  if (!targetChanged) return;
-  configGatewayTargetReady = false;
+    nextTarget.sceneId !== previousTarget.sceneId ||
+    nextTarget.runtimeMode !== previousTarget.runtimeMode;
+  if (!runtimeChanged && !sessionChanged) return;
+  if (runtimeChanged) {
+    configGatewayTargetReady = false;
+    modelLoadRevision++;
+    modelLoadPromise = null;
+    modelRefresh = null;
+    availableModels = [];
+    modelsLoading = false;
+    modelLoadError = "";
+  }
   if (updateRoute && sessionChanged) {
     replaceTemporarySessionRoute(
       history,
@@ -2818,6 +2922,7 @@ async function adoptTarget(nextTarget, { updateRoute = true, waitForDraft = fals
   }
   composerFeedback.targetChanged(nextTarget);
   target = nextTarget;
+  if (previousTarget.sceneId !== target.sceneId) refreshStandaloneSettings();
   if (
     sessionChanged &&
     previousTarget.workspaceId === nextTarget.workspaceId &&
@@ -2856,7 +2961,9 @@ async function adoptTarget(nextTarget, { updateRoute = true, waitForDraft = fals
   const migrateTemporaryDraft =
     sessionChanged &&
     previousTarget.workspaceId === nextTarget.workspaceId &&
-    previousTarget.sessionId?.startsWith("temporary-");
+    (previousTarget.sessionId?.startsWith("temporary-") ||
+      (isToolSession(previousTarget) && nextTarget.sessionId?.startsWith("temporary-") &&
+        previousTarget.sceneId === nextTarget.sceneId));
   if (sessionChanged && !migrateTemporaryDraft) imageAttachments?.clear();
   const draftReady = mobileDrafts
     ?.setTarget(target, { preserveInput: migrateTemporaryDraft })
@@ -3157,6 +3264,7 @@ messagesElement.addEventListener("retrylastrequest", () => {
 
 function updateComposerModel(model) {
   currentModelId = model?.id ?? null;
+  currentModelProvider = model?.provider ?? null;
   currentModelContextWindow =
     Number(model?.contextWindow) || findModelContextWindow(currentModelId);
   contextUsage.setContextWindowSize(currentModelContextWindow);
@@ -3196,28 +3304,62 @@ window.addEventListener("zicode:locale-changed", () => {
   sidebar?.render?.();
 });
 
-function loadAvailableModels() {
+function refreshChatModels(selection) {
+  if (!config.standaloneModels) return loadAvailableModels();
+  if (!configGatewayTargetReady || isToolSession(target)) return;
+  const owner = target;
+  const task = (async () => {
+    try {
+      const result = await config.call("reload_studio_models", {}, { target: owner, timeoutMs: 15_000 });
+      if (target !== owner) return;
+      if (!result?.ok) throw new Error("studio_models_unavailable");
+      if (selection && store.lifecycle !== "working") {
+        const response = await runtime.request({
+          type: "set_model", provider: selection.provider, modelId: selection.modelId,
+        }, owner, { idempotencyKey: randomId() });
+        if (target !== owner) return;
+        updateComposerModel(response?.response?.data ?? { provider: selection.provider, id: selection.modelId });
+      }
+      await loadAvailableModels(true);
+    } catch {
+      if (target !== owner) return;
+      notifications.notify({ type: "warning", message: t("Models saved. Reopen Chat to refresh this conversation.") });
+    }
+  })();
+  modelRefresh = task;
+  return task;
+}
+
+function loadAvailableModels(force = false) {
   if (target.runtimeMode === "tools") return Promise.resolve();
-  if (modelLoadPromise) return modelLoadPromise;
+  if (modelLoadPromise && !force) return modelLoadPromise;
+  const revision = ++modelLoadRevision;
+  const owner = target;
   modelsLoading = true;
   modelLoadError = "";
   if (!modelDropdownMenu?.classList.contains("hidden")) modelDropdownFeed.render();
   modelLoadPromise = (async () => {
     try {
-      const result = await runtime.request({ type: "get_available_models" }, target);
+      const result = await runtime.request({ type: "get_available_models" }, owner);
+      if (revision !== modelLoadRevision) return;
       const runtimeModels = result?.response?.data?.models ?? [];
-      availableModels = await applyConfiguredModelVisibility(runtimeModels);
+      const visible = await applyConfiguredModelVisibility(runtimeModels);
+      if (revision !== modelLoadRevision) return;
+      availableModels = visible;
       if (!currentModelContextWindow) {
         currentModelContextWindow = findModelContextWindow(currentModelId);
         contextUsage.setContextWindowSize(currentModelContextWindow);
       }
     } catch (error) {
+      if (revision !== modelLoadRevision) return;
       modelLoadError = error?.message || t("Models could not be loaded");
       console.warn("[Native] Failed to load available models:", error);
     } finally {
-      modelsLoading = false;
-      modelLoadPromise = null;
-      if (!modelDropdownMenu?.classList.contains("hidden")) {
+      if (revision === modelLoadRevision) {
+        modelsLoading = false;
+        modelLoadPromise = null;
+      }
+      if (revision === modelLoadRevision && !modelDropdownMenu?.classList.contains("hidden")) {
         modelDropdownFeed.render();
         requestAnimationFrame(() => modelDropdownFeed.focusSearch());
       }

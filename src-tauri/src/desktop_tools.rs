@@ -234,9 +234,13 @@ fn open_at_with_intent(
     } else {
         format!("{LABEL}-{workspace_id}")
     };
-    let title = root
-        .file_name()
-        .map(|name| format!("ZiCode Studio Desktop · 工具 · {}", name.to_string_lossy()));
+    let title = root.file_name().map(|name| {
+        format!(
+            "{} · 工具 · {}",
+            crate::application_context::PRODUCT,
+            name.to_string_lossy()
+        )
+    });
     let existing = app.get_webview_window(&label);
     if let (Some(target), Some(window)) = (retained.get(&label), existing.as_ref()) {
         if runtimes.is_tool_session(target).unwrap_or(false) {

@@ -51,14 +51,23 @@ RequestExecutionLevel user
 ${StrCase}
 ${StrLoc}
 !define PRODUCTNAME "ZiCode safety synthetic product"
+!define MAINBINARYNAME "zicode-safety-test"
 !define MANUFACTURER "ZiCode safety synthetic publisher"
 !define ZICODE_MSI_HIVE HKCU
 !define ZICODE_MSI_UNINSTALL_KEY "@REGISTRY@"
 Var PassiveMode
+Var StudioError
 LangString appRunning 1033 "{{product_name}} is running. Close it and try again."
 !include "@HOOKS@"
+!insertmacro ZiCodeStudioFunctions
 Section
   StrCpy $PassiveMode 0
+  IfFileExists "$EXEDIR\wizard" 0 normal_checks
+    StrCpy $INSTDIR "$EXEDIR\absent parent\Studio"
+    Call StudioDirectoryLeave
+    SetErrorLevel 0
+    Quit
+  normal_checks:
   StrCpy $R0 "preserve-r0"
   StrCpy $R1 "preserve-r1"
   !insertmacro ZiCodeRejectLegacyMsi
@@ -67,6 +76,8 @@ Section
     Abort
   StrCmp $R1 "preserve-r1" +2
     Abort
+  StrCpy $INSTDIR "$EXEDIR\guarded destination"
+  !insertmacro ZiCodeStudioPreflight
   SetErrorLevel 0
 SectionEnd
 '@
@@ -78,7 +89,14 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Failed to compile NSIS fixture' }
 } finally { Pop-Location }
 if (Get-Process -Name 'zicode-safety-test' -ErrorAction SilentlyContinue) { throw 'Fixture process name already in use' }
-if ((Invoke-FixtureInstaller $installer) -ne 0) { throw 'No-process check failed' }
+$destination = Join-Path $scratch 'guarded destination'
+function Test-AllowedInstall {
+  if ((Invoke-FixtureInstaller $installer) -ne 0 -or !(Test-Path -LiteralPath $destination -PathType Container)) {
+    throw 'Unblocked preflight did not prepare the destination'
+  }
+  [IO.Directory]::Delete($destination)
+}
+Test-AllowedInstall
 $start = [Diagnostics.ProcessStartInfo]::new()
 $start.FileName = $binary
 $start.UseShellExecute = $false
@@ -89,7 +107,15 @@ try {
   if ($owned.HasExited -or $owned.Path -ne $binary) { throw 'Owned fixture identity mismatch' }
   $blocked = Invoke-FixtureInstaller $installer
   $current = Get-Process -Id $owned.Id -ErrorAction Stop
-  if ($blocked -ne 42 -or $current.Path -ne $binary) { throw 'Process guard failed' }
+  if ($blocked -ne 42 -or $current.Path -ne $binary -or (Test-Path -LiteralPath $destination)) { throw 'Process guard failed' }
+  $marker = Join-Path $scratch 'wizard'
+  [IO.File]::WriteAllText($marker, 'directory page with running process')
+  try {
+    $wizard = Invoke-FixtureInstaller $installer
+    if ($wizard -ne 42 -or $owned.HasExited -or (Test-Path -LiteralPath (Join-Path $scratch 'absent parent'))) {
+      throw "Directory page must reject a running Studio before creating directories (exit $wizard)"
+    }
+  } finally { [IO.File]::Delete($marker) }
 } finally {
   $current = Get-Process -Id $owned.Id -ErrorAction SilentlyContinue
   if ($null -ne $current -and $current.Path -eq $binary -and $current.StartTime -eq $owned.StartTime) { Stop-Process -Id $owned.Id }
@@ -101,9 +127,11 @@ try {
   New-ItemProperty -LiteralPath $entry -Name DisplayName -Value 'ZiCode safety synthetic product' | Out-Null
   New-ItemProperty -LiteralPath $entry -Name Publisher -Value 'ZiCode safety synthetic publisher' | Out-Null
   New-ItemProperty -LiteralPath $entry -Name UninstallString -Value 'not-msi.exe' | Out-Null
-  if ((Invoke-FixtureInstaller $installer) -ne 0) { throw 'Non-MSI fixture was rejected' }
+  Test-AllowedInstall
   Set-ItemProperty -LiteralPath $entry -Name UninstallString -Value '"C:\Windows\System32\MsiExec.exe" /X {synthetic}'
-  if ((Invoke-FixtureInstaller $installer) -ne 43) { throw 'MSI fixture was not rejected' }
+  if ((Invoke-FixtureInstaller $installer) -ne 43 -or (Test-Path -LiteralPath $destination)) {
+    throw 'MSI fixture was not rejected before directory creation'
+  }
 } finally {
   if (Test-Path -LiteralPath $entry) {
     'DisplayName', 'Publisher', 'UninstallString' | ForEach-Object { Remove-ItemProperty -LiteralPath $entry -Name $_ -ErrorAction SilentlyContinue }
@@ -115,4 +143,4 @@ try {
     if ($parent.SubKeyCount -eq 0 -and $parent.ValueCount -eq 0) { Remove-Item -LiteralPath $registryParent }
   }
 }
-@{ passed = $true; noProcess = 0; runningProcess = 42; matchingMsi = 43; scratch = $scratch } | ConvertTo-Json -Compress
+@{ passed = $true; noProcess = 0; runningProcess = 42; wizardRunningProcess = $wizard; matchingMsi = 43; scratch = $scratch } | ConvertTo-Json -Compress

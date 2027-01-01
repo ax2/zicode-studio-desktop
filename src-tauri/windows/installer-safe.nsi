@@ -74,6 +74,10 @@ Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
 
+; Both release channels update the same installation. Never skip an executable.
+AllowSkipFiles off
+Var StudioError
+
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
 OutFile "${OUTFILE}"
@@ -232,6 +236,7 @@ FunctionEnd
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE StudioDirectoryLeave
 !insertmacro MUI_PAGE_DIRECTORY
 
 ; 6. Start menu shortcut page
@@ -320,6 +325,8 @@ FunctionEnd
   !include "{{this}}"
 {{/each}}
 
+!insertmacro ZiCodeStudioFunctions
+
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
@@ -343,6 +350,15 @@ Function .onInit
   !insertmacro SetContext
 
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
+    ; NSIS strips /D= from $CMDLINE even when it rejects the requested
+    ; directory. Do not silently install at the default or previous path.
+    System::Call 'kernel32::GetCommandLineW() w.r9'
+    ${StrLoc} $8 $9 " /D=" ">"
+    ${If} $8 != ""
+      MessageBox MB_ICONSTOP "Invalid Studio installation path (/D=)." /SD IDOK
+      SetErrorLevel 44
+      Quit
+    ${EndIf}
     ; Set default install location
     !if "${INSTALLMODE}" == "perMachine"
       ${If} ${RunningX64}
@@ -374,6 +390,7 @@ Section EarlyChecks
   ; Check before WebView2 installation or any other side effects.
   !insertmacro ZiCodeRejectLegacyMsi
   !insertmacro ZiCodeRequireStopped "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !insertmacro ZiCodeStudioPreflight
   ; Abort silent installer if downgrades is disabled
   !if "${ALLOWDOWNGRADES}" == "false"
   ${If} ${Silent}
@@ -523,7 +540,7 @@ Section Install
   {{/each}}
 
   ; Create uninstaller
-  WriteUninstaller "$INSTDIR\uninstall.exe"
+  !insertmacro ZiCodeWriteUninstaller
 
   ; Save $INSTDIR in registry for future installations
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -551,6 +568,7 @@ Section Install
   WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
   WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$\"$INSTDIR$\""
   WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
+  WriteRegStr SHCTX "${UNINSTKEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoModify" "1"
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoRepair" "1"
 
@@ -580,6 +598,8 @@ Section Install
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
+
+  !insertmacro ZiCodeStudioVerifyInstall
 
   ; Auto close this page for passive mode
   ${If} $PassiveMode = 1

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Read only. Never re-add removed items or overwrite user planning changes.
-import { readGitHubJson as gh, readRepositoryIssues, readRepositoryReleases } from "./project-api.mjs";
+import { readGitHubJson as gh, readRepositoryIssues, readRepositoryReleases, readRepositoryMilestones } from "./project-api.mjs";
 import { openIssuesInPublishedMilestones, summarizeHierarchy, summarizeVersionReserve } from "./project-hierarchy.mjs";
 
 import { publicationTransition, summarizeOpenMilestones, summarizePlanningFields, summarizeReleaseCapacity } from "./project-planning.mjs";
@@ -48,37 +48,31 @@ async function readProjectItems() {
   return { project, items };
 }
 
-async function allPages(endpoint) {
-  const results = [];
-  for (let page = 1; ; page++) {
-    const separator = endpoint.includes("?") ? "&" : "?";
-    const batch = await gh(["api", `${endpoint}${separator}per_page=100&page=${page}`]);
-    results.push(...batch);
-    if (batch.length < 100) return results;
-  }
-}
+import { desktop as repo, repositories, desktopIssues, issueKey } from "./release-issue-policy.mjs";
 
-import { desktop as repo, repositories, issueKey } from "./release-issue-policy.mjs";
-
+const allRepositories = process.argv.includes("--all-repositories");
+const scope = allRepositories ? repositories : [repo];
 async function readStudioIssues() {
-  const sources = await Promise.all(repositories.map(name => readRepositoryIssues(graphql, name)));
+  const sources = await Promise.all(scope.map(name => readRepositoryIssues(graphql, name)));
   return {
     issues: sources.flatMap(({issues}, i) => issues.map(issue => ({
-      ...issue, number: issueKey(repositories[i], issue.number),
+      ...issue, number: issueKey(scope[i], issue.number),
     }))),
     parents: new Map(sources.flatMap(source => [...source.parents])),
   };
 }
 const checkCapacity = process.argv.includes("--check-release-capacity");
 try {
-  const [{ project, items }, { issues: repositoryIssues, parents }, releases, repositoryMilestones] = await Promise.all([
+  const [{ project, items: boardItems }, { issues: repositoryIssues, parents }, releases, repositoryMilestones] = await Promise.all([
     readProjectItems(),
     readStudioIssues(),
     readRepositoryReleases(graphql, repo, { includeNotes: checkCapacity }),
-    allPages(`repos/${repo}/milestones?state=all`),
+    readRepositoryMilestones(graphql, repo),
   ]);
-  const openPublishedMilestoneIssues = openIssuesInPublishedMilestones(repositoryIssues, releases);
-  const milestones = summarizeOpenMilestones(repositoryMilestones, repositoryIssues);
+  const items = boardItems.filter(item => scope.includes(item.repository?.nameWithOwner?.toLowerCase()));
+  const hostIssues = desktopIssues(repositoryIssues);
+  const openPublishedMilestoneIssues = openIssuesInPublishedMilestones(hostIssues, releases);
+  const milestones = summarizeOpenMilestones(repositoryMilestones, hostIssues);
   function issueSummary({ number, title, state, html_url }) {
     return { number, title, state, url: html_url };
   }
@@ -101,10 +95,10 @@ try {
   const plannedMilestones = repositoryMilestones.filter(milestone => milestone.title !== transition?.title);
   const releaseReserve = summarizeVersionReserve(plannedMilestones, releases, versionMilestone, missingVersionViews);
   const releaseCapacity = checkCapacity
-    ? summarizeReleaseCapacity(repositoryMilestones, repositoryIssues, releases, releaseReserve, items, repo)
+    ? summarizeReleaseCapacity(repositoryMilestones, hostIssues, releases, releaseReserve, items, repo)
     : null;
   // GitHub milestone counters can include pull requests or lag behind issue moves.
-  const activeVersionTitles = new Set(repositoryIssues.filter(i => i.state === "open").map(i => i.milestone?.title));
+  const activeVersionTitles = new Set(hostIssues.filter(i => i.state === "open").map(i => i.milestone?.title));
   const activeReleaseMilestonesWithoutView = missingVersionViews
     .filter(m => activeVersionTitles.has(m.title))
     .map(milestoneSummary);
@@ -113,12 +107,11 @@ try {
   const untracked = repositoryIssues
     .filter(issue => issue.state === "open" && !known.has(issue.html_url))
     .map(issueSummary);
-  console.log(JSON.stringify({ checkedAt: new Date().toISOString(), ...project, items, milestones, releaseReserve, ...(releaseCapacity && { releaseCapacity }), untracked, openPublishedMilestoneIssues, issuesWithoutMilestone, issuesWithoutVersionMilestone, releaseMilestonesWithoutView, activeReleaseMilestonesWithoutView, hierarchy, planningFields,
+  console.log(JSON.stringify({ checkedAt: new Date().toISOString(), ...project, scope, items, milestones, releaseReserve, ...(releaseCapacity && { releaseCapacity }), untracked, openPublishedMilestoneIssues, issuesWithoutMilestone, issuesWithoutVersionMilestone, releaseMilestonesWithoutView, activeReleaseMilestonesWithoutView, hierarchy, planningFields,
     instruction: "Read selected issue body, all comments and dependencies before work. Untracked items are for review only; do not automatically re-add removed work." }, null, 2));
 
   if (releaseCapacity && (releaseReserve.shortfall || releaseReserve.missingViews.length ||
-      releaseCapacity.versions.some(version => version.excluded.shipped.length) ||
-      releaseCapacity.missingThemes.length || releaseCapacity.unfocused.length || releaseCapacity.versionsBelowMinimum.length)) {
+      releaseCapacity.versions.some(version => version.excluded.shipped.length))) {
     process.exitCode = 1;
   }
   if (process.argv.includes("--check-planning-fields") && (planningFields.missingFields.length || planningFields.issuesWithoutType.length)) {

@@ -1,7 +1,6 @@
 // Client for the ZiCode Studio Desktop Configuration data plane.
 //
-// pi's native RPC command set is fixed and cannot be extended, so Configuration
-// operations (model catalog, API keys, agent-config / models.json files) are
+// Desktop models use a separate local service. Other operations and older hosts are
 // served by the `picot-config` command registered in the picot-bridge
 // extension. We invoke it by sending a native RPC `prompt` of the form
 // `/picot-config <json>` — extension commands execute immediately without
@@ -13,18 +12,24 @@
 // sessions and returns true for config notifications that should not be rendered.
 
 import { randomId } from "../utils/random-id.js";
+import { isToolSession } from "./chat-session.js";
+import { createDesktopModelService, modelOperations } from "./model-service.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 export class ConfigGateway {
   #runtime;
   #getTarget;
+  #models;
   #pending = new Map();
 
-  constructor({ runtime, getTarget }) {
+  constructor({ runtime, getTarget, invoke }) {
     this.#runtime = runtime;
     this.#getTarget = getTarget;
+    this.#models = invoke ? createDesktopModelService(invoke) : null;
   }
+
+  get standaloneModels() { return Boolean(this.#models); }
 
   // A fixed target keeps multi-step credential and configuration writes in
   // the scene where the user started them, even if the visible scene changes.
@@ -37,8 +42,11 @@ export class ConfigGateway {
   ) {
     const selected = fixedTarget ?? this.#getTarget();
     const target = selected ? { ...selected } : null;
+    if (this.#models && modelOperations.has(op)) {
+      return this.#models(op, params, target?.sceneId || "programming");
+    }
     if (!target) return Promise.reject(new Error("No active session for configuration request"));
-    if (target.runtimeMode === "tools") {
+    if (isToolSession(target)) {
       return Promise.reject(
         new Error("TOOL_SESSION_AI_UNAVAILABLE: Open an AI session to change AI configuration"),
       );

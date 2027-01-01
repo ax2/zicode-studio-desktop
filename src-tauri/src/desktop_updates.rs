@@ -156,7 +156,7 @@ pub(crate) async fn check_desktop_update(
 ) -> Result<Option<DesktopUpdateInfo>, String> {
     crate::require_workspace_window(&window)?;
     #[cfg(all(windows, target_arch = "x86_64"))]
-    if !beta {
+    if !beta || cfg!(feature = "studio-development") {
         return crate::stable_update::check(&window, &app.package_info().version).await;
     }
     let update = updater(&app, beta)?
@@ -185,7 +185,7 @@ pub(crate) async fn install_desktop_update(
 ) -> Result<(), String> {
     crate::require_workspace_window(&window)?;
     #[cfg(all(windows, target_arch = "x86_64"))]
-    if !beta {
+    if !beta || cfg!(feature = "studio-development") {
         return crate::stable_update::install(
             &window,
             &expected_version,

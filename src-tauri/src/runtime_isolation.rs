@@ -109,9 +109,14 @@ fn prepare_runtime_isolation_at(
     // from the OS vault as `<PROVIDER>_API_KEY` so the model layer can attach
     // the Authorization header for the local model gateway. Values are only
     // placed in the child process environment, never logged or persisted.
-    for (provider, key) in
-        crate::credential_broker::scene_provider_credentials(system_root, &target.scene_id)?
-    {
+    let credentials =
+        crate::credential_broker::scene_provider_credentials(system_root, &target.scene_id)?;
+    let providers: Vec<_> = credentials.iter().map(|(provider, _)| provider).collect();
+    environment.insert(
+        "PI_DESKTOP_MODEL_PROVIDERS".into(),
+        serde_json::to_string(&providers).map_err(|_| "Cannot encode model provider ids")?,
+    );
+    for (provider, key) in credentials {
         let env_name = format!("{}_API_KEY", provider_env_name(&provider));
         environment.insert(env_name, key);
     }

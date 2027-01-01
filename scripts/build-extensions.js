@@ -37,6 +37,7 @@ const OUT_DIR = path.join(SRC_DIR, "dist");
 // [inputPath, outputName] — outputName defaults to inputPath with .ts→.mjs
 const ENTRIES = [
   ["picot-bridge.ts"],
+  ["studio-model-service.ts"],
   ["plugin-broker.ts"],
   ["chat-inbox/extension-entry.ts", "pi-chat.mjs"],
 ];
@@ -55,6 +56,7 @@ const EXTERNAL = [
 async function buildOne(entrySpec) {
   const [entry, outName] = Array.isArray(entrySpec) ? entrySpec : [entrySpec];
   const inFile = path.join(SRC_DIR, entry);
+  const modelService = entry === "studio-model-service.ts";
   if (!fs.existsSync(inFile)) {
     throw new Error(`[build-extensions] required entry is missing: ${entry}`);
   }
@@ -67,7 +69,9 @@ async function buildOne(entrySpec) {
     platform: "node",
     format: "esm",
     target: "node20",
-    external: EXTERNAL,
+    // This entry runs under the bundled Bun, without a Pi session or node_modules.
+    // Bun provides undici itself. The npm build expects Node-only worker APIs.
+    external: modelService ? ["undici"] : EXTERNAL,
     plugins: [followRedirectsCompatPlugin()],
     sourcemap: false,
     minify: false,
@@ -77,7 +81,7 @@ async function buildOne(entrySpec) {
     // to exist at runtime. esbuild's ESM output does not provide them, so we
     // shim them via banner.
     banner: {
-      js: [
+      js: modelService ? "" : [
         "import { createRequire as __piCreateRequire } from 'node:module';",
         "import { fileURLToPath as __piFileURLToPath } from 'node:url';",
         "import { dirname as __piDirname } from 'node:path';",

@@ -10,7 +10,7 @@ export const modelChannelPresets = {
 
 // Suggestions only. A plan may cover a subset, so never register all of them automatically.
 export function manualModelSuggestions(provider: string): readonly string[] | undefined {
-  if (provider === "tencent-token-plan-studio") return ["hy3", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro"];
+  if (provider === "tencent-token-plan-studio") return ["hy3", "deepseek-v4-flash-202605", "deepseek-v4-pro-202606"];
   if (provider === "zhipu-studio") return ["glm-5.4", "glm-5.3"];
   return undefined;
 }

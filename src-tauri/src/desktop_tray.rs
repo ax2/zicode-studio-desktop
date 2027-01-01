@@ -106,7 +106,7 @@ fn report_quit_update_failure(app: AppHandle, error: Option<String>) {
     let callback_app = app.clone();
     app.dialog()
         .message(message)
-        .title("ZiCode Studio Desktop")
+        .title(crate::application_context::PRODUCT)
         .kind(MessageDialogKind::Error)
         .buttons(MessageDialogButtons::OkCancelCustom(quit.into(), keep.into()))
         .show(move |quit_confirmed| {
@@ -146,7 +146,7 @@ fn confirm_exit(app: &AppHandle) {
     let callback_app = app.clone();
     app.dialog()
         .message(message)
-        .title("ZiCode Studio Desktop")
+        .title(crate::application_context::PRODUCT)
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
             quit.into(),
@@ -218,7 +218,10 @@ pub fn set_desktop_tray_locale(window: tauri::WebviewWindow, locale: String) -> 
         .set_text(labels[6])
         .map_err(|error| error.to_string())?;
     tray.icon
-        .set_tooltip(Some(labels[7]))
+        .set_tooltip(Some(labels[7].replace(
+            "ZiCode Studio Desktop",
+            crate::application_context::PRODUCT,
+        )))
         .map_err(|error| error.to_string())?;
     crate::desktop_tool_shortcuts::set_locale(window.app_handle(), &locale)?;
     #[cfg(windows)]
@@ -456,7 +459,10 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
     let icon = tauri::image::Image::from_bytes(STUDIO_ICON)?;
     let tray = TrayIconBuilder::with_id("zicode-studio-desktop")
         .icon(icon)
-        .tooltip("ZiCode Studio Desktop · 关闭窗口后继续运行")
+        .tooltip(format!(
+            "{} · 关闭窗口后继续运行",
+            crate::application_context::PRODUCT
+        ))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
@@ -488,7 +494,7 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
                         log::warn!("[desktop-tray] current project tools unavailable: {error}");
                         app.dialog()
                             .message("当前项目工具暂时无法打开。请重新打开项目后重试。")
-                            .title("ZiCode Studio Desktop")
+                            .title(crate::application_context::PRODUCT)
                             .kind(MessageDialogKind::Error)
                             .show(|_| {});
                     }

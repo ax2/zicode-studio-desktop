@@ -40,6 +40,7 @@ function repo(testCommand) {
     "check-release-notes-inputs.mjs",
     "render-release-issues.mjs",
     "release-issue-policy.mjs",
+    "studio-release-sources.mjs",
   ])
     copyFileSync(fileURLToPath(new URL(file, import.meta.url)), join(scripts, file));
   // Repository identity is the only substituted gate. All git operations are real and file-only.

@@ -109,6 +109,35 @@ const releaseQuery = includeNotes => `query RepositoryReleases($owner:String!,$n
   }
 }`;
 
+export async function readRepositoryMilestones(graphql, repository) {
+  const [owner, name] = repository.split("/");
+  const query = `query RepositoryMilestones($owner:String!,$name:String!,$cursor:String){
+    repository(owner:$owner,name:$name){
+      milestones(first:100,after:$cursor,states:[OPEN,CLOSED]){
+        totalCount pageInfo{hasNextPage endCursor}
+        nodes{number title html_url:url state description due_on:dueOn}
+      }
+    }
+  }`;
+  const milestones = new Map();
+  let cursor = null, count;
+  do {
+    const page = (await graphql(query, {owner, name, cursor}))?.repository?.milestones;
+    if (!Array.isArray(page?.nodes) || !Number.isSafeInteger(page.totalCount))
+      throw Error("Incomplete GitHub milestone response");
+    count ??= page.totalCount;
+    if (count !== page.totalCount) throw Error("GitHub milestones changed during audit");
+    for (const item of page.nodes) {
+      if (!item?.number || !item.title || !item.html_url || !["OPEN", "CLOSED"].includes(item.state) ||
+          milestones.has(item.number)) throw Error("Missing or repeated GitHub milestone");
+      milestones.set(item.number, {...item, state: item.state.toLowerCase()});
+    }
+    cursor = nextCursor(page.pageInfo, cursor, "milestones");
+  } while (cursor);
+  if (milestones.size !== count) throw Error("Incomplete GitHub milestone list");
+  return [...milestones.values()];
+}
+
 export async function readRepositoryReleases(graphql, repository, { includeNotes = false } = {}) {
   const [owner, name] = repository.split("/");
   const releases = [];

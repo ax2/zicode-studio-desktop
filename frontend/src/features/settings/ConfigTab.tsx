@@ -8,22 +8,14 @@ import type {
   ConfigStore,
   ProviderChannel,
 } from "./configStore";
-import { ModelProxySettings } from "./ModelProxySettings";
+import { ModelProxySettings, modelProxyInvoke } from "./ModelProxySettings";
+import { SharedModels } from "./SharedModels";
 
-export function ConfigTab({ store, toolsOnly = false }: { store: ConfigStore; toolsOnly?: boolean }) {
+export function ConfigTab({ store }: { store: ConfigStore }) {
+  const directoryKey = store(state => JSON.stringify([state.sceneName, state.routes?.directory?.revision]));
+  const advanced = useRef<HTMLDetailsElement>(null);
   const configEditor = store((state) => state.configEditor);
   const modelsEditor = store((state) => state.modelsEditor);
-  if (toolsOnly) {
-    return (
-      <div className="settings-body">
-        <section className="settings-section">
-          <h2 className="settings-section-title">{t("Model channels")}</h2>
-          <p role="status">{t("Open or create an AI session in Chat to manage models and API keys.")}</p>
-        </section>
-        <ModelProxySettings />
-      </div>
-    );
-  }
   return (
     <div className="settings-body">
       <div className="settings-section">
@@ -39,30 +31,32 @@ export function ConfigTab({ store, toolsOnly = false }: { store: ConfigStore; to
           </button>
         </div>
         <p className="settings-help">
-          {t(
-            "Configure an OpenAI-, Anthropic-, or Google-compatible endpoint.",
-          )}{" "}
-          {t("Credentials are stored separately from {file}.").replace(
-            "{file}",
-            "models.json",
-          )}
+          {t("Choose a provider, enter its API key, then select a model. Keys stay in your system credential vault.")}
         </p>
         <ModelChannelPresets store={store} />
-        <ChannelEditorForm store={store} />
+        <ChannelEditorForm store={store} openProxy={modelProxyInvoke() ? () => {
+          if (!advanced.current) return;
+          advanced.current.open = true;
+          advanced.current.querySelector<HTMLInputElement>("#model-proxy-address")?.focus();
+          advanced.current.querySelector("summary")?.scrollIntoView?.({ block: "center" });
+        } : undefined} />
+        <SharedModels key={directoryKey} store={store} />
         <div className="provider-channel-list" id="provider-channel-list">
           <ProviderChannelsPanel store={store} />
         </div>
       </div>
-      <div className="settings-section">
-        <div className="settings-section-title">{t("Authentication")}</div>
+      <details className="settings-section model-disclosure">
+        <summary>{t("Provider keys and model visibility")}</summary>
         <p className="settings-help">
           {t("Keys are stored in the operating system credential vault, separately from model configuration.")}
         </p>
         <div className="settings-api-keys" id="settings-api-keys">
           <ApiKeysPanel store={store} />
         </div>
-      </div>
-      <ModelProxySettings />
+      </details>
+      <details ref={advanced} className="settings-section model-disclosure">
+        <summary>{t("Proxy and advanced configuration")}</summary>
+        <ModelProxySettings />
       <div className="settings-section">
         <div className="settings-section-title">{t("Agent")}</div>
         <div className="settings-config-meta">
@@ -100,6 +94,7 @@ export function ConfigTab({ store, toolsOnly = false }: { store: ConfigStore; to
         </div>
         <InlineEditor store={store} kind="models" />
       </div>
+      </details>
     </div>
   );
 }
@@ -427,10 +422,15 @@ function ProviderChannelsPanel({ store }: { store: ConfigStore }) {
     return <div>{t("Loading channels…")}</div>;
   }
   if (status === "error" && error) {
-    return <div className="settings-api-keys-empty">{error}</div>;
+    return (
+      <div className="settings-api-keys-empty" role="alert">
+        {error}
+        <button type="button" className="ui-button" onClick={() => void store.getState().loadAll()}>{t("Retry")}</button>
+      </div>
+    );
   }
   if (channels.length === 0) {
-    return <div className="settings-api-keys-empty">{t("No custom model channels.")}</div>;
+    return error ? <p role="alert">{error}</p> : null;
   }
   return (
     <>
@@ -551,7 +551,7 @@ function ModelChannelPresets({ store }: { store: ConfigStore }) {
   );
 }
 
-function ChannelEditorForm({ store }: { store: ConfigStore }) {
+function ChannelEditorForm({ store, openProxy }: { store: ConfigStore; openProxy?: () => void }) {
   const form = store((state) => state.channelEditor);
   const saving = store((state) => state.channelSaving);
   const error = store((state) => state.channelEditorError);
@@ -616,6 +616,10 @@ function ChannelEditorForm({ store }: { store: ConfigStore }) {
           <button type="button" className="ui-button ui-button--secondary" disabled={saving} onClick={close}>
             {t("Cancel")}
           </button>
+          {error && form.catalogNetworkError && openProxy &&
+            <button type="button" className="ui-button ui-button--secondary" disabled={saving} onClick={openProxy}>
+              {t("Check model proxy")}
+            </button>}
           {form.catalogFallback && <button type="button" className="ui-button ui-button--secondary" disabled={saving}
             onClick={() => setForm({ catalogFallback: manual ? "available" : "manual" })}>
             {manual ? t("Back to catalog") : t("Enter model ID manually")}
@@ -783,6 +787,7 @@ function InlineEditor({
   kind: "config" | "models";
 }) {
   const editor = store((state) => (kind === "config" ? state.configEditor : state.modelsEditor));
+  const savingDefault = store((state) => kind === "config" && state.routeSaving);
   const textareaId = kind === "config" ? "inline-config-textarea" : "inline-models-textarea";
   const errorId = kind === "config" ? "inline-config-error" : "inline-models-error";
   const saveId = kind === "config" ? "inline-config-save" : "inline-models-save";
@@ -795,6 +800,7 @@ function InlineEditor({
       <textarea
         className="ui-textarea config-editor-textarea settings-config-textarea"
         id={textareaId}
+        readOnly={editor.loading || editor.saving || savingDefault}
         spellCheck={false}
         autoComplete="off"
         autoCorrect="off"

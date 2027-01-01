@@ -102,6 +102,8 @@ const QVERIS_PROVIDER_ID = "qveris";
 const QVERIS_API_KEY_REF = "$QVERIS_API_KEY";
 
 type CredentialStoreLike = {
+  setRuntimeApiKey?: (provider: string, key: string) => void;
+  removeRuntimeApiKey?: (provider: string) => void;
   modify?: (
     provider: string,
     fn: (current: unknown) => Promise<ApiKeyCredential | undefined>,
@@ -193,7 +195,10 @@ function migrateLegacyAppData(): void {
   }
 }
 
-migrateLegacyAppData();
+// The standalone settings service has no workspace. It must never migrate
+// workspace data into its own working directory or consume Pi's startup file.
+const standaloneModels = process.env.PI_DESKTOP_MODEL_SERVICE === "1";
+if (!standaloneModels) migrateLegacyAppData();
 
 // Prefer the workspace-scoped file, but keep reading/writing the legacy
 // scene-scoped file when the migration could not move it yet, so data is
@@ -342,20 +347,12 @@ class ModelPreferencesStore {
     return snapshot.preferences;
   }
 
-  isVisible(provider: string, modelId: string): boolean {
-    return this.read().visibility[modelPreferenceKey(provider, modelId)] !== false;
-  }
-
   setVisibility(provider: string, modelId: string, visible: boolean): void {
     this.withLock(() => {
       const prefs = this.readSnapshot().preferences;
       prefs.visibility[modelPreferenceKey(provider, modelId)] = visible;
       this.write(prefs);
     });
-  }
-
-  getHealth(provider: string, modelId: string): ModelHealth {
-    return normalizeModelHealth(this.read().health[modelPreferenceKey(provider, modelId)]);
   }
 
   credentialVersion(provider: string): string {
@@ -394,6 +391,7 @@ class ModelPreferencesStore {
 async function buildModelCatalog(registry: CatalogRegistry, preferences: ModelPreferencesStore) {
   const allModels = registry.getAll();
   const availableModels = await registry.getAvailable();
+  const { visibility, health } = preferences.read();
   const channelConfigs = readModelsDocument().providers;
   const availableKeys = new Set(
     availableModels
@@ -438,8 +436,8 @@ async function buildModelCatalog(registry: CatalogRegistry, preferences: ModelPr
               name: model.name,
               contextWindow: model.contextWindow,
               available: availableKeys.has(modelPreferenceKey(providerName, modelId)),
-              visible: preferences.isVisible(providerName, modelId),
-              health: preferences.getHealth(providerName, modelId),
+              visible: visibility[modelPreferenceKey(providerName, modelId)] !== false,
+              health: normalizeModelHealth(health[modelPreferenceKey(providerName, modelId)]),
             };
           }),
       };
@@ -680,8 +678,25 @@ function readModelsDocument(): {
   return modelChannelDocument(parsed);
 }
 
+export const isOpenAIImage = (id: unknown): id is string =>
+  typeof id === "string" && /^(?:gpt-image-[a-z0-9][a-z0-9.-]*|chatgpt-image-latest)$/.test(id) && id.length <= 128;
+
+export function openAIImageIds(): string[] {
+  const channel = readModelsDocument().providers["openai-studio"];
+  if (!channel || channel.enabled === false || !matchesModelChannelPreset("openai-studio", channel)) return [];
+  return Array.isArray(channel.imageModels) ? channel.imageModels.filter(isOpenAIImage) : [];
+}
+
 export function isModelChannelDisabled(provider: string): boolean {
   return readModelsDocument().providers[provider]?.enabled === false;
+}
+
+// Read once per catalog, not once for each of the thousands of built-in models.
+export function sharedModelFilter() {
+  const { providers } = readModelsDocument();
+  const { visibility } = new ModelPreferencesStore().read();
+  return (provider: string, id: string) =>
+    providers[provider]?.enabled !== false && visibility[modelPreferenceKey(provider, id)] !== false;
 }
 
 function requireEnabledModelChannel(provider: string): void {
@@ -758,6 +773,7 @@ async function syncQVerisModelCatalog(
 }
 
 function hasStoredApiKey(provider: string): boolean {
+  if (standaloneModels) return false;
   const credential = readAuthConfig()[provider];
   if (typeof credential === "string") return Boolean(credential.trim());
   if (!credential || typeof credential !== "object" || Array.isArray(credential)) return false;
@@ -928,7 +944,7 @@ function writeAuthConfig(auth: Record<string, unknown>): void {
 export async function sealBrokerAuthConfig(
   registry?: CatalogRegistry,
 ): Promise<void> {
-  if (process.env.PI_DESKTOP_CREDENTIAL_BROKER !== "system" || !fs.existsSync(AUTH_CONFIG_PATH)) {
+  if (standaloneModels || process.env.PI_DESKTOP_CREDENTIAL_BROKER !== "system" || !fs.existsSync(AUTH_CONFIG_PATH)) {
     return;
   }
   const internals = registry as (CatalogRegistry & RegistryInternals) | undefined;
@@ -969,6 +985,40 @@ export async function sealBrokerAuthConfig(
   fs.rmSync(AUTH_CONFIG_PATH, { force: true });
 }
 
+// Refresh an already running Chat from the scene broker. Keys are exchanged
+// only with the native process over stdio, never as slash command arguments.
+export async function reloadStudioModels(
+  registry: CatalogRegistry,
+  previous: Set<string>,
+  encoded: string | undefined,
+) {
+  const credentials = (registry as CatalogRegistry & RegistryInternals).runtime?.credentials;
+  if (!encoded || !credentials?.setRuntimeApiKey || !credentials.removeRuntimeApiKey) {
+    throw new Error("studio_models_unavailable");
+  }
+  const pairs = JSON.parse(encoded);
+  if (!Array.isArray(pairs) || !pairs.every(item => Array.isArray(item) && item.length === 2 &&
+    typeof item[0] === "string" && typeof item[1] === "string" && item[1].trim())) {
+    throw new Error("studio_models_unavailable");
+  }
+  const next = new Map<string, string>(pairs);
+  await sealBrokerAuthConfig(registry);
+  for (const provider of previous) {
+    if (next.has(provider)) continue;
+    credentials.removeRuntimeApiKey(provider);
+    delete process.env[providerKeyReference(provider).slice(1)];
+    if (provider === QVERIS_PROVIDER_ID) setQVerisRuntimeApiKey(null);
+  }
+  previous.clear();
+  for (const [provider, key] of next) {
+    credentials.setRuntimeApiKey(provider, key);
+    process.env[providerKeyReference(provider).slice(1)] = key;
+    if (provider === QVERIS_PROVIDER_ID) setQVerisRuntimeApiKey(key);
+    previous.add(provider);
+  }
+  await (registry as { refresh(opts: { allowNetwork: boolean }): Promise<unknown> }).refresh({ allowNetwork: false });
+}
+
 async function setStoredApiKey(
   registry: CatalogRegistry | undefined,
   provider: string,
@@ -984,6 +1034,7 @@ async function setStoredApiKey(
     await internals.authStorage.set(provider, { type: "api_key", key: apiKey });
     return;
   }
+  if (standaloneModels) throw new Error("Model credential store unavailable.");
   const auth = readAuthConfig();
   auth[provider] = { type: "api_key", key: apiKey };
   writeAuthConfig(auth);
@@ -1003,6 +1054,7 @@ async function removeStoredApiKey(
     await internals.authStorage.remove(provider);
     return;
   }
+  if (standaloneModels) throw new Error("Model credential store unavailable.");
   if (!fs.existsSync(AUTH_CONFIG_PATH)) return;
   const auth = readAuthConfig();
   delete auth[provider];
@@ -1230,7 +1282,8 @@ export async function handlePicotConfig(
           /^(?:gpt-(?:[0-9]|oss)|chatgpt-|o[1-9])/i.test(id)
           && !/-(?:audio|realtime|transcrib[a-z]*|tts|image|instruct|search-preview)(?:[-_.]|$)/i.test(id)
         ) : found;
-        if (!modelIds.length) throw new Error("Model catalog has no usable model IDs.");
+        const imageModels = provider === "openai-studio" ? found.filter(isOpenAIImage) : [];
+        if (!modelIds.length && !imageModels.length) throw new Error("Model catalog has no usable model IDs.");
         withModelsDocumentLock(() => {
           const document = readModelsDocument();
           const latest = document.providers[provider];
@@ -1244,7 +1297,8 @@ export async function handlePicotConfig(
             ...latest,
             authHeader: true,
             apiKey: providerKeyReference(provider),
-            models: [...existing, ...modelIds.filter((id) => !ids.has(id)).map((id) => ({ id }))],
+            ...(provider === "openai-studio" && { imageModels }),
+            models: [...existing.filter(model => provider !== "openai-studio" || !isOpenAIImage(model?.id)), ...modelIds.filter((id) => !ids.has(id)).map((id) => ({ id }))],
           };
           writeModelsDocument(document);
         });
@@ -1281,8 +1335,21 @@ export async function handlePicotConfig(
         }
         requireEnabledModelChannel(provider);
         const openRouterPreset = provider === "openrouter-studio" && matchesModelChannelPreset(provider, config);
+        const official = provider === "openai-studio" && matchesModelChannelPreset(provider, config);
+        if (params.imagesOnly && !official) throw new Error("Image discovery requires the OpenAI preset.");
         const models = await fetchOpenAIModelIds(baseUrl, apiKey, globalThis.fetch,
-          openRouterPreset ? OPENROUTER_PRESET_CATALOG : undefined);
+          openRouterPreset ? OPENROUTER_PRESET_CATALOG : official ? { redirect: "error" } : undefined);
+        if (params.imagesOnly === true) {
+          const imageModels = models.filter(isOpenAIImage);
+          withModelsDocumentLock(() => {
+            const doc = readModelsDocument();
+            const channel = doc.providers[provider];
+            if (!channel || channelRevision(channel) !== revision) throw new Error("Model channel changed while syncing. Refresh and try again.");
+            channel.imageModels = imageModels;
+            writeModelsDocument(doc);
+          });
+          return { ok: true, data: { provider, count: imageModels.length } };
+        }
         const latest = readModelsDocument().providers[provider];
         if (!latest || channelRevision(latest) !== revision) {
           throw new Error("Model channel changed while syncing. Refresh and try again.");
@@ -1396,6 +1463,11 @@ export async function handlePicotConfig(
           }
           if (authHeader) nextConfig.apiKey = providerKeyReference(provider);
           else delete nextConfig.apiKey;
+          if (provider === "openai-studio" && matchesModelChannelPreset(provider, nextConfig)) {
+            const ids = preservedModels.map(model => model.id).filter(isOpenAIImage);
+            if (ids.length) nextConfig.imageModels = [...new Set(ids)];
+            nextConfig.models = preservedModels.filter(model => !isOpenAIImage(model.id));
+          } else delete nextConfig.imageModels;
           document.providers[provider] = nextConfig;
           writeModelsDocument(document);
           return authHeader;

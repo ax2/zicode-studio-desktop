@@ -1,14 +1,39 @@
 # ZiCode Studio Desktop
 
-## Issue planning
+## Ownership, planning and handoff (2026-12-27)
+
+Start with [the host plan](docs/PLAN.md) and [cross-machine handoff](docs/HANDOFF.md).
+Follow the [shared application UI contract](docs/studio-ui-contract.md) for standalone
+products, previews and embedded views. Each app repository owns its business UI,
+app-specific settings, styles, interactions, tests and stable releases. This session
+owns the platform, SDK, common settings shell, native contracts, packaging and
+integration. Verify both entrypoints with the same fixtures, including switching
+apps and recovery. Keep desktop work independent of app sprints and draft PRs.
 
 Create standalone issues without parent or sub-issue links. Assign a numbered
-milestone and a primary module in Project #4 when creating each issue. Use
-GitHub dependencies for blockers. Each planned release focuses on one module
-and contains at least ten independent deliverables. Return work already
-shipped to its verified historical milestone. Run
+milestone in the owning repository and a primary module in Project #4. Use
+GitHub dependencies for real blockers. Return work already shipped to its
+verified historical milestone. Run
 `bun scripts/project-status.mjs --check-milestones --check-planning-fields --check-release-capacity`
-after planning changes.
+after desktop planning changes. The default scope is the desktop repository.
+Use `--all-repositories` only for an explicit shared board audit. The planning
+target is informational. New desktop releases have no theme or issue quota.
+
+Before each [Windows development release](docs/windows-development.md), including
+retries, first push an annotated `studio-dev-X.Y.Z.N` tag at the remote `main`
+head of the SDK and each of the six apps. Name the target Studio Dev version in
+the annotation. Verify all seven remote tags before dispatching `development.yml`
+from a reviewed desktop `stable` commit. Check the frozen SHAs against the tagged
+commits before packaging. Stop on any mismatch and use a fresh build number.
+Never move a tag, commit temporary pins, bump main or mark a Dev build Latest.
+
+For formal releases from v0.8.27, integrate each of the six apps and the SDK at its latest published
+stable GitHub Release. Before freezing, run `bun run release:sync-sources`,
+`bun run apps:restore`, `bun run apps:verify` and `bun run release:check-sources`.
+Review and commit verified lock changes before building the Windows candidate.
+Rebuild if an upstream stable release changes before publication. Never replace
+packages in a tested installer. Preserve all artifact, compatibility, installation
+and data protection checks. Never bump a version for a handoff or ordinary edit.
 
 ## Product
 
@@ -160,9 +185,10 @@ This repo uses the single-context domain docs layout: root `CONTEXT.md` plus ADR
   Keep them excluded from repository formatting and automatic fixes. Validate file counts,
   sizes and SHA-256 against their receipt before runtime acceptance; never update expected
   digests merely to make a failed check pass. Preserve drift evidence before any verified repair.
-- ZiDevTools owns tool implementations and its standalone UI; Studio owns the generic Host,
-  permissions, install lifecycle and integration acceptance. New Host APIs require an explicit
-  versioned extension and conformance evidence before providers advertise support.
+- [ZiCode Tools](https://github.com/ax2/zicode-tools) owns the Studio tool center,
+  quick tools and shared standalone and embedded views. ZiDevTools supplies separately
+  verified tool packages. Studio owns the generic host, permissions, installation
+  and integration acceptance. Version new host APIs and verify provider support.
 
 ## Package manager commands
 
@@ -320,9 +346,11 @@ For work that needs a desktop binary, combine the changes for the batch and veri
 
 ## Auto-updater
 
-ZiCode Studio Desktop includes the Tauri v2 updater plugin. The repository is
-public; updater artifacts remain disabled until release signing and verification
-are configured. Install public releases manually. See `docs/AUTO_UPDATER.md`.
+Windows x64 uses verified full installers from the installed channel. Keep the
+Desktop identity, installation, data, configuration and system integration
+identical across channels. Keep test profiles isolated and never test
+against a user's actual profile. Keep signed Tauri updater artifacts disabled until release signing and
+verification are configured. See [software updates](docs/AUTO_UPDATER.md).
 
 ## Tests
 

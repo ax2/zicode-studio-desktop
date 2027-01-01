@@ -18,6 +18,9 @@ pub struct BetaUpdateInfo {
 }
 
 fn beta_updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
+    if cfg!(feature = "studio-development") {
+        return Err("Development builds only accept development releases".into());
+    }
     let endpoint = reqwest::Url::parse(BETA_UPDATE_ENDPOINT)
         .map_err(|error| format!("Invalid beta updater endpoint: {error}"))?;
     app.updater_builder()

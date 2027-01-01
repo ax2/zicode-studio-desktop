@@ -21,6 +21,7 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  !if "${MAINBINARYNAME}" == "zicode-studio-desktop"
   ; Only remove HKCU integration entries owned by this exact installation path.
   ; A newer Studio install at another path must keep its registrations.
   IfFileExists "$INSTDIR\zicode-studio-desktop.exe" 0 explorer_cleanup_done
@@ -28,6 +29,7 @@
   StrCmp $0 "0" explorer_cleanup_done
   DetailPrint "ZiCode Studio Windows file integration cleanup was skipped or failed (code $0)."
   explorer_cleanup_done:
+  !endif
 !macroend
 
 ; Never terminate another process. Check again immediately before file changes.
@@ -93,4 +95,132 @@
   Pop $R0
   Pop $1
   Pop $0
+!macroend
+
+!macro ZiCodeStudioFunctions
+LangString StudioConflict 1033 "This folder contains the legacy standalone Dev installation. Choose the Studio Desktop folder."
+LangString StudioCannotWrite 1033 "Setup cannot write to $INSTDIR. Close Studio Desktop, or choose a writable folder."
+LangString StudioIncomplete 1033 "Studio Desktop files or uninstall information could not be verified at $INSTDIR. Close Studio Desktop and run Setup again."
+
+Function StudioCheckFolder
+  StrCpy $StudioError ""
+  IfFileExists "$INSTDIR\zicode-studio-dev.exe" studio_conflict
+  !insertmacro ZiCodeCheckExistingFile "${MAINBINARYNAME}.exe"
+  !insertmacro ZiCodeCheckExistingFile "uninstall.exe"
+  Return
+  studio_conflict:
+    StrCpy $StudioError "$(StudioConflict)"
+    Return
+  studio_write_denied:
+    StrCpy $StudioError "$(StudioCannotWrite)"
+FunctionEnd
+
+; Only EarlyChecks may prepare a missing directory or write a temporary file.
+Function StudioProbeWritableFolder
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  IfErrors studio_write_denied
+  GetTempFileName $R9 "$INSTDIR"
+  IfErrors studio_write_denied
+  Delete "$R9"
+  IfErrors studio_write_denied
+  Return
+  studio_write_denied:
+    StrCpy $StudioError "$(StudioCannotWrite)"
+FunctionEnd
+
+Function StudioDirectoryLeave
+  ; Studio can start while the wizard is waiting for a directory choice.
+  !insertmacro ZiCodeRequireStopped "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  Call StudioCheckFolder
+  ${If} $StudioError != ""
+    MessageBox MB_ICONSTOP "$StudioError"
+    Abort
+  ${EndIf}
+FunctionEnd
+
+!macroend
+
+!macro ZiCodeCheckExistingFile file
+  ${If} ${FileExists} "$INSTDIR\${file}"
+    ; GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING. Never recreate a file
+    ; that disappeared since the existence check, even on the directory page.
+    StrCpy $R9 "$INSTDIR\${file}"
+    System::Call 'kernel32::CreateFileW(w R9, i 0x40000000, i 1, p 0, i 3, i 0, p 0) p .R9'
+    IntCmp $R9 -1 studio_write_denied
+    System::Call 'kernel32::CloseHandle(p R9)'
+  ${EndIf}
+!macroend
+
+!macro ZiCodeStudioPreflight
+  Call StudioCheckFolder
+  ${If} $StudioError == ""
+    Call StudioProbeWritableFolder
+  ${EndIf}
+  ${If} $StudioError != ""
+    ${IfNot} ${Silent}
+    ${AndIf} $PassiveMode != 1
+      MessageBox MB_ICONSTOP "$StudioError"
+    ${EndIf}
+    ${If} $StudioError == "$(StudioConflict)"
+      SetErrorLevel 43
+    ${Else}
+      SetErrorLevel 44
+    ${EndIf}
+    Quit
+  ${EndIf}
+!macroend
+
+; An old uninstaller may still be present after a failed write.
+!macro ZiCodeWriteUninstaller
+  ClearErrors
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  IfErrors studio_incomplete
+!macroend
+
+; Existence alone would accept a directory or a zero-byte file.
+!macro ZiCodeRequireInstalledFile file
+  ClearErrors
+  FileOpen $R9 "$INSTDIR\${file}" r
+  IfErrors studio_incomplete
+  FileReadByte $R9 $R8
+  FileClose $R9
+  IfErrors studio_incomplete
+!macroend
+
+!macro ZiCodeStudioVerifyInstall
+  !insertmacro ZiCodeRequireInstalledFile "${MAINBINARYNAME}.exe"
+  !insertmacro ZiCodeRequireInstalledFile "uninstall.exe"
+  !insertmacro ZiCodeRequireInstalledFile "public\index.html"
+  !insertmacro ZiCodeRequireInstalledFile "extensions\picot-bridge.mjs"
+  !insertmacro ZiCodeRequireInstalledFile "pi\pi.exe"
+  !insertmacro ZiCodeRequireInstalledFile "bun\bun.exe"
+  ; NSIS can otherwise return success after a failed registry write.
+  ReadRegStr $0 SHCTX "${UNINSTKEY}" "InstallLocation"
+  StrCmp $0 '$\"$INSTDIR$\"' 0 studio_incomplete
+  ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
+  StrCmp $0 "${VERSION}" 0 studio_incomplete
+  ReadRegStr $0 SHCTX "${UNINSTKEY}" "UninstallString"
+  StrCmp $0 '$\"$INSTDIR\uninstall.exe$\"' 0 studio_incomplete
+  ReadRegStr $0 SHCTX "${UNINSTKEY}" "QuietUninstallString"
+  StrCmpS $0 '$\"$INSTDIR\uninstall.exe$\" /S' 0 studio_incomplete
+  ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""
+  StrCmp $0 "$INSTDIR" 0 studio_incomplete
+  ReadRegStr $0 SHCTX "${UNINSTKEY}" "MainBinaryName"
+  StrCmp $0 "${MAINBINARYNAME}.exe" 0 studio_incomplete
+  ${If} $NoShortcutMode != 1
+  ${AndIf} $UpdateMode != 1
+    !if "${STARTMENUFOLDER}" == ""
+      IfFileExists "$SMPROGRAMS\${PRODUCTNAME}.lnk" 0 studio_incomplete
+    !endif
+  ${EndIf}
+  Goto studio_complete
+  studio_incomplete:
+    ${IfNot} ${Silent}
+    ${AndIf} $PassiveMode != 1
+      MessageBox MB_ICONSTOP "$(StudioIncomplete)"
+    ${EndIf}
+    SetErrorLevel 45
+    Quit
+  studio_complete:
 !macroend

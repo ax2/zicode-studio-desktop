@@ -5,11 +5,32 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { ModuleModelStore, moduleModelOperation } from "./module-model-routing";
+import { ModuleModelStore, moduleModelOperation, type ModuleRoutingContext } from "./module-model-routing";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const root = () => { const value = mkdtempSync(join(tmpdir(), "module-routing-")); roots.push(value); return value; };
+
+it.each([
+  ["https://tokenhub.tencentmaas.com/plan/v3", "403 The current API Key is not authorized to access model fixture.", "module_model_access_denied"],
+  ["https://tokenhub.tencentmaas.com/plan/v3", "403 403002 synthetic private detail", "module_model_access_denied"],
+  ["https://tokenhub.tencentmaas.com/plan/v3", "403 permission denied", "module_model_provider_rejected"],
+  ["https://example.invalid/v1", "403 403002", "module_model_provider_rejected"],
+])("classifies Tencent model access errors without forwarding provider text: %s %s", async (baseUrl, message, expected) => {
+  const store = new ModuleModelStore(join(root(), "blog.json"), "blog");
+  const model = { provider: "fixture", id: "test", api: "openai-completions", baseUrl, input: ["text"] };
+  const context = { model, modelRegistry: {
+    getAvailable: () => [model],
+    streamSimple: () => { throw Error(message); },
+  } } as unknown as ModuleRoutingContext;
+  const list = await moduleModelOperation("get_module_models", {}, context, store, () => true) as {
+    revision: string; effectiveModel: { fingerprint: string };
+  };
+  await expect(moduleModelOperation("browser_model_request", {
+    requestId: "test", prompt: "fixture", confirmed: true, expectedRevision: list.revision,
+    expectedModelFingerprint: list.effectiveModel.fingerprint,
+  }, context, store, () => true)).rejects.toMatchObject({ message: expected });
+});
 
 it("persists only module references, checks revisions and preserves unreadable configuration", () => {
   const file = join(root(), "routes.json");
@@ -64,7 +85,7 @@ it("routes through real Pi registry authentication with module override, inherit
       choices: [{ index: 0, delta: { role: "assistant", content: `routed:${body.model}` }, finish_reason: null }] })}\n\n`);
     if (hold) { held = response; observed?.(); return; }
     response.end(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: body.model,
-      choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 } })}\n\ndata: [DONE]\n\n`);
+      choices: [{ index: 0, delta: {}, finish_reason: JSON.stringify(body).includes("fixture-truncate") ? "length" : "stop" }], usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 } })}\n\ndata: [DONE]\n\n`);
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -128,6 +149,7 @@ it("routes through real Pi registry authentication with module override, inherit
     expect(await call("cancel_browser_model_request", { requestId: "wrong" })).toEqual({ cancelled: false });
     expect(await call("cancel_browser_model_request", { requestId: "fixture-cancel" })).toEqual({ cancelled: true });
     await rejection;
+    hold = false;
     expect(current?.id).toBe("a");
 
     const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSQ0AAAAASUVORK5CYII=";
@@ -152,6 +174,20 @@ it("routes through real Pi registry authentication with module override, inherit
     expect(visual.text).toBe("routed:b");
     expect(requests).toHaveLength(beforeImage + 1);
     expect(imageRequests).toEqual([expect.objectContaining({ type: "input_image", image_url: `data:image/png;base64,${pixel}` })]);
+
+    const blog = new ModuleModelStore(join(directory, "blog.json"), "blog");
+    const draw = (prompt: string) => moduleModelOperation("browser_model_request", {
+      ...request, prompt, expectedRevision: blog.read().revision,
+      expectedModelFingerprint: inherited.effectiveBrowserModel.fingerprint,
+    }, { modelRegistry: registry, model: current }, blog, () => true);
+    await expect(draw("Write a blog draft in Markdown. fixture-truncate"))
+      .rejects.toThrow("module_model_output_truncated");
+    expect(requests.at(-1)?.limit).toBe(2048);
+    await draw("ordinary draft");
+    expect(requests.at(-1)?.limit).toBe(1024);
+    await expect(draw("Return only JSON for an original 1600x900 editorial vector illustration. fixture-truncate"))
+      .rejects.toThrow("module_model_output_truncated");
+    expect(requests.at(-1)?.limit).toBe(2048);
   } finally {
     held?.destroy();
     server.closeAllConnections();

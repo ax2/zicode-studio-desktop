@@ -1,3 +1,4 @@
+export { openModelPreferences } from "../../../../packages/studio-sdk/app-model-preferences";
 import { createElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -151,7 +152,7 @@ export function setupSettingsPanel(options: SettingsPanelOptions = {}): Settings
         }
       } else if (tab === "extensions") {
         void packageBrowseStore.getState().loadInstalled();
-      } else if (tab === "configuration" && !widgetsStore.getState().toolsOnly) {
+      } else if (tab === "configuration") {
         void configStore.getState().loadAll();
       } else if (tab === "remote-access") {
         void remoteAccessStore.getState().load();

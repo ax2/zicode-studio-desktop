@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,6 +54,36 @@ describe("package-plugin", () => {
     expect(packageManifest.signature).toBeTruthy();
     expect(packageManifest.files.map((file) => file.path)).toEqual(["plugin.json", "worker.js"]);
     expect(Object.keys(archive)).not.toContain("publisher.pem");
+  });
+
+  it("stores excessive-ratio entries while keeping normal compression and signed bytes", () => {
+    const { key, plugin, root } = fixture();
+    const output = join(root, "ratio.zicode-plugin");
+    const request = Buffer.alloc(49_153, 0x61);
+    writeFileSync(join(plugin, "oversized.request"), request);
+    const result = spawnSync(
+      "bun",
+      ["run", "scripts/package-plugin.js", plugin, "--key", key, "--out", output],
+      { cwd: process.cwd(), encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const methods = new Map();
+    const archive = unzipSync(readFileSync(output), {
+      filter(entry) {
+        methods.set(entry.name, entry.compression);
+        expect(entry.originalSize).toBeLessThanOrEqual(200 * entry.size);
+        return true;
+      },
+    });
+    expect(methods.get("oversized.request")).toBe(0);
+    expect(methods.get("plugin.json")).toBe(8);
+    expect(Buffer.from(archive["oversized.request"]).equals(request)).toBe(true);
+    const { signature, ...payload } = JSON.parse(new TextDecoder().decode(archive["package.json"]));
+    const publicKey = createPublicKey(readFileSync(key));
+    expect(verify(null, Buffer.from(JSON.stringify(payload)), publicKey, Buffer.from(signature, "base64"))).toBe(true);
+    for (const file of payload.files) {
+      expect(createHash("sha256").update(archive[file.path]).digest("hex")).toBe(file.sha256);
+    }
   });
 
   it("rejects environment files", () => {

@@ -1,8 +1,8 @@
 {
   "format": 1,
   "id": "com.zicode.mail",
-  "version": "0.1.3",
+  "version": "0.1.5",
   "sdk": "1.0.0",
-  "revision": "5bd706ba19275e7610b04a586b5bc8d2293b46cd",
-  "sha256": "924704510b9fc42fc3b884d7c26fab6be8c249081f630581a4c84f5a885e0f80"
+  "revision": "452136d0f075b8ef55eaedad415761398fa50719",
+  "sha256": "c6ecd476a33ef2f4691d66d3bdb9066a7a2e85a156051c00204d4114525f9f3e"
 }

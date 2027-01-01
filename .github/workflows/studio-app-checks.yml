@@ -5,9 +5,22 @@ on:
     paths:
       - '.gitignore'
       - '.github/workflows/studio-*.yml'
+      - '.github/workflows/development.yml'
+      - 'scripts/publish-development.mjs'
+      - 'scripts/development-profile-fixture.ps1'
+      - 'scripts/test-development-profile.ps1'
+      - 'scripts/test-development-installer.ps1'
       - 'studio-*.lock.json'
       - 'studio-sdk.files.json'
       - 'package.json'
+      - 'bun.lock'
+      - 'public/index.html'
+      - 'public/bootstrap-entry.js'
+      - 'public/style.css'
+      - 'public/native/app.js'
+      - 'scripts/react-feature-entries.cjs'
+      - 'scripts/build-react.js'
+      - 'scripts/bundle-css.js'
       - 'frontend/src/features/artifacts/**'
       - 'frontend/src/shared/**'
       - 'frontend/src/plain-js-modules.d.ts'
@@ -19,6 +32,7 @@ on:
       - 'public/native/workspace/**'
       - 'public/ui/**'
       - 'scripts/studio-*.mjs'
+      - 'scripts/sync-studio-sources.mjs'
       - 'packages/studio-sdk/**'
       - 'frontend/src/studio-sdk.ts'
       - 'frontend/src/studio-tools/**'
@@ -72,12 +86,28 @@ jobs:
         with:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
+      - name: Check locked source transport, offline restore and release sync
+        run: node --test scripts/studio-pinned-source.test.mjs scripts/studio-restore-sdk.test.mjs scripts/studio-release-sources.test.mjs
       - run: bun run apps:verify
+      - name: Check channel selection and development release safeguards
+        run: node --test scripts/studio-development.test.mjs
+      - name: Check synthetic profile isolation and lock detection
+        run: ./scripts/test-development-profile.ps1
+      - name: Check desktop entries, imports and app styles
+        run: node --test scripts/studio-ui.test.mjs
+      - name: Compare standalone product, preview and desktop at the locked commit
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/studio-ui-source.mjs --changed
+      - name: Check restored app styles against desktop design tokens
+        run: bun run check:design
       - name: Check restored sources against desktop lint rules
         run: bun run lint
       - run: node --test scripts/studio-browser.test.mjs scripts/studio-visual-assets.test.mjs scripts/studio-notes.test.mjs scripts/studio-mail.test.mjs scripts/studio-blog.test.mjs scripts/studio-tools.test.mjs scripts/studio-sources.test.mjs scripts/studio-upgrade.test.mjs
       - run: bun run typecheck
       - run: node scripts/check-i18n-coverage.mjs
+      - name: Check restored UI labels and translation coverage
+        run: node node_modules/vitest/vitest.mjs run public/i18n-coverage.test.js
       - name: Exercise restored apps and desktop integration
         run: node node_modules/vitest/vitest.mjs run public/native/browser/ frontend/src/features/blog/ frontend/src/features/mail/ frontend/src/features/notes/ frontend/src/features/visualAssets/ frontend/src/features/toolCenter/ frontend/src/features/commandPalette/ public/native/plugins/notes-gateway.test.js public/native/visual-assets/visual-assets-loader.test.js public/native/plugins/plugin-shell.test.js
       - name: Compare locked native sources with base

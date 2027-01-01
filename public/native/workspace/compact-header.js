@@ -14,6 +14,20 @@ export function updateConnectionIndicator(indicator, text) {
   indicator.classList.toggle("connected", text === "Connected");
 }
 
+// The browser may leave a focused action almost entirely outside a scrollable
+// toolbar if even one pixel is visible. Move just that row, never the editor.
+function revealHeaderAction({ target, currentTarget }) {
+  if (!target.matches?.("button, [role=button]")) return;
+  for (let row = target.parentElement; row && row !== currentTarget; row = row.parentElement) {
+    if (row.scrollWidth <= row.clientWidth || getComputedStyle(row).overflowX !== "auto") continue;
+    const action = target.getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    if (action.right > bounds.right) row.scrollLeft += Math.ceil(action.right - bounds.right);
+    else if (action.left < bounds.left) row.scrollLeft -= Math.ceil(bounds.left - action.left);
+    break;
+  }
+}
+
 export function setupCompactHeader(doc = document) {
   const slot = doc.getElementById("page-header-actions");
   const text = doc.getElementById("status-text");
@@ -40,8 +54,13 @@ export function setupCompactHeader(doc = document) {
   if (text) statusObserver.observe(text, { childList: true, characterData: true, subtree: true });
   if (indicator) statusObserver.observe(indicator, { attributes: true, attributeFilter: ["class"] });
   const slotObserver = new MutationObserver(syncActions);
+  slot?.addEventListener("focusin", revealHeaderAction);
   if (slot) slotObserver.observe(slot, { childList: true });
   slotObserver.observe(doc.body, { attributes: true, attributeFilter: ["data-active-plugin"] });
   syncStatus(); syncActions();
-  return () => { statusObserver.disconnect(); slotObserver.disconnect(); };
+  return () => {
+    statusObserver.disconnect();
+    slotObserver.disconnect();
+    slot?.removeEventListener("focusin", revealHeaderAction);
+  };
 }
