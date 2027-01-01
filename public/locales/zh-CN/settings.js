@@ -253,6 +253,16 @@ export default {
   "Total space": "总空间",
   "Disk usage": "磁盘使用率",
   "Software updates": "软件更新",
+  "Built-in apps and SDK": "内置应用与 SDK",
+  "Versions in this build. Commit links open the source on GitHub.":
+    "当前桌面版包含以下版本。点击提交编号可在 GitHub 查看源码。",
+  Component: "组件",
+  "Source commit": "源码提交",
+  "Notes app": "备忘",
+  "Tool Center": "工具中心",
+  "Visual Center": "视觉中心",
+  "Copy version list": "复制版本清单",
+  "Version list": "版本清单",
   "Release notes": "更新说明",
   "Installing an update will restart Studio. Save your work first.":
     "安装更新会重启 Studio，请先保存正在编辑的内容。",

@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { t } from "../../shared/i18n";
+import { BundledVersions } from "./BundledVersions";
 import { SettingsToggle } from "./SettingsToggle";
 import type { SettingsStore } from "./store";
 import type { SettingsWidgetsStore } from "./settingsWidgetsStore";
@@ -149,10 +150,13 @@ export function UpdatesTab({ store, widgets }: { store: SettingsStore; widgets: 
     {updater.lastInstallResult && <p role="status">{updater.lastInstallResult}</p>}
     {updater.update?.body && <details className="ui-card"><summary>{t("Release notes")}</summary><ReleaseNotes body={updater.update.body} /></details>}
     {!updater.enabled && <p className="ui-muted">{t("Check the latest version, release notes and Windows installer on GitHub.")}</p>}
-    {updater.enabled && <a href={releaseUrl} target="_blank" rel="noopener noreferrer">{t("View releases on GitHub")}</a>}
-    {channel === "stable" && <p><a href={releases + "?q=dev-"} target="_blank" rel="noopener noreferrer">{t("View development builds")}</a></p>}
     {updater.update?.fullInstaller
       ? updater.installerReady && <p className="ui-muted">{t("Save your work, then choose Install and exit. Closing the window keeps Studio running in the tray.")}</p>
       : (updater.canInstall || updater.installing) && <p className="ui-muted">{t("Installing an update will restart Studio. Save your work first.")}</p>}
+    <BundledVersions />
+    {(updater.enabled || channel === "stable") && <div className="settings-release-links">
+      {updater.enabled && <a href={releaseUrl} target="_blank" rel="noopener noreferrer">{t("View releases on GitHub")}</a>}
+      {channel === "stable" && <a href={releases + "?q=dev-"} target="_blank" rel="noopener noreferrer">{t("View development builds")}</a>}
+    </div>}
   </>;
 }
