@@ -14,9 +14,11 @@ use tauri::{Emitter, WebviewWindow};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+mod catalog;
 mod staging;
 
-const API: &str = "https://api.github.com/repos/ax2/zicode-studio-desktop/releases";
+use catalog::latest;
+
 const DOWNLOAD: &str = "https://github.com/ax2/zicode-studio-desktop/releases/download";
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const CANCELLED: &str = "UPDATE_CANCELLED";
@@ -240,54 +242,6 @@ fn installable(
         }
     }
     invalid.map_or(Ok(None), Err)
-}
-async fn latest(current: &semver::Version) -> Result<Option<(Release, Candidate)>, String> {
-    let client = client()?;
-    let mut releases = Vec::new();
-    for page in 1..=20 {
-        let url = format!("{API}?per_page=100&page={page}");
-        let response = client
-            .get(&url)
-            .header("Accept", "application/vnd.github+json")
-            .header("Cache-Control", "no-cache")
-            .header("Pragma", "no-cache")
-            .timeout(Duration::from_secs(25))
-            .send()
-            .await
-            .and_then(|r| r.error_for_status())
-            .map_err(|_| "Could not read the official GitHub releases")?;
-        if response.url().as_str() != url {
-            return Err("Unexpected release metadata source".into());
-        }
-        let more = response
-            .headers()
-            .get(reqwest::header::LINK)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|value| {
-                value
-                    .split(',')
-                    .any(|part| part.trim_end().ends_with("rel=\"next\""))
-            });
-        let mut bytes = Vec::new();
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|_| "Incomplete official release metadata")?;
-            if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
-                return Err("Official release metadata exceeds limit".into());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        let batch: Vec<Release> =
-            serde_json::from_slice(&bytes).map_err(|_| "Invalid official release metadata")?;
-        releases.extend(batch);
-        if !more {
-            if cfg!(feature = "studio-development") {
-                return development_installable(releases, current);
-            }
-            return installable(releases, current);
-        }
-    }
-    Err("Official release catalog exceeds limit".into())
 }
 pub(super) async fn check(
     window: &WebviewWindow,
