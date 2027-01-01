@@ -11665,6 +11665,7 @@ dependencies = [
  "ego-tree",
  "encoding_rs",
  "fix-path-env",
+ "flate2",
  "fs2",
  "futures-util",
  "gif",
