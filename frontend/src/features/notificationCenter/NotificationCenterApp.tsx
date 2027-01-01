@@ -94,7 +94,7 @@ function NotificationCard({
         {item.action ? (
           <button
             type="button"
-            className="native-notification-action"
+            className="native-notification-action ui-button ui-button--secondary ui-button--sm"
             onClick={() => {
               item.action?.run();
               onDismiss();
