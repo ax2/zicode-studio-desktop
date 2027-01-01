@@ -1,5 +1,6 @@
 @import url("./notes-sync-conflicts.css");
 @import url("./update-location.css");
+@import url("./bundled-versions.css");
 /* ═══════════════════════════════════════════════════════
    Settings overlay shell — nav, tabs, theme grid, generic
    toggle/label/static-value widgets (public/native/settings-panel.js)
