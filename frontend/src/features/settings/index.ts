@@ -18,6 +18,7 @@ import {
 } from "./SettingsPanelApp";
 import { createSettingsWidgetsStore } from "./settingsWidgetsStore";
 import { createSettingsStore, type SettingsStore } from "./store";
+import { createUpdateNotice, observeUpdatesPage, type UpdateNoticeOptions } from "./updateNotice";
 import { CHECK_INTERVAL_MS, useAppUpdaterStore } from "./updaterStore";
 
 export interface SettingsPanelOptions {
@@ -38,6 +39,7 @@ export interface SettingsPanelHandle {
   openSettings(tabKey?: string, opts?: { updateHash?: boolean }): void;
   closeSettings(opts?: { clearHash?: boolean }): void;
   getActiveTab(): SettingsTabKey;
+  observeUpdatesPage(listener: (visible: boolean) => void): () => void;
   setOpenHandler(handler: ((tab: SettingsTabKey | null) => void) | null): void;
   renderNavigation(container: HTMLElement | null | undefined): void;
   renderContent(container: HTMLElement | null | undefined): void;
@@ -223,6 +225,7 @@ export function setupSettingsPanel(options: SettingsPanelOptions = {}): Settings
     openSettings: (tabKey = "general", opts) => store.getState().openSettings(tabKey, opts),
     closeSettings: (opts) => store.getState().closeSettings(opts),
     getActiveTab: () => store.getState().activeTab,
+    observeUpdatesPage: (listener) => observeUpdatesPage(store, listener),
     setOpenHandler(handler) {
       store.getState().setOpenHandler(handler);
     },
@@ -268,6 +271,7 @@ export function setupSettingsPanel(options: SettingsPanelOptions = {}): Settings
 export interface AppUpdaterHandle {
   checkNow(options?: { silent?: boolean }): Promise<unknown>;
   installUpdate(): Promise<void>;
+  dispose(): void;
 }
 
 export function setupAppUpdater({
@@ -275,11 +279,9 @@ export function setupAppUpdater({
   enabled = false,
   settingsPanel = null,
   notify,
-}: {
-  notify?: (input: { title: string; action: { label: string; run: () => void } }) => unknown;
+}: UpdateNoticeOptions & {
   logger?: { warn?: (..._args: unknown[]) => void };
   enabled?: boolean;
-  settingsPanel?: { openSettings?: (tab?: string) => void } | null;
 } = {}): AppUpdaterHandle {
   useAppUpdaterStore.getState().configure(enabled, logger);
 
@@ -287,7 +289,7 @@ export function setupAppUpdater({
   const checkBtn = document.getElementById("btn-check-updates") as HTMLButtonElement | null;
   const sidebarBtn = document.getElementById("sidebar-update-btn") as HTMLButtonElement | null;
 
-  let notifiedVersion = "";
+  const notice = createUpdateNotice({ settingsPanel, notify });
   function syncDom() {
     const state = useAppUpdaterStore.getState();
     if (statusEl) statusEl.textContent = state.status || "Click to check";
@@ -299,24 +301,21 @@ export function setupAppUpdater({
       checkBtn.setAttribute("aria-busy", state.disabled ? "true" : "false");
     }
     if (sidebarBtn) sidebarBtn.classList.toggle("hidden", !state.sidebarVisible);
-    if (notify && state.mode !== "manual" && state.update?.version && state.update.version !== notifiedVersion) {
-      notifiedVersion = state.update.version;
-      notify({
-        title: t("Version {version} available").replace("{version}", `v${notifiedVersion}`),
-        action: { label: t("Software updates"), run: () => settingsPanel?.openSettings?.("updates") },
-      });
-    }
+    notice.sync(state);
   }
 
-  useAppUpdaterStore.subscribe(syncDom);
+  const unsubscribe = useAppUpdaterStore.subscribe(syncDom);
   syncDom();
 
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  let interval: number | undefined;
   if (enabled) {
     const invoke = (globalThis as { __TAURI__?: { core?: { invoke(name: string): Promise<unknown> } } }).__TAURI__?.core?.invoke;
     if (invoke) {
       void invoke("take_desktop_update_result").then((value: unknown) => {
         const receipt = value as { success?: boolean; version?: string; message?: string } | null;
-        if (!receipt?.version || typeof receipt.success !== "boolean") return;
+        if (signal.aborted || !receipt?.version || typeof receipt.success !== "boolean") return;
         const summary = t(receipt.success ? "Installed version {version}" : "Could not install version {version}")
           .replace("{version}", receipt.version);
         useAppUpdaterStore.setState({ lastInstallResult: !receipt.success && receipt.message
@@ -325,29 +324,37 @@ export function setupAppUpdater({
     }
     sidebarBtn?.addEventListener("click", () => {
       settingsPanel?.openSettings?.("updates");
-    });
+    }, { signal });
 
     function checkIfDue() {
       const state = useAppUpdaterStore.getState();
       if (Date.now() - state.lastCheckMs >= CHECK_INTERVAL_MS) void state.backgroundCheck();
     }
-    window.addEventListener("focus", checkIfDue);
+    window.addEventListener("focus", checkIfDue, { signal });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") checkIfDue();
-    });
-    setInterval(checkIfDue, CHECK_INTERVAL_MS);
+    }, { signal });
+    interval = window.setInterval(checkIfDue, CHECK_INTERVAL_MS);
 
     window.addEventListener("picot-update-channel-changed", () => {
       useAppUpdaterStore.getState().showIdle();
       void useAppUpdaterStore.getState().backgroundCheck();
-    });
+    }, { signal });
 
-    void useAppUpdaterStore.getState().restoreMode().then(() => useAppUpdaterStore.getState().backgroundCheck());
+    void useAppUpdaterStore.getState().restoreMode().then(() => {
+      if (!signal.aborted) return useAppUpdaterStore.getState().backgroundCheck();
+    });
   }
 
   return {
     checkNow: (options) => useAppUpdaterStore.getState().checkNow(options),
     installUpdate: () => useAppUpdaterStore.getState().installUpdate(),
+    dispose() {
+      listeners.abort();
+      window.clearInterval(interval);
+      unsubscribe();
+      notice.dispose();
+    },
   };
 }
 
