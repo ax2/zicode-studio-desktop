@@ -47,10 +47,17 @@ test("the upgrade gate runs UI and localization checks and covers changes to the
   for (const path of ["public/style.css", "public/index.html", "public/bootstrap-entry.js", "public/native/app.js",
     "scripts/react-feature-entries.cjs", "scripts/build-react.js", "scripts/bundle-css.js", "bun.lock",
     "frontend/src/studio-sdk.ts", "biome.json", "public/locales/zh-CN/index.js",
-    "frontend/src/features/settings/NotesSyncHost.test.tsx"]) {
+    "frontend/src/features/settings/NotesSyncHost.test.tsx", "frontend/src/features/idphoto/**"]) {
     assert.ok(workflow.on.pull_request.paths.includes(path), path);
   }
   const steps = workflow.jobs.validate.steps;
+  const integration = steps.find(step => step.name === "Exercise restored apps and desktop integration");
+  assert.ok(integration && !integration.if && !integration["continue-on-error"]);
+  const args = integration.run.split(/\s+/);
+  for (const selector of ["frontend/src/features/idphoto/", "public/native/plugins/tool-application-open.test.js",
+    "public/native/plugins/plugin-shell.test.js"]) {
+    assert.ok(args.includes(selector), selector);
+  }
   for (const run of ["node --test scripts/studio-ui.test.mjs", "node scripts/studio-ui-source.mjs --changed", "bun run check:design",
     "node node_modules/vitest/vitest.mjs run public/i18n-coverage.test.js",
     "node node_modules/vitest/vitest.mjs run frontend/src/features/settings/NotesSyncHost.test.tsx"]) {
