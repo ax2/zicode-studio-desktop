@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Root } from "react-dom/client";
 import { FirstRunGuide } from "../../shared/FirstRunGuide";
 import { t } from "../../shared/i18n";
 import { mountPluginSurface } from "../../shared/reactMount.js";
 import { Select } from "../../shared/Select";
 import { createBuiltinHistoryGateway, type HistoryScope, IdPhotoHistory } from "./IdPhotoHistory";
+import { IdPhotoLayoutHeader } from "./IdPhotoLayoutHeader";
 import {
   formatResultSize,
   IDPHOTO_BACKGROUNDS,
@@ -22,6 +23,7 @@ import {
 export type IdPhotoAppApi = {
   renderNavigation(container: HTMLElement): void;
   renderContent(container: HTMLElement): void;
+  focusTool(capabilityId: string): boolean;
   deactivate(): void;
   destroy(): void;
   handlesCommand(commandId: string): boolean;
@@ -245,7 +247,12 @@ function HistorySurface({ scope, history }: { scope: HistoryScope; history: Hist
     {mode === "denied" ? <p role="alert">{t("ID Photo history access was revoked.")}</p> : null}
   </>;
 }
-function IdPhotoMain({ store, scope, history }: { store: IdPhotoStore; scope: HistoryScope; history?: HistoryEntry }) {
+function IdPhotoMain({ store, scope, history, layoutHeading }: {
+  store: IdPhotoStore;
+  scope: HistoryScope;
+  history?: HistoryEntry;
+  layoutHeading: React.Ref<HTMLHeadingElement>;
+}) {
   const [showHistory, setShowHistory] = useState(false);
   const photo = store((state) => state.photo);
   const photoName = store((state) => state.photoName);
@@ -298,25 +305,11 @@ function IdPhotoMain({ store, scope, history }: { store: IdPhotoStore; scope: Hi
 
   return (
     <div className="idphoto-main">
-      <header className="idphoto-header">
-        {history ? <button type="button" className="ui-button ui-button--secondary idphoto-history-open"
-          onClick={() => setShowHistory(true)}>{t("Saved layouts")}</button> : null}
-        <div>
-          <h1>{t("ID Photo Layout")}</h1>
-          <p>
-            {t(
-              "Choose a template and print sheet, optionally replace the background, then generate a ready-to-print sheet. Download the PNG or open it in a new tab.",
-            )}
-          </p>
-        </div>
-        <button
-          type="button"
-          className="ui-button ui-button--ghost ui-button--sm"
-          onClick={() => store.getState().resetAll()}
-        >
-          {t("Reset")}
-        </button>
-      </header>
+      <IdPhotoLayoutHeader
+        layoutHeading={layoutHeading}
+        onHistory={history ? () => setShowHistory(true) : undefined}
+        onReset={() => store.getState().resetAll()}
+      />
 
       <FirstRunGuide
         storageKey="idphoto"
@@ -684,6 +677,7 @@ function IdPhotoMain({ store, scope, history }: { store: IdPhotoStore; scope: Hi
 
 export function createIdPhotoApp(options: IdPhotoAppOptions): IdPhotoAppApi {
   const store = createIdPhotoStore(options);
+  const layoutHeading = React.createRef<HTMLHeadingElement>();
   let navRoot: Root | null = null;
   let contentRoot: Root | null = null;
   return {
@@ -691,8 +685,22 @@ export function createIdPhotoApp(options: IdPhotoAppOptions): IdPhotoAppApi {
       navRoot = mountPluginSurface(container, <IdPhotoNav store={store} />, navRoot);
     },
     renderContent(container) {
-      contentRoot = mountPluginSurface(container,
-        <IdPhotoMain store={store} scope={options.getTarget()} history={options.history} />, contentRoot);
+      contentRoot = mountPluginSurface(
+        container,
+        <IdPhotoMain
+          store={store}
+          scope={options.getTarget()}
+          history={options.history}
+          layoutHeading={layoutHeading}
+        />,
+        contentRoot,
+      );
+    },
+    focusTool(capabilityId) {
+      const heading = layoutHeading.current;
+      if (capabilityId !== "idphoto.layout" || !heading?.isConnected) return false;
+      heading.focus({ preventScroll: true });
+      return heading.ownerDocument.activeElement === heading;
     },
     deactivate() {
       contentRoot?.unmount();

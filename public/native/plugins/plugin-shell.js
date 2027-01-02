@@ -4,6 +4,7 @@ import { loadUpgradeFavorites } from "../features/quick-tool-favorites.js";
 import { createPluginSidebarAvailability } from "./plugin-sidebar-availability.js";
 import { mountToolCenter } from "../react/tool-center.js";
 import { createRetainedToolCenter } from "./retained-tool-center.js";
+import { createToolApplicationOpener } from "./tool-application-open.js";
 import { applicationDirectory, primaryActivities, TOOL_CENTER_ID } from "./tool-navigation.js";
 import { MOBILE_SHELL_QUERY } from "../../ui/sidebar-toggle.js";
 import { renderPluginManagerView } from "../react/plugin-manager-view.js";
@@ -729,38 +730,21 @@ export function setupPluginShell({
     if (pluginId !== MANAGER_VIEW_ID || !preserveState) pluginMain.replaceChildren();
     if (pluginId === TOOL_CENTER_ID) {
       const target = getTarget();
-      const directoryTarget = resourceViewTarget(target);
-      const directoryRevision = catalogRevision;
       toolCenter.show(pluginMain, {
         models: toolModels,
         entries: getApplicationDirectory(),
         onOpenViewOperation: openViewOperationFromDirectory,
-        onOpenToolApplication: async (pluginId, capabilityId, version, entry) => {
-          try {
-            const currentDirectoryTarget = () => resourceViewTarget(getTarget()) === directoryTarget;
-            const currentPluginVersion = () => registry.get(pluginId)?.version === version;
-            const currentDirectoryRevision = () => catalogRevision === directoryRevision;
-            if (!currentDirectoryTarget() || !currentPluginVersion() || !currentDirectoryRevision()) {
-              notify(t("Tool changed. Reload its details before retrying."));
-              return;
-            }
-            if (!(await activateFromNavigation(pluginId, { showNavigation: false }))) return;
-            if (!currentDirectoryTarget() || !currentPluginVersion() || !currentDirectoryRevision()) {
-              notify(t("Tool changed. Reload its details before retrying."));
-              return;
-            }
-            pluginViewHost?.openTool?.(registry.get(pluginId), capabilityId, () => {
-              const target = getTarget();
-              if (!entry.id || !target?.workspaceId || !toolAccessStore ||
-                resourceViewTarget(target) !== directoryTarget || !currentPluginVersion() ||
-                !currentDirectoryRevision()) return;
-              void toolAccessStore.mutate({ sceneId: target.sceneId ?? "programming", workspaceId: target.workspaceId },
-                { kind: "recentRecord", id: entry.id }).catch((error) => notify(error?.message ?? String(error)));
-            });
-          } catch {
-            notify(t("Could not open this application. Try again."));
-          }
-        },
+        onOpenToolApplication: createToolApplicationOpener({
+          getTarget,
+          getRevision: () => catalogRevision,
+          registry,
+          activate: activateFromNavigation,
+          isActive: id => activePluginId === id,
+          applicationViews,
+          pluginViewHost,
+          toolAccessStore,
+          notify,
+        }),
         accessStore: toolAccessStore,
         toolApi: capabilityGateway,
         catalogRevision,
