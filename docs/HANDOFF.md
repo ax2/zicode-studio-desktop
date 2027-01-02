@@ -8,6 +8,10 @@
 
 ## 选择仓库与会话
 
+下表保留首次交接时的版本。复现某次发行时，请从 [GitHub Releases](https://github.com/ax2/zicode-studio-desktop/releases) 选择对应标签，读取该标签下的七个 `studio-*.lock.json` 和 `scripts/pi-version.json`。主线可能已经合入下一版的修改，单看 `package.json` 版本号无法确认是否交付。
+
+新机器安装前可按[安装指引](../README.md#下载与安装)核对 WinGet 已收录的正式版本。想复现指定版本时，请直接下载对应标签的安装包。开发版沿用日常资料，验收仍须使用[隔离配置](desktop-isolated-profile.md)。
+
 一个桌面主会话维护平台、SDK、设置、宿主与发行。博客、浏览器、邮箱、备忘、视觉中心和工具中心分别在自己的仓库接手，按需克隆即可。各仓默认分支为 `main`。点击交接说明可直接查看启动命令、验证步骤、开发分支和未完成条件。
 
 | 代码仓库 | 2026-12-27 正式基线 | 计划 | 交接 | 实时进度 |
@@ -52,7 +56,7 @@ bun run apps:verify
 
 ## 发布时
 
-本轮 Windows x64 集成记录见 [v0.8.28 发布单](https://github.com/ax2/zicode-studio-desktop/issues/1794) 和[版本说明](releases/v0.8.28.md)。请在 [GitHub Latest](https://github.com/ax2/zicode-studio-desktop/releases/latest) 确认已公开的安装包。上一轮记录见 [v0.8.27 发布单](https://github.com/ax2/zicode-studio-desktop/issues/1786)。上表保留 12 月 27 日首次交接的版本。
+当前公开安装包以 [GitHub Latest](https://github.com/ax2/zicode-studio-desktop/releases/latest) 为准。Windows x64 集成示例见 [v0.8.28 发布单](https://github.com/ax2/zicode-studio-desktop/issues/1794)、[版本说明](releases/v0.8.28.md)和 [v0.8.27 发布单](https://github.com/ax2/zicode-studio-desktop/issues/1786)。
 
 v0.8.28 锁定博客 0.1.8、浏览器 0.1.6、邮箱 0.1.7、备忘 0.1.9、视觉中心 0.1.7、工具中心 0.2.1 和 Studio SDK 1.1.1。可在「设置 → 软件更新」展开版本清单，与当前标签的七个 `studio-*.lock.json` 逐一核对。备忘的同步面板和样式由备忘仓维护。复核 [#1752](https://github.com/ax2/zicode-studio-desktop/issues/1752) 时，从备忘的「数据管理」和旧链接 `#/settings/notes-sync` 进入，检查未保存内容、隔离资料的只读提示和跨应用返回。
 

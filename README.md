@@ -6,25 +6,40 @@ ZiCode Studio Desktop 是一款以 Windows 为首要交付平台的本地优先�
 
 ## 下载与安装
 
-Windows 10/11 x64 用户可以选择两个通道，下载安装包后运行 `.exe`。
+Windows 10/11 x64 用户可从 GitHub 下载文件名以 `_x64-setup.exe` 结尾的安装包。手动升级或切换通道前，请备份重要资料、保存工作并从托盘退出 Studio。
 
 - [正式版 ZiCode Studio Desktop](https://github.com/ax2/zicode-studio-desktop/releases/latest) 适合日常工作，使用已发布并验证的 SDK 和六个应用源包。
-- [开发版](https://github.com/ax2/zicode-studio-desktop/releases?q=dev-) 用于试用桌面 stable 与七个子仓 main 的组合。[安装开发版](docs/windows-development.md)会原位替换桌面程序，沿用日常数据与配置。请先备份重要资料。
+- [开发版](https://github.com/ax2/zicode-studio-desktop/releases?q=dev-) 用于试用桌面 `stable` 与七个子仓 `main` 的组合。[切换通道](docs/windows-development.md)会原位替换桌面程序，沿用日常数据与配置。
 
-[查看两种安装方式和资料路径](docs/windows-development.md)。默认只构建和发布 Windows。历史 macOS/Linux 包可从[全部 Releases](https://github.com/ax2/zicode-studio-desktop/releases) 查找。
-
-Windows 安装包内置 Pi、Bun、PortableGit（Git 与 Bash）和 WebView2 离线安装器。已发布功能及限制见对应版本的发布说明。正式版候选包的内部验收流程见[候选构建与回执核对](docs/windows-packaging.md#候选构建与回执核对)。
+Windows 安装包内置 Pi、Bun、PortableGit（Git 与 Bash）和 WebView2 离线安装器。默认只构建和发布 Windows。历史 macOS/Linux 包可从[全部 Releases](https://github.com/ax2/zicode-studio-desktop/releases) 查找。
 
 在「设置 → 软件更新」查看当前通道的发行说明并下载完整安装包。校验通过后，保存工作并点击「安装并退出」完成同通道升级，继续使用原资料目录。旧版如缺少此入口，可按[升级说明](docs/AUTO_UPDATER.md)手动安装。
 
-在 Studio 的「设置 → 软件更新」中可查看当前安装的 **Pi 版本**和 **Studio 版本**。
+### 用 WinGet 安装或升级正式版
 
-| 使用方式 | 内嵌 Pi |
+ZiCode Studio 只向 WinGet 提交正式版。**正在使用开发版时，请通过应用内更新保留当前通道。** 微软审核和软件源同步需要时间。先在 PowerShell 中查询可用版本，这一步不会安装软件。
+
+```powershell
+winget show --id ZiCode.Studio --exact --source winget --versions
+```
+
+下列命令使用软件源中适用于本机的最新版本，按使用场景选择一条即可。如果软件源仍是旧版，可直接下载 [GitHub 最新正式版](https://github.com/ax2/zicode-studio-desktop/releases/latest)。
+
+| 场景 | PowerShell 命令 |
 | --- | --- |
-| 从当前源码构建 | [Pi 1.5.2](https://github.com/earendil-works/pi/releases/tag/v1.5.2)（[源码版本锁](scripts/pi-version.json)） |
-| 已安装的 GitHub Release | 以应用内显示及对应发布标签的 `scripts/pi-version.json` 为准 |
+| 首次安装 | `winget install --id ZiCode.Studio --exact --source winget` |
+| 升级已安装的正式版 | `winget upgrade --id ZiCode.Studio --exact --source winget` |
 
-2026-11-18 已核对官方稳定 Release 与 SDK registry，最新稳定版均为 **1.5.2**，与本仓库的版本和摘要锁一致。[本次核对与复用的兼容证据](docs/iterations/2026-11-18-pi-stable-audit.md)
+### 核对桌面和内置组件版本
+
+打开「设置 → 软件更新」查看当前通道、桌面版本和内置 Pi 版本。从 v0.8.28 起，展开「内置应用与 SDK」即可离线查看并复制六个应用和 SDK 的版本与提交。
+
+| 要核对的内容 | 查看位置 |
+| --- | --- |
+| 当前源码构建使用的 Pi | [源码锁文件](scripts/pi-version.json) 的 `version` 字段 |
+| 指定发行版使用的 Pi | 对应 Git 标签下的 `scripts/pi-version.json`。例如 [v0.8.28 的锁文件](https://github.com/ax2/zicode-studio-desktop/blob/v0.8.28/scripts/pi-version.json) 固定为 [Pi 1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0) |
+
+维护资料见 [Windows 候选构建与回执核对](docs/windows-packaging.md#候选构建与回执核对)、[WinGet 分发与验证](docs/windows-packaging.md#winget-正式版分发)和 [2026-11-18 的 Pi 兼容性记录](docs/iterations/2026-11-18-pi-stable-audit.md)。
 
 ## 开始使用
 
