@@ -7,7 +7,7 @@ use std::{
 };
 
 const TTL: Duration = Duration::from_secs(120);
-const MAX_PENDING: usize = 256;
+pub(super) const MAX_PENDING: usize = 256;
 
 pub(crate) fn limit(path: &std::path::Path) -> Option<usize> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
